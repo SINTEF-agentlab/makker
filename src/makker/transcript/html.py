@@ -32,6 +32,7 @@ from makker.transcript.markdown_html import (
     strip_line_number_prefixes,
     strip_yaml_frontmatter,
 )
+from makker.transcript.math import MATH_HINT
 
 _STYLES = """
 :root {
@@ -190,6 +191,8 @@ header h1 { margin: 0 0 0.3rem; font-size: 1.3rem; }
 }
 .md-content th { background: var(--bg); }
 .md-content img { max-width: 100%; height: auto; }
+.math-display { margin: 0.6rem 0; overflow-x: auto; overflow-y: hidden; }
+.math-error { color: var(--muted); }
 .md-content a { color: var(--user); }
 .prose-plain { white-space: pre-wrap; word-break: break-word; }
 .tool-output {
@@ -453,7 +456,7 @@ def _render_prose(text: str) -> str:
     stripped = text.strip()
     if not stripped:
         return ""
-    if looks_like_markdown(stripped):
+    if looks_like_markdown(stripped) or MATH_HINT.search(stripped):
         return _render_markdown(stripped)
     return f'<div class="prose-plain">{_nl2br(stripped)}</div>'
 

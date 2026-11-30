@@ -8,6 +8,7 @@ from functools import lru_cache
 from markdown_it import MarkdownIt
 
 from makker.agent.tool_output import READ_FILE_GUTTER, strip_read_file_gutter
+from makker.transcript.math import math_plugin
 
 _MD_MARKERS = re.compile(
     r"(^|\n)(#{1,6}\s|\*\*[^*]+\*\*|```|^\s*[-*+]\s|^\s*\d+\.\s|\|.+\|)",
@@ -23,8 +24,9 @@ def _markdown_renderer() -> MarkdownIt:
     # the agent read), so a literal ``<script>`` or ``<img onerror=...>`` must
     # show as text, never execute. Markdown syntax (headings, tables, code,
     # links, images) is unaffected. Intentional HTML goes through the report's
-    # explicit ``html`` block instead, which is backed by a strict CSP.
-    return MarkdownIt("gfm-like", {"html": False})
+    # explicit ``html`` block instead, which is backed by a strict CSP. Math
+    # renders to MathML (see math.py).
+    return MarkdownIt("gfm-like", {"html": False}).use(math_plugin)
 
 
 def looks_like_markdown(text: str) -> bool:
