@@ -1,11 +1,28 @@
 // Assistant prose and server-rendered panels, as Markdown via react-markdown. It
 // never renders raw HTML, and rehype-sanitize is layered on as defence in depth, so
-// model/tool output cannot inject markup. GFM adds tables and strikethrough.
+// model/tool output cannot inject markup. GFM adds tables and strikethrough. Math
+// (see math.ts) is parsed by remark-math, survives the sanitizer as code tagged
+// `language-math`, and renders here with KaTeX, whose output is trusted.
 
-import { useRef, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import "katex/dist/katex.min.css";
+import "katex/contrib/copy-tex";
+import { createContext, useContext, useRef, type ReactNode } from "react";
+import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+
+import { normalizeMath, renderTex } from "./math";
+
+// KaTeX fetches a font only when a formula first uses it, and every formula on screen
+// reflows as it arrives. Fetching them all at startup keeps an opened reply still.
+if (typeof document !== "undefined" && document.fonts) {
+  const loadAll = () =>
+    document.fonts.forEach((f) => {
+      if (f.family.includes("KaTeX")) f.load().catch(() => {});
+    });
+  window.addEventListener("load", loadAll, { once: true });
+}
 
 function CopyButton({ targetRef }: { targetRef: React.RefObject<HTMLElement | null> }) {
   const btn = useRef<HTMLButtonElement>(null);
@@ -40,23 +57,70 @@ function Pre({ children }: { children?: ReactNode }) {
   );
 }
 
-export function Markdown({ text, className = "markdown" }: { text: string; className?: string }) {
+// Whether the text is still streaming in. A formula cut off mid-stream does not
+// parse; it keeps showing its last complete form until more arrives.
+const Live = createContext(false);
+
+function Tex({ tex, display = false }: { tex: string; display?: boolean }) {
+  const live = useContext(Live);
+  const last = useRef<string | null>(null);
+  const { html, ok } = renderTex(tex, display);
+  if (ok) last.current = html;
+  const shown = !ok && live && last.current !== null ? last.current : html;
+  const Tag = display ? "div" : "span";
+  return <Tag className="math" dangerouslySetInnerHTML={{ __html: shown }} />;
+}
+
+/** The source of a display-math block (`<pre><code class="language-math">`), or null. */
+function mathBlock(node: ExtraProps["node"]): string | null {
+  const code = node?.children[0];
+  if (code?.type !== "element") return null;
+  const cls = code.properties.className;
+  if (!Array.isArray(cls) || !cls.includes("language-math")) return null;
+  return code.children.map((c) => (c.type === "text" ? c.value : "")).join("");
+}
+
+// Defined once: new component functions on each render would remount the whole
+// rendered tree (every formula and code block) on every streamed delta.
+const components: Components = {
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  ),
+  pre: ({ node, children }) => {
+    const tex = mathBlock(node);
+    return tex === null ? <Pre>{children}</Pre> : <Tex tex={tex} display />;
+  },
+  code: ({ node: _node, className: cls, children, ...rest }) =>
+    cls?.split(" ").includes("language-math") ? (
+      <Tex tex={String(children)} />
+    ) : (
+      <code className={cls} {...rest}>
+        {children}
+      </code>
+    ),
+};
+
+const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]];
+const rehypePlugins: Options["rehypePlugins"] = [rehypeSanitize];
+
+export function Markdown({
+  text,
+  className = "markdown",
+  live = false,
+}: {
+  text: string;
+  className?: string;
+  live?: boolean;
+}) {
   return (
     <div className={className}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
-        components={{
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
-          pre: ({ children }) => <Pre>{children}</Pre>,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+      <Live.Provider value={live}>
+        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+          {normalizeMath(text)}
+        </ReactMarkdown>
+      </Live.Provider>
     </div>
   );
 }

@@ -101,10 +101,11 @@ export function UserBubble({ text }: { text: string }) {
   );
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ text }: { text: string }) {
+export const AssistantMessage = memo(function AssistantMessage({ id, text }: { id: string; text: string }) {
+  const live = useSel((s) => s.liveAssistantId === id);
   return (
     <div className="msg assistant">
-      <Markdown text={text} />
+      <Markdown text={text} live={live} />
     </div>
   );
 });

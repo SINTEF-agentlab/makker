@@ -72,7 +72,7 @@ const ThreadItemView = memo(function ThreadItemView({ item }: { item: Item }) {
     case "user":
       return <UserBubble text={item.text} />;
     case "assistant":
-      return <AssistantMessage text={item.text} />;
+      return <AssistantMessage id={item.id} text={item.text} />;
     case "viz-chip":
       return <VizChip viewId={item.viewId} title={item.title} viewKind={item.viewKind} />;
     case "artifact-image":
