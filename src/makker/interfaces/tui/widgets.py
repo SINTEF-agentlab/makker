@@ -35,6 +35,7 @@ from makker.preview import (
     step_what,
 )
 from makker.tool_labels import tool_label
+from makker.transcript.math import math_plugin
 
 if TYPE_CHECKING:
     from textual.timer import Timer
@@ -53,9 +54,10 @@ def _link_friendly_parser() -> MarkdownIt:
     Textual's default parser blocks the ``file:`` scheme, so a local file link
     shows as raw ``[text](file://…)`` instead of a clickable link. Allowing it
     lets a reported path open in the OS viewer (the click handler routes
-    ``file://`` to the local opener); other unsafe schemes stay blocked.
+    ``file://`` to the local opener); other unsafe schemes stay blocked. Math
+    shows as code, as written, rather than mangled by markdown.
     """
-    md = MarkdownIt("gfm-like")
+    md = MarkdownIt("gfm-like").use(math_plugin, as_code=True)
     default_validate = md.validateLink
     md.validateLink = lambda url: url.startswith("file:") or default_validate(url)
     return md

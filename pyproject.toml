@@ -46,6 +46,9 @@ dependencies = [
     # `makker mcp` serves the session's tools to another agent (interfaces/mcp).
     # Version 2 of the SDK speaks both the stateless protocol and the older ones.
     "mcp>=2.2,<3",
+    # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
+    # and reports render math to MathML without a browser (transcript/math.py).
+    "dukpy>=0.6",
 ]
 
 [project.urls]

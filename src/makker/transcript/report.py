@@ -168,6 +168,8 @@ section > h2.section-sub { font-size: 0.95rem; margin-top: 1.5rem; color: var(--
 .narrative > :first-child { margin-top: 0; }
 .narrative > :last-child { margin-bottom: 0; }
 .narrative img { max-width: 100%; height: auto; border-radius: 6px; margin: 0.6rem 0; }
+.math-display { margin: 0.6rem 0; overflow-x: auto; overflow-y: hidden; }
+.math-error { color: var(--mu); }
 .figure-block, .metrics-block, .table-block { margin: 2rem 0; }
 .figure-block figure { margin: 0; }
 .figure-block img {
