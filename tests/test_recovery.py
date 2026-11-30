@@ -8,9 +8,10 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from makker.agent.builder import build_agent
 from makker.agent.recovery import _recover
-from makker.agent.turns import TurnRunner
+from makker.agent.turns import TurnNote, TurnRunner, ended_without_reply
 from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
 from makker.session import Session
+from makker.trace.schema import NO_REPLY_NOTE, TURN_NO_REPLY
 
 _INVALID = {
     "name": "read_file",
@@ -134,7 +135,44 @@ async def test_agent_recovers_from_empty_turn(tmp_path: Path) -> None:
 
     contents = [str(getattr(m, "content", "")) for m in result.messages]
     assert any("now answered" in c for c in contents)
+    assert not session.trace.events_of(TURN_NO_REPLY)  # recovered, so nothing to note
     session.finalize()
+
+
+async def test_a_turn_that_ends_with_no_reply_says_so(tmp_path: Path) -> None:
+    """End to end: reasoning-only replies outlast the nudges, the turn ends, and says so."""
+    adapter = make_fake_adapter(tmp_path)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    thinking = [{"type": "reasoning", "reasoning": "Next I call a tool."}]
+    replies = [AIMessage(content=thinking) for _ in range(3)]
+    model = make_scripted_model([*replies, scripted_final("never reached")])
+
+    agent, _ = build_agent(session, model=model)
+    runner = TurnRunner(agent, thread_id=session.session_id, trace=session.trace)
+    seen: list[object] = []
+    result = await runner.run_prompt("do the thing", on_message=seen.append)
+
+    assert model.i == 3  # the reply and two nudged retries, then the turn ends
+    assert ended_without_reply(result.messages)
+    assert seen[-1] == TurnNote(text=NO_REPLY_NOTE)
+    assert sum(isinstance(e, TurnNote) for e in seen) == 1
+    assert len(session.trace.events_of(TURN_NO_REPLY)) == 1
+    session.finalize()
+
+
+def test_what_counts_as_ending_without_a_reply() -> None:
+    go = HumanMessage(content="go")
+    assert ended_without_reply([go, AIMessage(content="")])
+    assert ended_without_reply([go, AIMessage(content="  \n")])
+    assert ended_without_reply([go, AIMessage(content=[{"type": "reasoning", "reasoning": "x"}])])
+    assert ended_without_reply([go, _invalid_message()])  # its recovery ran out
+    assert not ended_without_reply([go, AIMessage(content="done")])
+    assert not ended_without_reply([go, AIMessage(content=[{"type": "text", "text": "done"}])])
+    call = {"name": "ls", "args": {}, "id": "c1", "type": "tool_call"}
+    assert not ended_without_reply([go, AIMessage(content="", tool_calls=[call])])
+    tool = ToolMessage(content="ok", tool_call_id="c1")
+    assert not ended_without_reply([go, AIMessage(content="", tool_calls=[call]), tool])
+    assert not ended_without_reply([])
 
 
 async def test_agent_recovers_from_invalid_tool_call(tmp_path: Path) -> None:

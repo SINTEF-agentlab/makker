@@ -544,9 +544,10 @@ export function createSessionStore() {
       }));
     };
 
-    // The conversation was compacted. It can arrive mid-turn, so it closes any open
-    // assistant/reasoning segment like a new tool step does and leaves busy alone.
-    const onCompaction = (text: string) => {
+    // A compaction or a note about the turn: one line in the thread. A compaction can
+    // arrive mid-turn, so it closes any open assistant/reasoning segment like a new
+    // tool step does and leaves busy alone.
+    const onNote = (text: string) => {
       set((s) => ({
         liveAssistantId: null,
         liveReasoningId: null,
@@ -624,7 +625,8 @@ export function createSessionStore() {
           case "notice":
             return onNotice(msg.text);
           case "compaction":
-            return onCompaction(msg.text);
+          case "note":
+            return onNote(msg.text);
           case "error":
             return onError(msg.message);
         }
@@ -659,7 +661,8 @@ export function createSessionStore() {
               onArtifact(m);
               break;
             case "compaction":
-              onCompaction(m.text);
+            case "note":
+              onNote(m.text);
               break;
           }
         }

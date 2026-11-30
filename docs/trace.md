@@ -39,6 +39,7 @@ than restating the strings, and the table below is the payload contract.
 | `model` | agent builder (session start, resume, model switch) | `model`, `window` and `window_source` (`provider`, `ollama` or `assumed`), `compact_at` (the context size at which automatic compaction runs), `offload_at` (the size at which older tool results start moving to files), `settings` (the reasoning and output settings the model was built with) |
 | `context_offload` | offload middleware | `count` (older tool results moved to files to free context), `freed_tokens` (about how many tokens that freed) |
 | `context_compaction` | summarization middleware / `/compact` | `summarized`, `kept` (message counts, null when unknown), `offloaded`, `manual`, `cutoff` (the compaction's position in the checkpointed messages; it only grows, so each compaction is recorded once), `freed_tokens` (about how much smaller the summary made the context) |
+| `turn_no_reply` | `TurnRunner` | none (the turn ended on a model reply with no text and no tool call) |
 | `tool_call` | recorder middleware | `id`, `name`, `args` |
 | `tool_result` | recorder middleware | `tool_call_id`, `name`, `content`, `status` |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |

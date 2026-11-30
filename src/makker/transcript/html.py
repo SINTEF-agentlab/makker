@@ -421,6 +421,7 @@ _SESSION_MARKER_KINDS = frozenset(
         schema.CONTEXT_COMPACTION,
         schema.CONTEXT_OFFLOAD,
         schema.MODEL,
+        schema.TURN_NO_REPLY,
     }
 )
 
@@ -896,6 +897,13 @@ def _render_body(
         if kind == schema.MODEL:
             parts.append(
                 f'<div class="session-marker">Model: {_esc(model_line(payload))} · '
+                f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
+            )
+            continue
+
+        if kind == schema.TURN_NO_REPLY:
+            parts.append(
+                f'<div class="session-marker">{_esc(schema.NO_REPLY_NOTE)} · '
                 f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
             )
             continue

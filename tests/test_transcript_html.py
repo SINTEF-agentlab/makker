@@ -355,19 +355,22 @@ def test_lifecycle_kinds_render_as_markers_not_raw_dumps() -> None:
         make_event(6, "session_resume", {"session_id": "abc", "simulator": "battmo"}),
         make_event(7, "message_assistant", {"content": "done"}),
         make_event(8, "session_end", {"session_id": "abc"}),
+        make_event(9, "turn_no_reply", {}),
     ]
 
     html = render_html(events)
     assert "Discharge the chen cell" in html
     assert "Session resumed" in html
     assert "Context compacted (manual): 21 messages summarized, 9 kept" in html
-    for kind in ("session_title", "session_resume", "context_compaction"):
+    assert "The model stopped without a reply." in html
+    for kind in ("session_title", "session_resume", "context_compaction", "turn_no_reply"):
         assert f"Event · {kind}" not in html
 
     markdown = render_markdown(events)
     assert "**Discharge the chen cell**" in markdown
     assert "_Session resumed:" in markdown
     assert "Context compacted (manual): 21 messages summarized, 9 kept" in markdown
+    assert "_The model stopped without a reply." in markdown
     assert "### Event `session_resume`" not in markdown
 
 

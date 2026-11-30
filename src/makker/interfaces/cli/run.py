@@ -425,8 +425,11 @@ async def _maybe_review(session: Any) -> None:
 
 
 def _print_final_message(messages: list[Any]) -> None:
-    from makker.agent.turns import final_assistant_text
+    from makker.agent.turns import ended_without_reply, final_assistant_text
+    from makker.trace.schema import NO_REPLY_NOTE
 
     text = final_assistant_text(messages)
     if text:
         print(text)
+    elif ended_without_reply(messages):
+        print(NO_REPLY_NOTE, file=sys.stderr)

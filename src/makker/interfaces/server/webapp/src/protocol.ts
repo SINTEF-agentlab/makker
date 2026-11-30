@@ -103,6 +103,9 @@ export type ServerMessage =
    *  held the width, so this is the echo to stage, not the client's request). */
   | { type: "refit_done"; record: string; width: number; height: number }
   | { type: "notice"; text: string }
+  /** A line about the turn (it ended with no reply), live and on replay. Unlike
+   *  `notice` it is not a command's result. */
+  | { type: "note"; text: string }
   /** The conversation was compacted, automatically or by `/compact`. `text` is the
    *  note to show; the rest are the trace event's fields. Unlike `notice` it can
    *  arrive mid-turn and does not end the busy state. */
@@ -175,7 +178,7 @@ export type ReplayMessage =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "reasoning"; text: string }
-  | Extract<ServerMessage, { type: "tool" | "viz" | "artifact" | "compaction" }>;
+  | Extract<ServerMessage, { type: "tool" | "viz" | "artifact" | "compaction" | "note" }>;
 
 /** Parse a raw WebSocket text frame, or return null if it is not a typed message. */
 export function parseServerMessage(data: string): ServerMessage | null {

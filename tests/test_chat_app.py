@@ -31,6 +31,7 @@ from makker.lab.fakes import (
     v3_values_event,
 )
 from makker.session import Session
+from makker.trace.schema import NO_REPLY_NOTE
 
 _TRICKY_TOOL_NAME = "run_julia"
 _TRICKY_TOOL_ID = "call_Wadq4EXSvtuKOjcPsMw7lxy9"
@@ -397,7 +398,7 @@ async def test_tui_reflows_wrapped_blocks_after_terminal_resize(session: Session
         assert system.region.y >= assistant.region.bottom
 
 
-async def test_empty_answer_shows_a_placeholder(session: Session) -> None:
+async def test_empty_answer_shows_a_note(session: Session) -> None:
     human = HumanMessage(content="say nothing")
     empty = AIMessage(content="")
     agent = ScriptedV3Agent(
@@ -406,9 +407,9 @@ async def test_empty_answer_shows_a_placeholder(session: Session) -> None:
     app = TUIApp(agent=agent, session=session)
     async with app.run_test() as pilot:
         await submit_prompt(pilot, "say nothing")
-        assistant = [b for b in app.query(MessageBlock) if b.has_class("assistant")]
-        assert assistant, "an empty answer must still mount an assistant block"
-        assert any("no response" in b._content for b in assistant)
+        system = [b._content for b in app.query(MessageBlock) if b.has_class("system")]
+        assert system[-1] == NO_REPLY_NOTE
+        assert not [b for b in app.query(MessageBlock) if b.has_class("assistant")]
 
 
 async def test_tui_starts_with_welcome_card(session: Session) -> None:

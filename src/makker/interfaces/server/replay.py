@@ -170,6 +170,8 @@ def replay_events(
             )
         elif ev.kind == schema.CONTEXT_COMPACTION:
             items.append(protocol.compaction_to_wire(COMPACTION_NOTE, ev.payload))
+        elif ev.kind == schema.TURN_NO_REPLY:
+            items.append(protocol.note_to_wire(schema.NO_REPLY_NOTE))
         elif ev.kind == schema.ARTIFACT:
             items.extend(
                 artifact_wire_events(
