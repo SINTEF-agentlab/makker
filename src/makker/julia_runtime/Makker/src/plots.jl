@@ -11,11 +11,13 @@ tuple, or, for plotters that open a window or call display and return an
 axis/screen/nothing, the figure Makie just drew (current_figure). It then saves
 that figure with GLMakie. The web path instead uses a scoped display to capture
 ordinary display(fig) calls while WGLMakie is active, without drawing a GL window
-or changing the plotter's transparency attributes.
+or changing the plotter's transparency attributes. A file saved while WGLMakie is
+active is written by CairoMakie.
 """
 
 module MakkerPlots
 
+import CairoMakie
 import GLMakie
 import WGLMakie
 const Makie = GLMakie.Makie  # Shared API; native capture activates GLMakie.
@@ -92,15 +94,53 @@ function Base.display(d::WebPlotDisplay, figlike::Makie.FigureLike)
     # Connected or connecting screens have a session and must stay attached.
     for screen in copy(scene.current_screens)
         if screen isa WGLMakie.Screen && screen.session === nothing
-            stack = [scene]
-            while !isempty(stack)
-                child = pop!(stack)
-                filter!(s -> s !== screen, child.current_screens)
-                append!(stack, child.children)
-            end
+            _detach_screen!(scene, screen)
         end
     end
     return nothing
+end
+
+"""Take screen off scene and every scene below it (push_screen! put it on all of them)."""
+function _detach_screen!(scene, screen)
+    stack = [scene]
+    while !isempty(stack)
+        child = pop!(stack)
+        filter!(s -> s !== screen, child.current_screens)
+        append!(stack, child.children)
+    end
+    return nothing
+end
+
+# Writing a file while WGLMakie is the active backend, as it is for every web plot:
+# `save("x.png", fig)` in plot code, or later in plain Julia. WGLMakie has no renderer
+# of its own; it asks a browser to draw the scene and send the pixels back, and a file
+# save has no browser, so it fails reading an empty PNG. CairoMakie, which already
+# renders the web poster, writes the file instead, in every format it supports. This
+# adds a method for WGLMakie screens and replaces none: other screens keep their own.
+# Cairo's save leaves its screen on the scene tree, where the live figure's later plot
+# changes would be replayed into it, so it comes off again.
+function _save_with_cairo(screen::WGLMakie.Screen, io::IO, mime, scene, figure)
+    config = Dict{Symbol, Any}()
+    # `save(...; px_per_unit = 3)` reaches the WGLMakie screen; carry it over.
+    ppu = screen.config.px_per_unit
+    ppu === nothing || (config[:px_per_unit] = ppu)
+    cairo = CairoMakie.Screen(
+        scene, Makie.merge_screen_config(CairoMakie.ScreenConfig, config), io, mime
+    )
+    try
+        return Makie.backend_show(cairo, io, mime, scene, figure)
+    finally
+        _detach_screen!(scene, cairo)
+    end
+end
+
+# One method per format: a Union would be ambiguous with Makie's PNG method for any screen.
+for M in (MIME"image/png", MIME"image/svg+xml", MIME"application/pdf", MIME"application/postscript")
+    @eval function Makie.backend_show(
+            screen::WGLMakie.Screen, io::IO, mime::$M, scene::Makie.Scene, figure = nothing
+        )
+        return _save_with_cairo(screen, io, mime, scene, figure)
+    end
 end
 
 """Start capturing display calls while constructing a figure with WGLMakie active.

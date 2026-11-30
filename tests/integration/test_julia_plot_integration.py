@@ -84,9 +84,9 @@ def plot_display():
         yield display
 
 
-def _plot_kernel_config(display: str | None) -> KernelConfig:
+def _plot_kernel_config(display: str | None, cwd: Path | None = None) -> KernelConfig:
     env = {"DISPLAY": display} if display else None
-    return KernelConfig(julia_project=JUTULDARCY_ENV, env=env)
+    return KernelConfig(julia_project=JUTULDARCY_ENV, env=env, cwd=cwd)
 
 
 def _julia_available() -> bool:
@@ -231,6 +231,33 @@ async def test_dropped_routes_close_their_pages(plot_display, tmp_path, monkeypa
         result = await julia.eval(page_closed + "; @assert isempty(Main.__MAKKER_WEB_FIGS__)")
         assert not result.error, result.error
         session.finalize()
+
+
+@pytest.mark.skipif(
+    not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
+    reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
+)
+async def test_web_plot_code_saves_its_own_file(plot_display, tmp_path) -> None:
+    """Plot code that saves its figure writes the file, though WGLMakie is active and
+    no browser is there to draw it; so does a later save from plain Julia."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    code = (
+        "fig = WGLMakie.Figure(); WGLMakie.lines!(WGLMakie.Axis(fig[1, 1]), 1:3); "
+        'WGLMakie.save("saved.png", fig); fig'
+    )
+    async with JuliaKernel(_plot_kernel_config(plot_display, cwd=workspace)) as julia:
+        session = _session(julia, tmp_path, "web-save")
+        tool = make_plot_julia_tool(session, surface="web")
+        try:
+            assert "served a live interactive plot" in await _plot(tool, code, "a")
+            later = await julia.eval('WGLMakie.save("later.svg", fig)')
+            assert not later.error, later.error
+        finally:
+            session.finalize()
+    png = (workspace / "saved.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1000
+    assert "<svg" in (workspace / "later.svg").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(
