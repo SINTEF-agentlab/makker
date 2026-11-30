@@ -23,6 +23,7 @@ from typing import Any
 from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
 from makker.agent.turns import (
     TurnCompaction,
+    TurnNote,
     TurnReasoningDelta,
     TurnTextDelta,
     TurnTextEnd,
@@ -40,6 +41,7 @@ __all__ = [
     "error_to_wire",
     "interrupt_to_wire",
     "model_to_wire",
+    "note_to_wire",
     "notice_to_wire",
     "popout_ready_to_wire",
     "replay_message",
@@ -81,7 +83,7 @@ def to_wire(event: Any) -> dict[str, Any] | None:
     """Serialize one streamed ``TurnRunner`` event, or ``None`` if it carries nothing.
 
     Handles the event types the runner emits to ``on_message``: assistant text
-    chunks, reasoning deltas, tool-call lifecycle events, and compactions. Anything else
+    chunks, reasoning deltas, tool-call lifecycle events, compactions and notes. Anything else
     (and an empty text/reasoning delta) returns ``None`` so the caller can skip it.
     """
 
@@ -109,6 +111,9 @@ def to_wire(event: Any) -> dict[str, Any] | None:
 
     if isinstance(event, TurnCompaction):
         return compaction_to_wire(event.text, event.payload)
+
+    if isinstance(event, TurnNote):
+        return note_to_wire(event.text)
 
     return None
 
@@ -384,6 +389,15 @@ def compaction_to_wire(text: str, payload: dict[str, Any]) -> dict[str, Any]:
     """
 
     return {"type": "compaction", "text": text, **payload}
+
+
+def note_to_wire(text: str) -> dict[str, Any]:
+    """A line about the turn to show in the thread, live and on replay.
+
+    Unlike ``notice`` it is not a command's result, so it does not end the busy state.
+    """
+
+    return {"type": "note", "text": text}
 
 
 def notice_to_wire(text: str) -> dict[str, Any]:

@@ -27,8 +27,10 @@ from makker.trace.schema import (
     HITL_RESPONSE,
     MESSAGE_USER,
     MODEL_USAGE,
+    NO_REPLY_NOTE,
     TOOL_CALL,
     TOOL_RESULT,
+    TURN_NO_REPLY,
 )
 
 # The turn runs on langgraph's v3 event stream on purpose, which warns that it is
@@ -105,6 +107,13 @@ class TurnCompaction:
 
     text: str
     payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TurnNote:
+    """A line about the turn for the front end to show in the thread."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -219,6 +228,11 @@ class TurnRunner:
 
         interrupts = await _collect_interrupts(run, self._trace)
         messages = await _final_messages(run)
+        if not interrupts and ended_without_reply(messages):
+            if self._trace is not None:
+                self._trace.append(TURN_NO_REPLY, {})
+            if on_message is not None:
+                await _emit(on_message, TurnNote(text=NO_REPLY_NOTE))
         return TurnRunResult(messages=messages, interrupts=interrupts)
 
 
@@ -489,6 +503,20 @@ def final_assistant_text(messages: list[Any]) -> str:
     if isinstance(content, str):
         return content
     return content_to_str(content)
+
+
+def ended_without_reply(messages: list[Any]) -> bool:
+    """Whether the turn ended on an assistant reply with no text and no tool call.
+
+    A model can end on reasoning alone, or on tool calls that could not be parsed,
+    after the recovery middleware's retries have run out. The user would then see
+    the agent stop with nothing to say why, so every front end notes it.
+    """
+
+    last = messages[-1] if messages else None
+    if not isinstance(last, AIMessage) or last.tool_calls:
+        return False
+    return not final_assistant_text([last]).strip()
 
 
 # ---------------------------------------------------------------------------

@@ -53,6 +53,24 @@ describe("compaction", () => {
   });
 });
 
+describe("a turn that ends with no reply", () => {
+  const note = { type: "note" as const, text: "The model stopped without a reply." };
+
+  it("shows its note after the turn's reasoning, live and on replay", () => {
+    state().beginWorking();
+    state().handle({ type: "reasoning", text: "thinking" });
+    state().handle(note);
+    state().handle({ type: "turn_end", text: "" });
+    expect(items().map((it) => it.kind)).toEqual(["reasoning", "sys-note"]);
+    expect(byKind("reasoning")[0].live).toBe(false);
+    expect(byKind("sys-note")[0].text).toBe(note.text);
+
+    store = createSessionStore();
+    state().replay([{ type: "user", text: "q" }, { type: "reasoning", text: "thinking" }, note]);
+    expect(items().map((it) => it.kind)).toEqual(["user", "reasoning", "sys-note"]);
+  });
+});
+
 describe("reasoning", () => {
   it("streams into a live block and collapses it when assistant prose starts", () => {
     state().handle({ type: "reasoning", text: "thinking " });

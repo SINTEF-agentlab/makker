@@ -13,6 +13,7 @@ from makker.agent.approval import (
 from makker.agent.turns import (
     TurnCompaction,
     TurnInterrupt,
+    TurnNote,
     TurnReasoningDelta,
     TurnTextDelta,
     TurnTextEnd,
@@ -70,6 +71,17 @@ def test_compaction_wire() -> None:
     payload = {"summarized": 16, "kept": 3, "offloaded": True, "manual": False, "cutoff": 16}
     note = TurnCompaction(text="Context compacted.", payload=payload)
     assert protocol.to_wire(note) == {"type": "compaction", "text": "Context compacted.", **payload}
+
+
+def test_note_wire_and_replay() -> None:
+    """A turn that ended with no reply shows the same line live and reopened."""
+    from makker.interfaces.server.replay import replay_events
+    from makker.lab.fakes import make_event
+    from makker.trace import schema
+
+    live = protocol.to_wire(TurnNote(text=schema.NO_REPLY_NOTE))
+    assert live == {"type": "note", "text": schema.NO_REPLY_NOTE}
+    assert replay_events([make_event(1, schema.TURN_NO_REPLY, {})], "s1") == [live]
 
 
 def test_unknown_event_is_none() -> None:

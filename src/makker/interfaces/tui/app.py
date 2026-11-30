@@ -48,6 +48,7 @@ from makker.agent.approval import (
 from makker.agent.turns import (
     TurnCompaction,
     TurnInterrupt,
+    TurnNote,
     TurnReasoningDelta,
     TurnRunResult,
     TurnTextDelta,
@@ -327,9 +328,6 @@ class TUIApp(App[None]):
         self._busy = False
         self._status_text = "ready"
         self._stream = _AssistantStream()
-        # Whether the current turn has rendered any assistant prose; if not, the
-        # turn end mounts a placeholder so an empty answer is not silent.
-        self._assistant_text_rendered = False
         self._resize_timer: Timer | None = None
         self._quit_armed = False
         self._quit_timer: Timer | None = None
@@ -1213,7 +1211,6 @@ class TUIApp(App[None]):
 
     async def _run_turn(self, prompt: str) -> None:
         self._set_status("thinking…")
-        self._assistant_text_rendered = False
         try:
             result = await self._host.drive_turn(
                 lambda: self._host.runner.run_prompt(prompt, on_message=self._render_message),
@@ -1315,12 +1312,6 @@ class TUIApp(App[None]):
             await self._render_interrupts(result.interrupts)
             return
         self._active_approval_blocks = []
-        if not self._assistant_text_rendered:
-            # The turn finished without any assistant prose (e.g. an empty model
-            # reply). Show a muted placeholder so the user sees the turn completed.
-            await self._log.mount(
-                MessageBlock("Assistant", "assistant", "_(no response)_", markdown=True)
-            )
 
     def _should_auto_approve_pending(self) -> bool:
         return self._approval.approves(self._pending_interrupts)
@@ -1395,11 +1386,10 @@ class TUIApp(App[None]):
             self._approval_menu.hide_menu()
 
     async def _render_message(self, msg: Any) -> None:
-        # TurnRunner emits exactly these five event types (see agent/turns.py);
+        # TurnRunner emits exactly these event types (see agent/turns.py);
         # tool results arrive as TurnToolEvents, never as raw ToolMessages.
         if isinstance(msg, TurnTextDelta):
             if msg.text:
-                self._assistant_text_rendered = True
                 await self._stream.append_prose(self._log, msg.text)
             return
 
@@ -1418,7 +1408,7 @@ class TUIApp(App[None]):
             self.query_one("#live-status", LiveStatus).refresh_activity()
             return
 
-        if isinstance(msg, TurnCompaction):
+        if isinstance(msg, TurnCompaction | TurnNote):
             await self._flush_stream()
             await self._note(msg.text)
             return

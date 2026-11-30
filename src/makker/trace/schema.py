@@ -32,6 +32,10 @@ HITL_RESPONSE = "hitl_response"
 CONTEXT_COMPACTION = "context_compaction"
 # Older tool results moved out of the conversation into files to free context.
 CONTEXT_OFFLOAD = "context_offload"
+# A turn ended on a model reply with no text and no tool call; every reader shows
+# it as ``NO_REPLY_NOTE``.
+TURN_NO_REPLY = "turn_no_reply"
+NO_REPLY_NOTE = "The model stopped without a reply."
 
 ARTIFACT = "artifact"
 ATTEMPT = "attempt"
@@ -65,6 +69,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         HITL_RESPONSE,
         CONTEXT_COMPACTION,
         CONTEXT_OFFLOAD,
+        TURN_NO_REPLY,
         ARTIFACT,
         ATTEMPT,
         UPLOAD,

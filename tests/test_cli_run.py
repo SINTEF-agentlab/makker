@@ -65,3 +65,17 @@ def test_a_signal_closes_the_session(name, monkeypatch) -> None:
 
     assert host.closed
     assert code == 1
+
+
+def test_a_turn_with_no_reply_says_so_on_stderr(capsys) -> None:
+    """Headless output stays the answer alone; a turn without one says so aside."""
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from makker.trace.schema import NO_REPLY_NOTE
+
+    go = HumanMessage(content="go")
+    run_cmd._print_final_message([go, AIMessage(content="the answer")])
+    run_cmd._print_final_message([go, AIMessage(content="")])
+    out, err = capsys.readouterr()
+    assert out == "the answer\n"
+    assert err == NO_REPLY_NOTE + "\n"

@@ -78,6 +78,8 @@ def render_markdown(events: Iterable[Event]) -> str:
             lines += [f"_Context: {offload_line(payload)} · `{ts}`_", ""]
         elif kind == schema.MODEL:
             lines += [f"_Model: {model_line(payload)} · `{ts}`_", ""]
+        elif kind == schema.TURN_NO_REPLY:
+            lines += [f"_{schema.NO_REPLY_NOTE} · `{ts}`_", ""]
         elif kind == schema.CONTEXT_COMPACTION:
             trigger = "manual" if payload.get("manual") else "automatic"
             summarized = _count(payload, "summarized")
