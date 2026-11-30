@@ -42,6 +42,8 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
 - `src/api.ts` — typed REST calls.
 - `src/markdown.tsx` — assistant prose via `react-markdown` + `rehype-sanitize`
   (no raw HTML, so model/tool output can't inject markup).
+- `src/math.ts` — math in that prose: maps `$…$`, `$$…$$`, `\(…\)` and `\[…\]` to
+  what `remark-math` reads (prices and code stay text), and renders it with KaTeX.
 - `src/steps.ts` — how the thread condenses the agent's work: the steps between
   two messages as one group, its summary, and what the status line says.
 - `src/ansi.ts`, `src/julia.ts`, `src/toolPolicy.ts` — terminal-output rendering,

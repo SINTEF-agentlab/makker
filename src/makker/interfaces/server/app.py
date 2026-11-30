@@ -57,6 +57,7 @@ def _register_web_mime_types() -> None:
     mimetypes.add_type("text/css", ".css")
     mimetypes.add_type("application/json", ".json")
     mimetypes.add_type("image/svg+xml", ".svg")
+    mimetypes.add_type("font/woff2", ".woff2")
 
 
 def create_app(

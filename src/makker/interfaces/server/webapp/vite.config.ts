@@ -9,11 +9,16 @@ import react from "@vitejs/plugin-react";
 // emits relative asset URLs so the bundle works regardless of the mount path.
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), katexWoff2Only()],
   build: {
     outDir: "../web_dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,
+    // KaTeX in a chunk of its own keeps its file name, and so its committed bytes,
+    // unchanged when only the app changes.
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: "katex", test: /[\\/]node_modules[\\/]katex[\\/]/ }] } },
+    },
   },
   server: {
     // `vite dev` proxies API + WebSocket calls to a locally running FastAPI server
@@ -43,6 +48,19 @@ interface ProxyEvents {
 function dropOrigin(proxy: ProxyEvents): void {
   proxy.on("proxyReq", (req) => req.removeHeader("origin"));
   proxy.on("proxyReqWs", (req) => req.removeHeader("origin"));
+}
+
+// KaTeX's CSS lists each font as woff2, woff and ttf. Every browser the app runs in
+// reads woff2, so only those are shipped.
+function katexWoff2Only() {
+  return {
+    name: "katex-woff2-only",
+    enforce: "pre" as const,
+    transform(code: string, id: string) {
+      if (!/[\\/]katex[\\/]dist[\\/]katex(\.min)?\.css$/.test(id)) return null;
+      return code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, "");
+    },
+  };
 }
 
 function backend(): string {
