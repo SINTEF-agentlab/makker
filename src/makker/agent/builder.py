@@ -31,7 +31,7 @@ from deepagents import (
 )
 from deepagents.backends import CompositeBackend
 from deepagents.middleware.summarization import SummarizationMiddleware
-from langchain.agents.middleware import TodoListMiddleware
+from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
 
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
@@ -183,6 +183,23 @@ _PROVIDER_TIMEOUTS: dict[str, Any] = {
     # ChatOpenRouter's SDK expects milliseconds, unlike the other providers.
     "openrouter": int(_PROVIDER_READ_TIMEOUT_S * 1000),
 }
+
+
+def _rate_limited(exc: BaseException) -> bool:
+    """Whether a model call failed on the provider's rate limit (HTTP 429)."""
+    for error in (exc, exc.__cause__):
+        if error is not None and 429 in (
+            getattr(error, "status_code", None),
+            getattr(error, "code", None),
+        ):
+            return True
+    return False
+
+
+# A rate limit is per minute at most providers, and OpenRouter's client does not
+# retry one at all: the call is retried after 10, 20, 40 and 60 seconds before the
+# turn fails on it. Other errors fail as before.
+_RATE_LIMIT_RETRY = {"max_retries": 4, "initial_delay": 10.0, "backoff_factor": 2.0}
 
 
 def _ollama_settings(model_id: str) -> dict[str, Any]:
@@ -655,6 +672,10 @@ def build_agent(
                     finish_request=MakkerSkillsMiddleware(
                         backend=backend, sources=skills
                     ).modify_request,
+                ),
+                # Innermost, so the recorder sees one call however often it is tried.
+                ModelRetryMiddleware(
+                    retry_on=_rate_limited, on_failure="error", **_RATE_LIMIT_RETRY
                 ),
             )
             if m is not None
