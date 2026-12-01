@@ -22,18 +22,18 @@ Sample metadata understood by the solver:
   context (as a user who chose that context size), so that a task of ordinary
   length fills it, and offloading and compaction happen as they do late in a
   long session.
+- ``answer``: mapping of key -> what the value is. The prompt then asks for a
+  final ``ANSWER: {...}`` line holding them, which the value scorers read
+  (see :mod:`makker.eval.answer`).
 - ``fixture_files``: mapping of workspace-relative path -> a file to copy there,
   for inputs that are not text.
 - ``trigger``: ``{"skill": name, "calls": n}`` for a trigger test. The turn stops
   once the agent reads that skill, or after ``n`` model calls without it.
 
 Every sample records which skills the agent read, or the prompt called up with
-``/name`` (:data:`STORE_SKILLS_USED`). ``makker eval --skill`` and
-``--without-skill`` change the skills every sample loads (:data:`SKILLS_ENV`,
-:data:`SKILLS_OFF_ENV`).
-- ``answer``: mapping of key -> what the value is. The prompt then asks for a
-  final ``ANSWER: {...}`` line holding them, which the value scorers read
-  (see :mod:`makker.eval.answer`).
+``/name`` (:data:`STORE_SKILLS_USED`), and how long its turn took
+(:data:`STORE_TURN_SECONDS`). ``makker eval --skill`` and ``--without-skill``
+change the skills every sample loads (:data:`SKILLS_ENV`, :data:`SKILLS_OFF_ENV`).
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import time
 import uuid
 from collections.abc import Mapping
 from contextvars import ContextVar
@@ -79,6 +80,9 @@ STORE_OUTPUT_DIR = "jutul/output_dir"
 STORE_RUNCONFIG = "jutul/runconfig"
 # The skills the agent read in the sample, or its prompt called up with ``/name``.
 STORE_SKILLS_USED = "makker/skills_used"
+# How long the sample's turn took, in seconds: the agent's work, without the
+# environment and session setup before it.
+STORE_TURN_SECONDS = "makker/turn_seconds"
 
 # The context size to run every sample at, as a user who chose it. Set by
 # `makker eval --context-window`, or directly for `inspect eval`.
@@ -97,8 +101,9 @@ SKILLS_ENV = "MAKKER_EVAL_SKILLS"
 # user flips. Set by `makker eval --without-skill`.
 SKILLS_OFF_ENV = "MAKKER_EVAL_SKILLS_OFF"
 
-# The label the skills under test are listed under.
-UNDER_TEST = "Under test"
+# The label the skills under test are listed under in the agent's prompt: the one
+# a user's own skills have, so the agent meets the skill as it would in use.
+UNDER_TEST = "User"
 
 # Model calls a trigger test waits for the agent to read the skill.
 TRIGGER_CALLS = 4
@@ -186,7 +191,14 @@ def _copy_skills_under_test(into: Path) -> list[str]:
         skill = read_skill(Path(folder) / "SKILL.md")
         if skill.error is not None:
             raise ValueError(f"{SKILLS_ENV}: {folder}: {skill.error}")
-        shutil.copytree(folder, into / skill.name, ignore=shutil.ignore_patterns("evals"))
+        if skill.name in names:
+            raise ValueError(f"{SKILLS_ENV}: two skills under test are named {skill.name}")
+        top = Path(folder)
+        shutil.copytree(
+            top,
+            into / skill.name,
+            ignore=lambda where, _names, top=top: ["evals"] if Path(where) == top else [],
+        )
         names.append(skill.name)
     return names
 
@@ -403,13 +415,17 @@ async def _run_makker_session(
             turn: asyncio.Future[Any] | None = None
 
             def on_message(event: Any) -> None:
+                stop = watch.see(event)
                 charge.check(event)
-                if watch.see(event) and turn is not None and not watch.stopped:
+                if stop and turn is not None and not watch.stopped:
                     # A trigger test has its answer: end the turn as a user's stop does.
                     watch.stopped = True
                     turn.cancel()
 
+            in_use = runconfig["skills_sha256"]
+            pinned = [name for name in pinned_skill_names(prompt) if name in in_use]
             token = _CHARGE.set(charge)
+            started = time.monotonic()
             try:
                 turn = asyncio.ensure_future(host.runner.run_prompt(prompt, on_message=on_message))
                 result = await turn
@@ -420,10 +436,11 @@ async def _run_makker_session(
                 result = None
             finally:
                 _CHARGE.reset(token)
+                # Kept when the turn fails too: a limit can stop it on the call that
+                # reads the skill.
+                store.set(STORE_SKILLS_USED, list(dict.fromkeys([*pinned, *watch.read])))
+                store.set(STORE_TURN_SECONDS, round(time.monotonic() - started, 1))
             charge.check()
-            in_use = runconfig["skills_sha256"]
-            pinned = [name for name in pinned_skill_names(prompt) if name in in_use]
-            store.set(STORE_SKILLS_USED, list(dict.fromkeys([*pinned, *watch.read])))
             if result is None:
                 return "", await host.runner.messages()
         finally:

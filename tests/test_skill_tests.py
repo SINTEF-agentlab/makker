@@ -111,7 +111,35 @@ def test_reads_the_agent_skills_test_files(tmp_path: Path) -> None:
         ),
         (
             {"evals.json": {"evals": [{"prompt": "p", "makker": {"expect": {"a": 1}}}]}},
-            "expect.a should be [value, tolerance]",
+            '"expect" should map names to [value, tolerance]',
+        ),
+        (
+            {"evals.json": {"evals": [{"prompt": "p", "makker": {"expect": [1, 2]}}]}},
+            '"expect" should map names',
+        ),
+        (
+            {"evals.json": {"evals": [{"prompt": "p", "makker": {"answer": "x"}}]}},
+            '"answer" should map names',
+        ),
+        (
+            {"evals.json": {"evals": [{"prompt": "p", "makker": {"time_limit": "1h"}}]}},
+            '"time_limit" should be a number',
+        ),
+        (
+            {"evals.json": {"evals": [{"prompt": "p", "makker": {"checks": [5]}}]}},
+            "5 is not a check",
+        ),
+        (
+            {
+                "evals.json": {
+                    "evals": [{"prompt": "p", "makker": {"checks": [{"used_tools": {"x": 1}}]}}]
+                }
+            },
+            "unexpected keyword argument",
+        ),
+        (
+            {"evals.json": {"evals": [{"prompt": "p", "files": "a.csv"}]}},
+            '"files" should be a list',
         ),
     ],
 )
@@ -121,6 +149,14 @@ def test_says_what_is_wrong_with_a_test_file(
     folder = _skill(tmp_path, files=files)
     with pytest.raises(SkillTestError, match=message.replace("[", r"\[").replace("(", r"\(")):
         load_skill_tests(folder)
+
+
+def test_reads_a_test_file_saved_with_a_byte_order_mark(tmp_path: Path) -> None:
+    folder = _skill(tmp_path)
+    (folder / "evals" / "eval_queries.json").write_bytes(
+        b"\xef\xbb\xbf" + json.dumps(QUERIES).encode("utf-8")
+    )
+    assert len(load_skill_tests(folder).queries) == 2
 
 
 def test_a_skill_without_tests_has_none(tmp_path: Path) -> None:
@@ -264,7 +300,9 @@ def _sample(id: str, scores: dict[str, Any], **extra: Any) -> SimpleNamespace:
 
 
 def _log(task: str, *samples: SimpleNamespace) -> SimpleNamespace:
-    return SimpleNamespace(eval=SimpleNamespace(task=task), samples=list(samples), status="success")
+    return SimpleNamespace(
+        eval=SimpleNamespace(task=task, model="openai/m"), samples=list(samples), status="success"
+    )
 
 
 def test_trigger_results_pass_on_the_share_of_runs_that_loaded_the_skill() -> None:
@@ -282,9 +320,9 @@ def test_trigger_results_pass_on_the_share_of_runs_that_loaded_the_skill() -> No
     log = _log(
         "fit-rates-triggers",
         *runs("query-1", True, [True, True, False]),
-        *runs("query-2", True, [True, False, False]),
         *runs("query-3", False, [False, False]),
         failed,
+        *runs("query-2", True, [True, False, False]),
     )
     results = trigger_results([log])
     assert [(r.loaded, r.runs, r.passed) for r in results] == [
@@ -292,6 +330,9 @@ def test_trigger_results_pass_on_the_share_of_runs_that_loaded_the_skill() -> No
         (1, 3, False),
         (0, 2, True),
     ]
+    # A query whose every run failed has not passed.
+    broken = _log("t", _sample("query-1", {}, metadata={"should_trigger": False}, error="boom"))
+    assert [(r.runs, r.passed) for r in trigger_results([broken])] == [(0, False)]
     table = render_triggers(results)
     assert "1/3     yes     FAIL    prompt query-2" in table
     assert table.splitlines()[-1] == (
@@ -318,13 +359,36 @@ def test_the_comparison_counts_effort_on_the_runs_that_passed() -> None:
     }
     lines = render_comparison(results, skill="fit-rates").splitlines()
     assert lines[0].split() == ["with", "skill", "without"]
-    rows = {line[5:19].strip(): line[19:].split() for line in lines[1:-1]}
+    rows = {line[5:21].strip(): line[21:].split() for line in lines[1:-1]}
     assert rows["passed"] == ["2/2", "1/2"]
     assert rows["assertions"] == ["2/2", "1/2"]
-    # The failed run's 2 calls don't count as efficiency.
-    assert rows["tool calls"] == ["12", "±", "3", "20", "±", "0"]
+    # The failed run's 2 calls don't count as efficiency, and one run has no spread.
+    assert rows["tool calls"] == ["12", "±", "3", "20"]
     assert rows["tokens"] == ["1k", "4k"]
     assert rows["read the skill"] == ["2/2", "0/2"]
+
+
+def test_the_comparison_keeps_models_apart() -> None:
+    def log(model: str, passed: str) -> SimpleNamespace:
+        entry = _log("canary", _sample("x0", {"includes": _score(passed)}))
+        entry.eval.model = model
+        return entry
+
+    results = {
+        "with skill": [log("openai/a", "C"), log("openai/b", "I")],
+        "without": [log("openai/a", "C"), log("openai/b", "C")],
+    }
+    lines = render_comparison(results).splitlines()
+    passed = {line.split()[0]: line.split()[3:] for line in lines if " passed " in line}
+    assert passed == {"a": ["1/1", "1/1"], "b": ["0/1", "1/1"]}
+
+
+def test_the_comparison_times_the_turn_not_its_setup() -> None:
+    from makker.eval.solver import STORE_TURN_SECONDS
+
+    slow_setup = _sample("x", {}, store={STORE_TURN_SECONDS: 20.0}, seconds=500.0)
+    lines = render_comparison({"with skill": [_log("t", slow_setup)]}).splitlines()
+    assert any(line.split()[-1] == "20s" for line in lines if "time" in line)
 
 
 async def test_assertions_are_judged_by_a_model_with_evidence(
@@ -533,6 +597,38 @@ def test_skills_test_turns_a_bundled_skill_off_for_the_run_without(
     assert [(c["skills"], c["off"]) for c in calls] == [(None, None), (None, "ensembles")]
 
 
+def test_skills_test_fails_when_a_case_cannot_be_graded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _skill(
+        tmp_path,
+        files={"evals.json": {"evals": [{"id": "fit", "prompt": "Fit.", "assertions": ["Fits"]}]}},
+    )
+    _fake_run(
+        monkeypatch,
+        lambda tasks: [_log(tasks[0].name, _sample("fit", {"assertions_hold": _score("N")}))],
+    )
+    assert _skills_cli("test", str(folder), "--model", "anthropic:claude-test") == 1
+
+
+def test_skills_test_checks_the_grader_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = _skill(
+        tmp_path,
+        files={"evals.json": {"evals": [{"id": "fit", "prompt": "Fit.", "assertions": ["Fits"]}]}},
+    )
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("makker.credentials.load_user_credentials", lambda: None)
+    calls = _fake_run(monkeypatch, lambda tasks: [])
+    code = _skills_cli(
+        "test", str(folder), "--model", "openai:gpt-test", "--grader", "anthropic:claude-x"
+    )
+    assert code == 1
+    assert calls == []
+    assert "needs ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
 def test_skills_test_says_how_to_add_tests(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -582,3 +678,29 @@ def test_eval_runs_with_skills_added_and_turned_off(
     args = eval_cmd.build_parser().parse_args(["canary", "--skill", str(tmp_path)])
     assert eval_cmd.run(args) == 2
     assert "is not a skill folder" in capsys.readouterr().err
+
+    args = eval_cmd.build_parser().parse_args(
+        ["canary", "--skill", str(folder), "--compare-skill", str(folder)]
+    )
+    assert eval_cmd.run(args) == 2
+    assert "more than one skill to add is named fit-rates" in capsys.readouterr().err
+
+
+def test_skills_under_test_are_copied_without_their_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.eval.solver import _copy_skills_under_test
+
+    folder = _skill(tmp_path / "a", files={"eval_queries.json": QUERIES})
+    (folder / "data" / "evals").mkdir(parents=True)
+    (folder / "data" / "evals" / "kept.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setenv(SKILLS_ENV, str(folder))
+    assert _copy_skills_under_test(tmp_path / "copies") == ["fit-rates"]
+    copy = tmp_path / "copies" / "fit-rates"
+    assert (copy / "SKILL.md").is_file() and not (copy / "evals").exists()
+    assert (copy / "data" / "evals" / "kept.txt").is_file()
+
+    other = _skill(tmp_path / "b")
+    monkeypatch.setenv(SKILLS_ENV, os.pathsep.join([str(folder), str(other)]))
+    with pytest.raises(ValueError, match="two skills under test are named fit-rates"):
+        _copy_skills_under_test(tmp_path / "again")
