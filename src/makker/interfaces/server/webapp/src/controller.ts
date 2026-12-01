@@ -255,6 +255,8 @@ export class Controller {
     try {
       const { session_id } = await api.createSession({
         sim: sim || undefined,
+        // The model the control shows, so a new chat runs what the page says.
+        model: this.s.model ?? undefined,
         host_context: hostContext.current() ?? undefined,
         host_api: hostApiUrl ?? undefined,
       });
@@ -777,9 +779,30 @@ export class Controller {
       this.s.openApiKeys(required);
       return;
     }
+    // No session yet (the first one waits on a key it lacks): choose the model it
+    // starts on instead, and start it.
+    if (!this.s.sessionId) {
+      void this.chooseBeforeSession(id);
+      return;
+    }
     // Shown once the server confirms it (a `model` message); a refusal arrives as
     // an error and leaves the model as it was.
     this.sendCommand("set_model", id);
+  }
+
+  private async chooseBeforeSession(id: string): Promise<void> {
+    if (this.starting) {
+      this.s.addSysNote("Change the model once the session has started.", "warn");
+      return;
+    }
+    try {
+      await api.chooseModel(id);
+    } catch (e) {
+      this.s.addSysNote(failureMessage(e, "Could not choose the model."), "warn");
+      return;
+    }
+    this.s.setModel(id);
+    await this.startSession();
   }
 
   // --- API keys -------------------------------------------------------------
@@ -791,6 +814,12 @@ export class Controller {
     const cred = this.s.credentials.find((c) => c.provider === provider);
     if (!cred || cred.is_set) return null;
     return { provider: cred.provider, label: cred.label, env_var: cred.env_var };
+  }
+
+  /** Leave a key prompt for the model menu, to run another model instead. */
+  useAnotherModel(): void {
+    this.closeKeys(false);
+    this.openModelMenu();
   }
 
   /** Open the keys modal in "manage" mode (change a key at any time). */

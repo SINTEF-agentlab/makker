@@ -28,6 +28,21 @@ class ServerDefaults:
     approval_mode: str | None = None
     julia_project: Path | None = None
 
+    def new_session_model(self, workspace: Path | None = None) -> str:
+        """The model a new session in ``workspace`` (default: the server's folder)
+        starts on: the launch's ``--model``, else the folder's, the user's,
+        ``MAKKER_MODEL`` or the catalog default. Read when asked, so a model chosen
+        since the launch counts."""
+        from makker.models import resolve_model
+        from makker.paths import workspace_root
+        from makker.user_config import load_user_config
+        from makker.workspace import load_workspace_config
+
+        folder = load_workspace_config(workspace or workspace_root())
+        return resolve_model(
+            self.model, workspace_model=folder.model, user_model=load_user_config().model
+        )
+
 
 # Async so that reading them never waits for a threadpool slot.
 async def _manager(conn: HTTPConnection) -> SessionManager:

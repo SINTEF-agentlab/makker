@@ -252,6 +252,41 @@ def test_models_endpoint_reports_the_launch_default_model(tmp_path: Path) -> Non
         assert c.get("/models").json()["default"] == DEFAULT_MODEL
 
 
+def test_a_model_chosen_before_any_session_is_the_one_new_sessions_start_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # First run without the default model's key: no session can start, so the page
+    # chooses the model through REST. It is saved for the folder like a switch in a
+    # session, and the page's default, the key check and the next session follow it.
+    from makker.paths import workspace_root
+    from makker.workspace import load_workspace_config
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    seen: list[str | None] = []
+
+    async def host_factory(
+        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+    ) -> SessionHost:
+        seen.append(model)
+        adapter = make_fake_adapter(tmp_path)
+        session = Session.create(
+            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
+        )
+        return SessionHost(session=session, agent=echo_agent())
+
+    manager = SessionManager(host_factory=host_factory, max_live=16)
+    with TestClient(create_app(manager, default_sim="demo")) as client:
+        refused = client.post("/sessions", json={})
+        assert refused.json()["detail"]["error"] == "credential_required"
+        assert client.post("/models/current", json={"model": "no-prefix"}).status_code == 400
+        chosen = client.post("/models/current", json={"model": "anthropic:claude-x"})
+        assert chosen.json() == {"model": "anthropic:claude-x"}
+        assert client.get("/models").json()["default"] == "anthropic:claude-x"
+        assert client.post("/sessions", json={}).status_code == 200
+    assert load_workspace_config(workspace_root()).model == "anthropic:claude-x"
+    assert seen == ["anthropic:claude-x"]
+
+
 def test_credentials_endpoint_lists_providers(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
         body = client.get("/credentials").json()

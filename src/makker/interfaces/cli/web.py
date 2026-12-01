@@ -321,7 +321,7 @@ def run(args: argparse.Namespace) -> int:
     app = create_app(
         default_sim=sim,
         default_approval_mode=approval_mode,
-        default_model=model,
+        default_model=args.model,
         julia_project=args.julia_project,
         threads=args.threads,
         add_dirs=add_dirs,

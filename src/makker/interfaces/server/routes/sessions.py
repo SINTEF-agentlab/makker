@@ -151,26 +151,23 @@ def _bound_sim(requested: str | None, default_sim: str | None) -> str:
     return default_sim
 
 
-def _require_credential(model: str | None) -> None:
+def _require_credential(model: str) -> None:
     """Raise a structured 400 if ``model``'s provider needs a key we don't have.
 
-    Resolves the same effective model a new session would use (the request's,
-    else the server default, else the catalog default), so the guard matches
-    what the kernel would actually load.
+    ``model`` is the one the session will run (see ``ServerDefaults.new_session_model``).
     """
     from makker.credentials import missing_credential
-    from makker.models import DEFAULT_MODEL, provider_info
+    from makker.models import provider_info
 
-    effective = model or DEFAULT_MODEL
-    env_var = missing_credential(effective)
+    env_var = missing_credential(model)
     if env_var is None:
         return
-    info = provider_info(effective)
+    info = provider_info(model)
     raise HTTPException(
         status_code=400,
         detail=protocol.credential_required_to_wire(
             provider=info.name if info else "",
-            label=info.label if info else effective,
+            label=info.label if info else model,
             env_var=env_var,
         ),
     )
@@ -302,18 +299,20 @@ async def create_session(
 ) -> dict[str, str]:
     _refuse_while_updating(updater)
     sim = _bound_sim(req.sim, defaults.sim)
+    workspace = _workspace_for(req.workspace)
+    model = req.model or defaults.new_session_model(workspace)
     # Refuse before standing up the kernel if the model has no key: the UI
     # shows a key prompt on this structured error, then retries the create.
-    _require_credential(req.model or defaults.model)
+    _require_credential(model)
     # Likewise validate the host address up here, so a rejected one cannot
     # leave a live session behind that no caller knows the id of.
     host_api = _host_api_url(req.host_api)
     try:
         host = await manager.create(
             sim=sim,
-            model=req.model or defaults.model,
+            model=model,
             approval_mode=req.approval_mode or defaults.approval_mode,
-            workspace=_workspace_for(req.workspace),
+            workspace=workspace,
             extensions=_request_extensions(req.tools, req.host_context),
         )
     except KeyError as exc:  # unknown simulator
