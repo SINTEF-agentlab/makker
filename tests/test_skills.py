@@ -28,6 +28,7 @@ from makker.interfaces.cli.main import main
 from makker.lab.fakes import FakeJulia, ScriptedChatModel, make_fake_adapter, scripted_final
 from makker.paths import SHARED_SKILLS_DIR
 from makker.session import Session
+from makker.trace.messages import content_to_str
 from makker.user_config import load_user_config
 
 
@@ -130,8 +131,9 @@ class _RecordingModel(ScriptedChatModel):
     """Keeps the system prompt of every request it answers."""
 
     def _generate(self, messages, *args: Any, **kwargs: Any):
-        _seen.append(str(messages[0].content))
-        _conversations.append([str(m.content) for m in messages[1:]])
+        # As text: a list of content blocks would repr its backslashes doubled.
+        _seen.append(content_to_str(messages[0].content))
+        _conversations.append([content_to_str(m.content) for m in messages[1:]])
         return super()._generate(messages, *args, **kwargs)
 
 
