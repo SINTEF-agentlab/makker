@@ -137,14 +137,18 @@ def test_inspect_usage_leaves_cached_tokens_out_of_the_input() -> None:
 
 
 def test_runconfig_hashes_the_tunable_inputs() -> None:
-    config = build_runconfig(registry.get("jutuldarcy"))
+    config = build_runconfig(registry.get("jutuldarcy"), surface="web")
     assert len(config["prompt_sha256"]) == 64
     assert config["skills_sha256"], "no skills hashed"
     assert all(len(sha) == 64 for sha in config["skills_sha256"].values())
     assert config["simulator"] == "jutuldarcy"
     assert config["deps"]["inspect-ai"]
     # Stable across calls: same inputs, same hashes.
-    assert build_runconfig(registry.get("jutuldarcy")) == config
+    assert build_runconfig(registry.get("jutuldarcy"), surface="web") == config
+    # The surface's prompt is the one hashed.
+    tui = build_runconfig(registry.get("jutuldarcy"), surface="tui")
+    assert (tui["surface"], config["surface"]) == ("tui", "web")
+    assert tui["prompt_sha256"] != config["prompt_sha256"]
 
 
 def test_runconfig_records_the_eval_version_and_package_versions(tmp_path: Path) -> None:
@@ -157,11 +161,11 @@ def test_runconfig_records_the_eval_version_and_package_versions(tmp_path: Path)
         'manifest_format = "2.0"\n\n[[deps.JutulDarcy]]\nversion = "0.3.8"\n'
         '\n[[deps.Jutul]]\nversion = "0.4.1"\n'
     )
-    config = build_runconfig(registry.get("jutuldarcy"), julia_project=env)
+    config = build_runconfig(registry.get("jutuldarcy"), surface="web", julia_project=env)
     assert config["eval_version"] == EVAL_VERSION
     # The env's own packages, as resolved; one it declares but didn't resolve shows as None.
     assert config["julia_packages"] == {"JutulDarcy": "0.3.8", "Plots": None}
-    assert build_runconfig(registry.get("jutuldarcy"))["julia_packages"] == {}
+    assert build_runconfig(registry.get("jutuldarcy"), surface="web")["julia_packages"] == {}
 
 
 def test_task_suites_import_and_build() -> None:

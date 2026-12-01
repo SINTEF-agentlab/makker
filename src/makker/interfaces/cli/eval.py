@@ -38,6 +38,8 @@ def _available_suites() -> dict[str, str]:
 
 
 def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
+    from makker.surfaces import EVAL_SURFACES
+
     parser = argparse.ArgumentParser(
         prog=prog,
         description="Run makker-bench suites through Inspect AI.",
@@ -87,6 +89,13 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         default=None,
         metavar="TOKENS",
         help="Run as if this context size were chosen for the model.",
+    )
+    parser.add_argument(
+        "--surface",
+        choices=EVAL_SURFACES,
+        default=EVAL_SURFACES[0],
+        help="The front end each sample runs on: the agent's display guidance and how "
+        "its plots are made follow it (default %(default)s).",
     )
     parser.add_argument(
         "--log-dir",
@@ -153,12 +162,13 @@ def run(args: argparse.Namespace) -> int:
 
     load_user_credentials()
 
-    # The solver reads the chosen context size from the environment, which a plain
-    # `inspect eval` can set too.
+    # The solver reads the surface and the chosen context size from the
+    # environment, which a plain `inspect eval` can set too.
     import os
 
-    from makker.eval.solver import TARGET_WINDOW_ENV
+    from makker.eval.solver import SURFACE_ENV, TARGET_WINDOW_ENV
 
+    os.environ[SURFACE_ENV] = args.surface
     if args.context_window:
         os.environ[TARGET_WINDOW_ENV] = str(args.context_window)
 

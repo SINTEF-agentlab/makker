@@ -6,6 +6,7 @@ from pathlib import Path
 
 from makker.agent import plot_julia_src as jl_src
 from makker.agent.plot_julia import (
+    WEB_BACKENDS,
     make_close_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
@@ -105,19 +106,19 @@ async def test_plot_setup_heals_after_a_kernel_reset(tmp_path: Path) -> None:
 
     await _call(tool, {"code": "lines(1:3)", "slot": "a"})
     starts = sum("Bonito.Server" in c for c in seen)
-    imports = sum(c.strip() == "import CairoMakie, WGLMakie, Bonito" for c in seen)
+    imports = sum(c.strip() == WEB_BACKENDS for c in seen)
     assert starts == 1 and imports == 1
 
     # A healthy kernel: the probe answers true and nothing is redone.
     await _call(tool, {"code": "lines(1:3)", "slot": "b"})
     assert sum("Bonito.Server" in c for c in seen) == 1
-    assert sum(c.strip() == "import CairoMakie, WGLMakie, Bonito" for c in seen) == 1
+    assert sum(c.strip() == WEB_BACKENDS for c in seen) == 1
 
     # The kernel resets: the next plot reloads the backend and restarts the server.
     kernel_reset = True
     await _call(tool, {"code": "lines(1:3)", "slot": "c"})
     assert sum("Bonito.Server" in c for c in seen) == 2
-    assert sum(c.strip() == "import CairoMakie, WGLMakie, Bonito" for c in seen) == 2
+    assert sum(c.strip() == WEB_BACKENDS for c in seen) == 2
     assert session.web_plot_port == 51000
 
 
@@ -277,7 +278,7 @@ async def test_web_render_restores_display_capture_before_serving(tmp_path: Path
 
 async def test_web_surface_reports_missing_backend(tmp_path: Path) -> None:
     async def fake_eval(code: str) -> EvalResult:
-        if code.strip() == "import CairoMakie, WGLMakie, Bonito":
+        if code.strip() == WEB_BACKENDS:
             return EvalResult(output="", error="ArgumentError: Package WGLMakie not found")
         return EvalResult(output="")
 

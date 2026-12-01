@@ -8,6 +8,7 @@ place. Inspect's mock model only names the target in the log.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -23,7 +24,15 @@ from inspect_ai.dataset import Sample
 from inspect_ai.model import get_model
 from langchain_core.messages import AIMessage
 
-from makker.eval.solver import STORE_TRACE_DB, makker_solver
+from makker.eval.scorers import artifact_produced
+from makker.eval.solver import (
+    STORE_RUNCONFIG,
+    STORE_TRACE_DB,
+    SURFACE_ENV,
+    makker_solver,
+)
+from makker.simulators.jutuldarcy import JUTULDARCY
+from makker.surfaces import EVAL_SURFACES
 
 pytestmark = [
     pytest.mark.integration,
@@ -127,3 +136,36 @@ def test_the_token_limit_stops_a_session(tmp_path: Path, monkeypatch: pytest.Mon
     sample = log.samples[0]
     assert sample.limit is not None and sample.limit.type == "token"
     assert sample.model_usage["mockllm/model"].total_tokens == 2 * _USAGE["total_tokens"]
+
+
+# A prepared JutulDarcy env, as the plot integration tests take it.
+_PLOT_ENV = Path(os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia_env_template_path))
+
+
+@pytest.mark.parametrize("surface", EVAL_SURFACES)
+def test_a_sample_plots_the_way_its_surface_does(
+    surface: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.eval import solver
+    from makker.simulators.env_setup import manifest_has_package
+
+    if not manifest_has_package(_PLOT_ENV, "WGLMakie"):
+        pytest.skip("needs an instantiated JutulDarcy env (MAKKER_TEST_JULIA_PROJECT)")
+    monkeypatch.setattr(solver, "_golden_env", lambda *_: _PLOT_ENV)
+    monkeypatch.setenv(SURFACE_ENV, surface)
+    _built(
+        monkeypatch,
+        _reply(tool="plot_julia", code="lines(0:0.1:6, sin.(0:0.1:6))", view=True),
+        _reply("done"),
+    )
+    sample = Sample(input="Plot sin.", metadata={"needs_env": True, "needs_display": True})
+    task = Task(dataset=[sample], solver=makker_solver(), scorer=artifact_produced(".png"))
+    log = _run(task, "mockllm/model", tmp_path, monkeypatch)
+
+    sample = log.samples[0]
+    assert all(score.value == "C" for score in sample.scores.values()), sample.scores
+    assert sample.store[STORE_RUNCONFIG]["surface"] == surface
+    [reply] = [m.text for m in sample.messages if m.role == "tool"]
+    # Served live from the session's plot server with no browser connected, or saved.
+    lead = "served a live interactive plot" if surface == "web" else "saved plot to"
+    assert reply.startswith(lead), reply

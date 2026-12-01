@@ -73,6 +73,10 @@ STORE_RUNCONFIG = "jutul/runconfig"
 # `makker eval --context-window`, or directly for `inspect eval`.
 TARGET_WINDOW_ENV = "MAKKER_EVAL_CONTEXT_WINDOW"
 
+# The front end every sample runs on (one of ``EVAL_SURFACES``), which sets the
+# agent's display guidance and how its plots are made. Set by `makker eval --surface`.
+SURFACE_ENV = "MAKKER_EVAL_SURFACE"
+
 # Inspect's names for Makker's providers, where they differ.
 _INSPECT_PROVIDERS = {"google_genai": "google"}
 
@@ -112,6 +116,16 @@ def _target_window() -> int | None:
     """The context size chosen for every sample (``TARGET_WINDOW_ENV``), or ``None``."""
     value = os.environ.get(TARGET_WINDOW_ENV, "")
     return int(value) if value.isdigit() and int(value) > 0 else None
+
+
+def _surface() -> str:
+    """The surface samples run on, from ``SURFACE_ENV``."""
+    from makker.surfaces import EVAL_SURFACES
+
+    surface = os.environ.get(SURFACE_ENV) or EVAL_SURFACES[0]
+    if surface not in EVAL_SURFACES:
+        raise ValueError(f"{SURFACE_ENV}={surface!r} is not one of {', '.join(EVAL_SURFACES)}")
+    return surface
 
 
 # Simulators whose golden env has been built or re-resolved by this process;
@@ -213,7 +227,10 @@ async def _run_makker_session(
 
     from makker.eval.runconfig import build_runconfig
 
-    store.set(STORE_RUNCONFIG, build_runconfig(adapter, julia_project=julia_project))
+    surface = _surface()
+    store.set(
+        STORE_RUNCONFIG, build_runconfig(adapter, julia_project=julia_project, surface=surface)
+    )
 
     # Persist the session trace to a discoverable eval workspace under the state
     # home (not the temp scratch, which is cleaned up) so eval runs — where the
@@ -232,7 +249,7 @@ async def _run_makker_session(
     try:
         host = await SessionHost.start(
             simulator=adapter,
-            surface="tui",
+            surface=surface,
             model=target,
             approval_mode="auto",
             workspace=workspace,
