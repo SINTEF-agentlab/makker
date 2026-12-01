@@ -244,9 +244,9 @@ def _tool_guide(adapter: SimulatorAdapter) -> str:
         "Give related plots a stable `slot`: the same slot refreshes one plot "
         "in place, distinct slots are distinct plots, and "
         "`recapture_plot(slot=...)` / `close_plots(slot=...)` address that plot. "
-        "Pass `view=true` only when you need to see the result yourself (verify a "
-        "fit, diagnose an anomaly), not for every plot. Don't repeat artifact "
-        "paths in prose."
+        "Each plot's image comes back to you: check that it shows what you meant "
+        "before you describe it or call it done. Don't repeat artifact paths in "
+        "prose."
     )
 
 

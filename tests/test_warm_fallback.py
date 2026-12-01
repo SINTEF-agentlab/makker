@@ -87,7 +87,7 @@ def _session(tmp_path: Path, kernel: _Kernel) -> Session:
 async def _plot(session: Session, slot: str = "a") -> str:
     call = {"type": "tool_call", "name": "plot_julia", "id": slot}
     msg = await make_plot_julia_tool(session).ainvoke(
-        {**call, "args": {"code": "lines(1:3)", "slot": slot}}
+        {**call, "args": {"code": "lines(1:3)", "slot": slot, "view": False}}
     )
     return str(msg.content)
 
