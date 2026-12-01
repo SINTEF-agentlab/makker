@@ -52,7 +52,8 @@ GitHub Actions workflows:
   Windows), with whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
-  JutulDarcy smoke job also runs real plot tests. Each smoke job instantiates
+  JutulDarcy smoke job also runs real plot tests, and an eval sample plotting
+  on each surface. Each smoke job instantiates
   its env from current upstream, precompiles, and runs `test_simulators_smoke.py`.
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.

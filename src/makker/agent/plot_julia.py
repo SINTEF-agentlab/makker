@@ -117,6 +117,10 @@ async def _load_agent_runtime(session: Session) -> str | None:
     return None
 
 
+# What the web surface loads before its first figure.
+WEB_BACKENDS = "import CairoMakie, WGLMakie, Bonito; using WGLMakie"
+
+
 async def _load_web_plot_backend(session: Session, adapter: SimulatorAdapter) -> str | None:
     """Load the web plotting backends once: WGLMakie + Bonito, plus GLMakie.
 
@@ -133,7 +137,9 @@ async def _load_web_plot_backend(session: Session, adapter: SimulatorAdapter) ->
     if helper is not None:
         return helper
 
-    loaded = await session.julia.eval("import CairoMakie, WGLMakie, Bonito")
+    # `using` binds Makie's names into Main as the native path's `using GLMakie` does,
+    # so plot code works whether or not the session's warm-up got that far.
+    loaded = await session.julia.eval(WEB_BACKENDS)
     if loaded.error:
         return (
             f"ERROR: interactive web plots need WGLMakie + Bonito in the {adapter.name} "

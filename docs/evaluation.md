@@ -26,6 +26,7 @@ uv run makker eval canary
 uv run makker eval --all --model <provider/model>
 uv run makker eval canary guardrails --model <provider/model>,<provider/model>
 uv run makker eval canary --epochs 5 --epochs-reducer mean,pass_at_2
+uv run makker eval plotting --surface tui
 ```
 
 `makker eval` loads provider keys the way the app does (the user-global
@@ -58,6 +59,21 @@ ephemeral per sample, so runs cannot learn from each other.
 
 The eval runs only models Makker has a provider for, and refuses any other
 before it starts: what it can score is what users can run.
+
+Samples run on the web surface, the front end most people use, so the bench
+measures the system prompt and plotting path they get. `--surface tui` runs
+them as the terminal UI instead. The surface decides what the agent is told
+about the display and how `plot_julia` makes a figure. On the web, the figure
+is built with WGLMakie and served live from the session's plot server, and
+CairoMakie renders the PNG that the agent views and that `artifact_produced`
+grades. No browser connects, so a figure keeps the size its code gives it
+rather than fitting a panel. On the terminal surface, GLMakie renders the
+figure offscreen. The RunConfig records the surface, and the prompt hash
+differs between the two.
+
+Web became the default when the two scored the same: the `plotting` suite
+passed 6 of 6 samples on each surface with `openai:gpt-6-luna` (three
+epochs), in about the same time and tokens per sample.
 
 Two sample metadata keys opt into heavier setup: `needs_env` instantiates
 the simulator's Julia environment in the workspace (slow on a cold depot),

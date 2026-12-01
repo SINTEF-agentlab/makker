@@ -12,6 +12,9 @@ from __future__ import annotations
 
 BROWSER_SURFACES = frozenset({"web", "mcp"})
 
+# What an eval sample can run on (``makker eval --surface``), the default first.
+EVAL_SURFACES = ("web", "tui")
+
 
 def renders_in_browser(surface: str | None) -> bool:
     """Whether figures and reports for ``surface`` are viewed in a browser."""

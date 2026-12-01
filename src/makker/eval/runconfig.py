@@ -89,7 +89,9 @@ def _julia_packages(julia_project: Path | None) -> dict[str, str | None]:
     }
 
 
-def build_runconfig(adapter: Any, *, julia_project: Path | None = None) -> dict[str, Any]:
+def build_runconfig(
+    adapter: Any, *, surface: str, julia_project: Path | None = None
+) -> dict[str, Any]:
     """The attribution record for one eval run (JSON-serializable)."""
     from makker import __version__
     from makker.agent.prompts import assemble_session_prompt
@@ -103,7 +105,10 @@ def build_runconfig(adapter: Any, *, julia_project: Path | None = None) -> dict[
             # Tracked files only: a scratch folder beside the code is not a change to it.
             "dirty": bool(_git(["status", "--porcelain", "--untracked-files=no"]) or None),
         },
-        "prompt_sha256": _sha256_text(assemble_session_prompt(adapter, open_windows=False)),
+        "surface": surface,
+        "prompt_sha256": _sha256_text(
+            assemble_session_prompt(adapter, open_windows=False, surface=surface)
+        ),
         "skills_sha256": _skill_hashes(adapter),
         "simulator": adapter.name,
         "manifest_sha256": (
