@@ -46,6 +46,7 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
         "view workspace memory, or edit it in your editor",
         "[note | edit [note]]",
     ),
+    SlashCommandSpec("/skills", "list the skills Makker uses here; /<skill> calls one up"),
     SlashCommandSpec(
         "/model",
         "open the model selector, or switch to a given model",

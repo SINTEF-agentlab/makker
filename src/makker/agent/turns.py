@@ -18,6 +18,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.types import Command
 
+from makker.agent.skills import pinned_skill_names
 from makker.agent.tool_output import is_interrupt_payload, normalize_tool_output
 from makker.trace import TraceLog
 from makker.trace.messages import content_to_str
@@ -149,10 +150,17 @@ class TurnRunner:
     ) -> TurnRunResult:
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": prompt})
-        return await self._run(
-            {"messages": [{"role": "user", "content": prompt}]},
-            on_message=on_message,
-        )
+        # ``skills_metadata: None`` has the skills middleware list the skill
+        # folders again, so a skill added or removed since the last message counts.
+        # A message that starts with ``/name`` pins that skill: its instructions
+        # join the conversation whether or not the model would have read them.
+        stream_input: dict[str, Any] = {
+            "messages": [{"role": "user", "content": prompt}],
+            "skills_metadata": None,
+        }
+        if pinned := pinned_skill_names(prompt):
+            stream_input["pinned_skills"] = pinned
+        return await self._run(stream_input, on_message=on_message)
 
     async def resume(
         self,

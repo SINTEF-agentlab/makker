@@ -473,7 +473,8 @@ class McpRuntime:
         skills = skill_index(adapter)
         skill = next((skill for skill in skills if skill.name == name), None)
         if skill is None:
-            listing = "\n".join(f"- {skill.name}: {skill.description}" for skill in skills)
+            offered = [skill for skill in skills if skill.model_invocable]
+            listing = "\n".join(f"- {skill.name}: {skill.description}" for skill in offered)
             unknown = f"There is no guide named {name!r}. " if name else ""
             return Outcome(f"{unknown}Guides for {adapter.display_name}:\n{listing}")
         text = skill.path.read_text(encoding="utf-8")

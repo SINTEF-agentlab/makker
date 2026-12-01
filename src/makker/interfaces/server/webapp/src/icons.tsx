@@ -52,6 +52,15 @@ export function SidebarIcon() {
   );
 }
 
+export function SkillsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M4 19.5V5a2 2 0 012-2h13v15H6.5A2.5 2.5 0 004 20.5 2.5 2.5 0 006.5 23H19" />
+      <path d="M8 7h7" />
+    </svg>
+  );
+}
+
 export function PlusIcon() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
@@ -117,6 +126,14 @@ export function PopoutIcon() {
   );
 }
 
+export function ChevronLeft() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M15 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
 export function ChevronRight() {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" {...stroke}>
@@ -168,6 +185,14 @@ export function StarIcon({ filled }: { filled: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" {...stroke} fill={filled ? "currentColor" : "none"}>
       <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1-4.5-4.2 6.1-.8z" />
+    </svg>
+  );
+}
+
+export function TrashIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" {...stroke}>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" />
     </svg>
   );
 }

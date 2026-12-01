@@ -10,7 +10,7 @@ import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { tokenizeJulia } from "../julia";
 import { Markdown } from "../markdown";
-import { SLASH_COMMANDS } from "../controller";
+import { SLASH_COMMANDS, callableSkills, skillCalls } from "../controller";
 import {
   failedCount,
   groupDuration,
@@ -94,9 +94,21 @@ function TerminalOutput({ raw }: { raw: string }) {
 // --- simple items -----------------------------------------------------------
 
 export function UserBubble({ text }: { text: string }) {
+  // The skills the message called up by name lead it as chips.
+  const listing = useSel((s) => s.skills);
+  const calls = skillCalls(text, callableSkills(listing));
+  let rest = text.trim();
+  for (const name of calls) rest = rest.slice(name.length + 1).trimStart();
   return (
     <div className="msg user">
-      <div className="bubble">{text}</div>
+      <div className="bubble">
+        {calls.map((name) => (
+          <span className="skill-chip" key={name}>
+            /{name}
+          </span>
+        ))}
+        {calls.length ? rest : text}
+      </div>
     </div>
   );
 }

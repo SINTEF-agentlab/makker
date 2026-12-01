@@ -1809,3 +1809,30 @@ async def test_the_plan_and_status_line_show_while_a_turn_runs(session: Session)
         await app._finish_turn()
         await pilot.pause(0.2)
         assert not plan.has_class("active") and not status.has_class("active")
+
+
+async def test_skills_command_lists_skills_and_slash_name_calls_one_up(session: Session) -> None:
+    from makker.agent.skills import user_skills_dir
+
+    skill = user_skills_dir() / "house-style" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(
+        "---\nname: house-style\ndescription: Our figure conventions.\n---\nUse SI units.\n",
+        encoding="utf-8",
+    )
+    agent = _stub_agent()
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+
+        await app._handle_command("/skills")
+        await pilot.pause()
+        cards = [b for b in app.query(MessageBlock) if b.border_title == "Skills"]
+        assert cards and "/house-style" in cards[0].content_text
+        assert "Our figure conventions." in cards[0].content_text
+
+        assert "/house-style" in [spec.name for spec in app._command_specs()]
+        await submit_prompt(pilot, "/house-style tidy this plot")
+        assert agent.inputs[-1]["pinned_skills"] == ["house-style"]
+        system = [b.content_text for b in app.query(MessageBlock) if b.border_title == "System"]
+        assert not any("unknown command" in text for text in system)

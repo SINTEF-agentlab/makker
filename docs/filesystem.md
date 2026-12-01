@@ -16,7 +16,7 @@ tool and the user can click any path the agent reports to open it.
 | installed package source | the real depot path (`pkgdir(<Pkg>)`) | read-only |
 | a `Pkg.develop` checkout | its real checkout path | read/write |
 | agent memory | real files under the workspace state dir | read/write |
-| skills | their real package-data directories | read |
+| skills | their real directories (package data and the user's skill folders) | read |
 | added folders (`--add-dir`) | their real absolute path | read/write |
 
 Everything is a real path; the only special rule is that the file tools refuse
@@ -55,5 +55,6 @@ real temp directory that is discarded afterward.
 
 Skills are read from their real directories. The bundled ones ship as package
 data, so they resolve at a real site-packages path even from a `pip install`
-with no repo checkout. `skill_sources` returns those real dirs; the seam for
-user- and project-level skills is to append more real dirs there (last wins).
+with no repo checkout. The user's own are in `~/.agents/skills`, the state
+home's `skills/`, and the workspace's `.agents/skills`. `skill_sources` returns
+them all, lowest precedence first (last wins); see [Skills](skills.md).

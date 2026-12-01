@@ -99,6 +99,7 @@ async def _live_render(
         session = Session.create(
             julia=julia, simulator=adapter, state_root=scratch, ephemeral_memory=True
         )
+        session.user_skills = False
         package_sources = await asyncio.to_thread(resolve_package_sources, julia_project)
         agent, backend = build_agent(
             session, model=model, approval_mode="auto", package_sources=package_sources

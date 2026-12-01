@@ -159,6 +159,19 @@ makker key --show         # list status only, never prompt
 The status flags a key that the process environment or a project `.env`
 overrides, since those take precedence over the saved one.
 
+## makker skills
+
+List the skills Makker uses in this folder, add your own, and turn skills on or
+off. Changes count from the agent's next message. See [Skills](skills.md).
+
+```sh
+makker skills                        # every skill, where it is, and its state
+makker skills add ./my-skill         # a folder, a .zip, or a SKILL.md, into your skills
+makker skills add ./my-skill --project   # into this folder's .agents/skills
+makker skills disable pdf            # turn a skill off (enable turns it back on)
+makker skills remove my-skill        # delete one of your own skills
+```
+
 ## makker upgrade
 
 Bring everything up to date, in two steps:

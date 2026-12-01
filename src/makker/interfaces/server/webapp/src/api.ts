@@ -150,6 +150,36 @@ export class ApiError extends Error {
   }
 }
 
+/** Where a skill's folder is: this folder's, the user's own, shared with other
+ *  agents, or one that ships with Makker or its simulator. */
+export type SkillScope = "project" | "user" | "agents" | "bundled";
+
+/** One skill as the Skills dialog lists it (`GET /sessions/{id}/skills`). */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  /** The label of its folder ("Project", "User", "Agents", "Built-in", the simulator). */
+  source: string;
+  scope: SkillScope;
+  path: string;
+  enabled: boolean;
+  /** Why it doesn't load, or null when it does. */
+  error: string | null;
+  /** What the skill format faults in it; it loads all the same. */
+  problems: string[];
+  /** The folder whose skill of the same name is used instead of this one. */
+  replaced_by: string | null;
+  /** The folders whose skills of the same name this one hides. */
+  replaces: string[];
+  /** False for a skill only `/name` calls up; the agent isn't offered it. */
+  model_invocable: boolean;
+}
+
+export interface SkillsListing {
+  folders: { label: string; path: string; scope: SkillScope }[];
+  skills: SkillInfo[];
+}
+
 // Endpoints use unprefixed paths; apply the deployment prefix only at this boundary.
 function request(path: string, init?: RequestInit): Promise<Response> {
   return fetch(withBase(path), init);
@@ -166,11 +196,20 @@ async function getJSON<T>(url: string, fallback: T): Promise<T> {
 }
 
 async function postJSON<T>(url: string, body: unknown): Promise<T> {
+  return sendJSON<T>("POST", url, body);
+}
+
+async function sendJSON<T>(method: string, url: string, body?: unknown): Promise<T> {
   const resp = await request(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
+  return parseJSON<T>(resp);
+}
+
+async function parseJSON<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     // FastAPI wraps an error in {detail: ...}; surface the detail so a structured
     // error (a dict) stays usable instead of collapsing to a string.
@@ -300,4 +339,36 @@ export const api = {
     withBase(`/sessions/${id}/transcript?format=${fmt}`),
 
   memoryUrl: (id: string) => withBase(`/sessions/${id}/memory`),
+
+  skills: (id: string) => getJSON<SkillsListing | null>(`/sessions/${id}/skills`, null),
+
+  skillPageUrl: (id: string, name: string, source?: string) =>
+    withBase(
+      `/sessions/${id}/skills/${encodeURIComponent(name)}/page` +
+        (source ? `?source=${encodeURIComponent(source)}` : ""),
+    ),
+
+  createSkill: (
+    id: string,
+    skill: { name: string; description: string; body: string; scope: "user" | "project" },
+  ) => postJSON<SkillsListing>(`/sessions/${id}/skills`, skill),
+
+  uploadSkill: async (id: string, file: File, scope: "user" | "project") => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("scope", scope);
+    const resp = await request(`/sessions/${id}/skills/upload`, { method: "POST", body: fd });
+    return parseJSON<SkillsListing>(resp);
+  },
+
+  setSkillEnabled: (id: string, name: string, enabled: boolean) =>
+    sendJSON<SkillsListing>("PATCH", `/sessions/${id}/skills/${encodeURIComponent(name)}`, {
+      enabled,
+    }),
+
+  removeSkill: (id: string, name: string, scope: "user" | "project") =>
+    sendJSON<SkillsListing>(
+      "DELETE",
+      `/sessions/${id}/skills/${encodeURIComponent(name)}?scope=${scope}`,
+    ),
 };

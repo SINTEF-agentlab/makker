@@ -44,6 +44,11 @@ def _doc_page(title: str, body_html: str) -> str:
         "pre{background:#f0f1ee;border:1px solid #e3e3df;border-radius:10px;padding:.8rem;"
         "overflow:auto}"
         "pre code{background:none;padding:0}a{color:#0e7490}"
+        ".meta{color:#6b7280;font-size:.8rem;margin:0 0 1.2rem;overflow-wrap:anywhere}"
+        ".meta code{background:none;padding:0}"
+        "@media (prefers-color-scheme:dark){body{color:#e6e7ea;background:#25262b}"
+        "code,pre{background:#2d2f36}pre{border-color:#34363d}a{color:#38bdf8}"
+        ".meta{color:#9aa0a8}}"
         "</style></head><body><div class='page'>" + body_html + "</div></body></html>"
     )
 

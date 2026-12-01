@@ -476,6 +476,7 @@ class SessionHost:
         threads: str | None = None,
         add_dirs: Sequence[Path] = (),
         ephemeral_memory: bool = False,
+        user_skills: bool = True,
         open_windows: bool = False,
         prepare_env: bool = True,
         discover: bool = True,
@@ -653,6 +654,7 @@ class SessionHost:
                     open_windows=open_windows,
                     surface=surface,
                 )
+            session.user_skills = user_skills
             # An env that has it on record that the warm package does not build
             # starts the session without it. With no record the session tries, and
             # a failed build it finds is recorded for the next one.

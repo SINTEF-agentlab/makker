@@ -45,6 +45,7 @@ from makker.agent.approval import (
     build_resume_payload,
     pending_allowed_decisions,
 )
+from makker.agent.skills import Skill, skill_index, skill_sources, skill_states
 from makker.agent.turns import (
     TurnCompaction,
     TurnInterrupt,
@@ -292,6 +293,7 @@ class TUIApp(App[None]):
         self._agent_factory = agent_factory
         self._warmup_task = warmup_task
         self._warming = warmup_task is not None and not warmup_task.done()
+        self._skills_cache: tuple[float, list[Skill]] | None = None
         # All turn driving goes through the host (the shared policy loop and
         # settle hooks), and the host holds the approval policy. A caller that
         # only has the raw pieces (tests) gets a host wrapped around them.
@@ -750,7 +752,7 @@ class TUIApp(App[None]):
         self._history.reset()
         self._prompt.clear()
 
-        if text.startswith("/"):
+        if text.startswith("/") and not self._calls_skill(text):
             await self._handle_command(text)
             return
 
@@ -876,7 +878,8 @@ class TUIApp(App[None]):
         self.exit()
 
     async def _command_help(self, _arg: str) -> None:
-        lines = [f"{spec.name:<16}{spec.description}" for spec in self._command_specs()]
+        # Commands only; /skills lists the skills a message can call up.
+        lines = [f"{spec.name:<16}{spec.description}" for spec in ALL_COMMANDS]
         await self._note("\n".join(lines))
 
     async def _command_approval_mode(self, arg: str) -> None:
@@ -1633,7 +1636,55 @@ class TUIApp(App[None]):
         self._jump_to_latest()
 
     def _command_specs(self) -> list[SlashCommandSpec]:
-        return list(ALL_COMMANDS)
+        # A skill is called up as /<name>; a command of the same name wins.
+        skills = [
+            SlashCommandSpec(f"/{skill.name}", _clip(skill.description, 80), "[message]")
+            for skill in self._skills()
+            if find_command(f"/{skill.name}") is None
+        ]
+        return list(ALL_COMMANDS) + skills
+
+    def _skills(self) -> list[Skill]:
+        # The prompt guide asks on every keystroke of a slash command: read the
+        # skill folders at most every few seconds.
+        cached = self._skills_cache
+        now = time.monotonic()
+        if cached is None or now - cached[0] > _SKILLS_FRESH_FOR:
+            skills = skill_index(self._session.simulator, user_skills=self._session.user_skills)
+            cached = self._skills_cache = (now, skills)
+        return cached[1]
+
+    def _calls_skill(self, text: str) -> bool:
+        head = text.split(maxsplit=1)[0]
+        if find_command(head.lower()) is not None:
+            return False
+        return head[1:] in {skill.name for skill in self._skills()}
+
+    async def _command_skills(self, _arg: str) -> None:
+        sources = skill_sources(
+            self._session.simulator,
+            workspace=workspace_root(),
+            user_skills=self._session.user_skills,
+        )
+        states = skill_states(sources)
+        lines: list[str] = []
+        for folder, label in reversed(sources):
+            here = [state for state in states if state.skill.source == label]
+            if not here and label not in ("User", "Project"):
+                continue
+            lines.append(f"**{label}** · `{folder}`")
+            lines += [
+                f"- `/{state.skill.name}` {_clip(state.skill.description, 90)}"
+                + (f" *({state.note})*" if state.note else "")
+                for state in here
+            ] or ["- none yet"]
+            lines.append("")
+        lines.append(
+            "Call one up with `/<name>`. Add your own with `makker skills add <folder>`, "
+            "or ask Makker to turn this chat into a skill."
+        )
+        await self._log.mount(MessageBlock("Skills", "system", "\n".join(lines), markdown=True))
+        self._jump_to_latest()
 
     def _refresh_prompt_guide(self) -> None:
         guide = self.query_one("#prompt-guide", PromptGuide)
@@ -1824,3 +1875,10 @@ class TUIApp(App[None]):
             for block in self._tool_blocks:
                 if not block.has_output:
                     await block.set_responded(reason)
+
+
+_SKILLS_FRESH_FOR = 3.0  # seconds
+
+
+def _clip(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"

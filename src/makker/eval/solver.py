@@ -266,6 +266,7 @@ async def _run_makker_session(
         state_root=eval_sessions_state_root(simulator),
         julia_project=julia_project,
         ephemeral_memory=True,
+        user_skills=False,
         prepare_env=False,
         discover=False,
         warmup=False,

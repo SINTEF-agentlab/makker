@@ -14,6 +14,7 @@ Setup and utilities:
 
 - ``makker init|setup [--sim <name>]``  bootstrap the current workspace.
 - ``makker key [<provider>]``           view or set provider API keys.
+- ``makker skills [add|remove|…]``      list, add, and turn skills on or off.
 - ``makker sysimage [build|status]``    manage the folder's Julia system image.
 - ``makker doctor``                     diagnose the workspace setup.
 - ``makker upgrade``                    update the install to the latest.
@@ -72,6 +73,7 @@ The web UI's options (--sim, --port, --model, ...) work with or without `web`;
 
 Set up a folder first:  makker init --sim <name>
 Set an API key:         makker key <provider>
+Add your own skills:    makker skills
 More commands:          doctor, sysimage, upgrade, transcript, sessions, review, eval
                         (add -h to any of them for options)
 """
@@ -85,6 +87,7 @@ COMMANDS = (
     "key",
     "keys",
     "auth",
+    "skills",
     "sysimage",
     "doctor",
     "upgrade",
@@ -155,6 +158,13 @@ def main(argv: list[str] | None = None) -> int:
 
         args = key_cmd.build_parser(prog=f"makker {argv[0]}").parse_args(argv[1:])
         return key_cmd.run(args)
+
+    if argv and argv[0] == "skills":
+        from makker.interfaces.cli import skills as skills_cmd
+
+        args = skills_cmd.build_parser().parse_args(argv[1:])
+        apply_workspace_flags(args)
+        return skills_cmd.run(args)
 
     if argv and argv[0] == "sysimage":
         from makker.interfaces.cli import sysimage as sysimage_cmd

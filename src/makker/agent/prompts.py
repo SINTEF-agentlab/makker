@@ -109,7 +109,8 @@ def assemble_mcp_instructions(adapter: SimulatorAdapter | None, *, workspace: Pa
     if hints := adapter.domain_hints.strip():
         lines += ["", "Simulator hints:", hints]
     lines += ["", "Guides (`read_guide` with the name):"]
-    lines += [f"- {skill.name}: {skill.description}" for skill in skill_index(adapter)]
+    guides = [s for s in skill_index(adapter, workspace=workspace) if s.model_invocable]
+    lines += [f"- {skill.name}: {skill.description}" for skill in guides]
     return "\n".join(lines)
 
 

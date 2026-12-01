@@ -113,6 +113,12 @@ second is refused while the first is open.
 | `GET` | `/sessions/{id}/transcript` | The transcript (`?format=html` or `md`) |
 | `GET` | `/sessions/{id}/memory` | The session's workspace memory, as a page |
 | `POST` | `/sessions/{id}/upload` | Add a file to the session workspace (`uploads/<name>`) |
+| `GET` | `/sessions/{id}/skills` | The skills for the session's folder and simulator: `folders` (each `label`, `path`, `scope`) and `skills` (each `name`, `description`, `source`, `scope`, `path`, `enabled`, `error`, `problems`, `replaced_by`, `replaces`, `model_invocable`). Every change below answers with this list |
+| `GET` | `/sessions/{id}/skills/{name}/page` | A skill's `SKILL.md` as a page; `?source=` picks one of several of that name |
+| `POST` | `/sessions/{id}/skills` | Write a new skill: `{"name", "description", "body", "scope"}`, `scope` `user` or `project` |
+| `POST` | `/sessions/{id}/skills/upload` | Install the skill(s) in an uploaded `.zip`, or a `SKILL.md` (multipart `file`, form field `scope`) |
+| `PATCH` | `/sessions/{id}/skills/{name}` | Turn a skill on or off, `{"enabled"}`, in every folder |
+| `DELETE` | `/sessions/{id}/skills/{name}` | Delete one of the user's own skills (project, then user folder) |
 | `GET` | `/sessions/{id}/context` | The context view as data: the meter (as in the `context` message), what fills the context part by part, the largest tool results, how many tool results and compactions were moved out, and `compact_percent`, the setting for where compaction runs. The TUI's `/context` renders the same report |
 | `GET` | `/models` | List the models that can be selected, newest first per provider, each with `label`, `window` and `local`; also carries `protocol`, the wire-contract version |
 | `GET` | `/models/live` | The same list refreshed from configured provider APIs and the Ollama daemon (best effort; API-listed tool support is unverified) |
@@ -173,7 +179,7 @@ or the live Julia state.
 
 The bundled UI exposes these as slash commands in the composer (`/model`,
 `/approval-mode`, `/add-dir`, `/compact`, plus client-side `/transcript`,
-`/memory`, `/help`, `/clear`, `/copy`, `/context`), and renders each tool call in
+`/memory`, `/skills`, `/help`, `/clear`, `/copy`, `/context`), and renders each tool call in
 a form that fits it: a plan as a checklist, a file edit as a diff, and so on.
 None of that is part of the contract; it is how one front end chooses to present
 the same stream.

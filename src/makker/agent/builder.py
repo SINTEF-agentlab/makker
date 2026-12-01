@@ -30,7 +30,6 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import CompositeBackend
-from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents.middleware import TodoListMiddleware
 
@@ -55,6 +54,7 @@ from makker.agent.prompts import assemble_session_prompt
 from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.skills import skill_sources
+from makker.agent.skills_middleware import MakkerSkillsMiddleware
 from makker.agent.tools import session_tools
 from makker.context_budget import ContextBudget, context_budget
 from makker.credentials import is_secret_env_var
@@ -552,7 +552,9 @@ def build_agent(
     subagents = [
         factory(session) for factory in session.simulator.subagent_factories
     ] + collect_subagents(active, session)
-    skills = skill_sources(session.simulator) + collect_skill_dirs(active)
+    skills = skill_sources(
+        session.simulator, extensions=collect_skill_dirs(active), user_skills=session.user_skills
+    )
     model_spec = resolve_model(model)
     resolved_model = _resolve_model_for_agent(model_spec)
     built = None if isinstance(resolved_model, str) else resolved_model
@@ -602,6 +604,8 @@ def build_agent(
                 # long multi-step runs this agent does, and the todo list is a
                 # rendered surface in every front end.
                 TodoListMiddleware(),
+                # Takes the stock skills middleware's slot (see skills_middleware).
+                MakkerSkillsMiddleware(backend=backend, sources=skills),
                 build_memory_middleware(backend, memory_dir),
                 ToolResultOffloadMiddleware(budget, backend, session.trace),
                 # Replaces deepagents' own summarizer (same name), sized from the
@@ -615,7 +619,9 @@ def build_agent(
                 # recorder adds it the same way to measure the request as sent.
                 TraceRecorder(
                     session.trace,
-                    finish_request=SkillsMiddleware(backend=backend, sources=skills).modify_request,
+                    finish_request=MakkerSkillsMiddleware(
+                        backend=backend, sources=skills
+                    ).modify_request,
                 ),
             )
             if m is not None

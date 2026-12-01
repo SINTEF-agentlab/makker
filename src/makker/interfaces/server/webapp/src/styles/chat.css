@@ -862,6 +862,8 @@ button.line:hover .line-chevron {
 /* Slash-command autocomplete and the model picker, floated above the composer. */
 .slash-menu {
   max-width: var(--maxw);
+  max-height: min(46vh, 440px);
+  overflow-y: auto;
   margin: 0 auto 0.4rem;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -889,12 +891,29 @@ button.line:hover .line-chevron {
 .slash-item .slash-desc {
   color: var(--muted);
   font-size: 0.82rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A skill the message called up by name, at the start of the user's bubble. */
+.skill-chip {
+  display: inline-block;
+  margin-right: 0.4em;
+  padding: 0 0.4em;
+  border-radius: 6px;
+  background: #ffffff2b;
+  font-family: var(--mono);
+  font-size: 0.86em;
 }
 .slash-head {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  padding: 0.45rem 0.8rem 0.15rem;
+  font-size: 0.72rem;
   color: var(--muted);
-  padding: 0.45rem 0.8rem 0.2rem;
+}
+.slash-head:not(:first-child) {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border);
 }
 /* The model picker can be long, so let it scroll. */
