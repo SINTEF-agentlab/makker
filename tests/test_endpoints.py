@@ -315,3 +315,20 @@ def test_doctor_checks_that_the_endpoint_serves_the_model(
     monkeypatch.setattr(endpoints, "probe", refused)
     doctor._check_model_and_key(doctor._Report(), "gateway:moonshotai/Kimi-K2.6")
     assert "did not accept the key" in capsys.readouterr().out
+
+
+def test_inspect_finds_an_endpoint_named_its_own_way(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``inspect eval --model openai-api/<name>/<model>``, run directly rather than
+    through ``makker eval``, reads the endpoint's address from ``<NAME>_BASE_URL``."""
+    from inspect_ai.model import get_model
+
+    from makker.eval.solver import load_eval_credentials
+
+    monkeypatch.setenv("GATEWAY_API_KEY", "sk-test")
+    # Recorded, so it is unset again after the test; the loader sets it.
+    monkeypatch.setenv("GATEWAY_BASE_URL", "")
+    monkeypatch.delenv("GATEWAY_BASE_URL")
+    load_eval_credentials()
+    assert get_model("openai-api/gateway/vendor/model-a", memoize=False)

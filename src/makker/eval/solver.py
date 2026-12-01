@@ -86,14 +86,19 @@ _SESSION_LOCK = asyncio.Lock()
 
 
 def load_eval_credentials() -> None:
-    """Load provider keys the way the app does (cwd ``.env``, then the global one).
+    """Load provider keys the way the app does (cwd ``.env``, then the global one),
+    and each configured endpoint's address, which Inspect reads for
+    ``openai-api/<name>/<model>`` from ``<NAME>_BASE_URL``.
 
     Call at task-module import time: Inspect resolves the eval's model (and
     checks its key) before any solver runs.
     """
     from makker.credentials import load_user_credentials
+    from makker.endpoints import endpoints
 
     load_user_credentials()
+    for endpoint in endpoints().values():
+        os.environ.setdefault(endpoint.base_url_env_var, endpoint.base_url)
 
 
 def makker_model(inspect_model: str) -> str | None:
