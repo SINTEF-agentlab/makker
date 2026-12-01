@@ -5,11 +5,11 @@ import { api, type EndpointInfo } from "./api";
 import { Providers } from "./components/Providers";
 import { renderWithStore } from "./test/util";
 
-const idun: EndpointInfo = {
-  name: "idun",
-  label: "IDUN",
+const gateway: EndpointInfo = {
+  name: "gateway",
+  label: "Gateway",
   base_url: "https://llm.example.org/v1",
-  env_var: "IDUN_API_KEY",
+  env_var: "GATEWAY_API_KEY",
   key_set: true,
   models: [{ id: "moonshotai/Kimi-K2.6", max_input_tokens: 174762, supports_vision: true }],
 };
@@ -30,10 +30,10 @@ describe("Providers", () => {
         { id: "openai/gpt-oss-120b" },
       ],
     });
-    const save = vi.spyOn(api, "saveProvider").mockResolvedValue({ name: "idun", env_var: "IDUN_API_KEY" });
+    const save = vi.spyOn(api, "saveProvider").mockResolvedValue({ name: "gateway", env_var: "GATEWAY_API_KEY" });
     const { changed } = open();
 
-    fireEvent.change(screen.getByPlaceholderText("idun"), { target: { value: "idun" } });
+    fireEvent.change(screen.getByPlaceholderText("gateway"), { target: { value: "gateway" } });
     fireEvent.change(screen.getByPlaceholderText("https://llm.example.org/v1"), {
       target: { value: "https://llm.example.org/v1" },
     });
@@ -52,7 +52,7 @@ describe("Providers", () => {
 
     await waitFor(() => expect(changed).toHaveBeenCalled());
     expect(save).toHaveBeenCalledWith({
-      name: "idun",
+      name: "gateway",
       base_url: "https://llm.example.org/v1",
       key: "sk-1",
       models: [
@@ -73,23 +73,23 @@ describe("Providers", () => {
   });
 
   it("changes a saved endpoint, keeping its key, or removes it", async () => {
-    const save = vi.spyOn(api, "saveProvider").mockResolvedValue({ name: "idun", env_var: "IDUN_API_KEY" });
-    const remove = vi.spyOn(api, "deleteProvider").mockResolvedValue({ name: "idun" });
-    open([idun]);
+    const save = vi.spyOn(api, "saveProvider").mockResolvedValue({ name: "gateway", env_var: "GATEWAY_API_KEY" });
+    const remove = vi.spyOn(api, "deleteProvider").mockResolvedValue({ name: "gateway" });
+    open([gateway]);
 
-    fireEvent.click(await screen.findByRole("button", { name: "IDUN" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Gateway" }));
     expect(screen.getByPlaceholderText("Leave empty to keep the saved key")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith({
-        name: "idun",
+        name: "gateway",
         base_url: "https://llm.example.org/v1",
         key: "",
         models: [{ id: "moonshotai/Kimi-K2.6", max_input_tokens: 174762, supports_vision: true }],
       }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove IDUN" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("idun"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Gateway" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("gateway"));
   });
 });

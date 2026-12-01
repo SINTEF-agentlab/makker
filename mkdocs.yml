@@ -62,6 +62,7 @@ nav:
       - CLI reference: cli.md
       - Configuration: configuration.md
       - Models: models.md
+      - Your own model server: own-model-server.md
       - Approval and safety: approval.md
   - How it works:
       - Architecture: architecture.md

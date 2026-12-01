@@ -113,7 +113,7 @@ def test_eval_targets_map_to_the_models_a_session_builds() -> None:
     assert makker_model("openrouter/qwen/qwen3.8-27b") == "openrouter:qwen/qwen3.8-27b"
     assert makker_model("ollama/qwen3.8:27b") == "ollama:qwen3.8:27b"
     # Endpoints Makker has no provider for are refused.
-    assert makker_model("openai-api/idun/openai/gpt-oss-120b") is None
+    assert makker_model("openai-api/unknown/openai/gpt-oss-120b") is None
     assert makker_model("mockllm/model") is None
     for model_id in ("google_genai:gemini-4-hydrogen", "ollama:qwen3.8:27b"):
         assert makker_model(inspect_model(model_id)) == model_id
@@ -334,9 +334,9 @@ def test_eval_cli_runs_task_files_beside_suites(tmp_path: Path, monkeypatch) -> 
 def test_eval_cli_refuses_a_model_makker_has_no_provider_for(capsys) -> None:
     from makker.interfaces.cli import eval as eval_cmd
 
-    args = eval_cmd.build_parser().parse_args(["canary", "--model", "openai-api/idun/qwen"])
+    args = eval_cmd.build_parser().parse_args(["canary", "--model", "openai-api/unknown/qwen"])
     assert eval_cmd.run(args) == 2
-    assert "no provider for openai-api/idun/qwen" in capsys.readouterr().err
+    assert "no provider for openai-api/unknown/qwen" in capsys.readouterr().err
 
 
 def test_eval_cli_rejects_all_with_named_suite(capsys) -> None:

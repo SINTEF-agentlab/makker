@@ -137,7 +137,7 @@ export function Providers() {
           Name
           <input
             value={form.name}
-            placeholder="idun"
+            placeholder="gateway"
             onChange={(e) => setForm({ ...form, name: e.target.value.trim().toLowerCase() })}
           />
         </label>
