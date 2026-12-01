@@ -73,8 +73,8 @@ _POINTS_CSV = _bar_csv(_VALUE)
 @task
 def plotting_vision() -> Task:
     # A genuine vision check that stays robust: the value is the height of a bar,
-    # read off the y-axis of the agent's own plot (view=true is scored from the
-    # trace). Two stray points sit above the bar, so the answer is not the
+    # read off the y-axis of the agent's own plot (that its image came back is
+    # scored from the trace). Two stray points sit above the bar, so the answer is not the
     # maximum of the raw coordinates -- it has to come from the rendered figure.
     sample = Sample(
         id="x6-read-the-bar",
@@ -102,7 +102,8 @@ def plotting_vision() -> Task:
         scorer=[
             # Read off the agent's own plot: the y-axis height, never the bar's x.
             numeric_close(float(_VALUE), 0.4, key="bar_height"),
-            tool_call_matches("plot_julia", r'"view":\s*true'),
+            # A plot whose image came back to the agent: one that did not turn it off.
+            tool_call_matches("plot_julia", r'^(?!.*"view":\s*false)'),
             artifact_produced(".png"),
             no_interpreters_via_execute(),
         ],

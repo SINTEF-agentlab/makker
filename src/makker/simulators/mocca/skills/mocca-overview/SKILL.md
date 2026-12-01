@@ -117,7 +117,7 @@ and captured automatically:
 - `plot_state(state, model)`, `plot_cell(states, model, timesteps, cell)`: field/cell views
 - `plot_optimization_history(dict_parameters)`: calibration history
 
-No need to avoid `display`. Pass `view=true` to inspect a plot yourself.
+No need to avoid `display`.
 
 ## Notes
 

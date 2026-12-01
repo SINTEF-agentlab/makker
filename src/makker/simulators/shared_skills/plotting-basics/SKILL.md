@@ -45,16 +45,13 @@ lines!(ax, t, sim); scatter!(ax, t, obs)
 fig
 ```
 
-## Seeing your own plot: `view=true`
+## Seeing your own plot
 
-Pass `view=true` to get the (downscaled) image back so **you** can look at it —
-to verify a curve overlays the data, spot an anomaly, or check a 3D view. Use it
-deliberately, not on every plot (each image costs tokens). The user always sees
-the saved artifact regardless of `view`.
-
-```text
-plot_julia(code="<your plot code>", view=true)   # then reason about what you see
-```
+`plot_julia` returns the (downscaled) image so **you** can look at it. Check that
+it shows what you meant before you describe it or call it done: that a curve
+overlays the data, the colour range shows the variation, the data fills the axes.
+Describe what the image shows, not what you expected the physics to give.
+`view=false` skips the image; the user always sees the saved artifact.
 
 ## How the user sees a plot
 
@@ -92,7 +89,7 @@ Both act on whichever kind of view the interface gives you.
   browser owns the camera, so a plot can only be snapshotted once its view has been
   drawn in the canvas; recapturing one that hasn't been says what to do about it.
   Don't recapture a plot you just drew, though: nothing can have changed yet, and
-  `view=true` on `plot_julia` is how you look at your own work. You can't advance
+  `plot_julia` already returned its image. You can't advance
   the timestep yourself either, so ask the user to step the plot first.
 - **Close** plots with `close_plots(slot="reservoir")` (one) or `close_plots()`
   (all). Each live plot holds its data until closed or superseded, so closing ones

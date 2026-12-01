@@ -7,8 +7,9 @@ Julia process (see the kernel). If GLMakie cannot load at all, the tool
 returns a clear error rather than degrading to a backend where the native
 plotters do not work.
 
-When ``view=True`` the saved PNG is downscaled and returned to the model as a
-multimodal image block, so the agent can see the plot it just made.
+The saved PNG is downscaled and returned to the model as a multimodal image block
+(``view=True``, the default), so the agent sees the plot it just made before it says
+what the plot shows.
 
 On the web surface, figures render in the browser with WGLMakie. They are served
 live from a per-session Bonito server when it can start, so a figure's in-figure
@@ -591,7 +592,7 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         size: list[int] | None = None,
         dpi: int | None = None,
         slot: str | None = None,
-        view: bool = False,
+        view: bool = True,
         window: bool = True,
     ) -> str | list[dict[str, Any]]:
         """Run Julia plotting code and turn the figure into something the user can see.
@@ -623,8 +624,8 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
             dpi: Optional DPI for the PNG.
             slot: Stable name (`artifacts/<slot>.png`) and window key; reuse it to
                 refresh the same plot/window.
-            view: Also return the downscaled image so you can see it, to verify a
-                fit or diagnose. Not needed for every plot.
+            view: Return the downscaled image so you can see the plot (default
+                true). Check it shows what you meant before you describe it.
             window: Open a live window for the user (default true). Set false to
                 compute/inspect a plot without opening a window for them.
 

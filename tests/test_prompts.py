@@ -22,7 +22,7 @@ def _adapter(tmp_path: Path) -> SimulatorAdapter:
 def test_prompt_is_native_first(tmp_path: Path) -> None:
     p = assemble_session_prompt(_adapter(tmp_path))
     assert "native plotters" in p
-    assert "view=true" in p
+    assert "image comes back to you" in p
     # The old return-a-Figure contract is gone.
     assert "must return a Makie" not in p
     assert "Code must return" not in p
