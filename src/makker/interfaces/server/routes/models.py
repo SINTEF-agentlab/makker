@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from makker.interfaces.server import protocol
+from makker.interfaces.server.access import request_is_local
 from makker.interfaces.server.deps import DefaultsDep
 
 router = APIRouter()
@@ -234,6 +235,110 @@ def set_credential(req: CredentialRequest) -> dict[str, Any]:
     except ValueError as exc:  # empty key
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"provider": info.name, "env_var": info.key_env_var, "path": str(path)}
+
+
+class ProbeRequest(BaseModel):
+    base_url: str
+    key: str = ""
+
+
+class ProviderModel(BaseModel):
+    id: str
+    max_input_tokens: int | None = None
+    max_output_tokens: int | None = None
+    supports_vision: bool | None = None
+
+
+class ProviderRequest(BaseModel):
+    name: str
+    base_url: str
+    label: str | None = None
+    # Empty keeps the saved key, which only a provider kept at its address may do.
+    key: str = ""
+    models: list[ProviderModel] = []
+
+
+def _this_computer(request: Request) -> None:
+    """Only this computer's own page may change providers: an endpoint is where a
+    provider's saved key is sent, which nothing else in Makker may read."""
+    if not request_is_local(request.headers):
+        raise HTTPException(status_code=403, detail="providers are only changed from this computer")
+
+
+@router.get("/providers")
+def list_providers() -> dict[str, Any]:
+    """The OpenAI-compatible endpoints in ``providers.toml``, with their models."""
+    import os
+
+    from makker.endpoints import endpoints, file_limits, providers_path
+
+    return {
+        "path": str(providers_path()),
+        "providers": [
+            {
+                "name": e.name,
+                "label": e.label,
+                "base_url": e.base_url,
+                "env_var": e.key_env_var,
+                "key_set": bool(os.environ.get(e.key_env_var)),
+                "models": [
+                    {"id": model, **file_limits(profile)} for model, profile in e.models.items()
+                ],
+            }
+            for e in endpoints().values()
+        ],
+    }
+
+
+@router.post("/providers/models")
+def probe_provider(req: ProbeRequest, request: Request) -> dict[str, Any]:
+    """The chat models a server lists for the key given, with what it says of them."""
+    from makker.endpoints import probe
+
+    _this_computer(request)
+    try:
+        return {"models": probe(req.base_url, req.key.strip())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/providers")
+def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
+    """Add an OpenAI-compatible endpoint to ``providers.toml``, or replace one, and
+    save its key."""
+    from makker.credentials import store_credential
+    from makker.endpoints import endpoints, save_endpoint
+    from makker.models import discover_models
+
+    _this_computer(request)
+    name, key = req.name.strip(), req.key.strip()
+    saved = endpoints().get(name)
+    if not key and saved is not None and saved.base_url != req.base_url.strip().rstrip("/"):
+        raise HTTPException(
+            status_code=400, detail="Enter the key again: the provider's address changed."
+        )
+    models = {m.id.strip(): m.model_dump(exclude={"id"}) for m in req.models}
+    try:
+        endpoint = save_endpoint(name, req.base_url, models, label=req.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if key:
+        store_credential(endpoint.key_env_var, key)
+    discover_models.cache_clear()
+    return {"name": endpoint.name, "env_var": endpoint.key_env_var}
+
+
+@router.delete("/providers/{name}")
+def delete_provider(name: str, request: Request) -> dict[str, Any]:
+    """Take an endpoint out of ``providers.toml``."""
+    from makker.endpoints import remove_endpoint
+    from makker.models import discover_models
+
+    _this_computer(request)
+    if not remove_endpoint(name):
+        raise HTTPException(status_code=404, detail=f"no provider {name!r}")
+    discover_models.cache_clear()
+    return {"name": name}
 
 
 @router.get("/simulators")

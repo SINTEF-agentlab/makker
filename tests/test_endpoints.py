@@ -173,3 +173,138 @@ def test_the_eval_names_an_endpoint_as_inspect_does(configured: None) -> None:
     assert inspect_model("idun:moonshotai/Kimi-K2.6") == "openai-api/idun/moonshotai/Kimi-K2.6"
     assert makker_model("openai-api/idun/moonshotai/Kimi-K2.6") == "idun:moonshotai/Kimi-K2.6"
     assert makker_model("openai-api/elsewhere/model") is None
+
+
+def test_saving_an_endpoint_keeps_the_rest_of_the_file(configured: None) -> None:
+    providers_path().write_text(_FILE + '\n[idun.notes]\nkept = "yes"\n', encoding="utf-8")
+    endpoints.save_endpoint(
+        "lab",
+        "http://localhost:8000/v1/",
+        {"qwen": {"max_input_tokens": 32768, "supports_vision": False, "max_output_tokens": None}},
+        label="Lab",
+    )
+    found = endpoints.endpoints()
+    assert found["lab"].base_url == "http://localhost:8000/v1"
+    assert found["lab"].models == {"qwen": {"max_input_tokens": 32768, "image_inputs": False}}
+    assert found["idun"].models["moonshotai/Kimi-K2.6"]["max_input_tokens"] == 174762
+    assert 'kept = "yes"' in providers_path().read_text(encoding="utf-8")
+
+    assert endpoints.remove_endpoint("lab") and "lab" not in endpoints.endpoints()
+    assert not endpoints.remove_endpoint("lab")
+
+
+@pytest.mark.parametrize(
+    ("name", "url"),
+    [("openai", "https://x.org/v1"), ("Bad Name", "https://x.org/v1"), ("lab", "ftp://x.org")],
+)
+def test_an_endpoint_needs_a_free_name_and_an_http_address(
+    configured: None, name: str, url: str
+) -> None:
+    with pytest.raises(ValueError):
+        endpoints.save_endpoint(name, url, {})
+
+
+def test_a_file_that_does_not_parse_is_not_overwritten(configured: None) -> None:
+    providers_path().write_text("[idun\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="could not be read"):
+        endpoints.save_endpoint("lab", "http://localhost:8000/v1", {})
+    assert providers_path().read_text(encoding="utf-8") == "[idun\n"
+
+
+class _Response:
+    def __init__(self, status: int, data: Any = None) -> None:
+        self.status_code, self._data = status, data
+
+    def json(self) -> Any:
+        return self._data
+
+
+def test_probing_says_why_a_server_lists_nothing(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreachable(url: str, key: str) -> Any:
+        raise OSError("no route")
+
+    monkeypatch.setattr(endpoints, "_request", unreachable)
+    with pytest.raises(ValueError, match="Could not reach"):
+        endpoints.probe("https://llm.example.org/v1", "sk")
+    monkeypatch.setattr(endpoints, "_request", lambda url, key: _Response(401))
+    with pytest.raises(ValueError, match="did not accept the key"):
+        endpoints.probe("https://llm.example.org/v1", "sk")
+
+    listing = {"data": [{"id": "moonshotai/Kimi-K2.6"}, {"id": "Qwen/Qwen3-Embedding-8B"}]}
+    info = {
+        "data": [
+            {"model_name": "moonshotai/Kimi-K2.6", "model_info": {"supports_vision": True}},
+            {"model_name": "Qwen/Qwen3-Embedding-8B", "model_info": {"mode": "embedding"}},
+        ]
+    }
+    monkeypatch.setattr(endpoints, "_request", lambda url, key: _Response(200, listing))
+    monkeypatch.setattr(endpoints, "_get", lambda url, key: info if "model/info" in url else None)
+    assert endpoints.probe("https://llm.example.org/v1/", "sk") == [
+        {"id": "moonshotai/Kimi-K2.6", "supports_vision": True}
+    ]
+
+
+def _client() -> Any:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from makker.interfaces.server.routes.models import router
+
+    app = FastAPI()
+    app.include_router(router)
+    return TestClient(app, base_url="http://127.0.0.1:8765")
+
+
+_HERE = {"origin": "http://127.0.0.1:8765"}
+
+
+def test_providers_are_changed_only_from_this_computer(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LAB_API_KEY", "")  # restored after the test: saving sets it
+    client = _client()
+    body = {"name": "lab", "base_url": "http://localhost:8000/v1", "key": "sk-lab"}
+    # Another page, or none: an endpoint is where a saved key is sent.
+    elsewhere = {"origin": "https://evil.example"}
+    assert client.post("/providers", json=body).status_code == 403
+    assert client.post("/providers", json=body, headers=elsewhere).status_code == 403
+    assert client.delete("/providers/idun").status_code == 403
+
+    assert client.post("/providers", json=body, headers=_HERE).status_code == 200
+    import os
+
+    assert os.environ.get("LAB_API_KEY") == "sk-lab"
+    listed = {p["name"]: p for p in client.get("/providers").json()["providers"]}
+    assert listed["lab"]["key_set"] and listed["idun"]["models"][0]["id"] == "moonshotai/Kimi-K2.6"
+
+
+def test_a_moved_endpoint_needs_its_key_again(configured: None) -> None:
+    client = _client()
+    moved = {"name": "idun", "base_url": "https://elsewhere.example.org/v1"}
+    response = client.post("/providers", json=moved, headers=_HERE)
+    assert response.status_code == 400 and "key again" in response.json()["detail"]
+    assert endpoints.endpoints()["idun"].base_url == "https://llm.example.org/v1"
+
+
+def test_doctor_checks_that_the_endpoint_serves_the_model(
+    configured: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from makker.interfaces.cli import doctor
+
+    monkeypatch.setenv("IDUN_API_KEY", "sk")
+    monkeypatch.setattr(endpoints, "probe", lambda url, key: [{"id": "moonshotai/Kimi-K2.6"}])
+    report = doctor._Report()
+    doctor._check_model_and_key(report, "idun:moonshotai/Kimi-K2.6")
+    doctor._check_model_and_key(report, "idun:openai/gpt-oss-120b")
+    out = capsys.readouterr().out
+    assert "serves moonshotai/Kimi-K2.6" in out
+    assert "does not list openai/gpt-oss-120b" in out
+
+    def refused(url: str, key: str) -> Any:
+        raise ValueError("https://llm.example.org/v1 did not accept the key.")
+
+    monkeypatch.setattr(endpoints, "probe", refused)
+    doctor._check_model_and_key(doctor._Report(), "idun:moonshotai/Kimi-K2.6")
+    assert "did not accept the key" in capsys.readouterr().out

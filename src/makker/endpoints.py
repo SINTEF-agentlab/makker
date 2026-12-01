@@ -40,6 +40,8 @@ _PROFILE_KEYS = {
 }
 # How long the server's model list and model info may take.
 _LOOKUP_TIMEOUT_S = 5.0
+# An endpoint's name: it becomes the model ids' prefix and its key's variable name.
+_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,11 @@ def _profile(limits: dict[str, Any]) -> dict[str, Any]:
     return {ours: limits[theirs] for theirs, ours in _PROFILE_KEYS.items() if theirs in limits}
 
 
+def file_limits(profile: dict[str, Any]) -> dict[str, Any]:
+    """Profile keys back under the file's (LiteLLM's) names."""
+    return {theirs: profile[ours] for theirs, ours in _PROFILE_KEYS.items() if ours in profile}
+
+
 def model_profile(endpoint: Endpoint, model: str) -> dict[str, Any]:
     """What is known of ``model`` on ``endpoint``: the file's limits over the server's."""
     served = {k: v for k, v in served_profiles(endpoint).get(model, {}).items() if k != "mode"}
@@ -147,11 +154,111 @@ def _model_info(base_url: str, key: str) -> dict[str, dict[str, Any]]:
 
 
 def _get(url: str, key: str) -> Any:
-    import httpx
-
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
     with contextlib.suppress(Exception):
-        response = httpx.get(url, headers=headers, timeout=_LOOKUP_TIMEOUT_S)
+        response = _request(url, key)
         if response.status_code == 200:
             return response.json()
     return None
+
+
+def _request(url: str, key: str) -> Any:
+    import httpx
+
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    return httpx.get(url, headers=headers, timeout=_LOOKUP_TIMEOUT_S)
+
+
+def probe(base_url: str, key: str) -> list[dict[str, Any]]:
+    """The chat models a server at ``base_url`` lists for ``key``, each with what its
+    model info says of it (LiteLLM's names). Raises ``ValueError`` saying why there
+    are none to list: the server cannot be reached, or refuses the key."""
+    base = base_url.strip().rstrip("/")
+    try:
+        response = _request(f"{base}/models", key)
+    except Exception as exc:
+        raise ValueError(f"Could not reach {base}.") from exc
+    if response.status_code in (401, 403):
+        raise ValueError(f"{base} did not accept the key.")
+    if response.status_code != 200:
+        raise ValueError(f"{base}/models answered {response.status_code}.")
+    try:
+        rows = response.json().get("data") or []
+    except Exception as exc:
+        raise ValueError(f"{base}/models did not answer with a model list.") from exc
+    info = _model_info(base, key)
+    listed = []
+    for row in rows:
+        model = row.get("id") if isinstance(row, dict) else None
+        if not model or info.get(model, {}).get("mode", "chat") != "chat":
+            continue
+        limits = {theirs: info.get(model, {}).get(ours) for theirs, ours in _PROFILE_KEYS.items()}
+        listed.append({"id": model, **{k: v for k, v in limits.items() if v is not None}})
+    return listed
+
+
+def save_endpoint(
+    name: str, base_url: str, models: dict[str, dict[str, Any]], label: str | None = None
+) -> Endpoint:
+    """Add the endpoint ``name`` to ``providers.toml``, or replace it.
+
+    ``models`` maps each model id to its limits under the file's names
+    (``max_input_tokens``, ``max_output_tokens``, ``supports_vision``). The file's
+    other endpoints, and anything else in it, are kept. Raises ``ValueError`` for a
+    name or address that cannot be used.
+    """
+
+    from makker.models import PROVIDERS
+
+    if not _NAME.fullmatch(name) or name in PROVIDERS:
+        raise ValueError(
+            f"{name!r} cannot name a provider: use lowercase letters, digits, - and _, "
+            "starting with a letter, and not a built-in provider's name."
+        )
+    base = base_url.strip().rstrip("/")
+    if not re.match(r"https?://[^/\s]+", base):
+        raise ValueError(f"{base_url!r} is not an http(s) address.")
+    data = _read()
+    table: dict[str, Any] = {"base_url": base}
+    if label and label.strip() and label.strip() != name:
+        table["label"] = label.strip()
+    limits = {
+        model: {k: v for k, v in values.items() if k in _PROFILE_KEYS and v is not None}
+        for model, values in models.items()
+        if model.strip()
+    }
+    if limits:
+        table["models"] = limits
+    data[name] = table
+    _write(data)
+    return endpoints()[name]
+
+
+def remove_endpoint(name: str) -> bool:
+    """Take ``name`` out of ``providers.toml``; whether it was there. Its saved key
+    stays in the global ``.env``."""
+    data = _read()
+    if name not in data:
+        return False
+    del data[name]
+    _write(data)
+    return True
+
+
+def _read() -> dict[str, Any]:
+    """The file as it is; a file that does not parse is refused rather than replaced."""
+    path = providers_path()
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{path} could not be read ({exc}); fix or move it first.") from exc
+
+
+def _write(data: dict[str, Any]) -> None:
+    import tomli_w
+
+    path = providers_path()
+    path.write_text(tomli_w.dumps(data), encoding="utf-8")
+    _models.cache_clear()
+    _model_info.cache_clear()

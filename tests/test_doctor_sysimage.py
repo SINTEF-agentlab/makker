@@ -73,5 +73,5 @@ def test_doctor_actually_runs_the_check(
     write_workspace_config(
         WorkspaceConfig(simulator="jutuldarcy", sysimage=True), workspace=workspace
     )
-    doctor.run(argparse.Namespace(sim=None, workspace=workspace, state_home=None))
+    doctor.run(argparse.Namespace(sim=None, model=None, workspace=workspace, state_home=None))
     assert "System image" in capsys.readouterr().out

@@ -219,6 +219,8 @@ export interface SessionState {
   // the session's skills (the slash menu and the Skills dialog), and the dialog
   skills: SkillsListing | null;
   skillsOpen: boolean;
+  // the dialog that adds an OpenAI-compatible endpoint
+  providersOpen: boolean;
 }
 
 export interface SessionActions {
@@ -295,6 +297,7 @@ const initialState: SessionState = {
   update: { open: false, status: null, phase: "idle", lines: [], error: null },
   skills: null,
   skillsOpen: false,
+  providersOpen: false,
 };
 
 function viewIdOf(msg: { slot?: string | null; url: string }): string {

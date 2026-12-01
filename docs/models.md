@@ -97,9 +97,17 @@ window is unknown.
 Any server that speaks OpenAI's chat completions API can be added without a
 code change: an institution's gateway (NTNU's IDUN), a vLLM, SGLang or
 llama.cpp server, LM Studio, or a hosted service such as Groq or Together.
-Name it in `providers.toml` in the state home (default
-`~/.local/share/makker/providers.toml`), with its base URL and, optionally,
-the models it serves:
+
+In the web UI, open the model menu and choose **Add a provider…**: give it a
+name, its address and your key, list its models, and tick the ones to offer,
+with their limits where you know them. Only a page opened on the computer
+the server runs on can add, change or remove a provider, because a provider
+is where its saved key is sent.
+
+The form writes `providers.toml` in the state home (default
+`~/.local/share/makker/providers.toml`), which can also be written by hand
+or handed out, for example for a course. It names each endpoint, its base
+URL and, optionally, the models it serves:
 
 ```toml
 [idun]
@@ -116,13 +124,17 @@ supports_vision = false
 ```
 
 Then save its key, which goes in the user-global `.env` as `IDUN_API_KEY`
-like every other key (for a server that takes none, save any value), and
-pick a model:
+like every other key (for a server that takes none, save any value), check
+that the server answers and serves the model, and use it:
 
 ```sh
 makker key idun
+makker doctor --model idun:moonshotai/Kimi-K2.6
 makker web --model idun:moonshotai/Kimi-K2.6
 ```
+
+`makker doctor` says when the server cannot be reached (some are only open
+from their own network or VPN), refuses the key, or does not list the model.
 
 `/model` lists the models the file names, or every model the server lists
 when it names none. The limits use the names LiteLLM's model info uses.
