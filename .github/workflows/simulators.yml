@@ -31,7 +31,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra eval
       - name: Set up Julia
         uses: julia-actions/setup-julia@v2
         with:
@@ -39,6 +39,9 @@ jobs:
       # Base Julia only: no simulator depot to cache or precompile.
       - name: Test JuliaKernel backend
         run: uv run pytest tests/test_juliakernel.py -v
+      # Whole eval samples on Inspect's scripted mock model: no key, no cost.
+      - name: Test eval end to end
+        run: uv run pytest tests/integration/test_eval_end_to_end.py -v
 
   smoke:
     name: ${{ matrix.simulator }}

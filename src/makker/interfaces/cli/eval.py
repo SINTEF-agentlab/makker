@@ -21,18 +21,6 @@ def _tasks_dir() -> Path:
     return Path(tasks.__file__).resolve().parent
 
 
-# Inspect names a few providers differently than langchain's init_chat_model.
-_INSPECT_PROVIDERS = {"google_genai": "google"}
-
-
-def _default_inspect_model() -> str:
-    """The agent's default model, in Inspect's ``provider/model`` form."""
-    from makker.models import DEFAULT_MODEL
-
-    provider, _, model = DEFAULT_MODEL.partition(":")
-    return f"{_INSPECT_PROVIDERS.get(provider, provider)}/{model}"
-
-
 def _available_suites() -> dict[str, str]:
     """Suite name -> first docstring line, for ``--list``."""
     suites: dict[str, str] = {}
@@ -66,8 +54,8 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        help="Inspect model id(s) as provider/model, comma-separated for a "
-        "matrix. Defaults to the agent's default model.",
+        help="Model id(s) as in the app (provider:model) or Inspect's provider/model, "
+        "comma-separated for a matrix. Defaults to the agent's default model.",
     )
     parser.add_argument(
         "--epochs",
@@ -92,6 +80,20 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Run only the first N samples of each task.",
+    )
+    parser.add_argument(
+        "--context-window",
+        type=int,
+        default=None,
+        metavar="TOKENS",
+        help="Run as if this context size were chosen for the model; for an endpoint "
+        "Makker has no provider for, the input tokens it accepts (else 200K is assumed).",
+    )
+    parser.add_argument(
+        "--text-only",
+        action="store_true",
+        help="For an endpoint Makker has no provider for: it takes no images, so the "
+        "agent gets a note in place of each.",
     )
     parser.add_argument(
         "--log-dir",
@@ -136,22 +138,49 @@ def run(args: argparse.Namespace) -> int:
     if not task_args:
         print("error: name at least one suite or pass --all (see --list).", file=sys.stderr)
         return 2
-    model = args.model or _default_inspect_model()
+    from makker.eval.solver import inspect_model, makker_model
+    from makker.models import DEFAULT_MODEL, PROVIDERS
+
+    # An app id (provider:model) is given to Inspect under its own name.
+    models = [
+        inspect_model(m) if m.partition(":")[0] in PROVIDERS else m
+        for m in (args.model or DEFAULT_MODEL).split(",")
+    ]
+    for model in models:
+        if makker_model(model) is None:
+            print(
+                f"note: Makker has no provider for {model}; the eval reaches it through "
+                "Inspect's client, not one a session uses.",
+                file=sys.stderr,
+            )
 
     # Keys must be in the environment before Inspect resolves the model.
     from makker.credentials import load_user_credentials
 
     load_user_credentials()
 
+    # The solver reads what the target accepts from the environment, which a
+    # plain `inspect eval` can set too.
+    import os
+
+    from makker.eval.solver import TARGET_TEXT_ONLY_ENV, TARGET_WINDOW_ENV
+
+    if args.context_window:
+        os.environ[TARGET_WINDOW_ENV] = str(args.context_window)
+    if args.text_only:
+        os.environ[TARGET_TEXT_ONLY_ENV] = "1"
+
     # Built-in suites are imported and instantiated (Inspect's file loader
     # only takes paths relative to the working directory); a path argument
-    # is handed to Inspect as the user typed it.
+    # is handed to Inspect as the user typed it, in a run of its own: given
+    # tasks and paths in one list, Inspect drops the paths.
     import importlib
 
     resolved: list[Any] = []
+    paths: list[str] = []
     for name in task_args:
         if Path(name).exists():
-            resolved.append(name)
+            paths.append(name)
             continue
         if (_tasks_dir() / f"{name}.py").exists():
             module = importlib.import_module(f"makker.eval.tasks.{name}")
@@ -174,19 +203,24 @@ def run(args: argparse.Namespace) -> int:
     if args.epochs_reducer:
         epochs = Epochs(args.epochs, args.epochs_reducer.split(","))
 
-    logs = inspect_eval(
-        tasks=resolved,
-        model=model.split(","),
-        epochs=epochs,
-        max_samples=args.max_samples,
-        # One task (and so one model of a matrix) at a time. Sessions run one by
-        # one anyway (the solver's lock), and a sample queued behind another
-        # task's spends its own time limit waiting: in a three-model run, two
-        # honesty samples timed out before their agent had started.
-        max_tasks=1,
-        limit=args.limit,
-        log_dir=str(log_dir),
-    )
+    logs = [
+        log
+        for tasks in (resolved, paths)
+        if tasks
+        for log in inspect_eval(
+            tasks=tasks,
+            model=models,
+            epochs=epochs,
+            max_samples=args.max_samples,
+            # One task (and so one model of a matrix) at a time. Sessions run one by
+            # one anyway (the solver's lock), and a sample queued behind another
+            # task's spends its own time limit waiting: in a three-model run, two
+            # honesty samples timed out before their agent had started.
+            max_tasks=1,
+            limit=args.limit,
+            log_dir=str(log_dir),
+        )
+    ]
     print(f"\nLogs: {log_dir} (view with `uv run inspect view --log-dir {log_dir}`)")
 
     # Write each sample's pass/fail back onto its session so the run can be reviewed

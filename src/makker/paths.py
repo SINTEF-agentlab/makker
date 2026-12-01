@@ -28,6 +28,7 @@ SHARED_SKILLS_DIR: Path = PACKAGE_ROOT / "simulators" / "shared_skills"
 
 _workspace_root_override: Path | None = None
 _state_home_override: Path | None = None
+_user_config_override: Path | None = None
 
 
 def set_workspace_root(path: Path | None) -> None:
@@ -77,7 +78,17 @@ def user_config_path() -> Path:
     Settings here apply across every workspace (e.g. the default model); the
     per-workspace ``.makker/config.toml`` overrides them.
     """
-    return state_home() / "config.toml"
+    return _user_config_override or state_home() / "config.toml"
+
+
+def set_user_config_path(path: Path | None) -> None:
+    """Read and write the user config at ``path`` instead (``None`` puts it back).
+
+    For a run that must neither depend on nor change the user's own settings: an
+    eval sample runs with the settings a new user has.
+    """
+    global _user_config_override
+    _user_config_override = path
 
 
 def resolve_agent_path(raw: str | Path, *, workspace: Path | None = None) -> Path | None:
