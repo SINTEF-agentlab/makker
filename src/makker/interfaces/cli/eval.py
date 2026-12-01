@@ -10,6 +10,7 @@ process-global workspace state, so samples must not run concurrently.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -141,31 +142,34 @@ def run(args: argparse.Namespace) -> int:
         print("error: name at least one suite or pass --all (see --list).", file=sys.stderr)
         return 2
     from makker.eval.solver import inspect_model, makker_model
-    from makker.models import DEFAULT_MODEL, PROVIDERS
+    from makker.models import DEFAULT_MODEL, providers
 
     # An app id (provider:model) is given to Inspect under its own name.
+    known_providers = providers()
     models = [
-        inspect_model(m) if m.partition(":")[0] in PROVIDERS else m
+        inspect_model(m) if m.partition(":")[0] in known_providers else m
         for m in (args.model or DEFAULT_MODEL).split(",")
     ]
     unknown = [model for model in models if makker_model(model) is None]
     if unknown:
-        known = ", ".join(f"{name}:" for name in PROVIDERS)
+        known = ", ".join(f"{name}:" for name in known_providers)
         print(
             f"error: Makker has no provider for {', '.join(unknown)} (known: {known}).",
             file=sys.stderr,
         )
         return 2
 
-    # Keys must be in the environment before Inspect resolves the model.
+    # Keys must be in the environment before Inspect resolves the model, and so must
+    # a configured endpoint's URL, which Inspect reads for openai-api/<name>/<model>.
     from makker.credentials import load_user_credentials
+    from makker.endpoints import endpoints
 
     load_user_credentials()
+    for endpoint in endpoints().values():
+        os.environ.setdefault(endpoint.base_url_env_var, endpoint.base_url)
 
     # The solver reads the surface and the chosen context size from the
     # environment, which a plain `inspect eval` can set too.
-    import os
-
     from makker.eval.solver import SURFACE_ENV, TARGET_WINDOW_ENV
 
     os.environ[SURFACE_ENV] = args.surface

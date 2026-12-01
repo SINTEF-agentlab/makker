@@ -92,6 +92,48 @@ which needs an API version recent enough to have it. A deployment whose name
 matches no OpenAI model runs without requested reasoning, and its context
 window is unknown.
 
+## Your own endpoint (OpenAI-compatible)
+
+Any server that speaks OpenAI's chat completions API can be added without a
+code change: an institution's gateway (NTNU's IDUN), a vLLM, SGLang or
+llama.cpp server, LM Studio, or a hosted service such as Groq or Together.
+Name it in `providers.toml` in the state home (default
+`~/.local/share/makker/providers.toml`), with its base URL and, optionally,
+the models it serves:
+
+```toml
+[idun]
+base_url = "https://llm.hpc.ntnu.no/v1"
+
+[idun.models."moonshotai/Kimi-K2.6"]
+max_input_tokens = 174762
+max_output_tokens = 87381
+supports_vision = true
+
+[idun.models."openai/gpt-oss-120b"]
+max_input_tokens = 87380
+supports_vision = false
+```
+
+Then save its key, which goes in the user-global `.env` as `IDUN_API_KEY`
+like every other key (for a server that takes none, save any value), and
+pick a model:
+
+```sh
+makker key idun
+makker web --model idun:moonshotai/Kimi-K2.6
+```
+
+`/model` lists the models the file names, or every model the server lists
+when it names none. The limits use the names LiteLLM's model info uses.
+What the file leaves out is read from the server when it reports it (a
+LiteLLM gateway does), and otherwise assumed: a 200K window, and images
+taken. Set `supports_vision = false` for a model that takes text only, and
+the agent gets a note in place of each image. The reasoning such servers
+send (`reasoning_content` or `reasoning`) is shown as for any other model.
+Makker requests no reasoning effort of them; each model reasons at its
+server's default. Edits to the file count from the next start.
+
 ## What the harness asks of a model
 
 The agent is tool-driven: every Julia evaluation, file edit, and plot is a

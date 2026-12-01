@@ -23,12 +23,12 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from makker.model_choices import load_pinned, short_list
 from makker.models import (
-    PROVIDERS,
     ModelInfo,
     discover_available_models,
     discover_models,
     discover_ollama_models,
     provider_of,
+    providers,
 )
 from makker.ollama_client import PullProgress
 from makker.recent_models import load_recent_models
@@ -157,7 +157,7 @@ class ModelMenu(ModalScreen[ModelChoice | None]):
                 models, current=self._current, pinned=self._pinned, recent=self._recent
             )
         sections: list[tuple[str, list[ModelInfo]]] = []
-        for provider, info in PROVIDERS.items():
+        for provider, info in providers().items():
             models = self._ollama if info.local else self._catalog.get(provider, [])
             if visible := [m for m in models if _matches(m, needle)]:
                 sections.append(("Ollama" if info.local else info.label, visible))

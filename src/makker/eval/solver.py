@@ -98,17 +98,23 @@ def load_eval_credentials() -> None:
 
 def makker_model(inspect_model: str) -> str | None:
     """The Makker model id for an Inspect model name, ``None`` when Makker has no
-    provider for it."""
-    from makker.models import PROVIDERS
+    provider for it. A configured endpoint is Inspect's ``openai-api/<name>/<model>``."""
+    from makker.models import providers
 
     provider, _, name = inspect_model.partition("/")
+    if provider == "openai-api":
+        provider, _, name = name.partition("/")
     ours = {theirs: ours for ours, theirs in _INSPECT_PROVIDERS.items()}.get(provider, provider)
-    return f"{ours}:{name}" if ours in PROVIDERS and name else None
+    return f"{ours}:{name}" if ours in providers() and name else None
 
 
 def inspect_model(model_id: str) -> str:
     """Inspect's name for a Makker model id."""
+    from makker.models import provider_info
+
     provider, _, name = model_id.partition(":")
+    if (info := provider_info(model_id)) is not None and info.base_url:
+        return f"openai-api/{provider}/{name}"
     return f"{_INSPECT_PROVIDERS.get(provider, provider)}/{name}"
 
 

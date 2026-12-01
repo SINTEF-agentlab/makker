@@ -57,7 +57,8 @@ the app, which the eval leaves untouched. `--context-window N` runs every
 sample as if that context size were chosen for the model. Memory is
 ephemeral per sample, so runs cannot learn from each other.
 
-The eval runs only models Makker has a provider for, and refuses any other
+The eval runs only models Makker has a provider for, including an endpoint
+added in `providers.toml` (see [models](models.md)), and refuses any other
 before it starts: what it can score is what users can run.
 
 Samples run on the web surface, the front end most people use, so the bench

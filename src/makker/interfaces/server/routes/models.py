@@ -53,7 +53,7 @@ class PinRequest(BaseModel):
 
 @router.get("/models")
 def list_models(defaults: DefaultsDep) -> dict[str, Any]:
-    from makker.models import DEFAULT_MODEL, PROVIDERS, discover_models
+    from makker.models import DEFAULT_MODEL, discover_models, providers
 
     # Every model the provider data lists, newest first per provider. Read from
     # the bundled data with no model instantiation, so it is fast at page load.
@@ -63,7 +63,7 @@ def list_models(defaults: DefaultsDep) -> dict[str, Any]:
     # what new sessions use.
     return {
         "default": defaults.model or DEFAULT_MODEL,
-        "providers": sorted(PROVIDERS),
+        "providers": sorted(providers()),
         "models": models,
         # The wire-contract version for third-party front ends (see
         # docs/server-interface.md); the bundled UI ships in lockstep.

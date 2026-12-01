@@ -17,7 +17,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv, set_key
 
-from makker.models import PROVIDERS, ProviderInfo, key_env_var, provider_info, provider_key_vars
+from makker.models import ProviderInfo, key_env_var, provider_info, provider_key_vars, providers
 from makker.paths import state_home, workspace_root
 
 
@@ -98,7 +98,7 @@ def store_credential(env_var: str, value: str) -> Path:
 
 def key_providers() -> list[ProviderInfo]:
     """Providers that authenticate with an API key (local ones are excluded)."""
-    return [info for info in PROVIDERS.values() if info.key_env_var is not None]
+    return [info for info in providers().values() if info.key_env_var is not None]
 
 
 def provider_by_name(name: str) -> ProviderInfo | None:
@@ -111,7 +111,7 @@ def provider_by_name(name: str) -> ProviderInfo | None:
     # Exact matches only: a prefix match took "open" for OpenAI, so a key meant for
     # OpenRouter went to the wrong provider.
     needle = name.strip().lower()
-    for info in PROVIDERS.values():
+    for info in providers().values():
         env_prefix = (info.key_env_var or "").lower().removesuffix("_api_key")
         names = {info.name, info.label, env_prefix, *info.aliases}
         if needle in {n.lower() for n in names} - {""}:

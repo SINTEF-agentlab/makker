@@ -59,7 +59,7 @@ from makker.agent.tools import session_tools
 from makker.context_budget import ContextBudget, context_budget
 from makker.credentials import is_secret_env_var
 from makker.model_settings import DEFAULT_OUTPUT, chosen_effort, effort, load_settings
-from makker.models import PROVIDERS, is_ollama_cloud, provider_of
+from makker.models import PROVIDERS, ProviderInfo, is_ollama_cloud, provider_info, provider_of
 from makker.paths import workspace_memory_dir, workspace_root
 from makker.session import Session
 from makker.simulators.base import SimulatorAdapter
@@ -325,6 +325,8 @@ def _resolve_model_for_agent(model: Any) -> Any:
     if not isinstance(model, str):
         return model
     provider = provider_of(model)
+    if (info := provider_info(model)) is not None and info.base_url:
+        return _endpoint_model(model, info)
     settings = _MODEL_SETTINGS.get(provider)
     if settings is None:
         return model
@@ -353,6 +355,27 @@ def _resolve_model_for_agent(model: Any) -> Any:
     except Exception:
         pass  # no key yet, unknown model, or offline: run with the plain spec
     return model
+
+
+def _endpoint_model(model_id: str, info: ProviderInfo) -> Any:
+    """The chat model for an OpenAI-compatible endpoint the user configured, with
+    what is known of the model (its limits, whether it takes images) as its profile."""
+    from makker.agent.openai_compatible import ChatOpenAICompatible
+
+    settings: dict[str, Any] = {}
+    if profile := model_profile(model_id):
+        settings["profile"] = profile
+    if output := load_settings(model_id).output:
+        settings["max_tokens"] = output
+    return ChatOpenAICompatible(
+        model=model_id.partition(":")[2],
+        base_url=info.base_url,
+        # The client needs a key even for a server that takes none.
+        api_key=os.environ.get(info.key_env_var or "") or "none",
+        timeout=_OPENAI_TIMEOUT,
+        stream_usage=True,
+        **settings,
+    )
 
 
 def _set_profile_window(model: Any, window: int) -> None:

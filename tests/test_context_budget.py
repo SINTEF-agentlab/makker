@@ -22,7 +22,7 @@ def test_window_comes_from_the_provider_data_without_building_the_model(monkeypa
     monkeypatch.setattr(models, "model_profile", no_build)
     name, profile = next(
         (n, p)
-        for n, p in models._provider_profiles("anthropic").items()
+        for n, p in models._bundled_profiles("anthropic").items()
         if models._is_chat_capable(p)
     )
     budget = context_budget(f"anthropic:{name}")
