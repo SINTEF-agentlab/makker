@@ -86,14 +86,7 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="TOKENS",
-        help="Run as if this context size were chosen for the model; for an endpoint "
-        "Makker has no provider for, the input tokens it accepts (else 200K is assumed).",
-    )
-    parser.add_argument(
-        "--text-only",
-        action="store_true",
-        help="For an endpoint Makker has no provider for: it takes no images, so the "
-        "agent gets a note in place of each.",
+        help="Run as if this context size were chosen for the model.",
     )
     parser.add_argument(
         "--log-dir",
@@ -146,29 +139,28 @@ def run(args: argparse.Namespace) -> int:
         inspect_model(m) if m.partition(":")[0] in PROVIDERS else m
         for m in (args.model or DEFAULT_MODEL).split(",")
     ]
-    for model in models:
-        if makker_model(model) is None:
-            print(
-                f"note: Makker has no provider for {model}; the eval reaches it through "
-                "Inspect's client, not one a session uses.",
-                file=sys.stderr,
-            )
+    unknown = [model for model in models if makker_model(model) is None]
+    if unknown:
+        known = ", ".join(f"{name}:" for name in PROVIDERS)
+        print(
+            f"error: Makker has no provider for {', '.join(unknown)} (known: {known}).",
+            file=sys.stderr,
+        )
+        return 2
 
     # Keys must be in the environment before Inspect resolves the model.
     from makker.credentials import load_user_credentials
 
     load_user_credentials()
 
-    # The solver reads what the target accepts from the environment, which a
-    # plain `inspect eval` can set too.
+    # The solver reads the chosen context size from the environment, which a plain
+    # `inspect eval` can set too.
     import os
 
-    from makker.eval.solver import TARGET_TEXT_ONLY_ENV, TARGET_WINDOW_ENV
+    from makker.eval.solver import TARGET_WINDOW_ENV
 
     if args.context_window:
         os.environ[TARGET_WINDOW_ENV] = str(args.context_window)
-    if args.text_only:
-        os.environ[TARGET_TEXT_ONLY_ENV] = "1"
 
     # Built-in suites are imported and instantiated (Inspect's file loader
     # only takes paths relative to the working directory); a path argument
