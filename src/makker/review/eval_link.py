@@ -14,7 +14,7 @@ from typing import Any
 
 # The store key the eval solver stamps on each sample. Mirrored here as a literal
 # so importing this module (e.g. for `makker review`) does not pull in the
-# eval stack, which needs the optional ``[eval]`` extra. Kept in sync with
+# eval stack (Inspect and its dependencies). Kept in sync with
 # ``makker.eval.solver.STORE_SESSION_ID``.
 STORE_SESSION_ID = "jutul/session_id"
 

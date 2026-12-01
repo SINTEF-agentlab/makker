@@ -31,7 +31,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Install dependencies
-        run: uv sync --locked --extra eval
+        run: uv sync --locked
       - name: Set up Julia
         uses: julia-actions/setup-julia@v2
         with:
@@ -140,7 +140,7 @@ jobs:
       # An eval sample plotting on each surface, on a scripted model.
       - name: Test eval plotting
         if: matrix.simulator == 'jutuldarcy'
-        run: uv run --locked --extra eval pytest tests/integration/test_eval_end_to_end.py -k surface -v
+        run: uv run --locked pytest tests/integration/test_eval_end_to_end.py -k surface -v
 
   # One real system image, end to end. Weekly and on demand only: the build is
   # over an hour of runner time, and what it guards against is upstream drift

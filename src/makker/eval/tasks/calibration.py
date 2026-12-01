@@ -66,6 +66,7 @@ def calibration() -> Task:
             "report the calibrated a and b."
         ),
         metadata={
+            "skills": ["investigation-loop"],
             "answer": {"a": "the calibrated a", "b": "the calibrated b"},
             "fixtures": {"data.csv": _DATA},
         },

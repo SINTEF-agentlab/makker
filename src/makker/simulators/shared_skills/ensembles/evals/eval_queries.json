@@ -1,0 +1,10 @@
+[
+  {"query": "Run the waterflood case for 20 porosity values between 0.1 and 0.3 in parallel and plot recovery against porosity.", "should_trigger": true},
+  {"query": "I need uncertainty on the recovery factor: sample the permeability multiplier 50 times and use all the cores.", "should_trigger": true},
+  {"query": "Sweep the injection rate over five values at once rather than one after another, then tabulate the breakthrough times.", "should_trigger": true},
+  {"query": "how sensitive is the result to the rock compressibility? try a handful of values, its slow so spread them over workers", "should_trigger": true},
+  {"query": "Run the waterflood once with porosity 0.2 and report the recovery factor.", "should_trigger": false},
+  {"query": "Plot the water saturation at the last report step.", "should_trigger": false},
+  {"query": "Why is my simulation so slow? It takes ten minutes for a 20x20x5 grid.", "should_trigger": false},
+  {"query": "Compare the two runs we already did and say which recovers more oil.", "should_trigger": false}
+]

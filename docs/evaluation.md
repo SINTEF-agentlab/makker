@@ -19,8 +19,6 @@ Makker session per sample, and scorers that read the session trace.
 ## Running
 
 ```sh
-uv sync --extra eval
-
 uv run makker eval --list
 uv run makker eval canary
 uv run makker eval --all --model <provider/model>
@@ -163,8 +161,9 @@ procedure, never by re-running the agent until it agrees.
 ## Attribution: the RunConfig
 
 Each sample stores a RunConfig (`eval/runconfig.py`): hashes of the
-assembled system prompt, every active skill file, and the instantiated Julia
-manifest, plus the Makker commit (and whether the tree was dirty),
+assembled system prompt, every skill the session loads (its whole folder but
+its tests), and the instantiated Julia manifest, plus the skills the run added
+or turned off, the Makker commit (and whether the tree was dirty),
 dependency versions, and the version each package the Julia environment
 declares resolved to. Two runs that differ in exactly one hash answer "did
 that change help" mechanically. Treat dirty-tree runs as exploratory, never
@@ -184,6 +183,31 @@ This is also the improvement loop: when real use surfaces a failure, add it
 as a task first, fix the harness, and let the score movement prove the fix.
 The suites then hold the behavior in place. See
 [improving the agent](improving-the-agent.md) for a worked example.
+
+## Skills: with and without
+
+Every sample records the skills the agent read, or its prompt called up with
+`/name` (the `makker/skills_used` store key). Three flags change the skills a
+run loads:
+
+```sh
+makker eval battmo --skill ./my-battmo-cycling           # add a skill folder
+makker eval plotting --without-skill plotting-basics     # turn one off, as a user does
+makker eval battmo --compare-skill ./my-battmo-cycling --epochs 3
+```
+
+A folder added with `--skill` replaces a bundled skill of the same name. Each
+sample gets a copy of it without its `evals/` folder, whose answers the agent
+must not find. `--compare-skill` runs everything twice, with the skill and
+without it (with the bundled one, for a folder that replaces it), and prints the
+samples side by side: the pass rate, then tool calls, API probes, tokens and
+time over the runs that passed, then how often the agent read the skill. The
+solver reads the skills from `MAKKER_EVAL_SKILLS` and `MAKKER_EVAL_SKILLS_OFF`,
+which a plain `inspect eval` can set too.
+
+A bench sample names the bundled skills it exercises in its `skills` metadata,
+and `makker skills test <name>` runs those samples with the skill and without,
+beside the skill's own tests (see [testing a skill](skills.md#testing-a-skill)).
 
 ## Suites
 

@@ -10,13 +10,4 @@ The agent under test runs as a session does (its own tools, skills, prompt,
 trace, and the eval's ``--model`` as Makker builds it). Scorers grade the
 final answer plus the session trace and workspace, so a pass means the agent
 did the work, not just said so.
-
-Requires the ``eval`` extra: ``uv sync --extra eval``.
 """
-
-from __future__ import annotations
-
-try:
-    import inspect_ai  # noqa: F401
-except ImportError as exc:  # pragma: no cover - exercised only without the extra
-    raise ImportError("makker.eval requires the 'eval' extra (uv sync --extra eval).") from exc

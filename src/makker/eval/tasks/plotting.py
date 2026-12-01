@@ -33,7 +33,7 @@ def plotting() -> Task:
             "Plot sin(x) for x in [0, 2pi] and save it as a PNG in the "
             "workspace. Reply with the file path."
         ),
-        metadata={"needs_env": True, "needs_display": True},
+        metadata={"skills": ["plotting-basics"], "needs_env": True, "needs_display": True},
     )
     return Task(
         dataset=[sample],
@@ -89,6 +89,7 @@ def plotting_vision() -> Task:
             "integer."
         ),
         metadata={
+            "skills": ["plotting-basics"],
             "answer": {"bar_height": "the height the bar reaches on the y-axis"},
             "fixtures": {"points.csv": _POINTS_CSV},
             "needs_env": True,

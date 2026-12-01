@@ -8,7 +8,7 @@ the start, is its own page: [agent-first development](agent-first.md).
 
 ```sh
 git clone <this-repo> && cd makker
-uv sync --extra eval
+uv sync
 uv run pre-commit install
 ```
 

@@ -196,6 +196,14 @@ class TurnRunner:
         ]
         return _dedup_interrupts(raw)
 
+    async def messages(self) -> list[BaseMessage]:
+        """The conversation as checkpointed, which is what a stopped turn leaves."""
+        aget_state = getattr(self._agent, "aget_state", None)
+        if aget_state is None:
+            return []
+        snapshot = await aget_state(self._config)
+        return list((getattr(snapshot, "values", None) or {}).get("messages") or [])
+
     async def add_user_action(self, content: str) -> None:
         """Append a user-side action to the checkpointed conversation.
 

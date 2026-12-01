@@ -418,8 +418,6 @@ def test_eval_review_context_combines_expected_and_verdict(tmp_path):
 def test_link_eval_results_writes_verdict_onto_session(_state_home):
     import types
 
-    pytest.importorskip("inspect_ai")  # _passed grades via inspect_ai (the eval extra)
-
     from makker.review.discovery import session_eval_result
     from makker.review.eval_link import link_eval_results
     from makker.trace import TraceLog
@@ -444,8 +442,6 @@ def test_link_eval_results_writes_verdict_onto_session(_state_home):
 def test_passed_ignores_non_grade_metric_scorers():
     """Metric scorers (counts, not CORRECT/INCORRECT) don't gate the verdict."""
     import types
-
-    pytest.importorskip("inspect_ai")  # _passed grades via inspect_ai (the eval extra)
 
     from makker.review.eval_link import _passed
 

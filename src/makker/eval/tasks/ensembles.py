@@ -80,6 +80,7 @@ def ensembles_jutuldarcy() -> Task:
             "in order of increasing porosity."
         ),
         metadata={
+            "skills": ["ensembles"],
             "answer": {
                 "recovery_factors": "the four recovery factors, by increasing porosity (a list)"
             },
@@ -121,6 +122,7 @@ def ensembles_battmo() -> Task:
             "that order."
         ),
         metadata={
+            "skills": ["ensembles"],
             "answer": {"capacities": "the three capacities in Ah, at 0.5, 1 and 2 C (a list)"},
             "needs_env": True,
             "simulator": "battmo",
@@ -160,6 +162,7 @@ def ensembles_fimbul() -> Task:
             "injection temperature."
         ),
         metadata={
+            "skills": ["ensembles"],
             "answer": {
                 "temperatures": "the end temperatures in deg C, by injection temperature (a list)"
             },
@@ -198,6 +201,7 @@ def ensembles_mocca() -> Task:
             "of increasing cycle count."
         ),
         metadata={
+            "skills": ["ensembles"],
             "answer": {
                 "co2_fractions": "the three CO2 mole fractions, by increasing cycle count (a list)"
             },

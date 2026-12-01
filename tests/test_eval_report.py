@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("inspect_ai", reason="eval extra not installed")
-
 from makker.eval.report import PRICES, SampleRecord, _classify, _price, render_markdown
 
 

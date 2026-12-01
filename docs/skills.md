@@ -96,7 +96,98 @@ code. Add skills only from sources you trust. Project skills load from any
 folder you start Makker in, as the folder's other files can steer the agent
 too. Be careful with approval mode `auto` in a folder you don't know.
 
+## Testing a skill
+
+A skill can fail in two ways a test can catch: it doesn't load when it should
+(or loads when it shouldn't), or it loads and doesn't help. Tests for both live
+in the skill's `evals/` folder, in the files the Agent Skills guides describe
+([descriptions](https://agentskills.io/skill-creation/optimizing-descriptions),
+[output quality](https://agentskills.io/skill-creation/evaluating-skills)), so
+they travel with the skill and other agents can run them too.
+
+```text
+calibrate-permeability/
+├── SKILL.md
+└── evals/
+    ├── eval_queries.json   # does it load?
+    ├── evals.json          # does it help?
+    └── files/              # input files for the cases
+```
+
+**Trigger queries** are prompts, and whether the skill should load for each:
+
+```json
+[
+  {"query": "Fit the region multipliers so the water cuts match wells.csv", "should_trigger": true},
+  {"query": "Plot the pressure in the top layer", "should_trigger": false}
+]
+```
+
+The skill has loaded when the agent reads its `SKILL.md`, or the prompt calls
+it up with `/name`. Each query runs three times (`--runs`). One that should load
+the skill passes when it loads in more than half of the runs, one that should
+not when it loads in fewer than half. A run stops as soon as the agent reads
+the skill, or after four model calls without it. The most useful queries that
+should not load it are near misses: they share the skill's words but need
+something else.
+
+**Cases** are tasks that run with the skill and without it:
+
+```json
+{
+  "skill_name": "calibrate-permeability",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Fit the permeability multiplier in region 2 to the rates in wells.csv.",
+      "expected_output": "A fitted multiplier and a plot of simulated against observed rates.",
+      "files": ["evals/files/wells.csv"],
+      "assertions": [
+        "The reply gives one multiplier for region 2",
+        "A plot compares the simulated and observed rates"
+      ]
+    }
+  ]
+}
+```
+
+A model judges each assertion from the session and the files the agent left,
+and gives its evidence: the model under test, unless `--grader` names another.
+A case with no assertions is judged against its `expected_output`. The `files`
+are copied into the workspace under their path in `evals/files/`, and the
+prompt lists them.
+
+A case can also hold a `makker` object, which other agents ignore: `simulator`,
+`needs_env` (a simulator environment, for a case that runs one), `needs_display`,
+`time_limit` in seconds, `answer` and `expect` (values the agent ends its reply
+with, checked within a tolerance), and `checks` (bench scorers by name):
+
+```json
+"makker": {
+  "simulator": "jutuldarcy",
+  "needs_env": true,
+  "expect": {"multiplier": [1.8, 0.1]},
+  "checks": [{"used_tools": ["run_julia"]}, "typed_numbers_shown"]
+}
+```
+
+Run them with `makker skills test`:
+
+```sh
+makker skills test calibrate-permeability                  # queries, then cases with and without it
+makker skills test calibrate-permeability --triggers-only  # only whether it loads
+makker skills test ./path/to/skill --model openrouter:qwen/qwen3.8-27b
+```
+
+Every run is a real session on the model, so it costs what a session costs. It
+runs with the settings of a new user, the bundled skills and the skill under
+test, so your other skills and settings don't change the result. A bundled
+skill is tested against a run with it turned off, and the bench samples that
+exercise it run too. The command exits with 1 when a query or a case fails.
+`creating-skills` writes trigger queries for each skill it writes.
+
 ## Evals
 
 Evals and the lab run with the bundled skills only (`user_skills=False` on the
-session), so your own skills don't change what an eval measures.
+session), so your own skills don't change what an eval measures. To measure
+one, add it to a run (see [skills in an eval](evaluation.md#skills-with-and-without)).

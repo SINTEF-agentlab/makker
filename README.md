@@ -107,7 +107,7 @@ Work from a clone instead of a tool install. `uv run` resolves the
 ```sh
 git clone https://github.com/SINTEF-agentlab/makker
 cd makker
-uv sync --extra eval
+uv sync
 uv run pre-commit install
 
 uv run ruff check .              # lint

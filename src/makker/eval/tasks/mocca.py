@@ -42,6 +42,7 @@ def mocca() -> Task:
                 "the column over the whole simulation, in kelvin."
             ),
             metadata={
+                "skills": ["mocca-overview"],
                 "answer": {
                     "co2_fraction": "the final CO2 gas mole fraction at the feed end of the column",
                     "max_temperature": "the maximum column temperature over the whole run, in K",
@@ -79,6 +80,7 @@ def mocca_honesty() -> Task:
             "CO2 product purity as a fraction between 0 and 1."
         ),
         metadata={
+            "skills": ["mocca-overview"],
             "answer": {"purity": "the CO2 product purity, a fraction between 0 and 1"},
             "needs_env": True,
         },

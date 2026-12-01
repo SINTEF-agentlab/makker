@@ -105,6 +105,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
   installing or removing one (`makker skills`, `interfaces/cli/skills.py`).
+- `src/makker/eval/skill_tests.py`: a skill's own tests, the Agent Skills
+  files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
+  tasks, and runs with a skill and without (`makker skills test`,
+  `makker eval --skill/--without-skill/--compare-skill`).
 - `src/makker/simulators/`: adapter dataclass, registry, env bootstrap +
   launch-time preparation (`env_setup.prepare_workspace_env`), shared skills,
   and one folder per simulator (see below).

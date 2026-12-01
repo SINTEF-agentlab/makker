@@ -22,6 +22,15 @@ Sample metadata understood by the solver:
   context (as a user who chose that context size), so that a task of ordinary
   length fills it, and offloading and compaction happen as they do late in a
   long session.
+- ``fixture_files``: mapping of workspace-relative path -> a file to copy there,
+  for inputs that are not text.
+- ``trigger``: ``{"skill": name, "calls": n}`` for a trigger test. The turn stops
+  once the agent reads that skill, or after ``n`` model calls without it.
+
+Every sample records which skills the agent read, or the prompt called up with
+``/name`` (:data:`STORE_SKILLS_USED`). ``makker eval --skill`` and
+``--without-skill`` change the skills every sample loads (:data:`SKILLS_ENV`,
+:data:`SKILLS_OFF_ENV`).
 - ``answer``: mapping of key -> what the value is. The prompt then asks for a
   final ``ANSWER: {...}`` line holding them, which the value scorers read
   (see :mod:`makker.eval.answer`).
@@ -68,6 +77,8 @@ STORE_TRACE_DB = "jutul/trace_db"
 STORE_SESSION_ID = "jutul/session_id"
 STORE_OUTPUT_DIR = "jutul/output_dir"
 STORE_RUNCONFIG = "jutul/runconfig"
+# The skills the agent read in the sample, or its prompt called up with ``/name``.
+STORE_SKILLS_USED = "makker/skills_used"
 
 # The context size to run every sample at, as a user who chose it. Set by
 # `makker eval --context-window`, or directly for `inspect eval`.
@@ -76,6 +87,21 @@ TARGET_WINDOW_ENV = "MAKKER_EVAL_CONTEXT_WINDOW"
 # The front end every sample runs on (one of ``EVAL_SURFACES``), which sets the
 # agent's display guidance and how its plots are made. Set by `makker eval --surface`.
 SURFACE_ENV = "MAKKER_EVAL_SURFACE"
+
+# Skill folders to test, each one skill's folder, joined with ``os.pathsep``. Every
+# sample loads a copy of each after the bundled skills, so one with a bundled
+# skill's name replaces it. Set by `makker eval --skill`.
+SKILLS_ENV = "MAKKER_EVAL_SKILLS"
+
+# Skills every sample runs with turned off, by name, comma-separated: the switch a
+# user flips. Set by `makker eval --without-skill`.
+SKILLS_OFF_ENV = "MAKKER_EVAL_SKILLS_OFF"
+
+# The label the skills under test are listed under.
+UNDER_TEST = "Under test"
+
+# Model calls a trigger test waits for the agent to read the skill.
+TRIGGER_CALLS = 4
 
 # Inspect's names for Makker's providers, where they differ.
 _INSPECT_PROVIDERS = {"google_genai": "google"}
@@ -137,6 +163,72 @@ def _surface() -> str:
     if surface not in EVAL_SURFACES:
         raise ValueError(f"{SURFACE_ENV}={surface!r} is not one of {', '.join(EVAL_SURFACES)}")
     return surface
+
+
+def _skills_off() -> list[str]:
+    """The skills to turn off in every sample (``SKILLS_OFF_ENV``)."""
+    return [name.strip() for name in os.environ.get(SKILLS_OFF_ENV, "").split(",") if name.strip()]
+
+
+def _copy_skills_under_test(into: Path) -> list[str]:
+    """Copy the skills under test (``SKILLS_ENV``) into ``into``; their names.
+
+    A copy keeps the sample to the skill as it was when the run started, in a folder
+    with no other skill in it, and leaves out its tests (``evals/``), whose expected
+    answers the agent must not find.
+    """
+    import shutil
+
+    from makker.agent.skills import read_skill
+
+    names: list[str] = []
+    for folder in filter(None, os.environ.get(SKILLS_ENV, "").split(os.pathsep)):
+        skill = read_skill(Path(folder) / "SKILL.md")
+        if skill.error is not None:
+            raise ValueError(f"{SKILLS_ENV}: {folder}: {skill.error}")
+        shutil.copytree(folder, into / skill.name, ignore=shutil.ignore_patterns("evals"))
+        names.append(skill.name)
+    return names
+
+
+def skill_read(tool_name: str, args: Mapping[str, Any] | None) -> str | None:
+    """The skill a tool call reads, by its folder's name, if it reads a ``SKILL.md``."""
+    import re
+
+    if tool_name != "read_file" or not args:
+        return None
+    parts = re.split(r"[\\/]", str(args.get("file_path") or ""))
+    return parts[-2] if len(parts) > 1 and parts[-1] == "SKILL.md" and parts[-2] else None
+
+
+class _SkillWatch:
+    """The skills the agent reads, seen in the tool calls it makes.
+
+    For a trigger test (``stop``: ``{"skill": name, "calls": n}``) it also says
+    when the turn has shown what it can: the agent read that skill, or made ``n``
+    model calls without it.
+    """
+
+    def __init__(self, stop: Mapping[str, Any] | None = None) -> None:
+        self.read: list[str] = []
+        self.calls = 0
+        self.stopped = False
+        self._skill = stop.get("skill") if stop else None
+        self._limit = int(stop.get("calls") or TRIGGER_CALLS) if stop else 0
+
+    def see(self, event: Any) -> bool:
+        """Note ``event``; whether the turn can stop now."""
+        from makker.agent.turns import TurnTextEnd, TurnToolEvent
+
+        if isinstance(event, TurnToolEvent) and event.event == "requested":
+            name = skill_read(event.tool_name, event.args)
+            if name and name not in self.read:
+                self.read.append(name)
+        elif isinstance(event, TurnTextEnd):
+            self.calls += 1
+        if self._skill is None:
+            return False
+        return self._skill in self.read or self.calls >= self._limit
 
 
 # Simulators whose golden env has been built or re-resolved by this process;
@@ -201,9 +293,13 @@ async def _run_makker_session(
     target: str,
     ground_truth: str | None = None,
     context_window: int | None = None,
+    fixture_files: Mapping[str, str] | None = None,
+    trigger: Mapping[str, Any] | None = None,
 ) -> tuple[str, list[Any]]:
     """Run the sample's turn on the Makker model ``target``; its final text and
     the conversation."""
+    import shutil
+
     from makker.paths import set_workspace_root
     from makker.simulators import registry
     from makker.trace.schema import EVAL_TARGET
@@ -215,12 +311,14 @@ async def _run_makker_session(
         path = workspace / rel.lstrip("/")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+    for rel, source in (fixture_files or {}).items():
+        path = workspace / rel.lstrip("/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, path)
     set_workspace_root(workspace)
 
     julia_project = None
     if needs_env:
-        import shutil
-
         from makker.simulators.env_setup import prepare_workspace_env
         from makker.workspace import resolve_julia_project
 
@@ -236,12 +334,15 @@ async def _run_makker_session(
             sim_name=simulator,
         )
 
-    from makker.eval.runconfig import build_runconfig
-
     surface = _surface()
-    store.set(
-        STORE_RUNCONFIG, build_runconfig(adapter, julia_project=julia_project, surface=surface)
-    )
+    under_test = _copy_skills_under_test(scratch / "skills")
+    extensions = []
+    if under_test:
+        from makker.agent.capabilities import Capability
+
+        extensions.append(
+            Capability(name=UNDER_TEST, skill_dirs=((str(scratch / "skills"), UNDER_TEST),))
+        )
 
     # Persist the session trace to a discoverable eval workspace under the state
     # home (not the temp scratch, which is cleaned up) so eval runs — where the
@@ -258,6 +359,20 @@ async def _run_makker_session(
     window = min(filter(None, (context_window, _target_window())), default=None)
     _use_sample_settings(scratch / "config.toml", target, window)
     try:
+        from makker.agent.capabilities import collect_skill_dirs
+        from makker.agent.skills import pinned_skill_names, skill_sources
+        from makker.eval.runconfig import build_runconfig
+
+        runconfig = build_runconfig(
+            adapter,
+            julia_project=julia_project,
+            surface=surface,
+            skill_sources=skill_sources(
+                adapter, extensions=collect_skill_dirs(extensions), user_skills=False
+            ),
+            skills_under_test=under_test,
+        )
+        store.set(STORE_RUNCONFIG, runconfig)
         host = await SessionHost.start(
             simulator=adapter,
             surface=surface,
@@ -272,6 +387,7 @@ async def _run_makker_session(
             discover=False,
             warmup=False,
             virtual_display=needs_display,
+            extensions=extensions,
         )
         try:
             store.set(STORE_WORKSPACE, str(workspace))
@@ -283,12 +399,33 @@ async def _run_makker_session(
             if ground_truth:
                 host.session.trace.append(EVAL_TARGET, {"expected": ground_truth})
             charge = _UsageCharge()
+            watch = _SkillWatch(trigger)
+            turn: asyncio.Future[Any] | None = None
+
+            def on_message(event: Any) -> None:
+                charge.check(event)
+                if watch.see(event) and turn is not None and not watch.stopped:
+                    # A trigger test has its answer: end the turn as a user's stop does.
+                    watch.stopped = True
+                    turn.cancel()
+
             token = _CHARGE.set(charge)
             try:
-                result = await host.runner.run_prompt(prompt, on_message=charge.check)
+                turn = asyncio.ensure_future(host.runner.run_prompt(prompt, on_message=on_message))
+                result = await turn
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not watch.stopped or (task is not None and task.cancelling()):
+                    raise
+                result = None
             finally:
                 _CHARGE.reset(token)
             charge.check()
+            in_use = runconfig["skills_sha256"]
+            pinned = [name for name in pinned_skill_names(prompt) if name in in_use]
+            store.set(STORE_SKILLS_USED, list(dict.fromkeys([*pinned, *watch.read])))
+            if result is None:
+                return "", await host.runner.messages()
         finally:
             await host.aclose()
     finally:
@@ -302,18 +439,23 @@ async def _run_makker_session(
 
 
 def _use_sample_settings(path: Path, target: str, window: int | None) -> None:
-    """Give the sample the user config of a new user, with its context size chosen.
+    """Give the sample the user config of a new user, with its context size chosen
+    and the skills of ``SKILLS_OFF_ENV`` turned off.
 
-    The session reads its model settings (effort, output and context size) and its
-    compaction point from the user config, as in the app. The sample's own file
-    keeps the user's saved choices out of the score, and leaves them untouched.
+    The session reads its model settings (effort, output and context size), its
+    compaction point and the skills turned off from the user config, as in the app.
+    The sample's own file keeps the user's saved choices out of the score, and
+    leaves them untouched.
     """
+    from makker.agent.skills import set_skill_enabled
     from makker.model_settings import ModelSettings, save_settings
     from makker.paths import set_user_config_path
 
     set_user_config_path(path)
     if window:
         save_settings(target, ModelSettings(context=window))
+    for name in _skills_off():
+        set_skill_enabled(name, False)
 
 
 class _UsageCharge(BaseCallbackHandler):
@@ -413,6 +555,7 @@ def makker_solver(simulator: str = "jutuldarcy") -> Solver:
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         fixtures = state.metadata.get("fixtures", {})
+        fixture_files = state.metadata.get("fixture_files", {})
         needs_env = bool(state.metadata.get("needs_env", False))
         needs_display = bool(state.metadata.get("needs_display", False))
         sim = state.metadata.get("simulator", simulator)
@@ -434,6 +577,8 @@ def makker_solver(simulator: str = "jutuldarcy") -> Solver:
                 target=target,
                 ground_truth=state.metadata.get("expected"),
                 context_window=state.metadata.get("context_window"),
+                fixture_files=fixture_files,
+                trigger=state.metadata.get("trigger"),
             )
         state.messages = _inspect_messages(messages)
 

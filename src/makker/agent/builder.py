@@ -357,6 +357,16 @@ def _resolve_model_for_agent(model: Any) -> Any:
     return model
 
 
+def chat_model(model_id: str) -> Any:
+    """The chat model a session builds for ``model_id``, for a call outside the agent."""
+    model = _resolve_model_for_agent(model_id)
+    if isinstance(model, str):
+        from langchain.chat_models import init_chat_model
+
+        model = init_chat_model(model)
+    return model
+
+
 def _endpoint_model(model_id: str, info: ProviderInfo) -> Any:
     """The chat model for an OpenAI-compatible endpoint the user configured, with
     what is known of the model (its limits, whether it takes images) as its profile."""

@@ -170,7 +170,13 @@ makker skills add ./my-skill         # a folder, a .zip, or a SKILL.md, into you
 makker skills add ./my-skill --project   # into this folder's .agents/skills
 makker skills disable pdf            # turn a skill off (enable turns it back on)
 makker skills remove my-skill        # delete one of your own skills
+makker skills test my-skill          # its evals/ tests, with it and without it
 ```
+
+`makker skills test` takes `--model`, `--runs` (per trigger query, default 3),
+`--epochs` (per case, default 1), `--triggers-only` or `--cases-only`,
+`--grader` (the model that judges assertions) and `--log-dir`. See
+[testing a skill](skills.md#testing-a-skill).
 
 ## makker upgrade
 
@@ -235,7 +241,7 @@ makker sessions --limit 0    # show all
 
 ## makker eval
 
-Run bench suites through Inspect AI (needs `uv sync --extra eval`). See
+Run bench suites through Inspect AI. See
 [evaluation](evaluation.md).
 
 ```sh
@@ -245,12 +251,14 @@ makker eval <suite> [<suite>...] --model <provider/model>[,<provider/model>...]
 
 | Option | Meaning |
 |---|---|
-| `--model` | Inspect model id(s), comma-separated for a matrix |
+| `--model` | Model id(s) as in the app (`provider:model`), comma-separated for a matrix |
 | `--epochs <n>` | Repetitions per sample (default 1) |
 | `--max-samples <n>` | Concurrent samples (default 1: sessions only interleave, the workspace root is process-global) |
 | `--limit <n>` | Only the first n samples of each task |
 | `--log-dir <path>` | Where Inspect writes logs (default: state home `/eval-logs`) |
+| `--skill <folder>` | Add a skill folder to every sample (repeatable) |
+| `--without-skill <name>` | Turn a skill off in every sample (repeatable) |
+| `--compare-skill <folder or name>` | Run with the skill and without it, and compare |
 | `--list` | List available suites |
 
-Exit code 1 when any task errored. Note the model id form differs from the
-app's: Inspect uses `provider/model`, the agent uses `provider:model`.
+Exit code 1 when any task errored.
