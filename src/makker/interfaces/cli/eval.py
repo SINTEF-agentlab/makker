@@ -159,14 +159,11 @@ def run(args: argparse.Namespace) -> int:
         )
         return 2
 
-    # Keys must be in the environment before Inspect resolves the model, and so must
-    # a configured endpoint's URL, which Inspect reads for openai-api/<name>/<model>.
-    from makker.credentials import load_user_credentials
-    from makker.endpoints import endpoints
+    # Keys, and a configured endpoint's address, must be in the environment before
+    # Inspect resolves the model.
+    from makker.eval.solver import load_eval_credentials
 
-    load_user_credentials()
-    for endpoint in endpoints().values():
-        os.environ.setdefault(endpoint.base_url_env_var, endpoint.base_url)
+    load_eval_credentials()
 
     # The solver reads the surface and the chosen context size from the
     # environment, which a plain `inspect eval` can set too.
