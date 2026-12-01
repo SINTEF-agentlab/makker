@@ -92,59 +92,15 @@ which needs an API version recent enough to have it. A deployment whose name
 matches no OpenAI model runs without requested reasoning, and its context
 window is unknown.
 
-## Your own endpoint (OpenAI-compatible)
+## Your own model server
 
-Any server that speaks OpenAI's chat completions API can be added without a
-code change: an institution's gateway (NTNU's IDUN), a vLLM, SGLang or
-llama.cpp server, LM Studio, or a hosted service such as Groq or Together.
-
-In the web UI, open the model menu and choose **Add a provider…**: give it a
-name, its address and your key, list its models, and tick the ones to offer,
-with their limits where you know them. Only a page opened on the computer
-the server runs on can add, change or remove a provider, because a provider
-is where its saved key is sent.
-
-The form writes `providers.toml` in the state home (default
-`~/.local/share/makker/providers.toml`), which can also be written by hand
-or handed out, for example for a course. It names each endpoint, its base
-URL and, optionally, the models it serves:
-
-```toml
-[idun]
-base_url = "https://llm.hpc.ntnu.no/v1"
-
-[idun.models."moonshotai/Kimi-K2.6"]
-max_input_tokens = 174762
-max_output_tokens = 87381
-supports_vision = true
-
-[idun.models."openai/gpt-oss-120b"]
-max_input_tokens = 87380
-supports_vision = false
-```
-
-Then save its key, which goes in the user-global `.env` as `IDUN_API_KEY`
-like every other key (for a server that takes none, save any value), check
-that the server answers and serves the model, and use it:
-
-```sh
-makker key idun
-makker doctor --model idun:moonshotai/Kimi-K2.6
-makker web --model idun:moonshotai/Kimi-K2.6
-```
-
-`makker doctor` says when the server cannot be reached (some are only open
-from their own network or VPN), refuses the key, or does not list the model.
-
-`/model` lists the models the file names, or every model the server lists
-when it names none. The limits use the names LiteLLM's model info uses.
-What the file leaves out is read from the server when it reports it (a
-LiteLLM gateway does), and otherwise assumed: a 200K window, and images
-taken. Set `supports_vision = false` for a model that takes text only, and
-the agent gets a note in place of each image. The reasoning such servers
-send (`reasoning_content` or `reasoning`) is shown as for any other model.
-Makker requests no reasoning effort of them; each model reasons at its
-server's default. Edits to the file count from the next start.
+Any server that speaks OpenAI's chat completions API (an institution's model
+gateway, vLLM, SGLang, llama.cpp, LM Studio, or a hosted service such as Groq
+or Together) can be added without a code change, from the model menu's
+**Add a provider…** or in `providers.toml` in the data folder. Its models are
+then `<name>:<model>`, and `makker doctor --model <name>:<model>` checks that
+the server answers, takes the key and serves the model. See
+[your own model server](own-model-server.md).
 
 ## What the harness asks of a model
 

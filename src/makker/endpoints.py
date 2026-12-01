@@ -3,17 +3,17 @@
 Each table is an endpoint: its base URL and, optionally, the models it serves with
 their limits, under the names LiteLLM's model info uses::
 
-    [idun]
-    base_url = "https://llm.hpc.ntnu.no/v1"
+    [gateway]
+    base_url = "https://llm.example.org/v1"
 
-    [idun.models."moonshotai/Kimi-K2.6"]
+    [gateway.models."vendor/model-a"]
     max_input_tokens = 174762
     max_output_tokens = 87381
     supports_vision = true
 
 Its key is ``<NAME>_API_KEY`` in the global ``.env``, like every provider key (and the
 variable Inspect reads for ``openai-api/<name>/<model>``); a server that takes none
-needs none. A model id names the endpoint: ``idun:moonshotai/Kimi-K2.6``. What the
+needs none. A model id names the endpoint: ``gateway:vendor/model-a``. What the
 file leaves out of a model's limits is asked of the server (LiteLLM's model info),
 and what neither says is assumed: a 200K window, images taken.
 """
