@@ -113,13 +113,18 @@ export function ApiKeys() {
 
       <div className="modal-foot">
         {required ? (
-          <button
-            className="btn primary"
-            disabled={!requiredSatisfied}
-            onClick={() => controller.closeKeys(true)}
-          >
-            Continue
-          </button>
+          <>
+            <button className="btn" onClick={() => controller.useAnotherModel()}>
+              Use another model
+            </button>
+            <button
+              className="btn primary"
+              disabled={!requiredSatisfied}
+              onClick={() => controller.closeKeys(true)}
+            >
+              Continue
+            </button>
+          </>
         ) : (
           <button className="btn primary" onClick={() => controller.closeKeys(false)}>
             Done

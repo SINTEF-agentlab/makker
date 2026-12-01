@@ -49,6 +49,8 @@ describe("ApiKeys modal", () => {
 
     const cont = screen.getByRole("button", { name: "Continue" }) as HTMLButtonElement;
     expect(cont.disabled).toBe(true);
+    // A way out for someone who means to run another model.
+    expect(screen.getByRole("button", { name: "Use another model" })).toBeInTheDocument();
 
     // Once the required provider's key is present, Continue unlocks.
     act(() => store.setState({ credentials: creds(true) }));

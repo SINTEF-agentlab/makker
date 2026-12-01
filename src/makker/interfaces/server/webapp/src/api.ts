@@ -279,6 +279,9 @@ export const api = {
       { sections: [], pinned: [] },
     ),
 
+  /** Choose the model new sessions in this folder start on (no session running). */
+  chooseModel: (model: string) => postJSON<{ model: string }>("/models/current", { model }),
+
   pinModel: (model: string, pinned: boolean) =>
     postJSON<{ pinned: string[] }>("/models/pinned", { model, pinned }),
 

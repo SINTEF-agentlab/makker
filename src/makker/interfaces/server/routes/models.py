@@ -47,6 +47,10 @@ def _installed_branding() -> dict[str, Any] | None:
     }
 
 
+class ModelRequest(BaseModel):
+    model: str
+
+
 class PinRequest(BaseModel):
     model: str
     pinned: bool
@@ -54,16 +58,15 @@ class PinRequest(BaseModel):
 
 @router.get("/models")
 def list_models(defaults: DefaultsDep) -> dict[str, Any]:
-    from makker.models import DEFAULT_MODEL, discover_models, providers
+    from makker.models import discover_models, providers
 
     # Every model the provider data lists, newest first per provider. Read from
     # the bundled data with no model instantiation, so it is fast at page load.
     models = [info.to_wire() for infos in discover_models().values() for info in infos]
-    # Report the server's actual default: the launch ``--model`` if one was given,
-    # else the catalog default. The UI seeds its model from this, so it must match
-    # what new sessions use.
+    # The model a new session starts on. The UI seeds its model from this, so it
+    # must match what new sessions use.
     return {
-        "default": defaults.model or DEFAULT_MODEL,
+        "default": defaults.new_session_model(),
         "providers": sorted(providers()),
         "models": models,
         # The wire-contract version for third-party front ends (see
@@ -107,6 +110,20 @@ async def model_menu(current: str | None = None) -> dict[str, Any]:
         ],
         "pinned": load_pinned(),
     }
+
+
+@router.post("/models/current")
+def choose_model(req: ModelRequest) -> dict[str, Any]:
+    """Choose the model new sessions in this folder start on, as switching to it in
+    a session does. For a choice made before any session is running."""
+    from makker.model_choices import remember_model
+    from makker.models import missing_provider_error
+    from makker.paths import workspace_root
+
+    if (problem := missing_provider_error(req.model)) is not None:
+        raise HTTPException(status_code=400, detail=problem)
+    remember_model(req.model, workspace=workspace_root())
+    return {"model": req.model}
 
 
 @router.post("/models/pinned")

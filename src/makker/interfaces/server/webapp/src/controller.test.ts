@@ -148,6 +148,35 @@ describe("session lifecycle", () => {
     return { store, controller };
   }
 
+  it("starts on another model chosen while the first waits for a key", async () => {
+    const missingKey = new ApiError(400, {
+      error: "credential_required",
+      provider: "openai",
+      label: "OpenAI",
+      env_var: "OPENAI_API_KEY",
+    });
+    const create = vi
+      .spyOn(api, "createSession")
+      .mockRejectedValueOnce(missingKey)
+      .mockResolvedValueOnce({ session_id: "s1" });
+    const choose = vi.spyOn(api, "chooseModel").mockResolvedValue({ model: "lab:small" });
+    const { store, controller } = setup();
+    store.setState({ model: "openai:gpt-6.2-sol" });
+
+    await controller.startSession();
+    expect(store.getState().apiKeys).toMatchObject({ open: true });
+    controller.useAnotherModel();
+    expect(store.getState().apiKeys.open).toBe(false);
+    expect(store.getState().modelMenu).toBe("menu");
+    controller.setModel("lab:small");
+
+    // Saved for the folder, shown, and the session starts on it.
+    await vi.waitFor(() => expect(store.getState().sessionId).toBe("s1"));
+    expect(choose).toHaveBeenCalledWith("lab:small");
+    expect(store.getState().model).toBe("lab:small");
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ model: "lab:small" }));
+  });
+
   it("sends a prompt typed while connecting after the snapshot, and keeps it shown", async () => {
     vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
     const { store, controller } = setup();
