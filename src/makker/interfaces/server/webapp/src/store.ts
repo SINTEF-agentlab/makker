@@ -12,6 +12,7 @@ import type {
   ModelInfo,
   ModelSettings,
   SimDetails,
+  SkillsListing,
   UpdateStatus,
   VersionInfo,
 } from "./api";
@@ -215,6 +216,9 @@ export interface SessionState {
   credentials: CredentialInfo[];
   apiKeys: ApiKeysModal;
   update: UpdateDialog;
+  // the session's skills (the slash menu and the Skills dialog), and the dialog
+  skills: SkillsListing | null;
+  skillsOpen: boolean;
 }
 
 export interface SessionActions {
@@ -246,7 +250,8 @@ export interface SessionActions {
   openImage: (url: string, title: string) => void;
   closeCanvas: () => void;
   removeView: (id: string) => void;
-  pinDoc: (url: string, title: string, slot: string) => void;
+  /** Show a page in the side panel; `chip` also puts its card in the conversation. */
+  pinDoc: (url: string, title: string, slot: string, chip?: boolean) => void;
   setViewMode: (id: string, mode: ViewMode) => void;
   /** Record a live figure's new served size (a kernel-side re-fit landed). */
   setViewSize: (id: string, width: number, height: number) => void;
@@ -288,6 +293,8 @@ const initialState: SessionState = {
   credentials: [],
   apiKeys: { open: false, required: null },
   update: { open: false, status: null, phase: "idle", lines: [], error: null },
+  skills: null,
+  skillsOpen: false,
 };
 
 function viewIdOf(msg: { slot?: string | null; url: string }): string {
@@ -425,8 +432,8 @@ export function createSessionStore() {
         };
       });
 
-    const onViz = (msg: Extract<ServerMessage, { type: "viz" }>, replayed = false) => {
-      finalizeAssistant();
+    const onViz = (msg: Extract<ServerMessage, { type: "viz" }>, replayed = false, chip = true) => {
+      if (chip) finalizeAssistant();
       const id = viewIdOf(msg);
       const kind: ViewKind = msg.kind || "plot";
       const title = msg.title || (KIND_LABEL[kind] ?? "View");
@@ -466,9 +473,11 @@ export function createSessionStore() {
         },
         true,
       );
-      set((s) => ({
-        items: [...s.items, { kind: "viz-chip", id: nextId(), viewId: id, title, viewKind: kind }],
-      }));
+      if (chip) {
+        set((s) => ({
+          items: [...s.items, { kind: "viz-chip", id: nextId(), viewId: id, title, viewKind: kind }],
+        }));
+      }
       get().openView(id);
     };
 
@@ -697,6 +706,8 @@ export function createSessionStore() {
           credentials: s.credentials,
           // an update outlives the session it was started from
           update: s.update,
+          // skills belong to the folder, not the chat: keep them for the slash menu
+          skills: s.skills,
           // a reconnect resets the thread mid-recovery; keep the bar until the socket
           // reopens (the new socket's onopen clears it)
           reconnecting: s.reconnecting,
@@ -797,8 +808,8 @@ export function createSessionStore() {
         });
       },
 
-      pinDoc: (url, title, slot) =>
-        onViz({ type: "viz", url, title, kind: "report", slot, poster: null }),
+      pinDoc: (url, title, slot, chip = true) =>
+        onViz({ type: "viz", url, title, kind: "report", slot, poster: null }, false, chip),
 
       setViewMode: (id, mode) =>
         set((s) =>

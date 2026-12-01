@@ -51,8 +51,8 @@ claims (a path, an API) before acting on them.
 ## Memory versus skills
 
 Both are markdown the model reads, but they answer different questions.
-Skills are curated, shipped knowledge about how to do a kind of task, the
-same for every user. Memory is what this workspace's agent has learned
-about this project and this user. If a memory note turns out to be
-generally true, promote it into a skill (see
-[improving the agent](improving-the-agent.md)).
+Skills are how to do a kind of task: the ones Makker ships, and the user's own
+(see [Skills](skills.md)). Memory is what this workspace's agent has learned
+about this project and this user. A memory note that turns into a method worth
+repeating belongs in one of the user's skills; one that is true for every user
+belongs in a bundled skill (see [improving the agent](improving-the-agent.md)).

@@ -304,6 +304,10 @@ class Session:
     simulator: SimulatorAdapter
     session_id: str
     ephemeral_memory: bool = False
+    # Whether the agent gets the user's own skills (their folders under the home
+    # folder, the state home and the workspace) besides the bundled ones. Evals
+    # leave them out so a developer's skills don't change what is measured.
+    user_skills: bool = True
     # Whether plot_julia may open a live Makie window for the user (interactive
     # session with a display). Headless and one-shot runs render offscreen to a file.
     open_windows: bool = False

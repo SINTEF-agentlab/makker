@@ -43,8 +43,16 @@ when the first view is produced. You can switch tabs, resize the split, pop a vi
 out into its own browser tab, or close the panel and reopen it from the top bar.
 
 Type `/` in the message box for commands (switch the model, set the approval
-policy, compact the conversation, download a transcript, and more). Past sessions
-are listed in the left sidebar and reopen where you left off.
+policy, compact the conversation, download a transcript, and more) and for your
+skills: `/name` at the start of a message hands the agent that skill. Past
+sessions are listed in the left sidebar and reopen where you left off.
+
+**Skills** in the sidebar (or `/skills`) opens the skills dialog: every skill the
+agent can use in this folder, grouped by where it lives, with a switch to turn
+each off; a click opens one. **Add** uploads a `.zip` of a skill folder or a
+`SKILL.md` (dropping one on the dialog does too), opens a form to write one, or
+asks the agent to turn the chat into one. See
+[Skills](skills.md).
 
 The foot of the sidebar names the Makker and simulator versions. When a new
 release or an environment update is due, a link there opens the update dialog,

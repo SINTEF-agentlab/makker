@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiKeys } from "./components/ApiKeys";
 import { MoreModels } from "./components/Models";
+import { Skills } from "./components/Skills";
 import { Canvas } from "./components/Canvas";
 import { Composer } from "./components/Composer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -106,6 +107,7 @@ export function App() {
           <Canvas />
         </ErrorBoundary>
         <ApiKeys />
+        <Skills />
         <MoreModels />
         <UpdateDialog />
       </div>

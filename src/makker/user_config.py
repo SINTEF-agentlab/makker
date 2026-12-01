@@ -29,6 +29,8 @@ class UserConfig:
     # Where automatic compaction runs, in percent of the window; see
     # ``context_budget.compact_percent``.
     compact_at: int | None = None
+    # Skills turned off by name, wherever they are; see ``agent.skills``.
+    disabled_skills: tuple[str, ...] = ()
 
 
 def load_user_config() -> UserConfig:
@@ -43,6 +45,7 @@ def load_user_config() -> UserConfig:
     pinned = data.get("pinned_models")
     settings = data.get("model_settings")
     compact_at = data.get("compact_at")
+    disabled = data.get("disabled_skills")
     return UserConfig(
         model=model if isinstance(model, str) else None,
         pinned_models=tuple(m for m in pinned if isinstance(m, str))
@@ -54,6 +57,9 @@ def load_user_config() -> UserConfig:
         compact_at=compact_at
         if isinstance(compact_at, int) and not isinstance(compact_at, bool)
         else None,
+        disabled_skills=tuple(n for n in disabled if isinstance(n, str))
+        if isinstance(disabled, list)
+        else (),
     )
 
 
@@ -73,6 +79,9 @@ def write_user_config(config: UserConfig) -> Path:
         lines.append(f"pinned_models = [{pinned}]")
     if config.compact_at is not None:
         lines.append(f"compact_at = {int(config.compact_at)}")
+    if config.disabled_skills:
+        names = ", ".join(toml_basic_string(n) for n in config.disabled_skills)
+        lines.append(f"disabled_skills = [{names}]")
     for model_id, values in sorted(config.model_settings.items()):
         if not values:
             continue

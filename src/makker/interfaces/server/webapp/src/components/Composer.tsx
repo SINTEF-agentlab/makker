@@ -3,35 +3,56 @@
 // sends; a return key shows once there is something to send, and a stop button while
 // a turn runs.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { SLASH_COMMANDS, type SlashCommand } from "../controller";
+import { SLASH_COMMANDS, callableSkills, type SlashCommand } from "../controller";
 import { useController, useSel } from "../context";
 import { ContextMeter } from "./Context";
 import { ModelControl } from "./Models";
 import { AttachIcon, ReturnIcon, StopIcon } from "../icons";
 import { replyDecision } from "../store";
 
+type MenuEntry = SlashCommand & { skill?: boolean };
+
 export function Composer() {
   const controller = useController();
   const busy = useSel((s) => s.busy);
   const contextOpen = useSel((s) => s.contextView.open);
   const pending = useSel((s) => s.pending);
+  const skillsListing = useSel((s) => s.skills);
 
   const [value, setValue] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
 
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const slashMenu = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const slashItems = useMemo<SlashCommand[]>(
+  // Commands, then the skills a message can call up by name.
+  const menuEntries = useMemo<MenuEntry[]>(
+    () => [
+      ...SLASH_COMMANDS,
+      ...callableSkills(skillsListing).map((s) => ({
+        name: `/${s.name}`,
+        desc: s.description,
+        skill: true,
+      })),
+    ],
+    [skillsListing],
+  );
+  const slashItems = useMemo<MenuEntry[]>(
     () =>
       value.startsWith("/") && !/\s/.test(value)
-        ? SLASH_COMMANDS.filter((c) => c.name.startsWith(value))
+        ? menuEntries.filter((c) => c.name.startsWith(value))
         : [],
-    [value],
+    [value, menuEntries],
   );
   const slashOpen = slashItems.length > 0;
+
+  // Keep the highlighted entry in view as the arrow keys move through a long menu.
+  useEffect(() => {
+    slashMenu.current?.querySelector(".slash-item.active")?.scrollIntoView?.({ block: "nearest" });
+  }, [slashIndex, slashOpen]);
 
   // Only a hint that says something: an empty box needs no label.
   const placeholder = pending && replyDecision(pending.allowed)
@@ -64,8 +85,8 @@ export function Composer() {
     if (controller.send(text)) setValue("");
   };
 
-  const completeSlash = (cmd: SlashCommand) => {
-    setValue(cmd.name + (cmd.hint ? " " : ""));
+  const completeSlash = (cmd: MenuEntry) => {
+    setValue(cmd.name + (cmd.hint || cmd.skill ? " " : ""));
     focus();
   };
 
@@ -111,7 +132,7 @@ export function Composer() {
       if (e.key === "Enter") {
         e.preventDefault();
         // A fully-typed command runs; a partial one completes to the highlighted item.
-        if (SLASH_COMMANDS.some((c) => c.name === value.trim())) return submit();
+        if (menuEntries.some((c) => c.name === value.trim())) return submit();
         return completeSlash(highlighted);
       }
     } else if (e.key === "ArrowUp" && atStart()) {
@@ -137,16 +158,18 @@ export function Composer() {
   return (
     <footer className="composer-wrap">
       {slashOpen ? (
-        <div className="slash-menu">
+        <div className="slash-menu" ref={slashMenu}>
           {slashItems.map((c, i) => (
-            <div
-              key={c.name}
-              className={`slash-item${i === Math.min(slashIndex, slashItems.length - 1) ? " active" : ""}`}
-              onClick={() => completeSlash(c)}
-            >
-              <span className="slash-name">{c.name + (c.hint ? " " + c.hint : "")}</span>
-              <span className="slash-desc">{c.desc}</span>
-            </div>
+            <Fragment key={c.name}>
+              {c.skill && !slashItems[i - 1]?.skill ? <div className="slash-head">Skills</div> : null}
+              <div
+                className={`slash-item${c.skill ? " skill" : ""}${i === Math.min(slashIndex, slashItems.length - 1) ? " active" : ""}`}
+                onClick={() => completeSlash(c)}
+              >
+                <span className="slash-name">{c.name + (c.hint ? " " + c.hint : "")}</span>
+                <span className="slash-desc">{c.desc}</span>
+              </div>
+            </Fragment>
           ))}
         </div>
       ) : null}

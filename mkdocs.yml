@@ -72,6 +72,7 @@ nav:
       - The Julia system image: sysimage.md
       - Filesystem: filesystem.md
       - Memory: memory.md
+      - Skills: skills.md
       - Context handling: context.md
       - The trace database: trace.md
   - Extending the agent:

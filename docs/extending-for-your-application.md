@@ -14,6 +14,9 @@ There are three things you can contribute, independently or together:
 | Tools, skills, subagents, or prompt text (per simulator and per interface) | a `makker.extensions` entry point (a `Capability`) |
 | A web app for your users | a front end over the documented WebSocket/REST protocol |
 
+A skill on its own needs no package: users add their own as described in
+[Skills](skills.md).
+
 The rest of this page shows each one. The agent loop, the server, the Julia
 kernel, and the wire protocol all stay in Makker; you only add data and
 small pieces of glue.

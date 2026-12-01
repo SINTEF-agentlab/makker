@@ -5,7 +5,7 @@
 import { useController, useSel } from "../context";
 import { timeAgo } from "../format";
 import type { VersionInfo } from "../api";
-import { PlusIcon } from "../icons";
+import { PlusIcon, SkillsIcon } from "../icons";
 
 const LIVE_LABEL = "Live: resumes with its Julia session intact";
 
@@ -24,6 +24,9 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
       <div className="sidebar-head" />
       <button className="sidebar-new" title="Start a new chat" onClick={() => controller.newChat()}>
         <PlusIcon /> New chat
+      </button>
+      <button className="sidebar-new sidebar-row" onClick={() => controller.openSkills()}>
+        <SkillsIcon /> Skills
       </button>
       <div className="sidebar-section">Chats</div>
       <div className="sidebar-list">

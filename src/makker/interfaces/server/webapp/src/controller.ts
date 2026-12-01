@@ -11,6 +11,8 @@ import {
   type ModelMenu,
   type ModelSettings,
   type ModelSettingsPatch,
+  type SkillInfo,
+  type SkillsListing,
   type SysimageChoice,
   type UpdateStatus,
 } from "./api";
@@ -37,9 +39,38 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "/approval-mode", hint: "[ask|workspace|auto]", desc: "set the approval policy" },
   { name: "/transcript", hint: "[md]", desc: "download the conversation to share" },
   { name: "/memory", desc: "view the workspace memory" },
+  { name: "/skills", desc: "add skills, or turn them on and off" },
   { name: "/compact", desc: "summarize older turns to free context" },
   { name: "/add-dir", hint: "<path>", desc: "give the agent another folder" },
 ];
+
+/** The skills a message can call up with `/name`: those that load, are on, and
+ *  are the one in use for their name. A command of the same name wins. */
+export function callableSkills(listing: SkillsListing | null): SkillInfo[] {
+  if (!listing) return [];
+  // This folder's and the user's own first, as the Skills dialog lists them.
+  const rank = new Map(listing.folders.map((f, i) => [f.label, -i]));
+  return listing.skills
+    .filter(
+      (s) =>
+        !s.error &&
+        s.enabled &&
+        !s.replaced_by &&
+        !SLASH_COMMANDS.some((c) => c.name === `/${s.name}`),
+    )
+    .sort((a, b) => (rank.get(a.source) ?? 0) - (rank.get(b.source) ?? 0));
+}
+
+/** The leading `/name` words of `text` that call up one of `skills`. */
+export function skillCalls(text: string, skills: SkillInfo[]): string[] {
+  const names = new Set(skills.map((s) => s.name));
+  const calls: string[] = [];
+  for (const word of text.trim().split(/\s+/)) {
+    if (!word.startsWith("/") || !names.has(word.slice(1))) break;
+    calls.push(word.slice(1));
+  }
+  return calls;
+}
 
 const APPROVAL_MODES = ["ask", "workspace", "auto"];
 
@@ -400,11 +431,14 @@ export class Controller {
       if (msg.model && msg.model !== this.s.model) this.s.setModel(msg.model);
       if (this.arrivalNote) this.s.addSysNote(this.arrivalNote);
       this.arrivalNote = null;
+      void this.refreshSkills();
     } else if (msg.type === "model" && msg.model) {
       // The model control shows the switch; no note, so a new chat keeps its examples.
       this.s.setModel(msg.model);
     } else if (msg.type === "turn_end") {
       this.refreshHistory();
+      // The agent may have written a skill this turn.
+      void this.refreshSkills();
       if (!msg.cancelled) this.notifyDone("The agent finished your turn.");
     } else if (msg.type === "ui" && msg.action === HISTORY_CHANGED) {
       this.refreshHistory();
@@ -543,7 +577,9 @@ export class Controller {
   send(text: string): boolean {
     const trimmed = text.trim();
     if (!trimmed) return false;
-    if (trimmed.startsWith("/")) {
+    // `/name` that names a skill is a message that calls it up; anything else
+    // starting with a slash is a command.
+    if (trimmed.startsWith("/") && !skillCalls(trimmed, callableSkills(this.s.skills)).length) {
       this.runSlash(trimmed);
       return true;
     }
@@ -629,6 +665,8 @@ export class Controller {
         return this.transcript(arg === "md" || arg === "markdown" ? "md" : "html");
       case "/memory":
         return this.memory();
+      case "/skills":
+        return this.openSkills();
       case "/compact":
         return this.compact();
       case "/add-dir":
@@ -837,6 +875,65 @@ export class Controller {
     const { sessionId } = this.s;
     if (!sessionId) return this.s.addSysNote("No active session.");
     this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory");
+  }
+
+  // --- skills ---------------------------------------------------------------
+
+  openSkills(): void {
+    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    this.store.setState({ skillsOpen: true });
+    void this.refreshSkills();
+  }
+
+  closeSkills(): void {
+    this.store.setState({ skillsOpen: false });
+  }
+
+  /** Load the session's skills. A stale answer (another session by then) is dropped. */
+  async refreshSkills(): Promise<void> {
+    const { sessionId } = this.s;
+    if (!sessionId) return;
+    const skills = await api.skills(sessionId);
+    if (skills && this.s.sessionId === sessionId) this.store.setState({ skills });
+  }
+
+  /** Run a change to the skills and show the list it answers with. Resolves to the
+   *  server's reason when the change was refused, else null. */
+  async changeSkills(change: (id: string) => Promise<SkillsListing>): Promise<string | null> {
+    const { sessionId } = this.s;
+    if (!sessionId) return "No active session.";
+    try {
+      const skills = await change(sessionId);
+      if (this.s.sessionId === sessionId) this.store.setState({ skills });
+      return null;
+    } catch (e) {
+      return failureMessage(e, "Could not change the skills.");
+    }
+  }
+
+  /** Show a skill's SKILL.md in the side panel. */
+  viewSkill(skill: SkillInfo): void {
+    const { sessionId } = this.s;
+    if (!sessionId) return;
+    this.closeSkills();
+    // A look at a skill, not part of the conversation: no card in the thread.
+    const url = api.skillPageUrl(sessionId, skill.name, skill.source);
+    this.s.pinDoc(url, skill.name, "skill", false);
+  }
+
+  /** Each listed skill as `source/name`, to tell what a change added. */
+  skillKeys(): string[] {
+    return (this.s.skills?.skills ?? []).map((s) => `${s.source}/${s.name}`);
+  }
+
+  /** Put a request to write a skill from this chat in the message box. */
+  askForSkill(scope: "user" | "project" = "user"): void {
+    this.closeSkills();
+    this.composerSink?.(
+      scope === "project"
+        ? "Turn what we did in this chat into a skill for this folder."
+        : "Turn what we did in this chat into a skill I can reuse.",
+    );
   }
 
   /** Open the context view; it loads its report (`refreshContext`) while open. */

@@ -193,6 +193,9 @@
 .sidebar-new:hover {
   background: var(--surface-2);
 }
+.sidebar-new.sidebar-row {
+  margin-top: -0.4rem;
+}
 .sidebar-section {
   font-size: 0.7rem;
   text-transform: uppercase;
@@ -667,6 +670,300 @@ body.canvas-resizing iframe {
   margin: 0.8rem 0 0;
   color: #b91c1c;
   font-size: 0.85rem;
+}
+
+/* --- Skills dialog -------------------------------------------------------- */
+/* Built like the model list: a search, small group titles, plain rows. The list
+   and the form share one frame size, so switching between them moves nothing. */
+
+.modal.skills-dialog {
+  width: 580px;
+  height: min(80vh, 40rem);
+  overflow: hidden;
+}
+.skills-frame {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.skills-dialog .modal-head {
+  margin-bottom: 0.4rem;
+}
+.modal-head-actions,
+.modal-head-title {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.modal-head-title {
+  margin-left: -0.4rem;
+}
+
+.skills-add {
+  position: relative;
+}
+.skills-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 30px;
+  padding: 0 0.6rem 0 0.45rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.82rem;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.skills-add-btn:hover,
+.skills-add-btn[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.model-menu.skills-add-menu {
+  top: calc(100% + 0.3rem);
+  bottom: auto;
+  min-width: 15rem;
+}
+
+.skills-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -0.5rem;
+}
+.skills-list .model-menu-title {
+  padding-left: 0.5rem;
+  padding-top: 0.7rem;
+}
+.skill-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-right: 0.5rem;
+  border-radius: 6px;
+}
+.skill-row:hover {
+  background: var(--surface-2);
+}
+.skill-row.new {
+  animation: skill-new 2.4s ease-out;
+}
+@keyframes skill-new {
+  from {
+    background: var(--accent-soft);
+  }
+}
+.skill-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.skill-open:disabled {
+  cursor: default;
+}
+.skill-name {
+  font-size: 0.85rem;
+}
+.skill-desc {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-row.off .skill-name {
+  color: var(--muted);
+}
+.skill-note {
+  flex: none;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.skill-note.warn {
+  color: #b45309;
+}
+.skill-delete {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+.skill-row:hover .skill-delete,
+.skill-delete:focus-visible {
+  opacity: 1;
+}
+.skill-delete:hover {
+  color: var(--text);
+}
+.skill-text-btn {
+  flex: none;
+  padding: 0.2rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.skill-text-btn:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+.skill-text-btn.danger {
+  color: #dc2626;
+}
+
+.switch {
+  flex: none;
+  position: relative;
+  width: 26px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background 0.15s;
+}
+.switch .knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+.switch.on {
+  background: color-mix(in srgb, var(--accent) 72%, var(--surface));
+}
+.switch.on .knob {
+  transform: translateX(11px);
+}
+.switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.skills-error {
+  margin: 0.5rem 0 0;
+  color: #b91c1c;
+  font-size: 0.82rem;
+}
+/* A file dragged over the dialog. */
+.skills-drop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  font-size: 0.88rem;
+  pointer-events: none;
+}
+
+.skill-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.3rem;
+}
+.skill-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.skill-form label.grow {
+  flex: 1;
+  min-height: 0;
+}
+.skill-form label > span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.skill-form input,
+.skill-form textarea,
+.skill-where select {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+.skill-form textarea {
+  resize: none;
+}
+.skill-form label.grow textarea {
+  flex: 1;
+}
+.skill-form input {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+.skill-form textarea.mono {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.skill-form input:focus,
+.skill-form textarea:focus,
+.skill-where select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.skill-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.skill-form .skill-where {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  margin-right: auto;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.skill-where select {
+  padding: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+}
+.skill-form-foot .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (prefers-color-scheme: dark) {
+  .skill-note.warn {
+    color: #f59e0b;
+  }
+  .skill-text-btn.danger,
+  .skills-error {
+    color: #f87171;
+  }
 }
 
 /* --- Context view ----------------------------------------------------------- */

@@ -80,9 +80,9 @@ def test_build_backend_is_a_single_real_path_backend(tmp_path: Path) -> None:
     assert isinstance(backend.default, LocalShellBackend)
     assert backend.default.virtual_mode is False
     assert backend.routes == {}
-    # Skills are sourced from their real directories (the seam for user/project
-    # skills is appending more real dirs here, last wins).
-    assert skill_sources(adapter) == [
+    # Skills are sourced from their real directories, the bundled ones first
+    # (the user's own follow; see test_skills.py).
+    assert skill_sources(adapter, user_skills=False) == [
         (str(SHARED_SKILLS_DIR), "Built-in"),
         (str(adapter.skills_dir), adapter.display_name),
     ]

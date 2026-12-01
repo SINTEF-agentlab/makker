@@ -99,6 +99,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
   `julia_runtime/Makker` package. The full system prompt is assembled in
   `prompts.py` (each rule stated once).
+- `src/makker/agent/skills.py`: where skills come from (bundled, then the
+  user's `~/.agents/skills`, the state home's `skills/` and the workspace's
+  `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
+  installing or removing one (`makker skills`, `interfaces/cli/skills.py`).
 - `src/makker/simulators/`: adapter dataclass, registry, env bootstrap +
   launch-time preparation (`env_setup.prepare_workspace_env`), shared skills,
   and one folder per simulator (see below).
@@ -119,7 +123,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
   the UI mount; `routes/` holds the REST routers by group (sessions, models,
-  update, artifacts); `stream.py` is the per-session turn WebSocket; `live.py`
+  update, artifacts, skills); `stream.py` is the per-session turn WebSocket; `live.py`
   the live-plot proxy and popout routes; `replay.py` reads a recorded session
   back for the browser; `deps.py` holds the shared state routes read from
   `app.state`, and `urls.py` the base-path URL helpers. The browser UI is a
@@ -215,6 +219,13 @@ silently at runtime. The contacts:
   path stays relative for the backend to resolve, instead of being rooted at
   `/`, and a Windows drive path is accepted. `tests/test_real_paths.py` drives
   the real file tools through it.
+- `agent/skills_middleware.py`: subclasses `SkillsMiddleware` and takes its
+  slot by name. It loads through a fresh stock instance over the folders that
+  exist (a user skills folder often doesn't), drops turned-off skills, and hides
+  `disable-model-invocation` skills from the prompt's list by overriding
+  `modify_request` on a copy of the state. It also quiets the stock loader's
+  logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
+  `tests/test_skills.py` checks both against the real middleware.
 - `tests/test_builder.py`: imports
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the
