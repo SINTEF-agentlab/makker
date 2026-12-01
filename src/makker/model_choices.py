@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from makker.models import PROVIDERS, ModelInfo, ProviderInfo
+from makker.models import ModelInfo, ProviderInfo, providers
 from makker.recent_models import record_recent_model
 
 NEWEST_PER_PROVIDER = 3
@@ -75,7 +75,7 @@ def short_list(
 
     add("Pinned", pinned)
     add("Recent", [current or "", *recent])
-    for name, provider in PROVIDERS.items():
+    for name, provider in providers().items():
         if provider.local or name == "openrouter" or not keyed(provider):
             continue
         newest = [m for m in models if m.provider == name and _general(m)]

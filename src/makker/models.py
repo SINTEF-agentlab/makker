@@ -7,7 +7,8 @@ entries are labelled as unverified. Ollama is discovered from the daemon.
 Any ``provider:model`` string ``init_chat_model`` accepts also works via free-text.
 
 ``PROVIDERS`` holds the per-provider API-key variable and the pip package that
-supplies the LangChain integration.
+supplies the LangChain integration; ``providers()`` adds the OpenAI-compatible
+endpoints the user configured (``endpoints``).
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ class ProviderInfo:
     # Other names the provider's model instances report as their provider (LangChain
     # ``ls_provider``), where that differs from the ``init_chat_model`` prefix.
     aliases: tuple[str, ...] = ()
+    # An OpenAI-compatible endpoint the user configured: where it is.
+    base_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,13 +99,31 @@ PROVIDERS: dict[str, ProviderInfo] = {
 }
 
 
+def providers() -> dict[str, ProviderInfo]:
+    """Every provider a model id can name: the built-in ones, then the endpoints the
+    user configured (``providers.toml``, see ``endpoints``)."""
+    from makker.endpoints import endpoints
+
+    added = {
+        name: ProviderInfo(
+            name,
+            endpoint.label,
+            "langchain-openai",
+            endpoint.key_env_var,
+            base_url=endpoint.base_url,
+        )
+        for name, endpoint in endpoints().items()
+    }
+    return {**PROVIDERS, **added}
+
+
 def provider_key_vars() -> frozenset[str]:
     """The environment variables that hold a model provider's API key.
 
     The agent's shell and Julia kernel run without them, so a command that prints
     its environment cannot put a key into the trace and the transcripts.
     """
-    return frozenset(info.key_env_var for info in PROVIDERS.values() if info.key_env_var)
+    return frozenset(info.key_env_var for info in providers().values() if info.key_env_var)
 
 
 def provider_of(model_id: str) -> str:
@@ -111,7 +132,7 @@ def provider_of(model_id: str) -> str:
 
 
 def provider_info(model_id: str) -> ProviderInfo | None:
-    return PROVIDERS.get(provider_of(model_id))
+    return providers().get(provider_of(model_id))
 
 
 def key_env_var(model_id: str) -> str | None:
@@ -158,6 +179,8 @@ def model_profile(model_id: str) -> dict:
     """
     if provider_of(model_id) == "azure_openai":
         return azure_deployment_profile(model_id.partition(":")[2])
+    if (info := provider_info(model_id)) is not None and info.base_url:
+        return _profile_of(info.name, model_id.partition(":")[2])
     try:
         from langchain.chat_models import init_chat_model
 
@@ -212,7 +235,7 @@ def context_window(model_id: str) -> int | None:
     ``context_budget`` then assumes a window.
     """
     provider, _, name = model_id.partition(":")
-    value = _provider_profiles(provider).get(name, {}).get("max_input_tokens")
+    value = _profile_of(provider, name).get("max_input_tokens")
     if not (isinstance(value, int) and value > 0) and not is_local(model_id):
         value = model_profile(model_id).get("max_input_tokens")
     if isinstance(value, int) and value > 0:
@@ -225,7 +248,7 @@ def bundled_profile(model_id: str) -> dict[str, Any]:
     """The provider package's data for ``model_id``, read without building the
     model (so no key is needed); ``{}`` for a local or unlisted model."""
     provider, _, name = model_id.partition(":")
-    return _provider_profiles(provider).get(name, {})
+    return _profile_of(provider, name)
 
 
 def local_context(model_id: str, *, measure: bool = True) -> int | None:
@@ -256,9 +279,19 @@ def measure_local_context(model_id: str | None) -> None:
             local_context(model_id)
 
 
+def _profile_of(provider: str, name: str) -> dict[str, Any]:
+    """A cloud model's profile: its provider package's data, or for a configured
+    endpoint what the file and the server say of it."""
+    from makker.endpoints import endpoints, model_profile
+
+    if (endpoint := endpoints().get(provider)) is not None:
+        return model_profile(endpoint, name)
+    return _bundled_profiles(provider).get(name, {})
+
+
 @cache
-def _provider_profiles(provider: str) -> dict[str, Any]:
-    """A cloud provider's bundled model profiles, read once per process."""
+def _bundled_profiles(provider: str) -> dict[str, Any]:
+    """A built-in cloud provider's bundled model profiles, read once per process."""
     info = PROVIDERS.get(provider)
     return {} if info is None or info.local else _load_profiles(info.package)
 
@@ -391,6 +424,12 @@ def discover_models() -> dict[str, list[ModelInfo]]:
             models.append(ModelInfo(DEFAULT_MODEL, default_name))
         if models:
             grouped[name] = _newest_first(models)
+    # A configured endpoint offers the models its file names, else those it lists.
+    from makker.endpoints import endpoints, model_profile, served_models
+
+    for name, endpoint in endpoints().items():
+        names = list(endpoint.models) or served_models(endpoint)
+        grouped[name] = [_from_profile(name, m, model_profile(endpoint, m)) for m in names]
     return grouped
 
 
@@ -590,7 +629,7 @@ def missing_provider_error(model_id: str) -> str | None:
 
     if provider_of(model_id):
         return None
-    known = ", ".join(f"`{name}:`" for name in PROVIDERS)
+    known = ", ".join(f"`{name}:`" for name in providers())
     return (
         f"`{model_id}` is missing a provider prefix. Use `provider:model` "
         f"(for example `openai:{model_id}`); known providers are {known}."

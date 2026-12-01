@@ -125,6 +125,7 @@ In the state home (default `~/.local/share/makker/`, created owner-only):
 
 ```
 config.toml              # user config
+providers.toml           # OpenAI-compatible endpoints you add (see models)
 .env                     # saved API keys (owner-only)
 server-token             # the web server's token (owner-only)
 ollama-context.json      # context sizes measured for local Ollama models
