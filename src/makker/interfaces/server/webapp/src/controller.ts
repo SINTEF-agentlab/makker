@@ -811,6 +811,23 @@ export class Controller {
     return null;
   }
 
+  // --- providers (OpenAI-compatible endpoints) --------------------------------
+
+  openProviders(): void {
+    this.closeModelMenu();
+    this.store.setState({ providersOpen: true });
+  }
+
+  closeProviders(): void {
+    this.store.setState({ providersOpen: false });
+  }
+
+  /** After an endpoint was added, changed or removed: its key and its models. */
+  async providersChanged(): Promise<void> {
+    await this.refreshCredentials();
+    await this.refreshAvailableModels();
+  }
+
   /** Close the keys modal. With `retry`, re-run the action the key was blocking. */
   closeKeys(retry: boolean): void {
     const resume = this.keyRetry;

@@ -128,6 +128,24 @@ export interface ModelsResponse {
   models: ModelInfo[];
 }
 
+/** A model an OpenAI-compatible endpoint serves, with its limits under LiteLLM's names. */
+export interface EndpointModel {
+  id: string;
+  max_input_tokens?: number | null;
+  max_output_tokens?: number | null;
+  supports_vision?: boolean | null;
+}
+
+/** An OpenAI-compatible endpoint from `providers.toml` (`GET /providers`). */
+export interface EndpointInfo {
+  name: string;
+  label: string;
+  base_url: string;
+  env_var: string;
+  key_set: boolean;
+  models: EndpointModel[];
+}
+
 /** One provider's API-key state, from `GET /credentials`. */
 export interface CredentialInfo {
   provider: string;
@@ -291,6 +309,25 @@ export const api = {
       provider,
       value,
     }),
+
+  providers: async (): Promise<EndpointInfo[]> => {
+    const data = await getJSON<{ providers: EndpointInfo[] }>("/providers", { providers: [] });
+    return data.providers;
+  },
+
+  probeProvider: (base_url: string, key: string) =>
+    postJSON<{ models: EndpointModel[] }>("/providers/models", { base_url, key }),
+
+  saveProvider: (provider: {
+    name: string;
+    base_url: string;
+    label?: string;
+    key: string;
+    models: EndpointModel[];
+  }) => postJSON<{ name: string; env_var: string }>("/providers", provider),
+
+  deleteProvider: (name: string) =>
+    sendJSON<{ name: string }>("DELETE", `/providers/${encodeURIComponent(name)}`),
 
   history: async (limit = 40): Promise<HistoryEntry[]> => {
     const data = await getJSON<{ sessions: HistoryEntry[] }>(

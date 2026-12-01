@@ -76,7 +76,8 @@ def short_list(
     add("Pinned", pinned)
     add("Recent", [current or "", *recent])
     for name, provider in providers().items():
-        if provider.local or name == "openrouter" or not keyed(provider):
+        # An endpoint the user added is offered whether or not its key is saved yet.
+        if provider.local or name == "openrouter" or not (keyed(provider) or provider.base_url):
             continue
         newest = [m for m in models if m.provider == name and _general(m)]
         newest.sort(key=lambda m: (m.released or "", m.id), reverse=True)

@@ -239,6 +239,15 @@ function ModelMenuPopover() {
               <span className="model-check" />
               <span className="model-name">API keys…</span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="model-row"
+              onClick={() => controller.openProviders()}
+            >
+              <span className="model-check" />
+              <span className="model-name">Add a provider…</span>
+            </button>
           </div>
         </div>
       ) : null}

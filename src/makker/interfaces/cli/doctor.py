@@ -52,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
         required=False,
         help="Simulator to check against (default: workspace config / auto-detect).",
     )
+    parser.add_argument(
+        "--model",
+        help="Model to check (provider:model; default: the one this workspace uses).",
+    )
     add_workspace_flags(parser)
     return parser
 
@@ -80,7 +84,7 @@ def run(args: argparse.Namespace) -> int:
     print(f"makker doctor - workspace: {ws}\n")
 
     julia = _check_julia(report)
-    _check_model_and_key(report, _resolve_model_id(config))
+    _check_model_and_key(report, args.model or _resolve_model_id(config))
     sim_name = _check_simulator(report, sim_name)
     project = _check_julia_project(report, ws)
     _check_simulator_installed(report, project, sim_name)
@@ -162,6 +166,8 @@ def _check_model_and_key(report: _Report, model_id: str) -> None:
         return
     if os.environ.get(env_var):
         report.line(PASS, "Provider API key", f"{env_var} set")
+        if info is not None and info.base_url:
+            _check_endpoint(report, model_id, info.base_url, os.environ[env_var])
     else:
         report.line(
             FAIL,
@@ -169,6 +175,34 @@ def _check_model_and_key(report: _Report, model_id: str) -> None:
             f"{env_var} not set for {label}",
             f"Set it with `makker key {provider_of(model_id) or '<provider>'}`, add it to "
             "your shell or .env, or pick a model in the app to be prompted for it.",
+        )
+
+
+def _check_endpoint(report: _Report, model_id: str, base_url: str, key: str) -> None:
+    """Report whether an OpenAI-compatible endpoint answers, takes the key, and
+    serves the model."""
+    from makker.endpoints import probe
+
+    try:
+        served = {m["id"] for m in probe(base_url, key)}
+    except ValueError as exc:
+        report.line(
+            FAIL,
+            "Endpoint",
+            str(exc),
+            "Check the address in providers.toml and the key, and that this computer "
+            "can reach the server (some are only open from their own network or VPN).",
+        )
+        return
+    name = model_id.partition(":")[2]
+    if name in served:
+        report.line(PASS, "Endpoint", f"{base_url} serves {name}")
+    else:
+        report.line(
+            FAIL,
+            "Endpoint",
+            f"{base_url} does not list {name}",
+            f"Pick one it lists: {', '.join(sorted(served)[:8]) or 'none'}.",
         )
 
 

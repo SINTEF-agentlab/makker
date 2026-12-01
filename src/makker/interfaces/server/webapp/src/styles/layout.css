@@ -672,6 +672,86 @@ body.canvas-resizing iframe {
   font-size: 0.85rem;
 }
 
+/* --- Providers dialog ----------------------------------------------------- */
+
+.modal.providers-dialog {
+  width: 640px;
+}
+.providers-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.9rem;
+}
+.providers-saved-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.providers-saved-row .api-keys-var {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.providers-form {
+  display: grid;
+  gap: 0.55rem;
+}
+.providers-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.providers-form input,
+.providers-models input:not([type="checkbox"]) {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+}
+.providers-form input:focus,
+.providers-models input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.providers-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 0.75rem;
+}
+.providers-actions .btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.providers-models {
+  width: 100%;
+  margin-top: 0.8rem;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.providers-models th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0.2rem 0.3rem;
+}
+.providers-models td {
+  padding: 0.2rem 0.3rem;
+  word-break: break-all;
+}
+.providers-models input[type="number"] {
+  width: 7.5rem;
+}
+
 /* --- Skills dialog -------------------------------------------------------- */
 /* Built like the model list: a search, small group titles, plain rows. The list
    and the form share one frame size, so switching between them moves nothing. */
