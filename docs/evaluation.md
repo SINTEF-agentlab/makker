@@ -56,12 +56,8 @@ the app, which the eval leaves untouched. `--context-window N` runs every
 sample as if that context size were chosen for the model. Memory is
 ephemeral per sample, so runs cannot learn from each other.
 
-An endpoint Makker has no provider for (a self-hosted one, such as
-`openai-api/<service>/<model>`) is reached through Inspect's agent bridge
-instead: Inspect's client answers, and `makker eval` says so when it starts.
-The agent then knows nothing of the endpoint, so it assumes a 200K window
-unless `--context-window` gives the real one, and sends images unless
-`--text-only` says it takes none.
+The eval runs only models Makker has a provider for, and refuses any other
+before it starts: what it can score is what users can run.
 
 Two sample metadata keys opt into heavier setup: `needs_env` instantiates
 the simulator's Julia environment in the workspace (slow on a cold depot),

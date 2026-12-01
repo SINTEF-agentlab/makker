@@ -12,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
 
 inspect_ai = pytest.importorskip("inspect_ai")
 
@@ -29,8 +28,6 @@ from makker.eval.scorers import (  # noqa: E402
 from makker.eval.solver import (  # noqa: E402
     STORE_TRACE_DB,
     STORE_WORKSPACE,
-    _bridge_model,
-    _final_text,
 )
 from makker.simulators import registry  # noqa: E402
 from makker.trace import TraceLog  # noqa: E402
@@ -108,19 +105,6 @@ async def test_artifact_produced_needs_a_nonempty_file(tmp_path: Path) -> None:
     assert (await artifact_produced(".png")(empty, Target(""))).value == "I"
 
 
-def test_final_text_takes_the_last_assistant_message() -> None:
-    messages = [
-        HumanMessage(content="question"),
-        AIMessage(content="first"),
-        HumanMessage(content="follow-up"),
-        AIMessage(
-            content=[{"type": "text", "text": "the answer is"}, {"type": "text", "text": "105"}]
-        ),
-    ]
-    assert _final_text(messages) == "the answer is\n105"
-    assert _final_text([HumanMessage(content="only user")]) == ""
-
-
 def test_eval_targets_map_to_the_models_a_session_builds() -> None:
     from makker.eval.solver import inspect_model, makker_model
 
@@ -128,7 +112,7 @@ def test_eval_targets_map_to_the_models_a_session_builds() -> None:
     assert makker_model("google/gemini-4-hydrogen") == "google_genai:gemini-4-hydrogen"
     assert makker_model("openrouter/qwen/qwen3.8-27b") == "openrouter:qwen/qwen3.8-27b"
     assert makker_model("ollama/qwen3.8:27b") == "ollama:qwen3.8:27b"
-    # Endpoints Makker has no provider for go through the bridge.
+    # Endpoints Makker has no provider for are refused.
     assert makker_model("openai-api/idun/openai/gpt-oss-120b") is None
     assert makker_model("mockllm/model") is None
     for model_id in ("google_genai:gemini-4-hydrogen", "ollama:qwen3.8:27b"):
@@ -150,15 +134,6 @@ def test_inspect_usage_leaves_cached_tokens_out_of_the_input() -> None:
     assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (4, 106, 15_584)
     assert (usage.input_tokens_cache_read, usage.input_tokens_cache_write) == (400, 15_074)
     assert usage.reasoning_tokens == 50
-
-
-async def test_a_session_starts_on_the_bridged_model() -> None:
-    """For an endpoint Makker has no provider for, the solver hands the session a
-    model instance, not an id; sizing a local model before the build must leave it
-    alone rather than parse it as an id."""
-    from makker.session_host import SessionHost
-
-    await SessionHost.measure_model(_bridge_model())
 
 
 def test_runconfig_hashes_the_tunable_inputs() -> None:
@@ -245,8 +220,9 @@ def test_eval_cli_lists_suites_and_rejects_unknown(capsys) -> None:
     for suite in suites:
         assert suite in out
 
-    args = eval_cmd.build_parser().parse_args(["nonexistent", "--model", "mockllm/model"])
+    args = eval_cmd.build_parser().parse_args(["nonexistent", "--model", "anthropic:claude-test"])
     assert eval_cmd.run(args) == 2
+    assert "unknown suite or path: nonexistent" in capsys.readouterr().err
 
 
 def test_golden_env_realigns_a_cached_env_once_per_run(tmp_path: Path, monkeypatch) -> None:
@@ -318,7 +294,7 @@ def test_eval_cli_all_expands_every_builtin_suite(tmp_path: Path, monkeypatch) -
 
     monkeypatch.setattr(inspect_ai, "eval", fake_eval)
     args = eval_cmd.build_parser().parse_args(
-        ["--all", "--model", "mockllm/model", "--log-dir", str(tmp_path)]
+        ["--all", "--model", "anthropic:claude-test", "--log-dir", str(tmp_path)]
     )
 
     assert eval_cmd.run(args) == 0
@@ -349,6 +325,14 @@ def test_eval_cli_runs_task_files_beside_suites(tmp_path: Path, monkeypatch) -> 
     assert [len(run["tasks"]) for run in runs] == [1, 1]
     assert runs[1]["tasks"] == [str(task_file)]
     assert all(run["model"] == ["google/gemini-4-hydrogen"] for run in runs)
+
+
+def test_eval_cli_refuses_a_model_makker_has_no_provider_for(capsys) -> None:
+    from makker.interfaces.cli import eval as eval_cmd
+
+    args = eval_cmd.build_parser().parse_args(["canary", "--model", "openai-api/idun/qwen"])
+    assert eval_cmd.run(args) == 2
+    assert "no provider for openai-api/idun/qwen" in capsys.readouterr().err
 
 
 def test_eval_cli_rejects_all_with_named_suite(capsys) -> None:
@@ -388,24 +372,6 @@ async def test_investigation_recorded_requires_a_linked_tree(tmp_path: Path) -> 
     scored = await investigation_recorded(min_attempts=3, metric="rmse")(wrong_metric, Target(""))
     assert scored.value == "I"
     assert "rmse" in (scored.explanation or "")
-
-
-def test_final_text_strips_the_bridge_internal_capsule() -> None:
-    messages = [
-        AIMessage(
-            content="0.814\n<content-internal>eyJtZXNzYWdlIjogIjQyLjk5In0=</content-internal>"
-        ),
-    ]
-    assert _final_text(messages) == "0.814"
-
-
-def test_final_text_strips_a_redacted_think_signature() -> None:
-    # Gemini replays an encrypted reasoning signature whose base64 carries stray
-    # digits; it must not reach a number-extracting scorer (here the "7" inside).
-    messages = [
-        AIMessage(content='<think redacted="true"> EjQKMgUAY7gHEYty7Pp </think> 2'),
-    ]
-    assert _final_text(messages) == "2"
 
 
 async def test_no_repeated_identical_calls_spots_stuck_loops(tmp_path: Path) -> None:
