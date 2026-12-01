@@ -49,7 +49,8 @@ GitHub Actions workflows:
   `web-ui` (`npm ci`, typecheck, tests, build, then fails if the committed
   `web_dist` differs from the build).
 - `simulators.yml`: runs JuliaKernel (Linux on Julia 1.12 and 1.10, and
-  Windows) and all four simulator integration jobs
+  Windows), with whole eval samples on scripted models
+  (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
   JutulDarcy smoke job also runs real plot tests. Each smoke job instantiates
   its env from current upstream, precompiles, and runs `test_simulators_smoke.py`.
@@ -230,6 +231,14 @@ silently at runtime. The contacts:
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the
   exact tool set the framework installs, since a bump can add or drop one.
+
+## Inspect AI private-surface contact
+
+`eval/solver.py` imports `inspect_ai.model._model.record_and_check_model_usage`
+to charge the calls of a session Makker runs on its own model to the sample, as
+Inspect does for its own (usage, cost, token limit). Imported at module level,
+so a move fails at import; `tests/integration/test_eval_end_to_end.py` checks
+the usage and the limit.
 
 ## WGLMakie private-surface contacts
 

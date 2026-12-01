@@ -185,8 +185,7 @@ bench as the honest comparison.
 
 ## Models in the bench
 
-`makker eval` uses Inspect's model layer, so model ids there take the
-`provider/model` form, preserving any slashes or tags in the model ID, and
-one run can matrix several models. The agent under test runs against the
-bridge regardless of the target provider, which is how the same session
-code serves every model. See [evaluation](evaluation.md).
+`makker eval` takes model ids as the app writes them or in Inspect's
+`provider/model` form, and one run can matrix several models. The agent under
+test runs on the model as a session builds it, with a new user's settings, so
+the bench measures what users get. See [evaluation](evaluation.md).

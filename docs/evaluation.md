@@ -33,7 +33,8 @@ uv run makker eval canary --epochs 5 --epochs-reducer mean,pass_at_2
 runs samples one at a time. Logs land in the Makker home under
 `eval-logs/`. Inspect them with `uv run inspect view --log-dir <dir>`.
 
-`--model` takes Inspect's `provider/model` ids and defaults to the agent's
+`--model` takes a model id as the app writes it (`openrouter:qwen/qwen3.8-27b`)
+or as Inspect does (`openrouter/qwen/qwen3.8-27b`), and defaults to the agent's
 default model. A comma-separated list runs a matrix that can mix cloud and
 local models in one run. The models take turns, one task at a time: a sample
 queued behind another model's session would spend its own time limit waiting.
@@ -42,19 +43,31 @@ queued behind another model's session would spend its own time limit waiting.
 
 The solver (`eval/solver.py`) builds the same stack a real session uses: a
 fresh workspace (with any task fixtures written into it), a Julia kernel, a
-`Session`, `build_agent`, `TurnRunner`. It runs inside Inspect's agent
-bridge, which intercepts the model client, so the eval's `--model` decides
-which provider answers while the agent's tools, skills, prompt, and trace
-run unchanged. Memory is ephemeral per sample, so runs cannot learn from
-each other. The bridge's OpenAI-format usage leaves cached tokens out of the
-input count; the solver counts them back in, because the agent sizes its
-context from that count, as it does in a live session.
+`Session`, `build_agent`, `TurnRunner`. The eval's `--model` is the session's
+model, built and called by Makker as in the app, so the eval sees the client,
+reasoning, output limit, context window and image support a user gets. Each
+call is charged to the sample, so the log's token counts and cost and the
+task's token limit work as they do for Inspect's own calls, and the session's
+conversation is written to the log when it ends.
+
+Each sample runs with the settings of a new user: effort, output length,
+context size and compaction point at their defaults, whatever is saved in
+the app, which the eval leaves untouched. `--context-window N` runs every
+sample as if that context size were chosen for the model. Memory is
+ephemeral per sample, so runs cannot learn from each other.
+
+An endpoint Makker has no provider for (a self-hosted one, such as
+`openai-api/<service>/<model>`) is reached through Inspect's agent bridge
+instead: Inspect's client answers, and `makker eval` says so when it starts.
+The agent then knows nothing of the endpoint, so it assumes a 200K window
+unless `--context-window` gives the real one, and sends images unless
+`--text-only` says it takes none.
 
 Two sample metadata keys opt into heavier setup: `needs_env` instantiates
 the simulator's Julia environment in the workspace (slow on a cold depot),
 and `needs_display` starts a virtual display for plotting. A third,
-`context_window`, runs the agent as if its model had that many tokens of
-context, so a task of ordinary length fills it and the offloading and
+`context_window`, runs the agent as if that context size were chosen for its
+model, so a task of ordinary length fills it and the offloading and
 compaction of a long session happen within minutes.
 
 ## Scoring: the trace, not the story
@@ -319,11 +332,9 @@ memory. Two graduations when the trust level drops:
 
 ## Current limits
 
-- OpenAI, Anthropic, Google, and Ollama targets are verified working.
-  Gemini needs a local workaround for an Inspect bug, where thought
-  signatures cross the bridge as urlsafe base64 but are decoded as
-  standard. `eval/_gemini_compat.py` patches the decode and should be
-  removed once fixed upstream.
+- Inspect's message limit is checked when the session ends and its
+  conversation reaches the log, not while it runs: a sample over it is
+  marked limited and goes unscored. Time and token limits stop a session.
 - Samples run serially. The agent's workspace root is process-global, so
   parallelism needs per-sample isolation first.
 - The first `needs_env` run per simulator pays a full env instantiate on a

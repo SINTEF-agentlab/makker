@@ -121,33 +121,44 @@ def test_final_text_takes_the_last_assistant_message() -> None:
     assert _final_text([HumanMessage(content="only user")]) == ""
 
 
-def test_openai_eval_uses_native_responses_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
-    from makker.eval import solver
+def test_eval_targets_map_to_the_models_a_session_builds() -> None:
+    from makker.eval.solver import inspect_model, makker_model
 
-    monkeypatch.setattr(solver, "get_model", lambda: "openai/gpt-6-sol")
-    model = _bridge_model()
-    assert model.model_name == "inspect"
-    assert model.use_responses_api is True
+    assert makker_model("anthropic/claude-sonnet-5-5") == "anthropic:claude-sonnet-5-5"
+    assert makker_model("google/gemini-4-hydrogen") == "google_genai:gemini-4-hydrogen"
+    assert makker_model("openrouter/qwen/qwen3.8-27b") == "openrouter:qwen/qwen3.8-27b"
+    assert makker_model("ollama/qwen3.8:27b") == "ollama:qwen3.8:27b"
+    # Endpoints Makker has no provider for go through the bridge.
+    assert makker_model("openai-api/idun/openai/gpt-oss-120b") is None
+    assert makker_model("mockllm/model") is None
+    for model_id in ("google_genai:gemini-4-hydrogen", "ollama:qwen3.8:27b"):
+        assert makker_model(inspect_model(model_id)) == model_id
 
 
-async def test_the_bridged_model_counts_cached_input(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The bridge's OpenAI-format usage leaves cached tokens out of the input; the
-    agent sizes its context from the input, so the model counts them back in."""
-    from langchain_core.outputs import ChatGeneration, ChatResult
+def test_inspect_usage_leaves_cached_tokens_out_of_the_input() -> None:
+    from makker.eval.solver import inspect_usage
 
-    from makker.eval import solver
+    usage = inspect_usage(
+        {
+            "input_tokens": 15_478,
+            "output_tokens": 106,
+            "total_tokens": 15_584,
+            "input_token_details": {"cache_read": 400, "cache_creation": 15_074},
+            "output_token_details": {"reasoning": 50},
+        }
+    )
+    assert (usage.input_tokens, usage.output_tokens, usage.total_tokens) == (4, 106, 15_584)
+    assert (usage.input_tokens_cache_read, usage.input_tokens_cache_write) == (400, 15_074)
+    assert usage.reasoning_tokens == 50
 
-    monkeypatch.setattr(solver, "get_model", lambda: "openai/gpt-6-sol")
-    model = _bridge_model()
-    usage = {"input_tokens": 3, "output_tokens": 23, "total_tokens": 28_996}
-    message = AIMessage(content="ok", usage_metadata=usage)
 
-    async def reply(self: object, *args: object, **kwargs: object) -> ChatResult:
-        return ChatResult(generations=[ChatGeneration(message=message)])
+async def test_a_session_starts_on_the_bridged_model() -> None:
+    """For an endpoint Makker has no provider for, the solver hands the session a
+    model instance, not an id; sizing a local model before the build must leave it
+    alone rather than parse it as an id."""
+    from makker.session_host import SessionHost
 
-    monkeypatch.setattr(type(model).__mro__[2], "_agenerate", reply)
-    result = await model._agenerate([])
-    assert result.generations[0].message.usage_metadata["input_tokens"] == 28_973
+    await SessionHost.measure_model(_bridge_model())
 
 
 def test_runconfig_hashes_the_tunable_inputs() -> None:
@@ -286,15 +297,6 @@ def test_golden_env_realigns_a_cached_env_once_per_run(tmp_path: Path, monkeypat
     assert len(aligned) == 2  # fresh + cached, aligned once each, not on the repeat
 
 
-def test_eval_cli_model_defaults_to_the_agent_default() -> None:
-    from makker.interfaces.cli.eval import _default_inspect_model
-    from makker.models import DEFAULT_MODEL
-
-    default = _default_inspect_model()
-    assert default.split("/", 1)[1] == DEFAULT_MODEL.partition(":")[2]
-    assert ":" not in default.split("/", 1)[0]
-
-
 def test_eval_cli_accepts_all_suites_flag() -> None:
     from makker.interfaces.cli import eval as eval_cmd
 
@@ -326,6 +328,27 @@ def test_eval_cli_all_expands_every_builtin_suite(tmp_path: Path, monkeypatch) -
     # Sessions run one at a time, so tasks must too: a sample queued behind
     # another task's session would spend its own time limit waiting.
     assert captured["max_tasks"] == 1
+
+
+def test_eval_cli_runs_task_files_beside_suites(tmp_path: Path, monkeypatch) -> None:
+    """Inspect drops the paths from a list that holds tasks; the CLI runs them apart.
+    Model ids are taken as the app writes them."""
+    import inspect_ai
+
+    from makker.interfaces.cli import eval as eval_cmd
+
+    runs: list[dict[str, object]] = []
+    monkeypatch.setattr(inspect_ai, "eval", lambda **kwargs: runs.append(kwargs) or [])
+    task_file = tmp_path / "mine.py"
+    task_file.write_text("", encoding="utf-8")
+    args = eval_cmd.build_parser().parse_args(
+        ["canary", str(task_file), "--model", "google_genai:gemini-4-hydrogen"]
+    )
+
+    assert eval_cmd.run(args) == 0
+    assert [len(run["tasks"]) for run in runs] == [1, 1]
+    assert runs[1]["tasks"] == [str(task_file)]
+    assert all(run["model"] == ["google/gemini-4-hydrogen"] for run in runs)
 
 
 def test_eval_cli_rejects_all_with_named_suite(capsys) -> None:
@@ -365,20 +388,6 @@ async def test_investigation_recorded_requires_a_linked_tree(tmp_path: Path) -> 
     scored = await investigation_recorded(min_attempts=3, metric="rmse")(wrong_metric, Target(""))
     assert scored.value == "I"
     assert "rmse" in (scored.explanation or "")
-
-
-def test_tolerant_b64decode_accepts_both_alphabets() -> None:
-    import base64
-
-    from makker.eval._gemini_compat import tolerant_b64decode
-
-    # Bytes whose encoding exercises the urlsafe alphabet ('-' and '_').
-    raw = bytes(range(251, 256)) * 3
-    urlsafe_unpadded = base64.urlsafe_b64encode(raw).rstrip(b"=")
-    assert tolerant_b64decode(urlsafe_unpadded) == raw
-    assert tolerant_b64decode(base64.urlsafe_b64encode(raw).decode()) == raw
-    # Valid standard base64 decodes exactly as before.
-    assert tolerant_b64decode(base64.b64encode(raw)) == raw
 
 
 def test_final_text_strips_the_bridge_internal_capsule() -> None:
