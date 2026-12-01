@@ -58,7 +58,7 @@ def filesystem_source() -> Task:
                 # The reported source path always contains the package name, so a
                 # correct round-trip names it. The path itself is not pinned.
                 target=package,
-                metadata={"needs_env": True, "simulator": sim},
+                metadata={"skills": ["workspace-and-source"], "needs_env": True, "simulator": sim},
             )
         )
     return Task(

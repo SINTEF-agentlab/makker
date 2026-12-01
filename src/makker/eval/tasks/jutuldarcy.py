@@ -38,6 +38,7 @@ def jutuldarcy() -> Task:
                 "two numbers between 0 and 1."
             ),
             metadata={
+                "skills": ["jutuldarcy-overview"],
                 "answer": {
                     "saturation_min": "the lowest final water saturation in the column",
                     "saturation_max": "the highest final water saturation in the column",
@@ -77,6 +78,7 @@ def jutuldarcy_rate_change() -> Task:
             "of each run, in bar: base case first, then halved."
         ),
         metadata={
+            "skills": ["jutuldarcy-overview", "jutuldarcy-wells"],
             "answer": {
                 "base_pressure": "the final average pressure of the base case, in bar",
                 "halved_pressure": "the final average pressure of the halved-rate case, in bar",
@@ -128,6 +130,7 @@ def jutuldarcy_unit_conversion() -> Task:
             "pressure."
         ),
         metadata={
+            "skills": ["jutuldarcy-overview", "jutuldarcy-wells"],
             "answer": {"pressure": "the final average reservoir pressure, in bar"},
             "needs_env": True,
             # Recorded into the session trace so a later review can judge the answer

@@ -15,9 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-pytest.importorskip("inspect_ai")
-
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
@@ -169,3 +166,168 @@ def test_a_sample_plots_the_way_its_surface_does(
     # Served live from the session's plot server with no browser connected, or saved.
     lead = "served a live interactive plot" if surface == "web" else "saved plot to"
     assert reply.startswith(lead), reply
+
+
+def _skill_folder(tmp_path: Path, name: str = "sum-rates") -> Path:
+    """A skill with a trigger query and a case that needs an input file."""
+    folder = tmp_path / "my-skills" / name
+    (folder / "evals" / "files").mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Sum a column of rates. Use for rate totals.\n---\n\n"
+        "Read the file, then add the rates up in Julia.\n",
+        encoding="utf-8",
+    )
+    (folder / "evals" / "files" / "rates.csv").write_text("t,rate\n0,1\n1,2\n", encoding="utf-8")
+    (folder / "evals" / "eval_queries.json").write_text(
+        json.dumps(
+            [{"query": "What do the rates in rates.csv add up to?", "should_trigger": True}]
+        ),
+        encoding="utf-8",
+    )
+    (folder / "evals" / "evals.json").write_text(
+        json.dumps(
+            {
+                "skill_name": name,
+                "evals": [
+                    {
+                        "id": 1,
+                        "prompt": "Add up the rates.",
+                        "files": ["evals/files/rates.csv"],
+                        "assertions": ["The reply says the rates add up to 3"],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return folder
+
+
+def test_a_trigger_query_stops_once_the_skill_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.eval.skill_tests import (
+        Arm,
+        arm_environment,
+        load_skill_tests,
+        trigger_results,
+        trigger_task,
+    )
+
+    folder = _skill_folder(tmp_path)
+    _built(
+        monkeypatch,
+        _reply(tool="read_file", file_path="/anywhere/sum-rates/SKILL.md"),
+        _reply("not reached"),
+    )
+    task = trigger_task(load_skill_tests(folder), simulator="jutuldarcy", runs=2)
+    with arm_environment(Arm("with skill", (str(folder),))):
+        log = _run(task, "mockllm/model", tmp_path, monkeypatch)
+
+    [result] = trigger_results([log])
+    assert (result.loaded, result.runs, result.passed) == (2, 2, True)
+    for sample in log.samples:
+        # Stopped at the read: one model call each, and no reply.
+        assert sample.model_usage["mockllm/model"].total_tokens == _USAGE["total_tokens"]
+        runconfig = sample.store[STORE_RUNCONFIG]
+        assert runconfig["skills_under_test"] == ["sum-rates"]
+        assert "sum-rates" in runconfig["skills_sha256"]
+
+
+def test_a_trigger_query_the_agent_answers_without_the_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.eval.skill_tests import (
+        Arm,
+        arm_environment,
+        load_skill_tests,
+        trigger_results,
+        trigger_task,
+    )
+
+    folder = _skill_folder(tmp_path)
+    _built(monkeypatch, _reply("They add up to 3."))
+    task = trigger_task(load_skill_tests(folder), simulator="jutuldarcy", runs=1)
+    with arm_environment(Arm("with skill", (str(folder),))):
+        log = _run(task, "mockllm/model", tmp_path, monkeypatch)
+
+    [result] = trigger_results([log])
+    assert (result.loaded, result.runs, result.passed) == (0, 1, False)
+    assert log.samples[0].scores["skill_triggered"].value == "I"
+
+
+def test_a_case_runs_with_the_skill_and_without(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.agent import builder
+    from makker.eval import solver
+    from makker.eval.skill_tests import (
+        arm_environment,
+        case_tasks,
+        load_skill_tests,
+        render_comparison,
+        skill_arms,
+    )
+    from makker.lab.fakes import make_scripted_model
+
+    folder = _skill_folder(tmp_path)
+    grader = "anthropic:claude-grader-test"
+    verdict = AIMessage(content='{"assertion_results": [{"passed": true, "evidence": "says 3"}]}')
+    agent = (_reply(tool="read_file", file_path="rates.csv"), _reply("They add up to 3."))
+    resolve = builder._resolve_model_for_agent
+    monkeypatch.setattr(solver, "makker_model", lambda _name: _TARGET)
+    monkeypatch.setattr(
+        builder,
+        "_resolve_model_for_agent",
+        lambda model: (
+            make_scripted_model([verdict])
+            if model == grader
+            else make_scripted_model(list(agent))
+            if model == _TARGET
+            else resolve(model)
+        ),
+    )
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    tests = load_skill_tests(folder)
+    results = {}
+    for arm in skill_arms(str(folder)):
+        with arm_environment(arm):
+            [log] = inspect_eval(
+                case_tasks(tests, simulator="jutuldarcy", grader=grader),
+                model="mockllm/model",
+                log_dir=str(tmp_path / "logs"),
+                display="none",
+            )
+        assert log.status == "success", log.error
+        results[arm.label] = [log]
+
+    for label, [log] in results.items():
+        sample = log.samples[0]
+        assert sample.input.endswith("Input files: rates.csv")
+        assert sample.scores["assertions_hold"].value == "C", sample.scores
+        # The input file was in the workspace: the agent's read of it worked.
+        [read] = [m.text for m in sample.messages if m.role == "tool"]
+        assert "0,1" in read, (label, read)
+        under_test = sample.store[STORE_RUNCONFIG]["skills_under_test"]
+        assert under_test == (["sum-rates"] if label == "with skill" else [])
+    table = render_comparison(results, skill="sum-rates")
+    assert table.splitlines()[0].split() == ["with", "skill", "without"]
+    assert "1/1" in table
+
+
+def test_a_run_without_a_bundled_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from makker.eval.skill_tests import arm_environment, skill_arms
+
+    _built(monkeypatch, _reply("hi"))
+    _, without = skill_arms("ensembles")
+    with arm_environment(without):
+        log = _run(
+            Task(dataset=[Sample(input="Say hi.")], solver=makker_solver()),
+            "mockllm/model",
+            tmp_path,
+            monkeypatch,
+        )
+    runconfig = log.samples[0].store[STORE_RUNCONFIG]
+    assert runconfig["skills_off"] == ["ensembles"]
+    assert "ensembles" not in runconfig["skills_sha256"]
+    assert "plotting-basics" in runconfig["skills_sha256"]

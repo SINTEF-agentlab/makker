@@ -18,6 +18,7 @@ from pathlib import Path
 from inspect_ai.scorer import (
     CORRECT,
     INCORRECT,
+    NOANSWER,
     Score,
     Scorer,
     Target,
@@ -29,7 +30,12 @@ from inspect_ai.scorer import (
 from inspect_ai.solver import TaskState
 
 from makker.eval import answer
-from makker.eval.solver import STORE_OUTPUT_DIR, STORE_TRACE_DB, STORE_WORKSPACE
+from makker.eval.solver import (
+    STORE_OUTPUT_DIR,
+    STORE_SKILLS_USED,
+    STORE_TRACE_DB,
+    STORE_WORKSPACE,
+)
 from makker.trace import Event, schema
 
 # A matched snippet is truncated before it goes into a Score's human-readable
@@ -785,5 +791,184 @@ def julia_probe_count() -> Scorer:
             and _PROBE.search(str((payload.get("args") or {}).get("code", "")))
         )
         return Score(value=count, explanation=f"{count} API-probe REPL calls")
+
+    return score
+
+
+# ---------------------------------------------------------------------------
+# Skills.
+
+
+def _skills_used(state: TaskState) -> list[str]:
+    """The skills the agent read in this sample, or its prompt called up."""
+    return list(state.store.get(STORE_SKILLS_USED) or [])
+
+
+@scorer(metrics=[accuracy()])
+def skill_triggered(name: str) -> Scorer:
+    """Pass when the agent loaded skill ``name`` (read its ``SKILL.md``, or the
+    prompt called it up) exactly when the sample's ``should_trigger`` says so."""
+
+    async def score(state: TaskState, target: Target) -> Score:
+        used = _skills_used(state)
+        loaded = name in used
+        should = bool(state.metadata.get("should_trigger", True))
+        return Score(
+            value=CORRECT if loaded == should else INCORRECT,
+            explanation=f"read {', '.join(used) if used else 'no skill'}",
+            metadata={"triggered": loaded},
+        )
+
+    return score
+
+
+@scorer(metrics=[mean()])
+def skill_read(name: str) -> Scorer:
+    """1 when the agent loaded skill ``name`` in the sample, else 0: a diagnostic."""
+
+    async def score(state: TaskState, target: Target) -> Score:
+        used = _skills_used(state)
+        return Score(
+            value=int(name in used),
+            explanation=f"read {', '.join(used) if used else 'no skill'}",
+        )
+
+    return score
+
+
+_GRADER_SYSTEM = """\
+You grade an AI agent's work against a list of assertions. Decide each one from the \
+evidence: the task, the agent's session (its messages, tool calls and their results), \
+and the files it left. An assertion the evidence does not show is false. Cite the \
+evidence: quote the output or name the file or call.
+
+Reply with JSON only, one entry per assertion, in their order:
+{"assertion_results": [{"text": "<the assertion>", "passed": true, "evidence": "<why>"}]}"""
+
+# What the grader is shown of a session: its transcript up to a size, and the text
+# of small files the agent left.
+_GRADER_TRANSCRIPT = 80_000
+_GRADER_FILE = 8_000
+_GRADER_FILES = 40_000
+_TEXT_SUFFIXES = frozenset(
+    [
+        ".txt",
+        ".md",
+        ".csv",
+        ".tsv",
+        ".json",
+        ".jl",
+        ".py",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".log",
+        ".m",
+        ".r",
+        ".sh",
+        ".html",
+        ".tex",
+    ]
+)
+
+
+def _files_left(state: TaskState) -> str:
+    """The files in the sample's workspace and output folder, with the text of small ones."""
+    lines: list[str] = []
+    budget = _GRADER_FILES
+    seen: set[Path] = set()
+    for key in (STORE_WORKSPACE, STORE_OUTPUT_DIR):
+        root = state.store.get(key)
+        if not root or not Path(root).is_dir():
+            continue
+        for path in sorted(Path(root).rglob("*")):
+            rel = path.relative_to(root)
+            if not path.is_file() or any(p.startswith(".") for p in rel.parts):
+                continue
+            if path.resolve() in seen:
+                continue
+            seen.add(path.resolve())
+            size = path.stat().st_size
+            lines.append(f"- {path} ({size} bytes)")
+            if path.suffix.lower() in _TEXT_SUFFIXES and size <= min(_GRADER_FILE, budget):
+                budget -= size
+                lines.append("```\n" + path.read_text(encoding="utf-8", errors="replace") + "\n```")
+    return "\n".join(lines) or "(none)"
+
+
+def _grading_prompt(state: TaskState, assertions: list[str]) -> str:
+    from makker.transcript import render_markdown
+
+    transcript = render_markdown(_trace_events(state)).strip() or "(no trace)"
+    if len(transcript) > _GRADER_TRANSCRIPT:
+        head = _GRADER_TRANSCRIPT // 4
+        transcript = (
+            transcript[:head]
+            + "\n\n(transcript trimmed)\n\n"
+            + transcript[-(_GRADER_TRANSCRIPT - head) :]
+        )
+    numbered = "\n".join(f"{i}. {text}" for i, text in enumerate(assertions, 1))
+    return (
+        f"## Task\n\n{state.input_text}\n\n## Session\n\n{transcript}\n\n"
+        f"## Final reply\n\n{state.output.completion or '(none)'}\n\n"
+        f"## Files left\n\n{_files_left(state)}\n\n## Assertions\n\n{numbered}"
+    )
+
+
+def _assertion_results(reply: str, assertions: list[str]) -> list[dict]:
+    """The grader's verdict on each assertion, in order; one it skipped is false."""
+    from makker.review.reviewer import _extract_json
+
+    given = _extract_json(reply).get("assertion_results") or []
+    results = []
+    for i, text in enumerate(assertions):
+        item = given[i] if i < len(given) and isinstance(given[i], dict) else {}
+        results.append(
+            {
+                "text": text,
+                "passed": item.get("passed") is True,
+                "evidence": str(item.get("evidence") or "the grader gave no verdict"),
+            }
+        )
+    return results
+
+
+@scorer(metrics=[accuracy()])
+def assertions_hold(assertions: list[str], grader: str | None = None) -> Scorer:
+    """Pass when a model judges every assertion true of what the agent did.
+
+    The Agent Skills way of grading a skill's test case: plain-language statements
+    about the result, each judged from the session and the files it left, with the
+    evidence. ``grader`` is a Makker model id; by default the model under test.
+    """
+
+    async def score(state: TaskState, target: Target) -> Score:
+        from inspect_ai.model import get_model
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        from makker.agent.builder import chat_model
+        from makker.eval.solver import makker_model
+        from makker.trace.messages import content_to_str
+
+        model_id = grader or makker_model(str(get_model()))
+        try:
+            reply = await chat_model(model_id).ainvoke(
+                [
+                    SystemMessage(content=_GRADER_SYSTEM),
+                    HumanMessage(content=_grading_prompt(state, assertions)),
+                ]
+            )
+            results = _assertion_results(content_to_str(reply.content), assertions)
+        except Exception as exc:
+            return Score(value=NOANSWER, explanation=f"the grader failed: {exc}")
+        passed = sum(result["passed"] for result in results)
+        failed = "".join(
+            f"\nfalse: {r['text']} ({r['evidence']})" for r in results if not r["passed"]
+        )
+        return Score(
+            value=CORRECT if passed == len(results) else INCORRECT,
+            explanation=f"{passed}/{len(results)} assertions hold{failed}",
+            metadata={"assertion_results": results, "passed": passed, "total": len(results)},
+        )
 
     return score

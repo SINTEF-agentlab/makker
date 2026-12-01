@@ -49,6 +49,9 @@ dependencies = [
     # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
     # and reports render math to MathML without a browser (transcript/math.py).
     "dukpy>=0.6",
+    # The eval runner (`makker eval`, `makker skills test`). GPT-6 support landed in
+    # 0.3.263; <0.4 guards the next breaking line.
+    "inspect-ai>=0.3.263,<0.4",
 ]
 
 [project.urls]
@@ -61,13 +64,9 @@ Issues = "https://github.com/SINTEF-agentlab/makker/issues"
 makker = "makker.__main__:main"
 
 [project.optional-dependencies]
-eval = [
-    # GPT-6 support landed in 0.3.263; <0.4 guards the next breaking line.
-    "inspect-ai>=0.3.263,<0.4",
-    # Floors the agent bridge enforces on the patched client libraries.
-    "openai>=3.1.0",
-    "anthropic>=1.0.0",
-]
+# Empty: the eval runner is part of every install now. Kept so `makker[eval]` and
+# `--extra eval` from before still resolve.
+eval = []
 
 [dependency-groups]
 dev = [

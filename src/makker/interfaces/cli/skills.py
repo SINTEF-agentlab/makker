@@ -1,8 +1,9 @@
-"""``makker skills``: list, add, remove, and turn skills on and off.
+"""``makker skills``: list, add, remove, turn on and off, and test skills.
 
 Skills are folders with a ``SKILL.md`` (see ``makker.agent.skills`` for where
 Makker finds them). Every change counts from the agent's next message, in a
-session that is already running too.
+session that is already running too. ``test`` runs the tests in a skill's
+``evals/`` folder (see ``makker.eval.skill_tests``).
 """
 
 from __future__ import annotations
@@ -28,7 +29,10 @@ from makker.interfaces.cli._helpers import add_workspace_flags, folder_simulator
 from makker.paths import workspace_root
 from makker.simulators import registry
 
-ACTIONS = ("list", "add", "remove", "enable", "disable")
+ACTIONS = ("list", "add", "remove", "enable", "disable", "test")
+
+# The simulator a skill that belongs to none is tested on, when the folder names none.
+_EVAL_SIMULATOR = "jutuldarcy"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,17 +48,37 @@ def build_parser() -> argparse.ArgumentParser:
             "  makker skills add ./my-skill            (a folder, a .zip, or a SKILL.md)\n"
             "  makker skills add ./my-skill --project  (only for this folder)\n"
             "  makker skills disable pdf\n"
-            "  makker skills remove my-skill"
+            "  makker skills remove my-skill\n"
+            "  makker skills test my-skill               (its evals/, with and without it)"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("action", nargs="?", default="list", choices=ACTIONS)
-    parser.add_argument("target", nargs="?", help="A path for add, a skill name otherwise.")
+    parser.add_argument(
+        "target", nargs="?", help="A path for add, a skill name (or folder, for test) otherwise."
+    )
     parser.add_argument(
         "--project",
         action="store_true",
         help="add: put the skill in this folder's .agents/skills instead of your own skills.",
     )
+    test = parser.add_argument_group("test")
+    test.add_argument(
+        "--model", help="The model to test on, as in the app (default: the app's default)."
+    )
+    test.add_argument(
+        "--runs", type=int, default=3, help="Runs per trigger query (default %(default)s)."
+    )
+    test.add_argument(
+        "--epochs", type=int, default=1, help="Runs per case and arm (default %(default)s)."
+    )
+    only = test.add_mutually_exclusive_group()
+    only.add_argument("--triggers-only", action="store_true", help="Only the trigger queries.")
+    only.add_argument("--cases-only", action="store_true", help="Only the cases.")
+    test.add_argument(
+        "--grader", help="The model that judges assertions (default: the one under test)."
+    )
+    test.add_argument("--log-dir", type=Path, help="Where the eval logs go.")
     add_workspace_flags(parser)
     return parser
 
@@ -68,12 +92,14 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: `makker skills {args.action}` needs {what}.", file=sys.stderr)
         return 2
     try:
+        if args.action == "test":
+            return _test(args.target, ws, args)
         if args.action == "add":
             return _add(Path(args.target).expanduser(), ws, project=args.project)
         if args.action == "remove":
             return _remove(args.target, ws)
         return _set_enabled(args.target, ws, enabled=args.action == "enable")
-    except SkillInstallError as exc:
+    except (SkillInstallError, ValueError) as exc:  # SkillTestError is a ValueError
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -146,6 +172,133 @@ def _set_enabled(name: str, ws: Path, *, enabled: bool) -> int:
     set_skill_enabled(name, enabled)
     print(f"Turned {name} {'on' if enabled else 'off'} in every folder.")
     return 0
+
+
+def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
+    """Run a skill's tests: its trigger queries, then its cases with it and without."""
+    from makker.agent.skills import read_skill
+    from makker.eval.skill_tests import (
+        arm_environment,
+        bench_tasks,
+        bundled_skill_names,
+        case_tasks,
+        load_skill_tests,
+        render_comparison,
+        render_triggers,
+        skill_arms,
+        trigger_results,
+        trigger_task,
+    )
+    from makker.interfaces.cli.eval import (
+        eval_log_dir,
+        eval_models,
+        finish_eval,
+        prepare_eval_environment,
+        run_eval,
+    )
+    from makker.surfaces import EVAL_SURFACES
+
+    folder = Path(target).expanduser()
+    if (folder / "SKILL.md").is_file():
+        skill = read_skill(folder / "SKILL.md")
+    else:
+        skill = next((s for s in _in_use(ws) if s.name == target), None)
+        if skill is None:
+            raise SkillInstallError(f"no skill named {target!r} here")
+    folder = skill.path.parent.resolve()
+    simulator, bundled = _home_of(folder, ws)
+    tests = load_skill_tests(folder)
+    bench = bench_tasks(skill.name) if bundled and not args.triggers_only else []
+    queries = tests.queries if not args.cases_only else ()
+    cases = tests.cases if not args.triggers_only else ()
+    if not (queries or cases or bench):
+        print(
+            f"{skill.name} has no tests to run. Add trigger queries in "
+            f"{_short(str(folder / 'evals' / 'eval_queries.json'))} or cases in "
+            f"{_short(str(folder / 'evals' / 'evals.json'))}.",
+            file=sys.stderr,
+        )
+        return 2
+    models = eval_models(args.model)
+    prepare_eval_environment(EVAL_SURFACES[0])
+    log_dir = eval_log_dir(args.log_dir)
+    # A skill that comes with Makker is in every run, and turned off for the one
+    # without; any other is added for the run with it.
+    with_skill, without = skill_arms(skill.name if bundled else str(folder))
+    print(f"Testing {skill.name} ({_short(str(folder))}) on {models[0]}, simulator {simulator}.")
+    if skill.name in bundled_skill_names() and not bundled:
+        print("It replaces the built-in skill of that name, which the run without it uses.")
+
+    logs: list = []
+    failed = False
+    if queries:
+        with arm_environment(with_skill):
+            run = run_eval(
+                [trigger_task(tests, simulator=simulator, runs=args.runs)],
+                models=models[:1],
+                log_dir=log_dir,
+            )
+        logs += run
+        results = trigger_results(run)
+        failed |= not all(r.passed for r in results)
+        print(f"\nTrigger queries ({args.runs} runs each)\n" + render_triggers(results))
+    if cases or bench:
+        compared: dict[str, list] = {}
+        for arm in (with_skill, without):
+            # Built again for each arm: a task runs once.
+            tasks = [
+                *case_tasks(tests, simulator=simulator, grader=_grader(args.grader)),
+                *(bench_tasks(skill.name) if bench else []),
+            ]
+            with arm_environment(arm):
+                compared[arm.label] = run_eval(
+                    tasks, models=models[:1], log_dir=log_dir, epochs=args.epochs
+                )
+        logs += [log for run in compared.values() for log in run]
+        failed |= _any_failed(compared[with_skill.label])
+        print("\nCases\n" + render_comparison(compared, skill=skill.name))
+    finish_eval(logs, log_dir)
+    return 1 if failed or any(log.status != "success" for log in logs) else 0
+
+
+def _in_use(ws: Path) -> list:
+    """The skills a session here would load, by name, whether on or off."""
+    from makker.agent.skills import scan_skills, winning_skills
+
+    return winning_skills(scan_skills(_sources(ws)))
+
+
+def _home_of(folder: Path, ws: Path) -> tuple[str, bool]:
+    """The simulator to test a skill on, and whether the skill comes with Makker:
+    the simulator it comes with, else the folder's, else the eval's default."""
+    from makker.paths import SHARED_SKILLS_DIR
+
+    for name in registry.names():
+        if folder.is_relative_to(registry.get(name).skills_dir.resolve()):
+            return name, True
+    bundled = folder.is_relative_to(SHARED_SKILLS_DIR.resolve())
+    name = folder_simulator(None, ws)
+    return (name if name in registry.names() else _EVAL_SIMULATOR), bundled
+
+
+def _grader(model: str | None) -> str | None:
+    """The grader as a Makker model id."""
+    if model is None:
+        return None
+    from makker.eval.solver import makker_model
+    from makker.interfaces.cli.eval import eval_models
+
+    return makker_model(eval_models(model)[0])
+
+
+def _any_failed(logs: list) -> bool:
+    from makker.eval.report import _classify
+
+    return any(
+        _classify(s, {k: str(v.value) for k, v in (s.scores or {}).items()})[0] == "fail"
+        for log in logs
+        for s in log.samples or []
+    )
 
 
 def _short(path: str) -> str:

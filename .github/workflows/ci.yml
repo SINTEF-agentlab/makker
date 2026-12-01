@@ -80,7 +80,7 @@ jobs:
         run: uv python install ${{ matrix.python }}
 
       - name: Install dependencies
-        run: uv sync --locked --extra eval
+        run: uv sync --locked
 
       # Julia integration runs on every PR/push in simulators.yml and weekly
       # against the latest compatible simulator releases. Two workers run the

@@ -2,7 +2,7 @@
 
 A score delta is only attributable when you can show what changed between
 two runs. The RunConfig records a hash of each tunable input (assembled
-system prompt, every active skill file, the instantiated Julia manifest)
+system prompt, every skill the session loads, the instantiated Julia manifest)
 plus the code version and dependency versions. Two runs that differ in
 exactly one hash answer "did that change help?" mechanically; runs from a
 dirty working tree are labelled so they are never mistaken for clean
@@ -15,6 +15,7 @@ import hashlib
 import platform
 import subprocess
 import sys
+from collections.abc import Sequence
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -49,16 +50,23 @@ def _dist_version(name: str) -> str | None:
         return None
 
 
-def _skill_hashes(adapter: Any) -> dict[str, str]:
-    """One hash per active SKILL.md, keyed by its directory name."""
-    from makker.paths import SHARED_SKILLS_DIR
+def _skill_hashes(sources: Sequence[tuple[str, str]]) -> dict[str, str]:
+    """One hash per skill the session loads, keyed by its name.
+
+    The hash covers every file in the skill's folder except its tests (``evals/``),
+    so an edit to a reference file or script counts as a change to the skill.
+    """
+    from makker.agent.skills import skills_in_use
 
     hashes: dict[str, str] = {}
-    for root in (SHARED_SKILLS_DIR, adapter.skills_dir):
-        if not root.exists():
-            continue
-        for skill in sorted(root.glob("*/SKILL.md")):
-            hashes[skill.parent.name] = _sha256_file(skill)
+    for skill in skills_in_use(sources):
+        folder = skill.path.parent
+        digest = hashlib.sha256()
+        for path in sorted(folder.rglob("*")):
+            rel = path.relative_to(folder)
+            if path.is_file() and rel.parts[0] != "evals":
+                digest.update(rel.as_posix().encode("utf-8") + b"\0" + path.read_bytes())
+        hashes[skill.name] = digest.hexdigest()
     return hashes
 
 
@@ -90,11 +98,24 @@ def _julia_packages(julia_project: Path | None) -> dict[str, str | None]:
 
 
 def build_runconfig(
-    adapter: Any, *, surface: str, julia_project: Path | None = None
+    adapter: Any,
+    *,
+    surface: str,
+    julia_project: Path | None = None,
+    skill_sources: Sequence[tuple[str, str]] | None = None,
+    skills_under_test: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The attribution record for one eval run (JSON-serializable)."""
+    """The attribution record for one eval run (JSON-serializable).
+
+    ``skill_sources`` are the session's skill folders (the bundled ones by default),
+    and ``skills_under_test`` the names a run added to them.
+    """
     from makker import __version__
+    from makker.agent import skills
     from makker.agent.prompts import assemble_session_prompt
+
+    if skill_sources is None:
+        skill_sources = skills.skill_sources(adapter, user_skills=False)
 
     manifest = (julia_project / "Manifest.toml") if julia_project else None
     return {
@@ -109,7 +130,9 @@ def build_runconfig(
         "prompt_sha256": _sha256_text(
             assemble_session_prompt(adapter, open_windows=False, surface=surface)
         ),
-        "skills_sha256": _skill_hashes(adapter),
+        "skills_sha256": _skill_hashes(skill_sources),
+        "skills_under_test": sorted(skills_under_test),
+        "skills_off": sorted(skills.disabled_skills()),
         "simulator": adapter.name,
         "manifest_sha256": (
             _sha256_file(manifest) if manifest is not None and manifest.exists() else None

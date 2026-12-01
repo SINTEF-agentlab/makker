@@ -11,26 +11,23 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
+import inspect_ai
+from inspect_ai.scorer import Target
+from inspect_ai.util import Store
 
-inspect_ai = pytest.importorskip("inspect_ai")
-
-from inspect_ai.scorer import Target  # noqa: E402
-from inspect_ai.util import Store  # noqa: E402
-
-from makker.eval.runconfig import build_runconfig  # noqa: E402
-from makker.eval.scorers import (  # noqa: E402
+from makker.eval.runconfig import build_runconfig
+from makker.eval.scorers import (
     artifact_produced,
     avoided_tools,
     no_interpreters_via_execute,
     used_tools,
 )
-from makker.eval.solver import (  # noqa: E402
+from makker.eval.solver import (
     STORE_TRACE_DB,
     STORE_WORKSPACE,
 )
-from makker.simulators import registry  # noqa: E402
-from makker.trace import TraceLog  # noqa: E402
+from makker.simulators import registry
+from makker.trace import TraceLog
 
 
 def _state(tmp_path: Path, events: list[tuple[str, dict]]) -> SimpleNamespace:
@@ -286,7 +283,6 @@ def test_eval_cli_accepts_all_suites_flag() -> None:
 
 
 def test_eval_cli_all_expands_every_builtin_suite(tmp_path: Path, monkeypatch) -> None:
-    import inspect_ai
 
     from makker.interfaces.cli import eval as eval_cmd
 
@@ -313,7 +309,6 @@ def test_eval_cli_all_expands_every_builtin_suite(tmp_path: Path, monkeypatch) -
 def test_eval_cli_runs_task_files_beside_suites(tmp_path: Path, monkeypatch) -> None:
     """Inspect drops the paths from a list that holds tasks; the CLI runs them apart.
     Model ids are taken as the app writes them."""
-    import inspect_ai
 
     from makker.interfaces.cli import eval as eval_cmd
 

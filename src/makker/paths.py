@@ -190,6 +190,6 @@ def eval_sessions_state_root(simulator: str) -> Path:
     most) could never be reviewed. Pointing an eval session's ``state_root``
     here puts its trace under ``workspaces/eval-<sim>/sessions/``, which the
     review tooling discovers like any other session. A state-home layout fact,
-    so it lives here rather than coupling the eval extra to the review package.
+    so it lives here rather than coupling the eval package to the review package.
     """
     return state_home() / "workspaces" / f"eval-{simulator}"

@@ -35,6 +35,7 @@ def fimbul() -> Task:
                 "the simulation, in degrees Celsius."
             ),
             metadata={
+                "skills": ["fimbul-overview"],
                 "answer": {
                     "start_temperature": "the produced-water temperature at the start, in deg C",
                     "end_temperature": "the produced-water temperature at the end, in deg C",

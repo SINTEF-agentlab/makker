@@ -51,7 +51,7 @@ def search_source() -> Task:
                 # The module file is named <Package>.jl on every release, so the
                 # filename is a stable target in whatever real path the agent reports.
                 target=f"{package}.jl",
-                metadata={"needs_env": True, "simulator": sim},
+                metadata={"skills": ["workspace-and-source"], "needs_env": True, "simulator": sim},
             )
         )
     return Task(

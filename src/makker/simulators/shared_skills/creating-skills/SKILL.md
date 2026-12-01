@@ -62,8 +62,31 @@ description: History-match permeability multipliers against observed well rates.
   run each one, by its path relative to the skill folder.
 - Never put API keys, passwords or other secrets in a skill.
 
+## Tests
+
+Give the skill trigger tests in its folder, `evals/eval_queries.json`: prompts,
+and whether the skill should load for each.
+
+```json
+[
+  {"query": "Fit the region multipliers so the water cuts match wells.csv", "should_trigger": true},
+  {"query": "Plot the pressure in the top layer", "should_trigger": false}
+]
+```
+
+Write about five of each, as the user would type them. The ones that should load
+the skill ask for what it does without naming it. The ones that should not are
+near misses: they share its words but need something else.
+
+When the user wants to know whether the skill helps, add cases in
+`evals/evals.json`: `{"skill_name": "<name>", "evals": [{"id": 1, "prompt": ...,
+"expected_output": ..., "assertions": [...]}]}`, each assertion a statement about
+the result that can be checked. Input files go in `evals/files/` and are listed
+in the case's `"files"`.
+
 ## Afterwards
 
 The skill is in use from the user's next message. Tell the user its name and
 where it is, and show the description so they can say whether it would come up
-when they need it.
+when they need it. `makker skills test <name>` runs its tests: how often it
+loads for the queries, and the cases with the skill and without it.

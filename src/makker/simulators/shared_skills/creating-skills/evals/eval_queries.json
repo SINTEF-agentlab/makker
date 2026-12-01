@@ -1,0 +1,12 @@
+[
+  {"query": "That calibration loop worked well. Save it as a skill so next time I can just ask for it.", "should_trigger": true},
+  {"query": "Can you turn what we just did (load the deck, scale the permeability, compare the well rates) into a recipe for later sessions?", "should_trigger": true},
+  {"query": "Update my history-match skill: the tolerance should be 2% instead of 5%, and add a step that plots the residuals.", "should_trigger": true},
+  {"query": "make this a skill so i dont have to explain our unit conventions every time", "should_trigger": true},
+  {"query": "Write down our team's convention for naming output folders (case name, then date) as a skill in this project, so everyone working here gets it.", "should_trigger": true},
+  {"query": "Save the final pressure field to a CSV file in the workspace.", "should_trigger": false},
+  {"query": "Write a Julia function that computes the recovery factor and put it in recovery.jl.", "should_trigger": false},
+  {"query": "Summarise what we did in this session in a short report.", "should_trigger": false},
+  {"query": "Which of your skills cover plotting well rates?", "should_trigger": false},
+  {"query": "Run the waterflood case again with the injection rate halved.", "should_trigger": false}
+]

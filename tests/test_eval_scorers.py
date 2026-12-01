@@ -8,9 +8,6 @@ import pkgutil
 from types import SimpleNamespace
 
 import pytest
-
-pytest.importorskip("inspect_ai", reason="eval extra not installed")
-
 from inspect_ai._util.registry import registry_params
 from inspect_ai.scorer import CORRECT, INCORRECT
 

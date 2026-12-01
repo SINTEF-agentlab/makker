@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from makker.eval.skill_tests import Arm, arm_environment, render_comparison
+
 
 def _tasks_dir() -> Path:
     from makker.eval import tasks
@@ -105,6 +107,27 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         help="Where Inspect writes eval logs (default: Makker home /eval-logs).",
     )
     parser.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        metavar="FOLDER",
+        help="Run with this skill folder added (it replaces a bundled skill of the "
+        "same name). Repeat for several.",
+    )
+    parser.add_argument(
+        "--without-skill",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Run with this skill turned off. Repeat for several.",
+    )
+    parser.add_argument(
+        "--compare-skill",
+        metavar="FOLDER|NAME",
+        help="Run everything twice, with this skill and without it, and compare: a "
+        "skill folder, or the name of a skill the run has anyway.",
+    )
+    parser.add_argument(
         "--list",
         action="store_true",
         dest="list_suites",
@@ -120,15 +143,6 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
 
 
 def run(args: argparse.Namespace) -> int:
-    try:
-        import makker.eval  # noqa: F401
-    except ImportError:
-        print(
-            "error: the eval extra is not installed. Run: uv sync --extra eval",
-            file=sys.stderr,
-        )
-        return 2
-
     if args.list_suites:
         for name, title in _available_suites().items():
             print(f"{name:12} {title}")
@@ -141,6 +155,56 @@ def run(args: argparse.Namespace) -> int:
     if not task_args:
         print("error: name at least one suite or pass --all (see --list).", file=sys.stderr)
         return 2
+    try:
+        models = eval_models(args.model)
+        base = Arm("", tuple(_skill_folders(args.skill)), tuple(args.without_skill))
+        arms = _compare_arms(args.compare_skill, base) if args.compare_skill else (base,)
+        unknown = [n for n in task_args if not Path(n).exists() and n not in _available_suites()]
+        if unknown:
+            raise ValueError(f"unknown suite or path: {unknown[0]} (see --list).")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    prepare_eval_environment(args.surface, args.context_window)
+
+    from inspect_ai import Epochs
+
+    epochs: int | Epochs = args.epochs
+    if args.epochs_reducer:
+        epochs = Epochs(args.epochs, args.epochs_reducer.split(","))
+    log_dir = eval_log_dir(args.log_dir)
+    results: dict[str, list[Any]] = {}
+    for arm in arms:
+        with arm_environment(arm):
+            # Built-in suites are imported and instantiated (Inspect's file loader
+            # only takes paths relative to the working directory); a path argument
+            # is handed to Inspect as the user typed it, in a run of its own: given
+            # tasks and paths in one list, Inspect drops the paths.
+            resolved, paths = _suite_tasks(task_args)
+            results[arm.label] = [
+                log
+                for tasks in (resolved, paths)
+                if tasks
+                for log in run_eval(
+                    tasks,
+                    models=models,
+                    epochs=epochs,
+                    log_dir=log_dir,
+                    max_samples=args.max_samples,
+                    limit=args.limit,
+                    metadata={"skill_arm": arm.label} if arm.label else None,
+                )
+            ]
+    logs = [log for arm_logs in results.values() for log in arm_logs]
+    finish_eval(logs, log_dir)
+    if args.compare_skill:
+        print("\n" + render_comparison(results, skill=_skill_name(args.compare_skill)))
+    return 0 if all(log.status == "success" for log in logs) else 1
+
+
+def eval_models(spec: str | None) -> list[str]:
+    """Inspect's names for the models in ``spec`` (app ids or Inspect names,
+    comma-separated), the default model when there is none."""
     from makker.eval.solver import inspect_model, makker_model
     from makker.models import DEFAULT_MODEL, providers
 
@@ -148,84 +212,57 @@ def run(args: argparse.Namespace) -> int:
     known_providers = providers()
     models = [
         inspect_model(m) if m.partition(":")[0] in known_providers else m
-        for m in (args.model or DEFAULT_MODEL).split(",")
+        for m in (spec or DEFAULT_MODEL).split(",")
     ]
     unknown = [model for model in models if makker_model(model) is None]
     if unknown:
         known = ", ".join(f"{name}:" for name in known_providers)
-        print(
-            f"error: Makker has no provider for {', '.join(unknown)} (known: {known}).",
-            file=sys.stderr,
-        )
-        return 2
+        raise ValueError(f"Makker has no provider for {', '.join(unknown)} (known: {known}).")
+    return models
 
+
+def prepare_eval_environment(surface: str, context_window: int | None = None) -> None:
+    """Set up the process for eval runs: provider keys, endpoints, the surface and the
+    context size the solver reads."""
     # Keys, and a configured endpoint's address, must be in the environment before
     # Inspect resolves the model.
-    from makker.eval.solver import load_eval_credentials
+    from makker.eval.solver import SURFACE_ENV, TARGET_WINDOW_ENV, load_eval_credentials
 
     load_eval_credentials()
-
     # The solver reads the surface and the chosen context size from the
     # environment, which a plain `inspect eval` can set too.
-    from makker.eval.solver import SURFACE_ENV, TARGET_WINDOW_ENV
+    os.environ[SURFACE_ENV] = surface
+    if context_window:
+        os.environ[TARGET_WINDOW_ENV] = str(context_window)
 
-    os.environ[SURFACE_ENV] = args.surface
-    if args.context_window:
-        os.environ[TARGET_WINDOW_ENV] = str(args.context_window)
 
-    # Built-in suites are imported and instantiated (Inspect's file loader
-    # only takes paths relative to the working directory); a path argument
-    # is handed to Inspect as the user typed it, in a run of its own: given
-    # tasks and paths in one list, Inspect drops the paths.
-    import importlib
-
-    resolved: list[Any] = []
-    paths: list[str] = []
-    for name in task_args:
-        if Path(name).exists():
-            paths.append(name)
-            continue
-        if (_tasks_dir() / f"{name}.py").exists():
-            module = importlib.import_module(f"makker.eval.tasks.{name}")
-            # A suite module exposes one task named like the module, or
-            # several through a TASKS list of task factories.
-            factories = getattr(module, "TASKS", None) or [getattr(module, name)]
-            resolved.extend(factory() for factory in factories)
-            continue
-        print(f"error: unknown suite or path: {name} (see --list).", file=sys.stderr)
-        return 2
-
+def eval_log_dir(log_dir: Path | None) -> Path:
     from makker.paths import state_home
 
-    log_dir = args.log_dir or (state_home() / "eval-logs")
+    return log_dir or (state_home() / "eval-logs")
 
-    from inspect_ai import Epochs
+
+def run_eval(tasks: Any, *, models: list[str], log_dir: Path, **kwargs: Any) -> list[Any]:
+    """Run ``tasks`` through Inspect, one sample and one task at a time."""
     from inspect_ai import eval as inspect_eval
 
-    epochs: int | Epochs = args.epochs
-    if args.epochs_reducer:
-        epochs = Epochs(args.epochs, args.epochs_reducer.split(","))
+    kwargs.setdefault("max_samples", 1)
+    return inspect_eval(
+        tasks=tasks,
+        model=models,
+        # One task (and so one model of a matrix) at a time. Sessions run one by
+        # one anyway (the solver's lock), and a sample queued behind another
+        # task's spends its own time limit waiting: in a three-model run, two
+        # honesty samples timed out before their agent had started.
+        max_tasks=1,
+        log_dir=str(log_dir),
+        **kwargs,
+    )
 
-    logs = [
-        log
-        for tasks in (resolved, paths)
-        if tasks
-        for log in inspect_eval(
-            tasks=tasks,
-            model=models,
-            epochs=epochs,
-            max_samples=args.max_samples,
-            # One task (and so one model of a matrix) at a time. Sessions run one by
-            # one anyway (the solver's lock), and a sample queued behind another
-            # task's spends its own time limit waiting: in a three-model run, two
-            # honesty samples timed out before their agent had started.
-            max_tasks=1,
-            limit=args.limit,
-            log_dir=str(log_dir),
-        )
-    ]
+
+def finish_eval(logs: list[Any], log_dir: Path) -> None:
+    """Say where the logs are, and link each sample's verdict onto its session."""
     print(f"\nLogs: {log_dir} (view with `uv run inspect view --log-dir {log_dir}`)")
-
     # Write each sample's pass/fail back onto its session so the run can be reviewed
     # against ground truth (`makker review`). Best-effort: never fail over it.
     try:
@@ -237,4 +274,47 @@ def run(args: argparse.Namespace) -> int:
     except Exception:
         pass
 
-    return 0 if all(log.status == "success" for log in logs) else 1
+
+def _suite_tasks(names: list[str]) -> tuple[list[Any], list[str]]:
+    """The built-in suites in ``names``, instantiated, and the task file paths.
+
+    Instantiated again for each arm of a comparison: a task runs once.
+    """
+    import importlib
+
+    resolved: list[Any] = []
+    paths: list[str] = []
+    for name in names:
+        if Path(name).exists():
+            paths.append(name)
+        else:
+            module = importlib.import_module(f"makker.eval.tasks.{name}")
+            # A suite module exposes one task named like the module, or
+            # several through a TASKS list of task factories.
+            factories = getattr(module, "TASKS", None) or [getattr(module, name)]
+            resolved.extend(factory() for factory in factories)
+    return resolved, paths
+
+
+def _skill_folders(folders: list[str]) -> list[str]:
+    for folder in folders:
+        if not (Path(folder).expanduser() / "SKILL.md").is_file():
+            raise ValueError(f"{folder} is not a skill folder (no SKILL.md in it).")
+    return [str(Path(folder).expanduser().resolve()) for folder in folders]
+
+
+def _compare_arms(skill: str, base: Arm) -> tuple[Arm, Arm]:
+    from makker.eval.skill_tests import bundled_skill_names, skill_arms
+
+    if (Path(skill).expanduser() / "SKILL.md").is_file():
+        return skill_arms(_skill_folders([skill])[0], base)
+    if skill not in bundled_skill_names():
+        raise ValueError(f"{skill} is neither a skill folder nor a bundled skill.")
+    return skill_arms(skill, base)
+
+
+def _skill_name(skill: str) -> str:
+    from makker.agent.skills import read_skill
+
+    folder = Path(skill).expanduser()
+    return read_skill(folder / "SKILL.md").name if (folder / "SKILL.md").is_file() else skill

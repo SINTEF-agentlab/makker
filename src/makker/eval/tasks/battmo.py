@@ -38,6 +38,7 @@ def battmo() -> Task:
                 "discharge, in volts."
             ),
             metadata={
+                "skills": ["battmo-overview", "battmo-cycling"],
                 "answer": {
                     "start_voltage": "the cell voltage at the start of the discharge, in V",
                     "end_voltage": "the cell voltage at the end of the discharge, in V",
@@ -75,6 +76,7 @@ def battmo_sweep() -> Task:
             "the discharged capacity for each rate in Ah, in that order."
         ),
         metadata={
+            "skills": ["battmo-overview", "battmo-cycling"],
             "answer": {"capacities": "the discharged capacities in Ah, at 0.5, 1 and 2 C (a list)"},
             "needs_env": True,
         },

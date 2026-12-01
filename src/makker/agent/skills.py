@@ -201,7 +201,11 @@ def skill_index(
     user_skills: bool = True,
 ) -> list[Skill]:
     """The skills the agent gets, by the name and description they declare."""
-    sources = skill_sources(adapter, workspace=workspace, user_skills=user_skills)
+    return skills_in_use(skill_sources(adapter, workspace=workspace, user_skills=user_skills))
+
+
+def skills_in_use(sources: Iterable[Source]) -> list[Skill]:
+    """The skills a session over ``sources`` loads: the winners that are not turned off."""
     disabled = disabled_skills()
     return [s for s in winning_skills(scan_skills(sources)) if s.name not in disabled]
 
