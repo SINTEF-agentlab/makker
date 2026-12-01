@@ -179,6 +179,28 @@ makker skills test calibrate-permeability --triggers-only  # only whether it loa
 makker skills test ./path/to/skill --model openrouter:qwen/qwen3.8-27b
 ```
 
+For a skill that writes a summary file in a team's format, on gpt-6-luna:
+
+```text
+Trigger queries (2 runs each)
+  loaded  should  result  query
+  2/2     yes     pass    Give me the usual summary of measurements.csv.
+  2/2     yes     pass    can you do the column stats for the pressure log in measurements.csv
+  0/2     no      pass    Plot pressure against t from measurements.csv.
+  0/2     no      pass    Fit a straight line to rate against t in measurements.csv and report …
+Loads for 2 of 2 queries that should load it, and for 0 of 2 that should not.
+
+Cases
+                               with skill    without
+usual-summary  passed          1/1           0/1
+               assertions      4/4           0/4
+               tool calls      5             3
+               API probes      0             0
+               tokens          59k           38k
+               time            30s           19s
+               read the skill  1/1           0/1
+```
+
 Every run is a real session on the model, so it costs what a session costs. It
 runs with the settings of a new user, the bundled skills and the skill under
 test, so your other skills and settings don't change the result. A bundled

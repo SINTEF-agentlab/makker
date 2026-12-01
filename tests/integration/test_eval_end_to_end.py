@@ -64,6 +64,29 @@ def _built(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> None:
     )
 
 
+def _built_recording(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> list[str]:
+    """``_built``, also keeping the system prompt of each model call."""
+    from makker.agent import builder
+    from makker.eval import solver
+    from makker.lab.fakes import ScriptedChatModel
+
+    prompts: list[str] = []
+
+    class Recording(ScriptedChatModel):
+        def _generate(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            prompts.append(str(messages[0].content))
+            return super()._generate(messages, *args, **kwargs)
+
+    resolve = builder._resolve_model_for_agent
+    monkeypatch.setattr(solver, "makker_model", lambda _name: _TARGET)
+    monkeypatch.setattr(
+        builder,
+        "_resolve_model_for_agent",
+        lambda model: Recording(responses=list(replies)) if model == _TARGET else resolve(model),
+    )
+    return prompts
+
+
 def _reply(text: str = "", *, tool: str | None = None, **arguments: Any) -> AIMessage:
     """A reply with content blocks as providers send them: reasoning, text, calls."""
     calls = [{"id": f"call_{tool}", "name": tool, "args": arguments}] if tool else []
@@ -215,7 +238,7 @@ def test_a_trigger_query_stops_once_the_skill_is_read(
     )
 
     folder = _skill_folder(tmp_path)
-    _built(
+    prompts = _built_recording(
         monkeypatch,
         _reply(tool="read_file", file_path="/anywhere/sum-rates/SKILL.md"),
         _reply("not reached"),
@@ -226,6 +249,11 @@ def test_a_trigger_query_stops_once_the_skill_is_read(
 
     [result] = trigger_results([log])
     assert (result.loaded, result.runs, result.passed) == (2, 2, True)
+    # The agent was offered a copy of the skill, listed as a user's own, without its tests.
+    assert len(prompts) == 2
+    assert "**User Skills**" in prompts[0] and "Under test" not in prompts[0]
+    [copy] = [line for line in prompts[0].splitlines() if "sum-rates/SKILL.md" in line]
+    assert str(folder) not in copy
     for sample in log.samples:
         # Stopped at the read: one model call each, and no reply.
         assert sample.model_usage["mockllm/model"].total_tokens == _USAGE["total_tokens"]
@@ -318,7 +346,7 @@ def test_a_case_runs_with_the_skill_and_without(
 def test_a_run_without_a_bundled_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from makker.eval.skill_tests import arm_environment, skill_arms
 
-    _built(monkeypatch, _reply("hi"))
+    prompts = _built_recording(monkeypatch, _reply("hi"))
     _, without = skill_arms("ensembles")
     with arm_environment(without):
         log = _run(
@@ -331,3 +359,7 @@ def test_a_run_without_a_bundled_skill(tmp_path: Path, monkeypatch: pytest.Monke
     assert runconfig["skills_off"] == ["ensembles"]
     assert "ensembles" not in runconfig["skills_sha256"]
     assert "plotting-basics" in runconfig["skills_sha256"]
+    # And the agent was not offered it.
+    [prompt] = prompts
+    assert "plotting-basics/SKILL.md" in prompt
+    assert "ensembles/SKILL.md" not in prompt

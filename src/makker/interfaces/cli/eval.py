@@ -159,6 +159,9 @@ def run(args: argparse.Namespace) -> int:
         models = eval_models(args.model)
         base = Arm("", tuple(_skill_folders(args.skill)), tuple(args.without_skill))
         arms = _compare_arms(args.compare_skill, base) if args.compare_skill else (base,)
+        names = [_skill_name(folder) for folder in arms[0].skills]
+        if twice := sorted({name for name in names if names.count(name) > 1}):
+            raise ValueError(f"more than one skill to add is named {', '.join(twice)}.")
         unknown = [n for n in task_args if not Path(n).exists() and n not in _available_suites()]
         if unknown:
             raise ValueError(f"unknown suite or path: {unknown[0]} (see --list).")

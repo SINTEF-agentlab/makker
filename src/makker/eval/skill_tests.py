@@ -94,7 +94,7 @@ def load_skill_tests(folder: Path) -> SkillTests:
 
 def _read_json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -137,6 +137,9 @@ def _cases(folder: Path, name: str) -> tuple[Case, ...]:
         assertions = item.get("assertions", item.get("expectations")) or []
         if not isinstance(assertions, list) or not all(isinstance(a, str) for a in assertions):
             raise SkillTestError(f'{where}: "assertions" should be a list of statements')
+        files = item.get("files") or []
+        if not isinstance(files, list):
+            raise SkillTestError(f'{where}: "files" should be a list of paths')
         makker = item.get("makker") or {}
         if not isinstance(makker, dict):
             raise SkillTestError(f'{where}: "makker" should be an object')
@@ -153,7 +156,7 @@ def _cases(folder: Path, name: str) -> tuple[Case, ...]:
                 id=unique,
                 prompt=prompt.strip(),
                 expected_output=str(item.get("expected_output") or "").strip(),
-                files=tuple(_case_file(folder, f, where) for f in item.get("files") or []),
+                files=tuple(_case_file(folder, f, where) for f in files),
                 assertions=tuple(a.strip() for a in assertions if a.strip()),
                 makker=makker,
             )
@@ -179,19 +182,37 @@ def _case_file(folder: Path, rel: Any, where: str) -> Path:
 
 
 def _check_makker(makker: Mapping[str, Any], where: str) -> None:
-    for key, value in (makker.get("expect") or {}).items():
-        if not (
-            isinstance(value, list)
-            and len(value) == 2
-            and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value)
-        ):
-            raise SkillTestError(f"{where}: expect.{key} should be [value, tolerance]")
-    for check in makker.get("checks") or []:
-        name = check if isinstance(check, str) else next(iter(check), None)
-        if (isinstance(check, dict) and len(check) != 1) or name not in CHECKS:
+    """Refuse a ``makker`` object that would fail only once its runs start."""
+
+    def number(value: Any) -> bool:
+        return isinstance(value, int | float) and not isinstance(value, bool)
+
+    expect = makker.get("expect") or {}
+    answer = makker.get("answer") or {}
+    checks = makker.get("checks") or []
+    if not isinstance(expect, dict) or not all(
+        isinstance(v, list) and len(v) == 2 and all(map(number, v)) for v in expect.values()
+    ):
+        raise SkillTestError(f'{where}: "expect" should map names to [value, tolerance]')
+    if not isinstance(answer, dict) or not all(isinstance(v, str) for v in answer.values()):
+        raise SkillTestError(f'{where}: "answer" should map names to what each value is')
+    limit = makker.get("time_limit")
+    if limit is not None and not (number(limit) and limit > 0):
+        raise SkillTestError(f'{where}: "time_limit" should be a number of seconds')
+    if not isinstance(checks, list):
+        raise SkillTestError(f'{where}: "checks" should be a list')
+    for check in checks:
+        name = check if isinstance(check, str) else None
+        if isinstance(check, dict) and len(check) == 1:
+            name = next(iter(check))
+        if name not in CHECKS:
             raise SkillTestError(
                 f"{where}: {check!r} is not a check; use one of {', '.join(CHECKS)}"
             )
+        try:
+            _check(check)
+        except (TypeError, ValueError) as exc:
+            raise SkillTestError(f"{where}: {check!r}: {exc}") from None
 
 
 def _workspace_name(folder: Path, path: Path) -> str:
@@ -419,15 +440,18 @@ class _Run:
 
 
 def _runs(logs: Sequence[Any], skill: str | None) -> dict[str, list[_Run]]:
-    """Every run in ``logs``, by sample (``task/sample`` when a task has several)."""
+    """Every run in ``logs``, by sample (``task/sample`` when a task has several),
+    and by model when the logs hold more than one."""
     from makker.eval.report import _classify
-    from makker.eval.solver import STORE_SKILLS_USED
+    from makker.eval.solver import STORE_SKILLS_USED, STORE_TURN_SECONDS
 
+    models = {log.eval.model for log in logs}
     runs: dict[str, list[_Run]] = {}
     for log in logs:
         task = log.eval.task.split("/")[-1]
         samples = log.samples or []
         several = len({str(s.id) for s in samples}) > 1
+        model = f"{log.eval.model.split('/')[-1]} " if len(models) > 1 else ""
         for s in samples:
             scores = s.scores or {}
             verdict, _, _ = _classify(s, {k: str(v.value) for k, v in scores.items()})
@@ -444,11 +468,12 @@ def _runs(logs: Sequence[Any], skill: str | None) -> dict[str, list[_Run]]:
                 else sum(len(getattr(m, "tool_calls", None) or []) for m in s.messages or []),
                 probes=int(probes.value) if probes is not None else None,
                 tokens=sum(u.total_tokens or 0 for u in (s.model_usage or {}).values()),
-                seconds=getattr(s, "total_time", None),
+                seconds=(s.store or {}).get(STORE_TURN_SECONDS, getattr(s, "total_time", None)),
                 read=None if skill is None or used is None else skill in used,
                 assertions=(meta["passed"], meta["total"]) if "total" in meta else None,
             )
-            runs.setdefault(f"{task}/{s.id}" if several else str(s.id), []).append(run)
+            key = f"{model}{task}/{s.id}" if several else f"{model}{s.id}"
+            runs.setdefault(key, []).append(run)
     return runs
 
 
@@ -461,7 +486,9 @@ class TriggerResult:
 
     @property
     def passed(self) -> bool:
-        rate = self.loaded / self.runs if self.runs else 0.0
+        if not self.runs:  # every run failed
+            return False
+        rate = self.loaded / self.runs
         return rate > 0.5 if self.should_trigger else rate < 0.5
 
 
@@ -472,7 +499,8 @@ def trigger_results(logs: Sequence[Any]) -> list[TriggerResult]:
         for s in log.samples or []:
             by_query.setdefault(str(s.id), []).append(s)
     results = []
-    for samples in by_query.values():
+    # In the file's order: query-2 before query-10.
+    for _, samples in sorted(by_query.items(), key=lambda item: _natural(item[0])):
         ran = [s for s in samples if s.error is None and "skill_triggered" in (s.scores or {})]
         first = samples[0]
         results.append(
@@ -486,6 +514,10 @@ def trigger_results(logs: Sequence[Any]) -> list[TriggerResult]:
             )
         )
     return results
+
+
+def _natural(text: str) -> list[Any]:
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", text)]
 
 
 def render_triggers(results: Sequence[TriggerResult]) -> str:
@@ -507,10 +539,15 @@ def render_triggers(results: Sequence[TriggerResult]) -> str:
     return "\n".join(lines)
 
 
-def _mean(values: Sequence[float]) -> tuple[float, float] | None:
+def _mean(values: Sequence[float]) -> tuple[float, float | None] | None:
+    """The mean, and the spread when there is more than one value."""
     if not values:
         return None
-    return statistics.fmean(values), statistics.stdev(values) if len(values) > 1 else 0.0
+    return statistics.fmean(values), statistics.stdev(values) if len(values) > 1 else None
+
+
+def _count(mean: tuple[float, float | None]) -> str:
+    return f"{mean[0]:.0f}" + (f" ± {mean[1]:.0f}" if mean[1] is not None else "")
 
 
 def _tokens(n: float) -> str:
@@ -533,10 +570,10 @@ def render_comparison(results: Mapping[str, Sequence[Any]], skill: str | None = 
     width = max(14, *(len(label) + 2 for label in labels))
     keys = list(dict.fromkeys(key for runs in arms.values() for key in runs))
     name_width = max((len(key) for key in keys), default=0) + 2
-    rows = [" " * (name_width + 14) + "".join(f"{label:<{width}}" for label in labels)]
+    rows = [" " * (name_width + 16) + "".join(f"{label:<{width}}" for label in labels)]
 
     def row(name: str, title: str, cells: list[str]) -> None:
-        rows.append(f"{name:<{name_width}}{title:<14}" + "".join(f"{c:<{width}}" for c in cells))
+        rows.append(f"{name:<{name_width}}{title:<16}" + "".join(f"{c:<{width}}" for c in cells))
 
     for key in keys:
         per_arm = [arms[label].get(key, []) for label in labels]
@@ -545,8 +582,8 @@ def render_comparison(results: Mapping[str, Sequence[Any]], skill: str | None = 
         for runs in per_arm:
             graded = [r for r in runs if r.passed is not None]
             errors = sum(r.error for r in runs)
-            cell = f"{sum(r.passed for r in graded)}/{len(graded)}" if graded else "not graded"
-            passed.append(cell + (f" ({errors} failed to run)" if errors else ""))
+            cell = f"{sum(r.passed for r in graded)}/{len(graded)}" if graded else "—"
+            passed.append(cell + (f" ({errors} failed)" if errors else ""))
         row(name, "passed", passed)
         name = ""
         if any(r.assertions for runs in per_arm for r in runs):
@@ -561,8 +598,8 @@ def render_comparison(results: Mapping[str, Sequence[Any]], skill: str | None = 
             [r for r in runs if not r.error and (r.passed or not all_pass)] for runs in per_arm
         ]
         for title, value, fmt in (
-            ("tool calls", lambda r: r.tool_calls, lambda m: f"{m[0]:.0f} ± {m[1]:.0f}"),
-            ("API probes", lambda r: r.probes, lambda m: f"{m[0]:.0f} ± {m[1]:.0f}"),
+            ("tool calls", lambda r: r.tool_calls, _count),
+            ("API probes", lambda r: r.probes, _count),
             ("tokens", lambda r: r.tokens, lambda m: _tokens(m[0])),
             ("time", lambda r: r.seconds, lambda m: _duration(m[0])),
         ):

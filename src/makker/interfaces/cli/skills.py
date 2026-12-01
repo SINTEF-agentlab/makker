@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from makker.agent.skills import (
     SkillInstallError,
@@ -221,6 +223,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         return 2
     models = eval_models(args.model)
     prepare_eval_environment(EVAL_SURFACES[0])
+    grader = _grader(args.grader) if cases else None
     log_dir = eval_log_dir(args.log_dir)
     # A skill that comes with Makker is in every run, and turned off for the one
     # without; any other is added for the run with it.
@@ -247,7 +250,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         for arm in (with_skill, without):
             # Built again for each arm: a task runs once.
             tasks = [
-                *case_tasks(tests, simulator=simulator, grader=_grader(args.grader)),
+                *case_tasks(tests, simulator=simulator, grader=grader),
                 *(bench_tasks(skill.name) if bench else []),
             ]
             with arm_environment(arm):
@@ -282,23 +285,30 @@ def _home_of(folder: Path, ws: Path) -> tuple[str, bool]:
 
 
 def _grader(model: str | None) -> str | None:
-    """The grader as a Makker model id."""
+    """The grader as a Makker model id, refused up front when its key is missing."""
     if model is None:
         return None
     from makker.eval.solver import makker_model
     from makker.interfaces.cli.eval import eval_models
+    from makker.models import key_env_var
 
-    return makker_model(eval_models(model)[0])
+    grader = makker_model(eval_models(model)[0])
+    if grader and (var := key_env_var(grader)) and not os.environ.get(var):
+        raise ValueError(f"the grader {grader} needs {var}; add it with `makker key`.")
+    return grader
 
 
 def _any_failed(logs: list) -> bool:
+    """Whether a case failed, failed to run, or could not be graded."""
     from makker.eval.report import _classify
 
-    return any(
-        _classify(s, {k: str(v.value) for k, v in (s.scores or {}).items()})[0] == "fail"
-        for log in logs
-        for s in log.samples or []
-    )
+    def failed(sample: Any) -> bool:
+        scores = sample.scores or {}
+        verdict = _classify(sample, {k: str(v.value) for k, v in scores.items()})[0]
+        ungraded = any(str(score.value) == "N" for score in scores.values())
+        return verdict == "fail" or sample.error is not None or ungraded
+
+    return any(failed(s) for log in logs for s in log.samples or [])
 
 
 def _short(path: str) -> str:
