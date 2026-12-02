@@ -10,7 +10,7 @@ using PrecompileTools: @compile_workload, @setup_workload
 # Every Makie backend a session can hold at once, so the workload below bakes in the
 # world it will run in. Loading a backend invalidates code specialised against the
 # ones already loaded, so a backend that arrives after the bake discards it. GLMakie
-# last: a backend activates itself on load, and the workload wants GLMakie current.
+# last: a backend activates itself on load, and a native session wants it current.
 import CairoMakie
 import WGLMakie
 import GLMakie
@@ -22,10 +22,11 @@ include("web_views.jl")  # submodule MakkerWebViews (live browser views)
 using .MakkerEnsemble: run_ensemble, warm_addprocs
 export run_ensemble, warm_addprocs
 
-# A tiny 2D figure exercising the lines!/scatter! + save path both Makie backends
-# share. CairoMakie warms the Makie core headlessly; GLMakie (the backend julia_plot
-# drives) needs a GL context for its offscreen save, so it is wrapped and skipped
-# when none is available.
+# A tiny 2D figure exercising the lines!/scatter! + save path, which warms the Makie
+# core. There is no GLMakie save here: opening a GL screen can take the process down
+# with a signal no `try` catches (GLMakie before 0.13.17 with no monitor attached), and
+# nothing loads in place of this package when it does not build. The warm packages
+# bake GL saves of their simulator's figures; when they fail, sessions load without them.
 function _warm_draw(Backend)
     fig = Backend.Figure(size = (96, 96))
     ax = Backend.Axis(fig[1, 1])
@@ -80,18 +81,6 @@ end
         mktempdir() do dir
             CairoMakie.save(joinpath(dir, "warm-cairo.png"), _warm_draw(CairoMakie))
             CairoMakie.save(joinpath(dir, "warm-poster.png"), _warm_poster(CairoMakie))
-        end
-        try
-            GLMakie.activate!(visible = false)
-            mktempdir() do dir
-                fig = _warm_draw(GLMakie)
-                GLMakie.save(joinpath(dir, "warm-gl.png"), fig)
-                # Warm the capture path the plot tool actually drives (offscreen).
-                MakkerPlots.capture(fig; path = joinpath(dir, "warm-capture.png"))
-            end
-        catch
-            # No GL context at precompile time (headless without xvfb): CairoMakie
-            # already warmed the shared Makie core; skip the GL bake.
         end
     end
 end
