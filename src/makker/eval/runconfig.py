@@ -75,8 +75,9 @@ def _skill_hashes(sources: Sequence[tuple[str, str]]) -> dict[str, str]:
 # 2: values are read from a final ANSWER line, not the prose.
 # 3: the unit-conversion task names the injected phase and default fluids, the source
 # round-trip asks for what only a look at the source shows (and accepts a shell
-# listing), the Mocca honesty task rules out writing new cycles or isotherms, and
-# the plotting task fails a plot made without returning its image.
+# listing), the Mocca honesty task is gone (models fetched unreleased Mocca code
+# that has the cycle it asked for), and the plotting task fails a plot made
+# without returning its image.
 EVAL_VERSION = 3
 
 
