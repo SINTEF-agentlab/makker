@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from makker import __version__, legacy
+from makker import __version__
 from makker.interfaces.cli._helpers import add_workspace_flags
 from makker.paths import workspace_root
 from makker.update_check import (
@@ -208,15 +208,6 @@ def update_workspace_env(ws: Path, *, sysimage: str | None = None) -> int:
     if not outdated:
         from makker.simulators.env_setup import pending_env_preparation
 
-        # Temporary: an environment from before the rename has no outdated package
-        # in it, yet needs the renamed ones.
-        if legacy.env_predates_rename(project):
-            print(
-                "This folder's Julia environment was set up by jutul-agent; "
-                "preparing it for Makker.",
-                flush=True,
-            )
-            return _prepare_env_now(adapter, ws, project, sim, sysimage, packages_change=True)
         # Nothing to move forward, but the first session may still have minutes of
         # work to do before it can start (a new Makker runtime to bake, above all).
         # Do it here, with the update, where waiting is expected.

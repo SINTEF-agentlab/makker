@@ -27,7 +27,6 @@ from pathlib import Path
 
 import tomli_w
 
-from makker import legacy
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.paths import workspace_root
 from makker.simulators.base import SimulatorAdapter
@@ -636,7 +635,6 @@ def _prepare_workspace_env_unlocked(
         # Implicit auto-bootstrap (without dev or precompile; those are init's job).
         _bootstrap_workspace_unlocked(adapter, workspace=workspace)
     elif not user_owns_root_project(workspace):
-        legacy.convert_env(julia_project)  # temporary: an env from before the rename
         foreign = _foreign_simulator(julia_project, adapter)
         if foreign is not None:
             _rebuild_managed_env(adapter, workspace, sim_name, reason=f"was built for {foreign}")
@@ -723,7 +721,6 @@ def upgrade_env(
         template = adapter.julia_env_template_path
         runtime_copied = False
         try:
-            legacy.convert_env(julia_project)  # temporary: an env from before the rename
             sync_julia_env_with_template(template, workspace=workspace)
             # The runtime comes along in this one bake. Left to the first launch, it
             # would be copied there and the whole env baked a second time.

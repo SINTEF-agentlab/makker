@@ -11,8 +11,7 @@ study, sets up and runs the simulations, analyses and plots the results, and
 decides what to try next. It can carry an investigation on its own or work
 through it with you, and it records every step so the result can be checked.
 
-*Makker* (MAHK-er) is Norwegian for the partner you do a job with. The project
-was formerly called jutul-agent.
+*Makker* (MAHK-er) is Norwegian for the partner you do a job with.
 
 Makker works across simulators and fields of science. The ones below come ready
 to use, and you can
