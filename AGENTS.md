@@ -48,12 +48,13 @@ GitHub Actions workflows:
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
   `web-ui` (`npm ci`, typecheck, tests, build, then fails if the committed
   `web_dist` differs from the build).
-- `simulators.yml`: runs JuliaKernel (Linux on Julia 1.12 and 1.10, and
-  Windows), with whole eval samples on scripted models
+- `simulators.yml`: runs JuliaKernel (Linux and Windows on Julia 1.13), with
+  whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
   JutulDarcy smoke job also runs real plot tests, and an eval sample plotting
-  on each surface. Each smoke job instantiates
+  on each surface. The weekly and manual runs add Julia 1.12 (kernel and smoke
+  jobs) and 1.10, the oldest supported (kernel). Each smoke job instantiates
   its env from current upstream, precompiles, and runs `test_simulators_smoke.py`.
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.

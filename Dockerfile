@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 # Julia via juliaup, pinned to the same channel CI uses.
-RUN curl -fsSL https://install.julialang.org | sh -s -- -y --default-channel 1.12
+RUN curl -fsSL https://install.julialang.org | sh -s -- -y --default-channel 1.13
 ENV PATH="/root/.juliaup/bin:${PATH}"
 
 WORKDIR /app
