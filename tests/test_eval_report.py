@@ -161,3 +161,39 @@ def test_a_page_mixing_eval_versions_says_its_scores_do_not_compare() -> None:
     assert "different eval versions" not in render_markdown([_record(), _record(run="b")])
     mixed = render_markdown([_record(), _record(run="2026-11-25T10-00-00", eval_version=2)])
     assert "different eval versions (1, 2)" in mixed
+
+
+def test_a_sample_without_a_runconfig_takes_its_logs_eval_version(tmp_path, monkeypatch) -> None:
+    # A sample stopped before its session started (a provider error) stores no
+    # RunConfig; it must not read as a run of an older eval version.
+    from types import SimpleNamespace
+
+    import inspect_ai.log
+
+    from makker.eval import report
+
+    def sample(sid, store, error=None):
+        return SimpleNamespace(
+            id=sid,
+            epoch=1,
+            error=error,
+            limit=None,
+            scores={},
+            store=store,
+            metadata={},
+            model_usage={},
+            messages=[],
+            total_time=1.0,
+        )
+
+    ran = {"jutul/runconfig": {"eval_version": 3, "makker": {"commit": "abc"}}}
+    log = SimpleNamespace(
+        eval=SimpleNamespace(task="t/canary", model="openai/gpt-6-luna"),
+        samples=[sample("a", ran), sample("b", {}, error=SimpleNamespace(message="502"))],
+    )
+    (tmp_path / "2026-12-02T00-00-00_canary.eval").write_text("")
+    monkeypatch.setattr(inspect_ai.log, "read_eval_log", lambda _path: log)
+
+    records = report.collect("2026-12-02", log_dir=tmp_path)
+
+    assert [r.eval_version for r in records] == [3, 3]

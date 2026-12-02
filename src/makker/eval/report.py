@@ -161,6 +161,14 @@ def collect(prefixes: str | list[str], log_dir: Path | None = None) -> list[Samp
     for path in paths:
         log = read_eval_log(path)
         run = path.name[:19]
+        # A sample stopped before its session started records no RunConfig; it ran
+        # with the same tasks as the rest of its log.
+        recorded = [
+            int(v)
+            for s in log.samples or []
+            if (v := ((s.store or {}).get("jutul/runconfig") or {}).get("eval_version"))
+        ]
+        log_version = max(set(recorded), key=recorded.count) if recorded else 1
         for s in log.samples or []:
             usage = {"in": 0, "out": 0, "cr": 0, "cw": 0}
             for mu in (s.model_usage or {}).values():
@@ -197,7 +205,7 @@ def collect(prefixes: str | list[str], log_dir: Path | None = None) -> list[Samp
                 wall_s=getattr(s, "total_time", None),
                 messages=len(s.messages or []),
                 commit=commit,
-                eval_version=int(runconfig.get("eval_version") or 1),
+                eval_version=int(runconfig.get("eval_version") or log_version),
                 epoch=getattr(s, "epoch", 1) or 1,
                 tool_calls=tool_calls,
             )
