@@ -71,3 +71,10 @@ def test_session_prompt_resume_note(tmp_path) -> None:
     assert "resumed" not in fresh
     assert "Session continuity" in resumed
     assert "Julia REPL restarted" in resumed
+
+
+def test_prompt_leaves_maths_format_to_the_model(tmp_path: Path) -> None:
+    # Every front end handles LaTeX now, so the prompt neither forbids nor asks for it.
+    for surface in ("web", "tui"):
+        p = assemble_session_prompt(_adapter(tmp_path), surface=surface)
+        assert "LaTeX" not in p
