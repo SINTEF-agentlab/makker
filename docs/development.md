@@ -61,13 +61,14 @@ Two test workflows:
   run test files in parallel; the workflow installs no Julia. A `web-ui` job
   typechecks, tests and builds the web UI, and fails if the committed
   `web_dist` is not what the source builds.
-- `simulators.yml`: runs the live JuliaKernel (Linux on Julia 1.12 and the
-  oldest supported 1.10, and Windows) and all four simulator jobs on every PR
-  and push. The JutulDarcy job also runs GLMakie plot integration
-  tests, sharing its setup and precompile. Weekly and manually dispatched
-  runs check the same environments against the latest compatible upstream
-  releases. Every run resolves from `Project.toml` and `[sources]`, just like
-  a new user workspace; no CI lockfiles are maintained or cached.
+- `simulators.yml`: runs the live JuliaKernel (Linux and Windows) and all four
+  simulator jobs on Julia 1.13 on every PR and push. The JutulDarcy job also
+  runs GLMakie plot integration tests, sharing its setup and precompile. Weekly
+  and manually dispatched runs check the same environments against the latest
+  compatible upstream releases, and add Julia 1.12 to the kernel and simulator
+  jobs and the oldest supported 1.10 to the kernel. Every run resolves from
+  `Project.toml` and `[sources]`, just like a new user workspace; no CI
+  lockfiles are maintained or cached.
 
 Each simulator job runs an explicit `Pkg.precompile()`, which throws if
 a direct dependency fails to precompile. A bare `Pkg.instantiate()` only
