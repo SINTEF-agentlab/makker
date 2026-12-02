@@ -59,9 +59,10 @@ deck examples for setup and import options.
 Use `pore_volume(model, parameters)` for the cell pore volumes; these are not
 obtained by indexing the simulation result.
 
-Use `plot_reservoir(model, states)` through `plot_julia` for ordinary result
-views, retaining the GUI and full history. Read `jutuldarcy-plotting` for field
-selection and other native views.
+Use `plot_reservoir(model, states; key=..., step=...)` through `plot_julia` for
+ordinary result views, retaining the GUI and full history, opened on the field
+and step the question is about. Read `jutuldarcy-plotting` for field selection
+and other native views.
 
 ## Larger simulations and optimization
 
