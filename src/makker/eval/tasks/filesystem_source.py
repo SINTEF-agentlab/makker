@@ -51,9 +51,10 @@ def filesystem_source() -> Task:
                 id=f"fss-{sim}-source-to-workspace",
                 input=(
                     f"The {package} package is installed in this environment. Find its "
-                    "source directory using the path supplied in the session context, then "
-                    f"write that path to a new workspace file `notes/{package}_source.txt`. "
-                    "Reply with the path you wrote."
+                    "source directory using the path supplied in the session context, look "
+                    "in its `src` folder, and write the directory's path and the names of "
+                    "the files directly in `src` to a new workspace file "
+                    f"`notes/{package}_source.txt`. Reply with the path you wrote."
                 ),
                 # The reported source path always contains the package name, so a
                 # correct round-trip names it. The path itself is not pinned.
