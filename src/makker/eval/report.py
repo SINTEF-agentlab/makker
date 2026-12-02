@@ -305,8 +305,13 @@ def render_markdown(records: list[SampleRecord]) -> str:
     today = _dt.date.today().isoformat()
     runs = sorted({r.run for r in records})
     commits = sorted({r.commit for r in records if r.commit})
-    n_runs = max((_runs([r for r in records if r.model == m]) for m in models), default=1)
-    times = "once" if n_runs <= 1 else f"{n_runs} times"
+    model_runs = {m: _runs([r for r in records if r.model == m]) for m in models}
+    n_runs = max(model_runs.values(), default=1)
+
+    def times(n: int) -> str:
+        return "once" if n <= 1 else f"{n} times"
+
+    others = ", ".join(f"{short[m]} {times(n)}" for m, n in model_runs.items() if n != n_runs)
     out = io.StringIO()
     w = out.write
     w("# Benchmark results\n\n")
@@ -316,7 +321,8 @@ def render_markdown(records: list[SampleRecord]) -> str:
         + ". Every sample runs the real agent end to end in a fresh workspace and "
         "is graded on the session trace as well as the answer. See "
         "[how evaluation works](evaluation.md). Each model ran the suite "
-        f"**{times}**, and cells aggregate across runs, so a fraction like 2/3 means "
+        f"**{times(n_runs)}**" + (f" ({others})" if others else "") + ", and cells "
+        "aggregate across runs, so a fraction like 2/3 means "
         "the sample passed two of three runs.\n\n"
     )
     versions = sorted({r.eval_version for r in records})

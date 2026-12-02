@@ -137,6 +137,13 @@ def test_overview_pass_rate_aggregates_across_runs() -> None:
     assert 'class="bench-partial">2/3' in page  # two of three runs passed
 
 
+def test_intro_names_a_model_that_ran_fewer_times() -> None:
+    hosted = [_record(run="r1", epoch=e) for e in (1, 2, 3)]
+    local = [_record(run="r1", model="ollama/qwen3.6:27b")]
+    page = render_markdown(hosted + local)
+    assert "ran the suite **3 times** (qwen3.6:27b once)," in page
+
+
 def test_models_order_self_hosted_last() -> None:
     records = [
         _record(model="ollama/qwen3.6:27b"),
