@@ -21,14 +21,14 @@ warnings.filterwarnings(
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI.
 
-    ``mcp`` is dispatched here, before the CLI package is imported: an MCP client
-    gives a server seconds to answer, and the other commands import LangChain.
+    ``mcp serve`` is dispatched here, before the CLI package is imported: an MCP
+    client gives a server seconds to answer, and the other commands import LangChain.
     """
     args = sys.argv[1:] if argv is None else argv
-    if args[:1] == ["mcp"]:
-        from makker.interfaces.mcp.cli import main as mcp
+    if args[:2] == ["mcp", "serve"]:
+        from makker.interfaces.mcp.cli import main as serve
 
-        return mcp(args[1:])
+        return serve(args[2:])
     from makker.interfaces.cli.main import main as cli
 
     return cli(argv)

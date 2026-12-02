@@ -133,12 +133,12 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `server/updates.py`
   runs an update started from the browser: `uv tool upgrade`, the env step of
   `makker upgrade`, then a restart of the server into the new version.
-- `src/makker/interfaces/mcp/`: `makker mcp`, the session's tools for another
+- `src/makker/interfaces/mcp/`: `makker mcp serve`, the session's tools for another
   agent over MCP. `server.py` is the protocol side; `runtime.py` the session,
   and the calls that outlast a client's time limit; `pages.py` the port behind
   the live-figure links; `specs.py` the tool list. A client gives a server
   seconds to answer, so the server starts without LangChain (`__main__.py`
-  dispatches `mcp` before the CLI's commands load) and loads only the tools,
+  dispatches `mcp serve` before the CLI's commands load) and loads only the tools,
   not the agent stack, to list them.
 - `tests/`: end-to-end, chat, CLI, and tool coverage. `tests/integration/`
   needs Julia; `tests/live/` needs an LLM provider key.

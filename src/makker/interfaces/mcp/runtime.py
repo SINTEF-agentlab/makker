@@ -540,4 +540,4 @@ def shorten(content: Any, path: Path) -> Any:
 
 def _note(message: str) -> None:
     """A line for the client's server log (stderr; stdout is the protocol)."""
-    print(f"makker mcp: {message}", file=sys.stderr, flush=True)
+    print(f"makker mcp serve: {message}", file=sys.stderr, flush=True)

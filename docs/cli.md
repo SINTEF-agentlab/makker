@@ -89,7 +89,7 @@ Runs one headless turn and exits — same options as `tui` (headless runs need
 `--approval-mode auto`). Exit codes: 0 on success, 3 when the turn needed an
 approval that headless mode cannot ask for.
 
-### makker mcp
+### makker mcp serve
 
 Serves the folder's session to another agent over the Model Context Protocol,
 on stdin and stdout. That agent's MCP settings start it; it is not run by hand. See

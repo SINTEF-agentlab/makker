@@ -1,6 +1,6 @@
 # Use Makker from another agent
 
-`makker mcp` lets an agent you already use work in a Makker session, through
+`makker mcp serve` lets an agent you already use work in a Makker session, through
 the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). That agent
 brings its own model and sign-in, so Makker needs no API key. Makker brings the
 persistent Julia session for your simulator, its guides, the figures, and the
@@ -16,12 +16,12 @@ makker init --sim jutuldarcy
 ```
 
 Then add Makker to your agent as a local (stdio) MCP server with the command
-`makker mcp`. Each agent has its own way to do that; for example:
+`makker mcp serve`. Each agent has its own way to do that; for example:
 
 ```sh
-claude mcp add --scope user makker -- makker mcp    # Claude Code
-codex mcp add makker -- makker mcp                  # Codex
-copilot mcp add makker -- makker mcp                # GitHub Copilot CLI
+claude mcp add --scope user makker -- makker mcp serve    # Claude Code
+codex mcp add makker -- makker mcp serve                  # Codex
+copilot mcp add makker -- makker mcp serve                # GitHub Copilot CLI
 ```
 
 Some agents also read a `.mcp.json` in the folder, which you can commit so
@@ -30,7 +30,7 @@ everyone working there gets the server:
 ```json
 {
   "mcpServers": {
-    "makker": { "type": "stdio", "command": "makker", "args": ["mcp"] }
+    "makker": { "type": "stdio", "command": "makker", "args": ["mcp", "serve"] }
   }
 }
 ```
@@ -42,7 +42,7 @@ cannot reach Makker.
 If the agent cannot find `makker`, give the command's full path (`uv tool dir
 --bin` prints its folder). An agent with no folder open needs `--workspace
 <folder>` in the arguments. An organisation can switch local MCP servers off or
-allow them by exact command: the command to allow is `makker mcp`.
+allow them by exact command: the command to allow is `makker mcp serve`.
 
 ## What the agent gets
 
@@ -99,8 +99,8 @@ are not recorded: Makker only sees the calls made to it.
 ## Options
 
 ```sh
-makker mcp [--sim <name>] [--max-wait <seconds>] [--workspace <dir>]
-           [--julia-project <dir>] [--threads <n>] [--sysimage | --no-sysimage]
+makker mcp serve [--sim <name>] [--max-wait <seconds>] [--workspace <dir>]
+                 [--julia-project <dir>] [--threads <n>] [--sysimage | --no-sysimage]
 ```
 
 `--sim` names the simulator; by default it is the folder's saved choice, else

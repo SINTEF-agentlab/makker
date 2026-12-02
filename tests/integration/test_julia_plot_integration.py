@@ -293,7 +293,7 @@ async def test_the_plot_server_renders_a_figure_only_for_its_secret(plot_display
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
 async def test_another_agent_drives_julia_through_the_mcp_server(plot_display, tmp_path) -> None:
-    """What another agent does through ``makker mcp``, against real Julia: state
+    """What another agent does through ``makker mcp serve``, against real Julia: state
     persists between calls, a call that outlasts the wait keeps running and is
     interrupted with the state intact, and a plot links to a live figure that only
     its key opens."""
