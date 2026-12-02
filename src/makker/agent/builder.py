@@ -56,7 +56,7 @@ from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
 from makker.agent.tools import session_tools
-from makker.context_budget import ContextBudget, context_budget
+from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budget
 from makker.credentials import is_secret_env_var
 from makker.model_settings import DEFAULT_OUTPUT, chosen_effort, effort, load_settings
 from makker.models import PROVIDERS, ProviderInfo, is_ollama_cloud, provider_info, provider_of
@@ -388,20 +388,32 @@ def _endpoint_model(model_id: str, info: ProviderInfo) -> Any:
     )
 
 
-def _set_profile_window(model: Any, window: int) -> None:
-    """Put the session's window into the model's profile.
+def _fit_to_budget(model: Any, budget: ContextBudget) -> None:
+    """Put the session's window into the model's profile, and its output limit
+    within the budget's reserve.
 
     deepagents' stock summarizer sizes its trigger from
     ``model.profile['max_input_tokens']``. Ollama ships no profile, and a model
     newer than the provider's data has none either, so the summarizer would
-    otherwise fall back to a fixed size unrelated to the real window. Best-effort:
-    a model whose profile can't be set keeps its native one.
+    otherwise fall back to a fixed size unrelated to the real window. The
+    summarizer also keeps the model's output limit free of the window, so a limit
+    above the reserve is lowered to it, and a fixed thinking budget, which spends
+    from that limit, to half of it. Best-effort: a model whose attributes can't be
+    set keeps its own.
     """
     try:
         current = getattr(model, "profile", None)
         profile = dict(current) if isinstance(current, dict) else {}
-        profile["max_input_tokens"] = window
+        profile["max_input_tokens"] = budget.window
         model.profile = profile
+        reserve = budget.output_reserve
+        for key in OUTPUT_LIMIT_KEYS:
+            limit = getattr(model, key, None)
+            if isinstance(limit, int) and not isinstance(limit, bool) and limit > reserve:
+                setattr(model, key, reserve)
+        thinking = getattr(model, "thinking", None)
+        if isinstance(thinking, dict) and thinking.get("budget_tokens", 0) >= reserve > 0:
+            model.thinking = {**thinking, "budget_tokens": reserve // 2}
     except Exception:
         pass
 
@@ -594,7 +606,7 @@ def build_agent(
     model_id = model_spec if isinstance(model_spec, str) else None
     budget = context_budget(model_id, built)
     if built is not None:
-        _set_profile_window(built, budget.window)
+        _fit_to_budget(built, budget)
     session.context_budget = budget
     session.trace.append(
         MODEL,
@@ -625,7 +637,7 @@ def build_agent(
         interrupt_on=interrupt_on_config(policy),
         # Auto-compaction is deepagents' stock SummarizationMiddleware (installed
         # by create_deep_agent); its trigger is sized from the model profile,
-        # which _set_profile_window points at the real loaded window. The
+        # which _fit_to_budget points at the real loaded window. The
         # TraceRecorder records each compaction. Tool-result clearing is our one
         # addition: it sheds old results below the summary trigger so the
         # expensive summary call is reserved for when clearing isn't enough.

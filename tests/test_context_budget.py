@@ -10,7 +10,6 @@ from makker.context_budget import (
     ContextBudget,
     compact_percent,
     context_budget,
-    least_window,
     save_compact_percent,
 )
 
@@ -75,29 +74,41 @@ def test_compact_at(budget: ContextBudget, compact_at: int) -> None:
     assert budget.compact_at == compact_at
 
 
-def test_a_chosen_size_leaves_room_for_the_reply(monkeypatch) -> None:
-    """With 24K kept free for the reply, a 32K window left 7K for the conversation,
-    less than the agent's own prompt, and no turn could run."""
-    from makker.model_settings import MIN_CONTEXT, ModelSettings, save_settings
+@pytest.mark.parametrize(
+    ("window", "reserve", "compact_at"),
+    [
+        # 24K kept free in a 32K window would leave 7K, less than the agent's own
+        # prompt: a small window keeps a quarter of itself free instead...
+        (32_768, 8_192, 22_937),
+        (16_384, 4_096, 11_468),
+        # ...and a large one the model's whole allowance.
+        (200_000, 24_000, 166_000),
+    ],
+)
+def test_the_reply_keeps_at_most_a_quarter_of_the_window(
+    window: int, reserve: int, compact_at: int
+) -> None:
+    class _Model:
+        def __init__(self) -> None:
+            self.profile = {"max_input_tokens": window}
+            self.max_tokens = 24_000
+
+    budget = context_budget(None, _Model())
+    assert (budget.output_reserve, budget.compact_at) == (reserve, compact_at)
+
+
+def test_a_chosen_size_stands(monkeypatch) -> None:
+    """The reply's room comes out of a chosen size, which is not raised to fit it."""
+    from makker.model_settings import ModelSettings, save_settings
 
     class _Model:
         max_tokens = 24_000
 
     monkeypatch.setattr(models, "context_window", lambda model_id: 1_000_000)
-    save_settings("anthropic:claude-test", ModelSettings(context=32_768))
-    budget = context_budget("anthropic:claude-test", _Model())
-    # As much room to work in as the smallest size leaves a model keeping nothing free.
-    assert budget.window == least_window(24_000, MIN_CONTEXT) == 39_923
-    assert budget.compact_at == ContextBudget(MIN_CONTEXT, "provider").compact_at
-
-    # A larger choice stands, and so does any choice for a model keeping nothing free.
-    save_settings("anthropic:claude-test", ModelSettings(context=65_536))
-    assert context_budget("anthropic:claude-test", _Model()).window == 65_536
-    save_settings("openai:gpt-test", ModelSettings(context=32_768))
-    assert context_budget("openai:gpt-test", object()).window == 32_768
-    # A local model is loaded with the size chosen, so that is its window whatever it keeps free.
-    save_settings("ollama:qwen3.8:27b", ModelSettings(context=32_768))
-    assert context_budget("ollama:qwen3.8:27b", _Model()).window == 32_768
+    for model_id in ("anthropic:claude-test", "openai:gpt-test", "ollama:qwen3.8:27b"):
+        save_settings(model_id, ModelSettings(context=32_768))
+        budget = context_budget(model_id, _Model())
+        assert (budget.window, budget.output_reserve) == (32_768, 8_192)
 
 
 def test_the_compaction_point_is_a_user_setting(monkeypatch) -> None:
