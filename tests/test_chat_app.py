@@ -1259,7 +1259,11 @@ async def test_submitting_prompt_jumps_to_bottom(session: Session) -> None:
         await _settle(pilot)
 
         await submit_prompt(pilot, "hello")
-        await _settle(pilot)
+        # The jump lands after a refresh; a slow runner needs more than two frames.
+        for _ in range(20):
+            if log.is_vertical_scroll_end:
+                break
+            await pilot.pause(0.05)
         assert log.is_vertical_scroll_end
 
 
