@@ -550,6 +550,11 @@ def test_skills_test_runs_the_queries_then_the_cases_with_and_without(
     ]
     # Not a bundled skill: added for the runs with it, absent from the one without.
     assert [c["skills"] for c in calls] == [str(folder.resolve())] * 2 + [None]
+    # Each arm's logs say which arm they are, for `inspect view`.
+    assert [c.get("metadata") for c in calls[1:]] == [
+        {"skill_arm": "with skill"},
+        {"skill_arm": "without"},
+    ]
     assert calls[0]["tasks"][0].epochs == 2
     assert "Loads for 1 of 1 queries that should load it" in out
     assert "with skill" in out and "without" in out
@@ -643,6 +648,16 @@ def test_skills_test_names_a_skill_it_cannot_find(capsys: pytest.CaptureFixture[
     assert "no skill named 'no-such-skill'" in capsys.readouterr().err
 
 
+def test_skills_test_takes_one_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = _skill(tmp_path, files={"eval_queries.json": QUERIES})
+    calls = _fake_run(monkeypatch, lambda tasks: [])
+    assert _skills_cli("test", str(folder), "--model", "anthropic:a,anthropic:b") == 1
+    assert "one model at a time" in capsys.readouterr().err
+    assert calls == []
+
+
 def test_eval_compares_a_run_with_a_skill_and_without(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -684,6 +699,56 @@ def test_eval_runs_with_skills_added_and_turned_off(
     )
     assert eval_cmd.run(args) == 2
     assert "more than one skill to add is named fit-rates" in capsys.readouterr().err
+
+
+def test_the_printed_view_command_runs(tmp_path: Path) -> None:
+    import subprocess
+
+    from makker.interfaces.cli.eval import view_command
+
+    # As the user pastes it into a shell: a tool install has no `inspect` on its PATH.
+    command = view_command(tmp_path / "eval logs") + " --help"
+    done = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert "--log-dir" in done.stdout
+
+
+def test_a_run_s_leftovers_are_collected_before_the_next_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import gc
+
+    import inspect_ai
+
+    from makker.interfaces.cli.eval import run_eval
+
+    seen: list[str] = []
+
+    class Client:
+        # Closes itself on the running loop when collected, as the OpenAI client does.
+        def __del__(self) -> None:
+            try:
+                asyncio.get_running_loop()
+                seen.append("on a loop")
+            except RuntimeError:
+                seen.append("no loop")
+
+    def one_run(**_: Any) -> list[Any]:
+        async def session() -> None:
+            client = Client()
+            client.me = client  # type: ignore[attr-defined]  # garbage only gc finds
+
+        asyncio.run(session())
+        return []
+
+    monkeypatch.setattr(inspect_ai, "eval", one_run)
+    gc.disable()
+    try:
+        run_eval([], models=["mockllm/model"], log_dir=tmp_path)
+        assert seen == ["no loop"]
+    finally:
+        gc.enable()
 
 
 def test_skills_under_test_are_copied_without_their_tests(

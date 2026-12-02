@@ -222,6 +222,8 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         )
         return 2
     models = eval_models(args.model)
+    if len(models) > 1:
+        raise ValueError("a skill is tested on one model at a time.")
     prepare_eval_environment(EVAL_SURFACES[0])
     grader = _grader(args.grader) if cases else None
     log_dir = eval_log_dir(args.log_dir)
@@ -238,7 +240,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         with arm_environment(with_skill):
             run = run_eval(
                 [trigger_task(tests, simulator=simulator, runs=args.runs)],
-                models=models[:1],
+                models=models,
                 log_dir=log_dir,
             )
         logs += run
@@ -255,7 +257,11 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
             ]
             with arm_environment(arm):
                 compared[arm.label] = run_eval(
-                    tasks, models=models[:1], log_dir=log_dir, epochs=args.epochs
+                    tasks,
+                    models=models,
+                    log_dir=log_dir,
+                    epochs=args.epochs,
+                    metadata={"skill_arm": arm.label},
                 )
         logs += [log for run in compared.values() for log in run]
         failed |= _any_failed(compared[with_skill.label])

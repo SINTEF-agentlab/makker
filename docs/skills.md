@@ -205,7 +205,9 @@ Every run is a real session on the model, so it costs what a session costs. It
 runs with the settings of a new user, the bundled skills and the skill under
 test, so your other skills and settings don't change the result. A bundled
 skill is tested against a run with it turned off, and the bench samples that
-exercise it run too. The command exits with 1 when a query or a case fails.
+exercise it run too. The command exits with 1 when a query or a case fails, and
+ends with the command that opens its logs in Inspect's viewer: every session,
+and the grader's evidence for each assertion.
 `creating-skills` writes trigger queries for each skill it writes.
 
 ## Evals
