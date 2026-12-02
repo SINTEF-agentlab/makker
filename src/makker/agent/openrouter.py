@@ -1,7 +1,8 @@
-"""OpenRouter tool-image compatibility at the request boundary."""
+"""OpenRouter request fixes at the request boundary."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langchain_core.messages import BaseMessage
@@ -16,6 +17,11 @@ class ChatOpenRouterWithToolImages(ChatOpenRouter):
     verbatim. Convert canonical LangChain image blocks on every request, including
     resumed histories, without changing stored messages or the native handling of
     reasoning and tool calls. Remove this shim when upstream handles tool images.
+
+    A streamed reply's chunks are joined by langchain-core, which concatenates the
+    string fields of reasoning details that share an index. The `format` each chunk
+    repeats comes back as "unknownunknown...", which OpenRouter's SDK warns about on
+    every later request; send the single value instead.
     """
 
     def _create_message_dicts(
@@ -31,4 +37,13 @@ class ChatOpenRouterWithToolImages(ChatOpenRouter):
                     else block
                     for block in content
                 ]
+            if details := payload.get("reasoning_details"):
+                payload["reasoning_details"] = [_single_format(detail) for detail in details]
         return payloads, params
+
+
+def _single_format(detail: Any) -> Any:
+    fmt = detail.get("format") if isinstance(detail, dict) else None
+    if isinstance(fmt, str) and (repeated := re.fullmatch(r"(.+?)\1+", fmt)):
+        return {**detail, "format": repeated.group(1)}
+    return detail

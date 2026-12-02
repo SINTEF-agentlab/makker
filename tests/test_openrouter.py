@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,7 @@ from langchain_core.messages import (
     AIMessage,
     HumanMessage,
     ToolMessage,
+    message_chunk_to_message,
     messages_from_dict,
     messages_to_dict,
 )
@@ -98,3 +100,51 @@ async def test_plot_image_retry_and_saved_history(tmp_path: Path, stream: bool) 
         assert request["messages"][3]["content"] == "Text-only result"
         assert request["messages"][1]["reasoning"] == "Check the geometry"
         assert request["messages"][1]["tool_calls"][0]["id"] == "plot-call"
+
+
+async def test_streamed_reasoning_format_is_sent_back_once() -> None:
+    requests = []
+
+    def chunk(delta: dict, finish: str | None = None) -> str:
+        body = {
+            "id": "test-response",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "vendor/test-model",
+            "choices": [
+                {"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": finish}
+            ],
+        }
+        return f"data: {json.dumps(body)}\n\n"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        detail = {"type": "reasoning.text", "format": "unknown", "index": 0}
+        text = "".join(
+            chunk({"content": "", "reasoning_details": [{**detail, "text": part}]})
+            for part in ("Check ", "the ", "source")
+        )
+        text += chunk({"content": "Done"}, "stop") + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text=text)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        sdk = OpenRouter(api_key="test-key", async_client=client)
+        model = ChatOpenRouterWithToolImages(
+            model="vendor/test-model", api_key="test-key", client=sdk
+        )
+        reply = None
+        async for part in model.astream([HumanMessage(content="Look")]):
+            reply = part if reply is None else reply + part
+        assert reply is not None
+        history = [
+            HumanMessage(content="Look"),
+            message_chunk_to_message(reply),
+            HumanMessage(content="Again"),
+        ]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            async for _ in model.astream(history):
+                pass
+
+    sent = requests[1]["messages"][1]["reasoning_details"]
+    assert [(d["format"], d["text"]) for d in sent] == [("unknown", "Check the source")]
