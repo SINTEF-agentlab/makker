@@ -337,6 +337,16 @@ describe("Thread rendering", () => {
     expect(screen.getByText(/What would you like to explore/)).toBeInTheDocument();
   });
 
+  it("keeps the welcome and its examples under a note until the first message", () => {
+    const { store } = renderWithStore(<Thread />);
+    act(() => store.getState().addSysNote("Change the model once the session has started.", "warn"));
+    expect(screen.getByText(/What would you like to explore/)).toBeInTheDocument();
+    expect(screen.getByText("Change the model once the session has started.")).toBeInTheDocument();
+
+    act(() => store.getState().addUser("Plot the results."));
+    expect(screen.queryByText(/What would you like to explore/)).toBeNull();
+  });
+
   it("lets an installed capability name the welcome screen and set its prompts", () => {
     const { store } = renderWithStore(<Thread />);
     act(() =>

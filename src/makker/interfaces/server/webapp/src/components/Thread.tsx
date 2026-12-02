@@ -96,6 +96,9 @@ export function Thread() {
   const pending = useSel((s) => s.pending);
   const bottomPin = useSel((s) => s.bottomPin);
   const blocks = useMemo(() => groupSteps(items), [items]);
+  // A new chat keeps its welcome and examples until the first message; a note
+  // (a model switch, a warning) shows beneath them instead of replacing them.
+  const started = items.some((item) => item.kind === "user");
   // While the turn runs, the steps still under way belong to the status line at
   // the bottom; a group shows them once they are done.
   const last = blocks[blocks.length - 1];
@@ -126,30 +129,27 @@ export function Thread() {
   return (
     <main className="conversation" ref={scroller} onScroll={onScroll}>
       <div className="thread">
-        {items.length === 0 ? (
-          <Welcome />
-        ) : (
-          blocks.map((block) => {
-            if (block.kind === "item") {
-              return (
-                <ErrorBoundary key={block.item.id} what="item">
-                  <ThreadItemView item={block.item} />
-                </ErrorBoundary>
-              );
-            }
-            // The turn's newest group is still being added to: its steps under
-            // way are on the status line (or on the approval card, while one
-            // waits there), and a thought alone is not a line yet (the steps
-            // that follow it would replace it with their summary).
-            const open = (busy || pending !== null) && block === last;
-            const steps = open ? block.steps.filter((step) => !isRunning(step)) : block.steps;
-            return steps.some((step) => !open || step.kind === "tool") ? (
-              <ErrorBoundary key={block.id} what="item">
-                <StepGroup steps={steps} />
+        {started ? null : <Welcome />}
+        {blocks.map((block) => {
+          if (block.kind === "item") {
+            return (
+              <ErrorBoundary key={block.item.id} what="item">
+                <ThreadItemView item={block.item} />
               </ErrorBoundary>
-            ) : null;
-          })
-        )}
+            );
+          }
+          // The turn's newest group is still being added to: its steps under
+          // way are on the status line (or on the approval card, while one
+          // waits there), and a thought alone is not a line yet (the steps
+          // that follow it would replace it with their summary).
+          const open = (busy || pending !== null) && block === last;
+          const steps = open ? block.steps.filter((step) => !isRunning(step)) : block.steps;
+          return steps.some((step) => !open || step.kind === "tool") ? (
+            <ErrorBoundary key={block.id} what="item">
+              <StepGroup steps={steps} />
+            </ErrorBoundary>
+          ) : null;
+        })}
         {busy ? (
           <ErrorBoundary what="item">
             {plan ? <Plan todos={plan} /> : null}
