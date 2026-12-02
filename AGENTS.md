@@ -204,7 +204,8 @@ silently at runtime. The contacts:
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.
 - `agent/openrouter.py`: overrides `ChatOpenRouter._create_message_dicts` to
-  serialize canonical tool images until upstream supports them. Tests exercise
+  serialize canonical tool images until upstream supports them, and to send
+  a streamed reasoning detail's `format` once instead of concatenated. Tests exercise
   the real SDK with mocked HTTP for ordinary and streaming requests.
 - `agent/ollama.py`: numbers Ollama's streamed tool calls, which arrive whole
   and without an index, so langchain-core's stream bridge
