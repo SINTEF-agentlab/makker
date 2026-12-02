@@ -2,7 +2,7 @@
 
 Auto-compaction is deepagents' stock ``SummarizationMiddleware`` — installed by
 ``create_deep_agent`` and sized from the model profile, which
-``builder._set_profile_window`` sets from the session's context budget (whose
+``builder._fit_to_budget`` sets from the session's context budget (whose
 ``compact_at`` is the figure ``/context`` shows); ``TraceRecorder`` surfaces each
 compaction as a ``context_compaction`` trace event. ``compact_thread`` is the
 manual ``/compact`` command: it drives the same deepagents engine on demand

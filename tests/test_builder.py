@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from makker.agent.builder import _set_profile_window, register_provider_profiles
+from makker.agent.builder import _fit_to_budget, register_provider_profiles
 from makker.models import DEFAULT_MODEL, MODEL_ENV_VAR, resolve_model
 from makker.models import model_profile as bundled_model_profile
 
@@ -38,16 +38,29 @@ def _provider_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(models, "_google_context_window", lambda name: None)
 
 
-def test_set_profile_window_feeds_the_window() -> None:
-    """The session's window goes into the model profile, where the stock
-    summarizer reads its trigger from."""
+def test_the_model_is_fitted_to_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The window goes into the model profile, where the stock summarizer reads its
+    trigger, and on a small window the output limit and a thinking budget shrink
+    to fit, so the summarizer's own input budget is the compaction point."""
+    from makker.agent.builder import _resolve_model_for_agent
+    from makker.context_budget import context_budget
 
-    class _Model:
-        profile = None
-
-    model = _Model()
-    _set_profile_window(model, 65_536)
-    assert model.profile["max_input_tokens"] == 65_536
+    register_provider_profiles()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    model = _resolve_model_for_agent("anthropic:budget-test-model")
+    model.profile = {"max_input_tokens": 32_768}
+    budget = context_budget(None, model)
+    _fit_to_budget(model, budget)
+    assert model.profile["max_input_tokens"] == 32_768
+    assert (model.max_tokens, model.thinking["budget_tokens"]) == (8_192, 4_096)
+    # deepagents keeps 5% of the window and the output limit free.
+    assert int(32_768 * 0.95) - model.max_tokens == budget.compact_at == 22_937
+    # A large window leaves the limit alone, and adaptive thinking has no budget.
+    adaptive = _resolve_model_for_agent("anthropic:reasoning-test-model")
+    adaptive.profile = {"max_input_tokens": 200_000}
+    _fit_to_budget(adaptive, context_budget(None, adaptive))
+    assert adaptive.max_tokens == 24_000
+    assert adaptive.thinking == {"type": "adaptive", "display": "summarized"}
 
 
 def test_resolve_model_prefers_explicit() -> None:
