@@ -16,6 +16,7 @@ from makker.simulators.base import SimulatorAdapter
 from makker.workspace import (
     PRECOMPILE_MARKER,
     WARM_SOURCE_MARKER,
+    env_warm_source_fingerprint,
     mark_warm_source,
     recopy_warm_sources,
     warm_source_fingerprint,
@@ -65,6 +66,13 @@ def _make_env(tmp_path: Path, template: Path, shared_pkg: Path) -> Path:
 def test_fresh_env_is_current(tmp_path, template, shared_pkg):
     env = _make_env(tmp_path, template, shared_pkg)
     assert warm_source_is_current(env, template) is True
+
+
+def test_an_env_fingerprints_its_copy_as_the_install_does(tmp_path, template, shared_pkg):
+    env = _make_env(tmp_path, template, shared_pkg)
+    assert env_warm_source_fingerprint(env) == warm_source_fingerprint(template)
+    (env / "Makker" / "src" / "ensemble.jl").write_text("# edited\n", encoding="utf-8")
+    assert env_warm_source_fingerprint(env) != warm_source_fingerprint(template)
 
 
 def test_fingerprint_tracks_shared_and_template_sources(tmp_path, template, shared_pkg):

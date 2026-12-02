@@ -216,6 +216,16 @@ def warm_source_is_current(env_dir: Path, template_path: Path) -> bool:
         return False
 
 
+def env_warm_source_fingerprint(env_dir: Path) -> str:
+    """:func:`warm_source_fingerprint` of the warm packages as they now are in
+    ``env_dir``, which tells an edited copy from the install's, as the marker cannot."""
+
+    digest = hashlib.sha256()
+    for root in sorted(env_dir.glob(SHARED_JULIA_PACKAGE_DIRNAME + "*")):
+        _update_with_package_source(digest, root)
+    return digest.hexdigest()
+
+
 def _declared_sources(project_dir: Path) -> dict[str, object]:
     """The ``[sources]`` table of ``project_dir/Project.toml`` (empty when unreadable)."""
     try:
