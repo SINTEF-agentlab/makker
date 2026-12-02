@@ -55,6 +55,7 @@ from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
+from makker.agent.stream_usage import enable_summed_stream_usage
 from makker.agent.tools import session_tools
 from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budget
 from makker.credentials import is_secret_env_var
@@ -572,6 +573,8 @@ def build_agent(
     # The file tools run on real paths: stop deepagents' path validation from
     # rooting a relative path at "/" or rejecting a Windows ``C:\\...`` path.
     enable_real_paths()
+    # Record a streamed reply's cache reads and thinking tokens (see stream_usage).
+    enable_summed_stream_usage()
 
     memory_dir = ensure_memory_dir(session.memory_dir(workspace_memory=workspace_memory_dir()))
     backend = build_backend(
