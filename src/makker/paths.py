@@ -56,14 +56,7 @@ def default_state_home() -> Path:
 
 
 def state_home() -> Path:
-    if _state_home_override is not None:
-        home = _state_home_override
-    else:
-        # Temporary: an install from before the rename keeps its data under the
-        # old name until Makker has moved it.
-        from makker import legacy
-
-        home = legacy.resolve_state_home(default_state_home())
+    home = _state_home_override if _state_home_override is not None else default_state_home()
     # It holds keys, chats and memory, so create it owner-only (a no-op on
     # Windows before Python 3.13). A folder that cannot be made is left to the
     # write that needs it to report.

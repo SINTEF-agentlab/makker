@@ -65,12 +65,6 @@ GitHub Actions workflows:
   `main`.
 - `release.yml`: on a published GitHub release tagged `vX.Y.Z`, builds and
   uploads to PyPI. The tag is the only source of the version.
-- `upgrade.yml`: every push/PR, temporary. Installs a released jutul-agent,
-  updates it to this checkout (`tests/upgrade/check_upgrade.py`), and checks the
-  data folder and workspace came along, on Linux, macOS and Windows.
-- `release-bridge.yml`: manual, run from a release tag. Publishes the last
-  release of the old package, jutul-agent (`bridge/jutul-agent`), which installs
-  Makker and starts it so existing installs move across on their next update.
 
 ## Local git hooks
 
@@ -146,10 +140,6 @@ and check on staged `.py` files. To verify the whole tree like CI:
   seconds to answer, so the server starts without LangChain (`__main__.py`
   dispatches `mcp` before the CLI's commands load) and loads only the tools,
   not the agent stack, to list them.
-- `src/makker/legacy.py`: temporary. Everything that carries a jutul-agent
-  install over (data folder, workspace folder, Julia env, old output folders),
-  called from a few marked places. `bridge/` and `scripts/rename_to_makker.py`
-  belong to the same transition.
 - `tests/`: end-to-end, chat, CLI, and tool coverage. `tests/integration/`
   needs Julia; `tests/live/` needs an LLM provider key.
 
