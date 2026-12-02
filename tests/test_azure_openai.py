@@ -79,7 +79,7 @@ def test_built_deployment_reasons_over_the_responses_api(azure_env: None) -> Non
     from langchain_openai import AzureChatOpenAI
 
     from makker.agent.builder import (
-        _OPENAI_TIMEOUT,
+        _provider_timeout,
         _resolve_model_for_agent,
         register_provider_profiles,
     )
@@ -92,7 +92,7 @@ def test_built_deployment_reasons_over_the_responses_api(azure_env: None) -> Non
     assert model.model_name == f"{base}-prod"
     assert model.use_responses_api is True
     assert model.reasoning == {"effort": "medium", "summary": "auto"}
-    assert model.request_timeout == _OPENAI_TIMEOUT
+    assert model.request_timeout == _provider_timeout("azure_openai")
     assert model.profile["max_input_tokens"] == profile["max_input_tokens"]
     # The instance reports provider "azure"; our harness profile still resolves.
     assert _harness_profile_for_model(model, None).general_purpose_subagent.enabled is False
@@ -101,10 +101,10 @@ def test_built_deployment_reasons_over_the_responses_api(azure_env: None) -> Non
 def test_unprofiled_deployment_is_built_plain_with_the_timeout(azure_env: None) -> None:
     from langchain_openai import AzureChatOpenAI
 
-    from makker.agent.builder import _OPENAI_TIMEOUT, _resolve_model_for_agent
+    from makker.agent.builder import _provider_timeout, _resolve_model_for_agent
 
     model = _resolve_model_for_agent("azure_openai:my-deployment")
     assert isinstance(model, AzureChatOpenAI)
     assert model.reasoning is None
     assert not model.use_responses_api
-    assert model.request_timeout == _OPENAI_TIMEOUT
+    assert model.request_timeout == _provider_timeout("azure_openai")
