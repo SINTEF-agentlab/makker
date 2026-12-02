@@ -6,17 +6,19 @@ description: Select native JutulDarcy reservoir fields and phases, well views, a
 # JutulDarcy plotting
 
 Use native plotters through `plot_julia`, reusing the solved results.
-For ordinary reservoir views, keep the GUI and full timestep history:
+For ordinary reservoir views, keep the GUI and full timestep history, and open
+it on the field the question is about, at the step that shows it:
 
 ```julia
-plot_reservoir(model, states)
+plot_reservoir(model, states; key=:Pressure, step=length(states))
 ```
 
-The default `gui=true, fancy=true` viewer includes fields, timesteps, filters,
-and well toggles. Selecting a field does not require a static plot.
-Before solving, `plot_reservoir(model)` shows rock properties and wells.
-Select a field and report step with `key` and `step`; the default step is 1.
-For example, use `key=:Pressure, step=length(states)`.
+Without `key` and `step` the viewer opens on the first field in its list at
+step 1, often the uniform initial state. The default `gui=true, fancy=true`
+viewer includes fields, timesteps, filters, and well toggles, so the user can
+still move to other fields and steps. Selecting a field does not require a
+static plot. Before solving, `plot_reservoir(model)` shows rock properties and
+wells.
 
 Matrix fields have GUI entries named `"<field> row <n>"`:
 
