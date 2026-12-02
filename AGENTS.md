@@ -210,6 +210,11 @@ silently at runtime. The contacts:
   (`language_models/_compat_bridge.py`) keeps parallel calls apart instead of
   joining them into one unparseable call. A canary in
   `tests/test_ollama_tool_calls.py` fails once the bridge does this itself.
+- `agent/stream_usage.py`: replaces the same bridge's `_accumulate_usage`,
+  which keeps the last chunk's usage details instead of adding them up. Gemini
+  reports usage on several chunks, so its cache reads and thinking tokens were
+  recorded as 0. A canary in `tests/test_stream_usage.py` fails once the bridge
+  adds them up itself.
 - `agent/backend.py`: subclasses `CompositeBackend` (overriding `glob` for
   Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
   `delete` to refuse depot writes, and the private `_execute` to refuse shell
