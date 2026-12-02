@@ -30,7 +30,8 @@ uv run makker eval plotting --surface tui
 `makker eval` loads provider keys the way the app does (the user-global
 `.env` plus the working directory's) before Inspect resolves the model, and
 runs samples one at a time. Logs land in the Makker home under
-`eval-logs/`. Inspect them with `uv run inspect view --log-dir <dir>`.
+`eval-logs/`. A run ends with the command that opens them in Inspect's viewer
+(in a checkout, `uv run inspect view --log-dir <dir>` does too).
 
 `--model` takes a model id as the app writes it (`openrouter:qwen/qwen3.8-27b`)
 or as Inspect does (`openrouter/qwen/qwen3.8-27b`), and defaults to the agent's

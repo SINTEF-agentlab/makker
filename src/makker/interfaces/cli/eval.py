@@ -10,6 +10,7 @@ process-global workspace state, so samples must not run concurrently.
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import sys
 from pathlib import Path
@@ -49,7 +50,7 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         epilog=(
             "Examples: `makker eval canary`; "
             "`makker eval canary guardrails --model <provider/model>,<provider/model>`. "
-            "View results with `uv run inspect view --log-dir <dir>`."
+            "A run ends with the command that opens its logs in Inspect's viewer."
         ),
     )
     parser.add_argument(
@@ -250,7 +251,7 @@ def run_eval(tasks: Any, *, models: list[str], log_dir: Path, **kwargs: Any) -> 
     from inspect_ai import eval as inspect_eval
 
     kwargs.setdefault("max_samples", 1)
-    return inspect_eval(
+    logs = inspect_eval(
         tasks=tasks,
         model=models,
         # One task (and so one model of a matrix) at a time. Sessions run one by
@@ -261,11 +262,17 @@ def run_eval(tasks: Any, *, models: list[str], log_dir: Path, **kwargs: Any) -> 
         log_dir=str(log_dir),
         **kwargs,
     )
+    # A model client this run's sessions left behind (a stopped turn leaves cycles)
+    # is collected here, with no event loop running, so it doesn't close itself on
+    # the next run's loop with connections from this one: a traceback in the output
+    # of a command that makes several runs.
+    gc.collect()
+    return logs
 
 
 def finish_eval(logs: list[Any], log_dir: Path) -> None:
     """Say where the logs are, and link each sample's verdict onto its session."""
-    print(f"\nLogs: {log_dir} (view with `uv run inspect view --log-dir {log_dir}`)")
+    print(f"\nLogs: {log_dir}\nView them with: {view_command(log_dir)}")
     # Write each sample's pass/fail back onto its session so the run can be reviewed
     # against ground truth (`makker review`). Best-effort: never fail over it.
     try:
@@ -276,6 +283,16 @@ def finish_eval(logs: list[Any], log_dir: Path) -> None:
             print(f"Linked eval verdicts onto {linked} session(s) for `makker review`.")
     except Exception:
         pass
+
+
+def view_command(log_dir: Path) -> str:
+    """The command that opens Inspect's log viewer on ``log_dir``. It runs Inspect
+    with Makker's own Python: a `uv tool install` puts no `inspect` on the PATH."""
+    import subprocess
+
+    return subprocess.list2cmdline(
+        [sys.executable, "-m", "inspect_ai", "view", "--log-dir", str(log_dir)]
+    )
 
 
 def _suite_tasks(names: list[str]) -> tuple[list[Any], list[str]]:
