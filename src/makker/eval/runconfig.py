@@ -71,8 +71,13 @@ def _skill_hashes(sources: Sequence[tuple[str, str]]) -> dict[str, str]:
 
 
 # Bumped when the tasks or their scoring change so that scores no longer compare
-# with earlier runs'. 2: values are read from a final ANSWER line, not the prose.
-EVAL_VERSION = 2
+# with earlier runs': once per release, with its benchmark.
+# 2: values are read from a final ANSWER line, not the prose.
+# 3: the unit-conversion task names the injected phase and default fluids, the source
+# round-trip asks for what only a look at the source shows (and accepts a shell
+# listing), the Mocca honesty task rules out writing new cycles or isotherms, and
+# the plotting task fails a plot made without returning its image.
+EVAL_VERSION = 3
 
 
 def _julia_packages(julia_project: Path | None) -> dict[str, str | None]:

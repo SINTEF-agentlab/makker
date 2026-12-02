@@ -35,13 +35,24 @@ from pathlib import Path
 from makker.paths import state_home
 
 # Prices in USD per million tokens, last reconciled on PRICES_AS_OF against
-# provider / OpenRouter pricing pages. Cache write applies to Anthropic only
-# (1.25x input for the 5-minute TTL); Gemini's cache-storage-per-hour fee is not
-# modeled. A self-hosted model has no metered cost, so it is priced against a
-# hosted reference (OpenRouter) to keep the cost column comparable. Update
-# deliberately when providers reprice, and bump PRICES_AS_OF with it.
-PRICES_AS_OF = "2026-06-15"
+# provider / OpenRouter pricing pages. Cache writes are charged where the provider
+# reports them; Gemini's cache-storage-per-hour fee is not modeled. A self-hosted
+# model has no metered cost, so it is priced against a hosted reference (OpenRouter)
+# to keep the cost column comparable. Update deliberately when providers reprice, and
+# bump PRICES_AS_OF with it.
+PRICES_AS_OF = "2026-12-01"
 PRICES: dict[str, dict[str, float]] = {
+    # OpenRouter's list prices on 2026-12-01.
+    "gpt-6-luna": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+    "gpt-6.2-sol": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
+    "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cache_read": 0.075, "cache_write": 0.0},
+    "kimi-k3.1-pro": {"input": 0.253, "output": 8.80, "cache_read": 0.18, "cache_write": 0.0},
+    "qwen4-max": {"input": 1.425, "output": 4.275, "cache_read": 0.071, "cache_write": 0.0},
+    # Self-hosted via Ollama, priced against OpenRouter's qwen/qwen3.8-27b.
+    "qwen3.8:27b": {"input": 0.06, "output": 1.96, "cache_read": 0.06, "cache_write": 0.0},
+    # Prices as of 2026-06-15, for the models of the earlier snapshot.
     "gpt-5.4-mini": {"input": 0.75, "output": 4.50, "cache_read": 0.075, "cache_write": 0.0},
     "claude-haiku-4-5": {"input": 1.00, "output": 5.00, "cache_read": 0.10, "cache_write": 1.25},
     "gemini-3.1-flash-lite": {
