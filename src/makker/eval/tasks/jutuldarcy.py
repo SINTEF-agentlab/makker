@@ -123,11 +123,11 @@ def jutuldarcy_unit_conversion() -> Task:
             "- Wells: a vertical injector at (1, 1) and a vertical producer at "
             "(10, 10).\n"
             "- Fluids: an immiscible liquid/vapor system with reference densities "
-            "1000 and 100 kg/m^3.\n"
+            "1000 and 100 kg/m^3, and otherwise JutulDarcy's default fluid properties.\n"
             "- Initial state: 150 bar, fully liquid-saturated.\n"
-            "- Schedule: 12 steps of 30 days; injector on a total-rate control of one "
-            "pore volume over the full schedule; producer on a 50 bar bottom-hole "
-            "pressure."
+            "- Schedule: 12 steps of 30 days; the injector injects vapor on a total-rate "
+            "control of one pore volume over the full schedule; producer on a 50 bar "
+            "bottom-hole pressure."
         ),
         metadata={
             "skills": ["jutuldarcy-overview", "jutuldarcy-wells"],
