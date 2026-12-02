@@ -278,6 +278,11 @@ def _golden_env(adapter: Any, simulator: str) -> Path:
         prepare_workspace_env,
         update_env,
     )
+    from makker.workspace import (
+        WARM_SOURCE_MARKER,
+        env_warm_source_fingerprint,
+        warm_source_fingerprint,
+    )
 
     golden = state_home() / "eval-envs" / simulator
     env = golden / ".makker" / "julia-env"
@@ -288,9 +293,45 @@ def _golden_env(adapter: Any, simulator: str) -> Path:
         with _workspace_env_lock(golden):
             update_env(env)
     if simulator not in _ALIGNED_ENVS:
+        # Samples share the golden's Makker packages (see _copy_golden_env), so a
+        # sample that edited one in place edited it here; without the marker they
+        # are copied afresh from the install.
+        template = adapter.julia_env_template_path
+        if env_warm_source_fingerprint(env) != warm_source_fingerprint(template):
+            (env / WARM_SOURCE_MARKER).unlink(missing_ok=True)
         prepare_workspace_env(adapter, workspace=golden, julia_project=env, sim_name=simulator)
     _ALIGNED_ENVS.add(simulator)
     return env
+
+
+def _copy_golden_env(golden: Path, env: Path) -> None:
+    """Copy the golden env for one sample, with its Makker packages hard-linked.
+
+    Julia keeps a package's compiled cache only for the source file it was built
+    from, compared as a file, not as text. Copied, the in-env Makker packages were
+    new files in every sample, so each sample compiled them again, and each build
+    took one of the ten cache slots Julia keeps per package, pushing out the
+    golden's and the user's own. A hard link is the same file, so samples load the
+    golden's cache, and the env's own files are still the sample's to change. Where
+    a link is refused (the two folders on different volumes), the file is copied.
+    """
+    import shutil
+
+    def link_or_copy(src: str, dst: str) -> None:
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+    packages = {p.name for p in golden.glob("Makker*") if p.is_dir()}
+    shutil.copytree(
+        golden,
+        env,
+        dirs_exist_ok=True,
+        ignore=lambda folder, _: packages if Path(folder) == golden else (),
+    )
+    for name in packages:
+        shutil.copytree(golden / name, env / name, copy_function=link_or_copy, dirs_exist_ok=True)
 
 
 async def _run_makker_session(
@@ -337,7 +378,7 @@ async def _run_makker_session(
         julia_project = resolve_julia_project(workspace)
         if julia_project == workspace / ".makker" / "julia-env":
             golden = await asyncio.to_thread(_golden_env, adapter, simulator)
-            await asyncio.to_thread(shutil.copytree, golden, julia_project, dirs_exist_ok=True)
+            await asyncio.to_thread(_copy_golden_env, golden, julia_project)
         await asyncio.to_thread(
             prepare_workspace_env,
             adapter,

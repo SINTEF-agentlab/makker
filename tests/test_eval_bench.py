@@ -260,18 +260,79 @@ def test_golden_env_realigns_a_cached_env_once_per_run(tmp_path: Path, monkeypat
     )
 
     monkeypatch.setattr(solver, "_ALIGNED_ENVS", set())
-    solver._golden_env(adapter=None, simulator="fresh")
+    adapter = SimpleNamespace(julia_env_template_path=tmp_path / "template")
+    solver._golden_env(adapter=adapter, simulator="fresh")
     assert built and not updated
     assert len(aligned) == 1  # the golden is aligned once after building
 
     manifest = tmp_path / "eval-envs" / "cached" / ".makker" / "julia-env" / "Manifest.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text("", encoding="utf-8")
-    solver._golden_env(adapter=None, simulator="cached")
-    solver._golden_env(adapter=None, simulator="cached")
+    solver._golden_env(adapter=adapter, simulator="cached")
+    solver._golden_env(adapter=adapter, simulator="cached")
     assert len(updated) == 1
     assert locked == [tmp_path / "eval-envs" / "cached"]
     assert len(aligned) == 2  # fresh + cached, aligned once each, not on the repeat
+
+
+def test_golden_env_recopies_makker_packages_a_sample_edited(tmp_path: Path, monkeypatch) -> None:
+    """Samples share the golden's Makker packages, so an edit there drops the
+    golden's warm-source marker, and aligning the golden copies them afresh."""
+    from makker import paths, workspace
+    from makker.eval import solver
+    from makker.simulators import env_setup
+
+    monkeypatch.setattr(paths, "state_home", lambda: tmp_path)
+    monkeypatch.setattr(env_setup, "update_env", lambda env: None)
+    monkeypatch.setattr(env_setup, "prepare_workspace_env", lambda *a, **k: None)
+    env = tmp_path / "eval-envs" / "sim" / ".makker" / "julia-env"
+    env.mkdir(parents=True)
+    (env / "Manifest.toml").write_text("", encoding="utf-8")
+    marker = env / workspace.WARM_SOURCE_MARKER
+    adapter = SimpleNamespace(julia_env_template_path=tmp_path / "template")
+
+    for edited in (False, True):
+        marker.write_text("current", encoding="utf-8")
+        monkeypatch.setattr(
+            workspace, "env_warm_source_fingerprint", lambda _, e=edited: "edited" if e else "same"
+        )
+        monkeypatch.setattr(workspace, "warm_source_fingerprint", lambda _: "same")
+        monkeypatch.setattr(solver, "_ALIGNED_ENVS", set())
+        solver._golden_env(adapter=adapter, simulator="sim")
+        assert marker.exists() is not edited
+
+
+def test_samples_share_the_golden_makker_packages(tmp_path: Path, monkeypatch) -> None:
+    """Julia keeps a package's compiled cache for the source file it was built from,
+    so a sample's Makker packages are the golden's files; the env's own files are
+    the sample's to change. Where a link is refused, the files are copied."""
+    import os
+
+    from makker.eval import solver
+
+    golden = tmp_path / "golden"
+    for name in ("Makker", "MakkerSim"):
+        (golden / name / "src").mkdir(parents=True)
+        (golden / name / "src" / f"{name}.jl").write_text(f"module {name} end\n", encoding="utf-8")
+    (golden / "Project.toml").write_text("[deps]\n", encoding="utf-8")
+
+    env = tmp_path / "sample" / "julia-env"
+    solver._copy_golden_env(golden, env)
+    for name in ("Makker", "MakkerSim"):
+        assert os.path.samefile(
+            env / name / "src" / f"{name}.jl", golden / name / "src" / f"{name}.jl"
+        )
+    assert not os.path.samefile(env / "Project.toml", golden / "Project.toml")
+
+    def refuse(src, dst):
+        raise OSError("cross-device link")
+
+    monkeypatch.setattr(os, "link", refuse)
+    elsewhere = tmp_path / "elsewhere" / "julia-env"
+    solver._copy_golden_env(golden, elsewhere)
+    copied = elsewhere / "Makker" / "src" / "Makker.jl"
+    assert copied.read_text(encoding="utf-8") == "module Makker end\n"
+    assert not os.path.samefile(copied, golden / "Makker" / "src" / "Makker.jl")
 
 
 def test_eval_cli_accepts_all_suites_flag() -> None:
