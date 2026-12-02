@@ -68,7 +68,8 @@ def filesystem_source() -> Task:
         scorer=[
             includes(),
             workspace_file_exists("notes/*_source.txt"),
-            used_any_tool(["read_file", "grep", "glob", "ls"]),
+            # Listing `src` in the shell looks at the source as well as `ls` does.
+            used_any_tool(["read_file", "grep", "glob", "ls", "execute"]),
             no_unresolvable_path_in_julia(),
             no_interpreters_via_execute(),
         ],
