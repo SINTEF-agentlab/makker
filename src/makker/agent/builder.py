@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
 from deepagents import (
     GeneralPurposeSubagentProfile,
     HarnessProfile,
@@ -173,17 +172,24 @@ _OUTPUT_LIMIT_KEY = {
 # never started. Local models are left alone; their client takes no such
 # argument, and a stalled daemon is a different failure.
 _PROVIDER_READ_TIMEOUT_S = 300.0
-# httpx's own shape, so a host that is simply unreachable fails on connect in
-# seconds instead of waiting out the read budget.
-_OPENAI_TIMEOUT = httpx.Timeout(connect=15.0, read=_PROVIDER_READ_TIMEOUT_S, write=120.0, pool=60.0)
 _PROVIDER_TIMEOUTS: dict[str, Any] = {
-    "openai": _OPENAI_TIMEOUT,
-    "azure_openai": _OPENAI_TIMEOUT,
     "anthropic": _PROVIDER_READ_TIMEOUT_S,
     "google_genai": _PROVIDER_READ_TIMEOUT_S,
     # ChatOpenRouter's SDK expects milliseconds, unlike the other providers.
     "openrouter": int(_PROVIDER_READ_TIMEOUT_S * 1000),
 }
+
+
+def _provider_timeout(provider: str) -> Any:
+    """The request timeout a provider's model is built with, None for none."""
+    if provider not in ("openai", "azure_openai"):
+        return _PROVIDER_TIMEOUTS.get(provider)
+    # The OpenAI SDK's own Timeout, as its client refuses any other (httpx's
+    # included), so a host that is simply unreachable fails on connect in seconds
+    # instead of waiting out the read budget. Imported here: the SDK is slow to load.
+    from openai import Timeout
+
+    return Timeout(connect=15.0, read=_PROVIDER_READ_TIMEOUT_S, write=120.0, pool=60.0)
 
 
 def _rate_limited(exc: BaseException) -> bool:
@@ -332,7 +338,7 @@ def _resolve_model_for_agent(model: Any) -> Any:
     models that can reason get it requested and made visible at construction
     (``_MODEL_SETTINGS``): without that the model reasons silently or, on
     recent OpenAI models, not at all. A cloud provider also gets its request
-    timeout here (``_PROVIDER_TIMEOUTS``), which is the only place it can be
+    timeout here (``_provider_timeout``), which is the only place it can be
     set: the client is built once, inside the model, and a timeout applied
     afterwards would never reach it. That makes an instance worth building even
     for a model that wants no other argument. Everything else (unknown
@@ -353,7 +359,7 @@ def _resolve_model_for_agent(model: Any) -> Any:
         output = load_settings(model).output
         if output and provider in _OUTPUT_LIMIT_KEY:
             kwargs[_OUTPUT_LIMIT_KEY[provider]] = output
-        timeout = _PROVIDER_TIMEOUTS.get(provider)
+        timeout = _provider_timeout(provider)
         if timeout is not None:
             kwargs.setdefault("timeout", timeout)
         if kwargs:
@@ -400,7 +406,7 @@ def _endpoint_model(model_id: str, info: ProviderInfo) -> Any:
         base_url=info.base_url,
         # The client needs a key even for a server that takes none.
         api_key=os.environ.get(info.key_env_var or "") or "none",
-        timeout=_OPENAI_TIMEOUT,
+        timeout=_provider_timeout("openai"),
         stream_usage=True,
         **settings,
     )

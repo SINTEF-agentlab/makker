@@ -128,7 +128,7 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 # reproducible result for the loose ranges above (CI installs it with
 # `uv sync --locked`). To move forward: bump the date, run `uv lock`, run the
 # tests, and commit the updated lock.
-exclude-newer = "2026-11-25T23:59:59Z"
+exclude-newer = "2026-12-01T23:59:59Z"
 
 [tool.ruff]
 line-length = 100
