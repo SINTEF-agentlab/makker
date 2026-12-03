@@ -25,6 +25,8 @@ from deepagents.backends.protocol import (
 from makker.agent.real_paths import split_windows_glob
 
 _BLOCKED_INTERPRETERS = frozenset({"julia"})
+# What the shell refuses when it is told to keep Python in the session's REPL.
+PYTHON_INTERPRETERS = frozenset({"python", "python3", "pip", "pip3"})
 
 
 def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]) -> str | None:
@@ -50,6 +52,14 @@ _NO_JULIA_SHELL_MSG = (
     "Error: spawning `julia` through the shell is disabled. Julia code runs in "
     "the persistent session via `run_julia`: shared state, streamed output, no "
     'cold start. Use `run_julia` for code and `include("file.jl")` for scripts.'
+)
+
+_NO_PYTHON_SHELL_MSG = (
+    "Error: running `{name}` through the shell is disabled. Python code runs in "
+    "the persistent session via `run_python`: shared state, streamed output, the "
+    "project's own environment. Use `run_python` for code, "
+    '`runpy.run_path("file.py")` there for scripts, and a `%pip install <name>` '
+    "line there for packages."
 )
 
 _READ_ONLY_MSG = (
@@ -105,9 +115,18 @@ class WorkspaceShellBackend(LocalShellBackend):
     the bench's trace checks, not by a blanket ban.
     """
 
-    def __init__(self, *args, readonly_roots: tuple[Path, ...] = (), **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        readonly_roots: tuple[Path, ...] = (),
+        refuse_python: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._readonly_roots = tuple(Path(root).resolve() for root in readonly_roots)
+        # Off unless asked for: whether a session with a Python REPL should keep
+        # Python out of the shell, as it does Julia, is still being tested.
+        self._refuse_python = refuse_python
 
     def _readonly_reason(self, file_path: str) -> str | None:
         """Corrective message if ``file_path`` lands inside a read-only root, else ``None``."""
@@ -161,4 +180,8 @@ class WorkspaceShellBackend(LocalShellBackend):
     def _execute(self, command: str, **kwargs: Any) -> ExecuteResponse:
         if interpreter_invocation(command, _BLOCKED_INTERPRETERS) is not None:
             return ExecuteResponse(output=_NO_JULIA_SHELL_MSG, exit_code=2)
+        if self._refuse_python:
+            name = interpreter_invocation(command, PYTHON_INTERPRETERS)
+            if name is not None:
+                return ExecuteResponse(output=_NO_PYTHON_SHELL_MSG.format(name=name), exit_code=2)
         return super()._execute(command, **kwargs)

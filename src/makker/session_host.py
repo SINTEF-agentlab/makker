@@ -564,6 +564,7 @@ class SessionHost:
         sysimage: bool | None = None,
         mcp: bool = True,
         mcp_config: Sequence[Path] = (),
+        python: bool | None = None,
     ) -> SessionHost:
         """Stand up a real session: prepare the env, start the kernel, build the agent.
 
@@ -581,7 +582,8 @@ class SessionHost:
         supply it in-app and rebuild via ``reconfigure``. ``with_agent=False``
         builds no agent at all, for a front end whose agent is someone else's and
         only calls the session's tools (the MCP server). ``sysimage`` overrides
-        the workspace's own on/off setting for this session. ``mcp=False`` starts
+        the workspace's own on/off setting for this session, and ``python`` does
+        the same for the Python REPL (``[python] enabled``). ``mcp=False`` starts
         none of the user's MCP servers; ``mcp_config`` adds config files for this
         launch. Neither applies without an agent or with ``discover=False``.
         """
@@ -718,6 +720,20 @@ class SessionHost:
             from makker.simulators.warmup import YieldsToWork
 
             julia = YieldsToWork(kernel)
+            python_repl = None
+            if python if python is not None else bool(workspace_config.python):
+                # Nothing starts here: the REPL makes its environment and its
+                # process on the first call, so a session that never runs Python
+                # pays nothing.
+                from makker.python.session import PythonRepl
+
+                python_repl = PythonRepl(
+                    ws,
+                    env=env,
+                    env_remove=withheld_env_vars(),
+                    stderr_file=sdir / "python-startup.log",
+                )
+                stack.push_async_callback(python_repl.aclose)
             if resume:
                 session = Session.resume(
                     julia=julia,
@@ -739,6 +755,7 @@ class SessionHost:
                     surface=surface,
                 )
             session.user_skills = user_skills
+            session.python = python_repl
             # An env that has it on record that the warm package does not build
             # starts the session without it. With no record the session tries, and
             # a failed build it finds is recorded for the next one.

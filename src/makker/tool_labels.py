@@ -13,6 +13,7 @@ from makker.mcp_servers import server_of, split_tool_name
 
 _TOOL_LABELS: dict[str, str] = {
     "run_julia": "Julia",
+    "run_python": "Python",
     "plot_julia": "Julia plot",
     "recapture_plot": "Recapture plot",
     "close_plots": "Close plots",
@@ -29,6 +30,7 @@ _TOOL_LABELS: dict[str, str] = {
     "record_attempt": "Record attempt",
     "write_report": "Report",
     "reset_julia": "Reset Julia",
+    "reset_python": "Reset Python",
     "remember": "Remember",
 }
 
@@ -53,6 +55,7 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "glob": ("Looked for files", "Looked for files {n} times"),
     "ls": ("Listed a folder", "Listed {n} folders"),
     "run_julia": ("Ran Julia", "Ran Julia {n} times"),
+    "run_python": ("Ran Python", "Ran Python {n} times"),
     "plot_julia": ("Made a plot", "Made {n} plots"),
     "recapture_plot": ("Captured a plot", "Captured {n} plots"),
     "close_plots": ("Closed plots", "Closed plots {n} times"),
@@ -64,6 +67,7 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "record_attempt": ("Recorded an attempt", "Recorded {n} attempts"),
     "write_report": ("Wrote a report", "Wrote {n} reports"),
     "reset_julia": ("Restarted Julia", "Restarted Julia {n} times"),
+    "reset_python": ("Restarted Python", "Restarted Python {n} times"),
     "remember": ("Saved a note", "Saved {n} notes"),
 }
 

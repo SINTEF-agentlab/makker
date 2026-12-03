@@ -64,6 +64,17 @@ def assemble_session_prompt(
     return "\n\n".join(sections) + "\n"
 
 
+def python_note() -> str:
+    """What a session with a Python REPL is told about it."""
+    return (
+        "Python: this session also has a persistent Python REPL, `run_python`, with "
+        "an environment of its own for this project. It shares the working "
+        "directory with the other tools but not their state: data passes between "
+        "the Julia REPL and the Python REPL through files. Add a package with a "
+        "`%pip install <name>` line in `run_python`."
+    )
+
+
 def assemble_mcp_instructions(adapter: SimulatorAdapter | None, *, workspace: Path) -> str:
     """What another agent's model is told about Makker's MCP server.
 

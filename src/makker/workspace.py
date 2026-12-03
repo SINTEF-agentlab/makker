@@ -585,6 +585,9 @@ class WorkspaceConfig:
     # image. ``None`` means unset, which is what lets a command-line flag and the
     # environment fill in without a config value having to claim a default.
     sysimage: bool | None = None
+    # ``[python] enabled``: whether sessions in this workspace have a Python REPL
+    # beside the Julia one.
+    python: bool | None = None
 
     def simulator_config(self, name: str) -> SimulatorConfig:
         return self.simulators.get(name) or SimulatorConfig()
@@ -602,6 +605,7 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     sim_name = (data.get("workspace") or {}).get("simulator")
     model = data.get("model")
     sysimage = (data.get("julia") or {}).get("sysimage")
+    python = (data.get("python") or {}).get("enabled")
     simulators_raw = data.get("simulator") or {}
     simulators: dict[str, SimulatorConfig] = {}
     for name, body in simulators_raw.items():
@@ -617,6 +621,7 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
         simulators=simulators,
         model=model if isinstance(model, str) else None,
         sysimage=sysimage if isinstance(sysimage, bool) else None,
+        python=python if isinstance(python, bool) else None,
     )
 
 
@@ -663,6 +668,11 @@ def write_workspace_config(
             lines.append("")
         lines.append("[julia]")
         lines.append(f"sysimage = {str(config.sysimage).lower()}")
+    if config.python is not None:
+        if lines:
+            lines.append("")
+        lines.append("[python]")
+        lines.append(f"enabled = {str(config.python).lower()}")
 
     for name, sim in sorted(config.simulators.items()):
         if sim.source_path is None:

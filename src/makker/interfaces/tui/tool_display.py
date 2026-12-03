@@ -72,7 +72,7 @@ def display_tool_body(tool_name: str, args: dict[str, Any], *, output: str, expa
     expandable = is_expandable(full, tool_name=tool_name)
     if not expandable:
         preview = full
-    elif tool_name == "run_julia":
+    elif tool_name in {"run_julia", "run_python"}:
         preview = _truncate_preview_tail(full, tool_name=tool_name)
     else:
         preview = _truncate_preview(full, tool_name=tool_name)
@@ -87,20 +87,21 @@ def display_tool_body(tool_name: str, args: dict[str, Any], *, output: str, expa
 
 
 def julia_code_section(tool_name: str, args: dict[str, Any]) -> str:
-    """Return a fenced ``Code`` block for run_julia / plot_julia args.
+    """Return a fenced ``Code`` block for the code a REPL or plot tool was given.
 
     Empty string for any other tool. The TUI uses this so the agent's code
     stays visible alongside the simulator output instead of being replaced
     by it (and so something is shown while the call is still running).
     """
 
-    if tool_name not in {"run_julia", "plot_julia"}:
+    language = {"run_julia": "julia", "plot_julia": "julia", "run_python": "python"}.get(tool_name)
+    if language is None:
         return ""
     code = args.get("code")
     if not isinstance(code, str) or not code.strip():
         return ""
     label = "**Code**"
-    return "\n".join([label, "", fenced_block(code, language="julia"), ""])
+    return "\n".join([label, "", fenced_block(code, language=language), ""])
 
 
 def _truncate_preview_tail(text: str, *, tool_name: str | None = None) -> str:
@@ -197,6 +198,7 @@ def _middle_truncate(text: str, limit: int) -> str:
 
 _TOOL_LANGUAGES: dict[str, str] = {
     "run_julia": "julia",
+    "run_python": "text",
     "execute": "sh",
 }
 _PREVIEW_LINES = 6
@@ -206,6 +208,7 @@ _TOOL_PREVIEW_LIMITS: dict[str, tuple[int, int]] = {
     # run_julia limits are sized so a typical Jutul summary table plus the
     # return value and elapsed marker fit without a click-to-expand.
     "run_julia": (40, 6000),
+    "run_python": (40, 6000),
     "read_file": (14, 1600),
 }
 
@@ -251,4 +254,4 @@ def _quote_block(text: str) -> str:
 
 def _prefer_fenced_preview(tool_name: str) -> bool:
     # Program output is literal text: as Markdown, `__init__.py` turns bold.
-    return tool_name in {"run_julia", "read_file", "execute"}
+    return tool_name in {"run_julia", "run_python", "read_file", "execute"}

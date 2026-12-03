@@ -41,7 +41,7 @@ from makker.agent.memory import (
     make_remember_tool,
 )
 from makker.agent.offload import ToolResultOffloadMiddleware
-from makker.agent.prompts import assemble_session_prompt
+from makker.agent.prompts import assemble_session_prompt, python_note
 from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.skills import skill_sources
@@ -529,6 +529,7 @@ def build_backend(
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
+    refuse_python: bool = False,
 ) -> CompositeBackend:
     """The agent's filesystem: one real-path backend over the workspace.
 
@@ -553,6 +554,7 @@ def build_backend(
             # `env` would otherwise print them into the trace.
             env={k: v for k, v in os.environ.items() if not is_secret_env_var(k)},
             readonly_roots=_depot_readonly_roots(package_sources),
+            refuse_python=refuse_python,
         ),
         routes={},
         # Where the framework writes offloaded artifacts (evicted tool results,
@@ -604,6 +606,10 @@ def build_agent(
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
+        # An experiment switch, to be replaced by a decision: whether a session
+        # with a Python REPL keeps Python out of the shell.
+        refuse_python=session.python is not None
+        and os.environ.get("MAKKER_SHELL_PYTHON") == "refuse",
     )
 
     # Compose the agent from layers: base tools/skills, the simulator, and any
@@ -656,7 +662,10 @@ def build_agent(
             workspace=workspace_root(),
             primary_source=_primary_source_path(session.simulator, package_sources),
             surface=surface,
-            extra_fragments=collect_prompt_fragments(active),
+            extra_fragments=[
+                *collect_prompt_fragments(active),
+                *([python_note()] if session.python is not None else []),
+            ],
         ),
         skills=skills,
         subagents=subagents,

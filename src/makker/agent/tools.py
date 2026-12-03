@@ -202,6 +202,85 @@ def make_reset_julia_tool(session: Session):
     return reset_julia
 
 
+def make_run_python_tool(session: Session):
+    @error_reply_tool
+    async def run_python(code: str, description: str = "") -> str:
+        """Evaluate Python code in a persistent REPL session.
+
+        State (variables, functions, imported modules) persists across calls. The
+        value of the last expression is returned, as in a notebook cell.
+
+        Install a package with a line `%pip install <name>`: it goes into the
+        project's own Python environment and can be imported straight away.
+
+        Args:
+            code: Python code to evaluate. Can be multi-line.
+            description: What this run does, in a few words. The user sees it in
+                place of the code.
+
+        Returns:
+            REPL-style output: printed output plus the value of the last
+            expression, or the traceback if the evaluation failed.
+        """
+        repl = session.python
+        try:
+            result = await repl.eval(code, on_chunk=_capture_delta_writer())
+        except Exception as exc:
+            # The environment could not be made, or the process died: say which,
+            # and the way out, rather than a raw traceback.
+            return (
+                f"ERROR: the Python session is unavailable: {exc or type(exc).__name__}\n"
+                "Call `reset_python` to start a fresh session. A session that dies "
+                "repeatedly on the same step is running out of memory or hitting a "
+                "crash, so retrying it unchanged will not help."
+            )
+        text = result.output
+        if result.error:
+            text = f"ERROR: {result.error}"
+            if result.output.strip():
+                text = f"{result.output}\n{text}"
+        if repl.created_env is not None:
+            # Said once, by the call that made it: where the packages it installs go.
+            text += f"\n\n[harness] Made this project's Python environment at {repl.created_env}."
+            repl.created_env = None
+        if result.error:
+            raise ToolException(text)
+        return text
+
+    return run_python
+
+
+def make_reset_python_tool(session: Session):
+    @error_reply_tool
+    async def reset_python() -> str:
+        """Restart Python with a fresh session.
+
+        A recovery tool, not a routine one. It clears ALL state you built
+        (variables, imports, results). Installed packages stay. Use it when a
+        package that is already imported must be loaded again at another version,
+        or to recover when the session has died.
+
+        Returns:
+            Confirmation that the session was restarted, or an error description.
+        """
+        repl = session.python
+        try:
+            reset_ok = not (await repl.reset()).error
+        except Exception:
+            reset_ok = False
+        if not reset_ok:
+            try:
+                await repl.restart()
+            except Exception as exc:
+                return f"ERROR: failed to restart Python: {exc}"
+        return (
+            "Python restarted with a fresh session. Your variables, results and "
+            "imports were cleared: run the imports you need again."
+        )
+
+    return reset_python
+
+
 def make_record_attempt_tool(session: Session):
     # Session-scoped attempt counter; the tool returns 1-based indices so the
     # agent can refer to "attempt #N" in user-visible output. We track ids ↦
@@ -415,16 +494,19 @@ def _replaces_other_files(out: Path, reports: set[Path]) -> bool:
 
 
 def session_tools(session: Session, *, surface: str | None = None) -> list[BaseTool]:
-    """The Julia, plotting and record-keeping tools every front end offers.
+    """The REPL, plotting and record-keeping tools every front end offers.
 
     ``build_agent`` gives them to the agent, and a front end that exposes the
     session to someone else's agent (the MCP server) serves the same list, so the
-    two cannot drift. ``surface`` defaults to ``session.surface``.
+    two cannot drift. ``surface`` defaults to ``session.surface``. The Python
+    tools are there when the session has a Python REPL.
     """
     surface = surface or session.surface
+    python = [make_run_python_tool(session), make_reset_python_tool(session)]
     return [
         make_run_julia_tool(session),
         make_reset_julia_tool(session),
+        *(python if getattr(session, "python", None) is not None else []),
         make_plot_julia_tool(session, surface=surface),
         make_recapture_tool(session, surface=surface),
         make_close_plots_tool(session, surface=surface),

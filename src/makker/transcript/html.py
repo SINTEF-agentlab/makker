@@ -20,6 +20,7 @@ from makker.transcript.events import ArtifactPayload, model_line, offload_line
 from makker.transcript.highlight import (
     PLAIN_OUTPUT_TOOLS,
     SIMULATOR_TOOLS,
+    TOOL_CODE_LANGUAGES,
     highlight_code,
     highlight_code_blocks_in_html,
     infer_tool_code_language,
@@ -482,6 +483,8 @@ def _render_tool_content(content: str, *, tool_name: str | None = None) -> str:
 
     if tool_name in SIMULATOR_TOOLS:
         return highlight_code(body, "julia")
+    if tool_name == "run_python":
+        return highlight_code(body, "text")  # output and tracebacks, not source
 
     if looks_like_markdown(body) and not is_julia_source(body):
         return _render_markdown(body)
@@ -509,11 +512,11 @@ def _fmt_todos(value: Any) -> str:
     return f'<ul class="todo-list">{"".join(items)}</ul>'
 
 
-def _fmt_arg_value(key: str, value: Any) -> str:
+def _fmt_arg_value(key: str, value: Any, *, code_language: str = "julia") -> str:
     if key == "todos":
         return _fmt_todos(value)
     if key == "code" and isinstance(value, str):
-        return highlight_code(value, "julia")
+        return highlight_code(value, code_language)
     if isinstance(value, str):
         if "\n" in value or len(value) > 120:
             language = infer_tool_code_language(value)
@@ -554,12 +557,14 @@ def _artifact_source_html(artifact: ArtifactPayload) -> str:
     )
 
 
-def _fmt_args(args: Any) -> str:
+def _fmt_args(args: Any, *, tool_name: str | None = None) -> str:
     if not args:
         return "<p><em>(no args)</em></p>"
     if isinstance(args, dict):
+        language = TOOL_CODE_LANGUAGES.get(tool_name or "", "julia")
         items = "".join(
-            f"<dt>{_esc(k)}</dt><dd>{_fmt_arg_value(k, v)}</dd>" for k, v in args.items()
+            f"<dt>{_esc(k)}</dt><dd>{_fmt_arg_value(k, v, code_language=language)}</dd>"
+            for k, v in args.items()
         )
         return f"<dl>{items}</dl>"
     return f"<pre>{_esc(repr(args))}</pre>"
@@ -968,7 +973,7 @@ def _render_body(
             end = _epoch(result.timestamp) if result is not None else None
             seconds = end - start if start is not None and end is not None else None
 
-            detail = _fmt_args(payload.get("args"))
+            detail = _fmt_args(payload.get("args"), tool_name=name)
             if result_payload is not None:
                 content = str(result_payload.get("content", ""))
                 detail += f"<h4>Result</h4>{_tool_result_block(content, tool_name=name)}"

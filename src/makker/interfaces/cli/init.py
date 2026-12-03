@@ -81,6 +81,14 @@ def build_parser(prog: str = "makker init") -> argparse.ArgumentParser:
             "most of the package loading out of every session afterwards."
         ),
     )
+    parser.add_argument(
+        "--python",
+        action="store_true",
+        help=(
+            "Give sessions in this folder a Python REPL beside the Julia one, with "
+            "a Python environment of the folder's own (made on first use)."
+        ),
+    )
     add_workspace_flags(parser)
     return parser
 
@@ -136,6 +144,8 @@ def run(args: argparse.Namespace) -> int:
         new_config = merge_simulator_config(new_config, sim_name, source_path=source_path)
     if args.sysimage:
         new_config = dc_replace(new_config, sysimage=True)
+    if args.python:
+        new_config = dc_replace(new_config, python=True)
     write_workspace_config(new_config, workspace=ws)
 
     print(f"Workspace ready at {ws}")
