@@ -183,5 +183,10 @@ describe("reading a new server", () => {
   it("splits a command line as a shell would", () => {
     expect(splitCommand(`a "b c" 'd "e"' f\\ g ""`)).toEqual(["a", "b c", 'd "e"', "f g", ""]);
     expect(splitCommand("  spaced   out ")).toEqual(["spaced", "out"]);
+    expect(splitCommand(`C:\\tools\\viewer.exe "C:\\Program Files\\x" \\\\host\\share`)).toEqual([
+      "C:\\tools\\viewer.exe",
+      "C:\\Program Files\\x",
+      "\\\\host\\share",
+    ]);
   });
 });

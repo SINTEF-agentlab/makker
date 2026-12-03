@@ -500,6 +500,9 @@ button.line:hover .line-chevron {
   word-break: break-word;
   overflow-x: auto;
 }
+.approval-detail.markdown {
+  white-space: normal;
+}
 .approval .buttons {
   display: flex;
   gap: 0.5rem;
