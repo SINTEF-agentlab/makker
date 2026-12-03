@@ -53,12 +53,16 @@ optional = true
 packages = ["resdata"]    # the session gets a Python REPL; the agent installs these there
 
 [julia]
-packages = ["JutulDarcy"]
+packages = ["GeoEnergyIO"] # the agent adds these in the Julia REPL
 ```
 
 `makker plugins` and the start of a session say which of these are in place.
 A missing program or package does not stop a session; the agent is told what is
-missing.
+missing and how to install it.
+
+Two small ones to copy are in the repository under `examples/plugins/`:
+`pybamm` (a Python library) and `judi` (a Julia package that runs beside the
+project's simulator). Each is one `plugin.toml` and one skill.
 
 ## Where a named plugin is found
 

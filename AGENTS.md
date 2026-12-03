@@ -135,7 +135,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/plugins/`: plugins as folders (`folder.py`): a
   `plugin.toml`, or an agent plugin's layout as it is; what each needs, its
   skills and its MCP servers. `bundled/` holds the ones Makker ships (OPM
-  Flow); `examples/plugins/` one to copy. The project's list is the
+  Flow); `examples/plugins/` two to copy (PyBaMM, a Python library; JUDI, a
+  Julia package beside the project's simulator). The project's list is the
   `plugins` key of the workspace config (`makker plugins`).
 - `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware.
 - `src/makker/transcript/`: renderers that consume a trace

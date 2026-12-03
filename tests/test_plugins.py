@@ -356,8 +356,13 @@ def test_a_second_simulator_that_does_not_fit_leaves_the_environment_as_it_was(
     assert (env / "Project.toml").read_text(encoding="utf-8") == first
 
 
-def test_the_example_plugin_in_the_repository_loads() -> None:
-    example = Path(__file__).resolve().parents[1] / "examples" / "plugins" / "pybamm"
-    folder = plugin_folder.read_folder(example)
-    assert (folder.name, folder.python_packages, folder.problems) == ("pybamm", ("pybamm",), ())
-    assert folder.skill_dirs == (example / "skills",)
+def test_the_example_plugins_in_the_repository_load(tmp_path: Path) -> None:
+    examples = Path(__file__).resolve().parents[1] / "examples" / "plugins"
+    pybamm = plugin_folder.read_folder(examples / "pybamm")
+    assert (pybamm.name, pybamm.python_packages, pybamm.problems) == ("pybamm", ("pybamm",), ())
+    assert pybamm.skill_dirs == (examples / "pybamm" / "skills",)
+
+    judi = plugin_folder.read_folder(examples / "judi")
+    assert (judi.name, judi.julia_packages, judi.problems) == ("judi", ("JUDI",), ())
+    (need,) = plugin_folder.requirements(judi, tmp_path)
+    assert not need.ready and 'Pkg.add("JUDI")' in need.line()

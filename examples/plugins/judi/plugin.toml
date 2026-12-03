@@ -1,0 +1,18 @@
+# An example plugin: a Julia package that runs beside the project's
+# simulator, with nothing but this file and a skill.
+# Use it in a project with `makker plugins add <path to this folder>`.
+name = "judi"
+title = "JUDI"
+description = "Seismic modelling with JUDI in the Julia REPL."
+hints = """
+JUDI is a Julia package and runs in the same Julia session as the project's
+simulator, so a property field from a simulation can go straight into a
+velocity model. It works in metres, milliseconds, km/s and kHz, and a model
+holds squared slowness. The skill `judi-basics` has the pattern.
+"""
+example_prompts = [
+    "Simulate one seismic shot over a two-layer velocity model with JUDI and plot the shot record.",
+]
+
+[julia]
+packages = ["JUDI"]
