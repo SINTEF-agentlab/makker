@@ -112,6 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
         ("ask", "ask before a server's tools run again (the default)"),
         ("trust", "start a server this folder's .mcp.json brings, as it is now"),
         ("untrust", "stop starting a server this folder's .mcp.json brings"),
+        ("login", "sign in to a server reached by URL, in a browser"),
+        ("logout", "forget a server's sign-in"),
     ):
         rule = verbs.add_parser(verb, help=what)
         rule.add_argument("name")
@@ -155,6 +157,8 @@ def main(argv: list[str]) -> int:
             return _allow(args.name, ws, allow=args.verb == "allow")
         if args.verb in ("trust", "untrust"):
             return _trust(args.name, ws, trusted=args.verb == "trust")
+        if args.verb in ("login", "logout"):
+            return _sign_in(args.name, ws, sign_in=args.verb == "login")
     except McpConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -288,6 +292,26 @@ def _trust(name: str, ws: Path, *, trusted: bool) -> int:
         print(f"{name} starts in this folder from the next session, until its entry changes.")
     else:
         print(f"{name} no longer starts in this folder.")
+    return 0
+
+
+def _sign_in(name: str, ws: Path, *, sign_in: bool) -> int:
+    from makker.agent import mcp_tools
+
+    entry = _find(name, ws)
+    if not sign_in:
+        had = asyncio.run(mcp_tools.sign_out(entry, ws))
+        print(f"Signed out of {name}." if had else f"{name} had no sign-in.")
+        return 0
+    try:
+        tools = asyncio.run(mcp_tools.sign_in(entry, ws))
+    except McpConfigError:
+        raise
+    except Exception as exc:
+        print(f"error: could not sign in to {name}: {exc}", file=sys.stderr)
+        return 1
+    count = len(tools)
+    print(f"Signed in to {name}: {count} tool{'s' if count != 1 else ''}, from the next session.")
     return 0
 
 

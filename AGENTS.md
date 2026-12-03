@@ -106,8 +106,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   add/remove/enable/allow/trust edits behind `makker mcp`
   (`interfaces/cli/mcp.py`) and the web dialog (`server/routes/mcp.py`).
   `agent/mcp_tools.py` connects them for a session (`McpHub`: one FastMCP client
-  per server, one `Capability` named `mcp:<server>` each) and shapes their
-  results. `trust.py` keeps what the user agreed a
+  per server, one `Capability` named `mcp:<server>` each), shapes their results,
+  and signs in (`makker mcp login`). `trust.py` keeps what the user agreed a
   folder may start, in the state home. `agent/pictures.py` saves a picture a
   tool returns as an artifact and shrinks the model's copy (shared with
   `plot_julia`).
@@ -249,10 +249,17 @@ silently at runtime. The contacts:
 
 `langchain.mcp` is in beta and FastMCP's client moves fast.
 `agent/mcp_tools.py` builds each tool with `langchain.mcp.as_langchain_tool`,
-reads a failed call's text from `_MCPToolExecutionError.tool_content`, and
-hands it a client wrapper whose `call_tool` adds FastMCP's per-call
-`progress_handler`. FastMCP's import gives its logger a terminal handler, which
-`mcp_tools` removes. `test_beta_surfaces_we_rely_on`
+reads a failed call's text from `_MCPToolExecutionError.tool_content`, hands it
+a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`,
+and signs in through FastMCP's `OAuth`, its `TokenStorageAdapter` and
+`key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`
+(cut short at the first refusal, before the SDK's discovery and client
+registration), `_initialize` (the authorization server's metadata, the SDK's
+`OAuthContext.oauth_metadata`, which `makker mcp login` stores beside the
+tokens) and `redirect_handler`. FastMCP's import gives its logger a terminal
+handler, which `mcp_tools` removes, with the SDK's `mcp.client.auth`. The MCP
+client turns every HTTP error but 404 into one generic error, so a 401 is noted
+by the request's own `httpx2.Auth` (`_NoteRefusal`). `test_beta_surfaces_we_rely_on`
 in `tests/test_mcp_servers.py` checks each one.
 
 ## Inspect AI private-surface contact

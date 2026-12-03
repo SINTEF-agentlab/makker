@@ -21,7 +21,7 @@ import contextlib
 import json
 import logging
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -35,9 +35,13 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore", LangChainBetaWarning)
     from langchain.mcp import as_langchain_tool
 
+import httpx2
 from fastmcp import Client
+from fastmcp.client.auth import OAuth
+from fastmcp.client.auth.oauth import TokenStorageAdapter
 from fastmcp.client.transports import SSETransport, StdioTransport, StreamableHttpTransport
 from mcp import types as mcp_types
+from mcp.shared.auth import OAuthMetadata
 
 from makker import __version__
 from makker.agent.capabilities import Capability
@@ -47,24 +51,29 @@ from makker.mcp_servers import (
     CONNECTED,
     FAILED,
     NOT_CONFIGURED,
+    McpConfigError,
     ServerEntry,
     ServerStatus,
     expand,
     held_back,
     mcp_tool_name,
     safe_server_name,
+    sign_in_folder,
+    sign_in_hint,
     tool_filter,
     transport_of,
 )
 from makker.paths import workspace_root
 from makker.session import Session
 
-# FastMCP gives its own logger a terminal handler on import, which would write
-# over the TUI. What a server says goes to its log file instead (``_log_to``).
-_fastmcp_log = logging.getLogger("fastmcp")
-_fastmcp_log.handlers.clear()
-_fastmcp_log.addHandler(logging.NullHandler())
-_fastmcp_log.propagate = False
+# FastMCP gives its own logger a terminal handler on import, and the MCP SDK's
+# sign-in code logs its failures; either would write over the TUI. What a server
+# says goes to its log file instead (``_log_to``).
+for _quiet in ("fastmcp", "mcp.client.auth"):
+    _log = logging.getLogger(_quiet)
+    _log.handlers.clear()
+    _log.addHandler(logging.NullHandler())
+    _log.propagate = False
 
 # How long a server may take to start and list its tools.
 START_BUDGET = 30.0
@@ -190,6 +199,7 @@ class McpHub:
             ready.set_result(None)
             return
         try:
+            config = await _with_sign_in(entry.name, config)
             timeout = config.get("timeout")
             client = Client(
                 self._transport(entry, config, log_file),
@@ -209,7 +219,7 @@ class McpHub:
                 async with asyncio.timeout(self._budget):
                     await stack.enter_async_context(client)
                     wanted = tool_filter(config)
-                    calls = _LiveProgress(client)
+                    calls = _LiveProgress(client, config.get("auth"))
                     server.tools = [
                         (t.name, await as_langchain_tool(t, calls))
                         for t in await client.list_tools()
@@ -233,7 +243,9 @@ class McpHub:
             raise
         except Exception as exc:  # a server never takes the session down
             if not ready.done():
-                reason = f"no answer within {self._budget:.0f} s" if _timed_out(exc) else None
+                reason = getattr(config.get("auth"), "refused", None)
+                if not reason and _timed_out(exc):
+                    reason = f"no answer within {self._budget:.0f} s"
                 server.status = _replace(status, detail=reason or _reason(exc, log_file))
                 ready.set_result(None)
         finally:
@@ -289,8 +301,9 @@ class _LiveProgress:
     """The client as ``as_langchain_tool`` calls it, with each call's progress shown
     as that call's live output (a server reports it as it works)."""
 
-    def __init__(self, client: Client) -> None:
+    def __init__(self, client: Client, auth: Any = None) -> None:
         self._client = client
+        self._auth = auth
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
@@ -306,7 +319,13 @@ class _LiveProgress:
         writer = live_output_writer()
         if writer is not None:
             kwargs.setdefault("progress_handler", _progress_to(writer))
-        return await self._client.call_tool(name, arguments, **kwargs)
+        try:
+            return await self._client.call_tool(name, arguments, **kwargs)
+        except Exception:
+            # Turned away mid-session (a sign-in that ran out): say what to run.
+            if refused := getattr(self._auth, "refused", None):
+                raise RuntimeError(refused) from None
+            raise
 
 
 def _progress_to(writer: Callable[[str], None]) -> Callable[..., Any]:
@@ -326,10 +345,10 @@ def _transport(entry: ServerEntry, config: Mapping[str, Any], log_file: Path | N
     if "url" in config:
         url = str(config["url"])
         headers = {str(k): str(v) for k, v in (config.get("headers") or {}).items()}
-        # A token; never FastMCP's "oauth", which would open a browser from inside
-        # a session.
+        # A token, or the sign-in ``_with_sign_in`` set; never FastMCP's "oauth",
+        # which would open a browser from inside a session.
         auth = config.get("auth")
-        auth = auth if isinstance(auth, str) and auth != "oauth" else None
+        auth = auth if isinstance(auth, (str, httpx2.Auth)) and auth != "oauth" else None
         if transport_of(config) == "sse":
             return SSETransport(url, headers=headers, auth=auth)
         return StreamableHttpTransport(url, headers=headers, auth=auth)
@@ -342,6 +361,168 @@ def _transport(entry: ServerEntry, config: Mapping[str, Any], log_file: Path | N
         keep_alive=True,
         log_file=log_file,
     )
+
+
+# ---------------------------------------------------------------------------
+# Signing in
+
+
+class SignInNeeded(Exception):
+    """A server wants a new sign-in, which only ``makker mcp login`` starts."""
+
+
+# Where ``makker mcp login`` keeps the authorization server it found, beside the
+# tokens: FastMCP keeps only the tokens.
+_METADATA = "makker-oauth-metadata"
+
+
+def _refusal(response: httpx2.Response, name: str) -> str | None:
+    """What to tell the user when a server turns Makker away; None when it did not.
+    A Bearer challenge, or one for more scope, asks for a sign-in."""
+    challenge = response.headers.get("www-authenticate", "").lower()
+    if response.status_code == 401:
+        return sign_in_hint(name, asked=challenge.startswith("bearer"))
+    if response.status_code == 403 and "insufficient_scope" in challenge:
+        return sign_in_hint(name)
+    return None
+
+
+class _NoteRefusal(httpx2.Auth):
+    """No sign-in, but a note of a server that turned the session away: the MCP
+    client reports any HTTP error alike, so it would be lost."""
+
+    def __init__(self, name: str) -> None:
+        self.refused: str | None = None
+        self._name = name
+
+    def auth_flow(self, request: httpx2.Request) -> Any:
+        response = yield request
+        self.refused = _refusal(response, self._name)
+
+
+def _token_store() -> Any:
+    from key_value.aio.stores.filetree import (
+        FileTreeStore,
+        FileTreeV1CollectionSanitizationStrategy,
+        FileTreeV1KeySanitizationStrategy,
+    )
+
+    folder = sign_in_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        folder.chmod(0o700)  # the tokens are the user's alone
+    return FileTreeStore(
+        data_directory=folder,
+        key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(folder),
+        collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(folder),
+    )
+
+
+class _StoredSignIn(OAuth):
+    """A session's OAuth: the sign-in ``makker mcp login`` stored, renewed when it
+    runs out. It never starts a new one. When the server turns a request away, it
+    stops there, before discovery, client registration or a browser, and the
+    server fails with the command that signs in again."""
+
+    def __init__(self, url: str, name: str) -> None:
+        self._store = _token_store()
+        self._name = name
+        self.refused: str | None = None
+        super().__init__(url, client_name="Makker", token_storage=self._store)
+
+    async def _initialize(self) -> None:
+        await super()._initialize()
+        # Renew at the authorization server the login found, not at the MCP
+        # server's own /token.
+        if self.context.oauth_metadata is None:
+            self.context.oauth_metadata = await _load_metadata(self._store, self.mcp_url)
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        # Read the store again: another session may have renewed the sign-in.
+        self._initialized = False
+        async with contextlib.aclosing(super().async_auth_flow(request)) as flow:
+            sent = await flow.asend(None)
+            while True:
+                response = yield sent
+                if sent is request:
+                    self.refused = _refusal(response, self._name)
+                    if self.refused:
+                        return
+                try:
+                    sent = await flow.asend(response)
+                except StopAsyncIteration:
+                    return
+
+    async def redirect_handler(self, authorization_url: str) -> None:
+        # Not reached, as the flow stops at the refusal; a session never opens a browser.
+        raise SignInNeeded(sign_in_hint(self._name))
+
+
+class _BrowserSignIn(OAuth):
+    """``makker mcp login``'s OAuth: the sign-in page in a browser on this computer,
+    its address printed too in case none opens."""
+
+    async def redirect_handler(self, authorization_url: str) -> None:
+        print(f"Sign in on this page (opening it in a browser):\n  {authorization_url}")
+        await super().redirect_handler(authorization_url)
+
+
+async def _with_sign_in(name: str, config: dict[str, Any]) -> dict[str, Any]:
+    """A URL entry with no token of its own signs in as ``makker mcp login`` left it."""
+    url = config.get("url")
+    auth = config.get("auth")
+    if not url or (auth is not None and auth != "oauth") or _has_authorization(config):
+        return config
+    # Stored as FastMCP's OAuth binds it: without a trailing "/".
+    if await TokenStorageAdapter(_token_store(), str(url).rstrip("/")).get_tokens() is None:
+        return {**config, "auth": _NoteRefusal(name)}
+    return {**config, "auth": _StoredSignIn(str(url), name)}
+
+
+def _has_authorization(config: Mapping[str, Any]) -> bool:
+    return any(str(k).lower() == "authorization" for k in config.get("headers") or {})
+
+
+async def _load_metadata(store: Any, url: str) -> OAuthMetadata | None:
+    data = await store.get(key=url, collection=_METADATA)
+    return OAuthMetadata.model_validate(data) if data else None
+
+
+async def sign_in(entry: ServerEntry, workspace: Path) -> list[str]:
+    """Sign in to a server reached by URL, in a browser; its tools once in. A sign-in
+    from before is forgotten first, so this always signs in anew."""
+    url = _url_of(entry, workspace)
+    await sign_out(entry, workspace)
+    store = _token_store()
+    oauth = _BrowserSignIn(url, client_name="Makker", token_storage=store)
+    config = {**expand(entry, workspace), "auth": oauth}
+    async with Client(_transport(entry, config, None)) as client:
+        tools = [tool.name for tool in await client.list_tools()]
+    if (metadata := oauth.context.oauth_metadata) is not None:
+        await store.put(key=url, value=metadata.model_dump(mode="json"), collection=_METADATA)
+    return tools
+
+
+async def sign_out(entry: ServerEntry, workspace: Path) -> bool:
+    """Forget a server's sign-in; whether there was one."""
+    url = _url_of(entry, workspace)
+    store = _token_store()
+    tokens = TokenStorageAdapter(store, url)
+    had = await tokens.get_tokens() is not None
+    await tokens.clear()
+    await store.delete(key=url, collection=_METADATA)
+    return had
+
+
+def _url_of(entry: ServerEntry, workspace: Path) -> str:
+    url = expand(entry, workspace).get("url")
+    if not url:
+        raise McpConfigError(
+            f"{entry.name} is a program, not a URL: there is nothing to sign in to"
+        )
+    return str(url).rstrip("/")
 
 
 def _log_to(log_file: Path | None) -> Callable[[Any], Any]:
