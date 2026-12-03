@@ -27,6 +27,7 @@ from makker.interfaces.server.access import OriginGuard, TokenGuard
 from makker.interfaces.server.deps import ServerDefaults
 from makker.interfaces.server.manager import SessionManager
 from makker.interfaces.server.routes import artifacts, models, sessions, skills, update
+from makker.interfaces.server.routes import mcp as mcp_routes
 from makker.interfaces.server.updates import Updater
 from makker.interfaces.server.urls import normalize_base_path, public_url
 
@@ -148,7 +149,7 @@ def create_app(
         )
     app.add_middleware(OriginGuard, local_only=local_only, allowed_origins=allowed_origins)
 
-    for group in (models, update, sessions, artifacts, skills, live, stream):
+    for group in (models, update, sessions, artifacts, skills, mcp_routes, live, stream):
         app.include_router(group.router)
 
     # The bundled web UI is mounted last so the API routes above take precedence.

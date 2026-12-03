@@ -81,9 +81,14 @@ class SessionHost:
         )
         self._surface = surface
         self._extensions = list(extensions)
-        # The MCP servers this session started with, and how each fared.
+        # The MCP servers this session started with, and how each fared; what
+        # ``restart_mcp`` needs to start them again.
         self.mcp_servers: list[Any] = []
+        # Set while ``restart_mcp`` rebuilds the agent: no turn starts on it.
+        self._rebuilding = False
         self._mcp_window: int | None = None
+        self._mcp_hub: Any | None = None
+        self._mcp_launch: tuple[Path, ...] | None = None
         # The resolved env package sources: kept so an in-place rebuild keeps the
         # read-only depot guard and the simulator's source-path prompt note.
         self._package_sources = list(package_sources)
@@ -128,7 +133,7 @@ class SessionHost:
 
     def claim_turn(self, task: asyncio.Task[None]) -> bool:
         """Reserve this host for one WebSocket turn, including after disconnect."""
-        if self.busy:
+        if self.busy or self._rebuilding:
             return False
         self._active_turn = task
         task.add_done_callback(self.release_turn)
@@ -153,12 +158,22 @@ class SessionHost:
         return self._busy or (self._active_turn is not None and not self._active_turn.done())
 
     @property
+    def rebuilding(self) -> bool:
+        """Whether ``restart_mcp`` is rebuilding the agent (no turn starts meanwhile)."""
+        return self._rebuilding
+
+    @property
     def mcp_notes(self) -> list[str]:
         """What to tell the user about the MCP servers at start: one that did not
         start, or tools that take much of the model's context."""
         from makker.mcp_servers import start_notes
 
         return start_notes(self.mcp_servers, self._mcp_window)
+
+    @property
+    def mcp_launch(self) -> tuple[Path, ...] | None:
+        """The ``--mcp-config`` files this session started with; None without MCP."""
+        return self._mcp_launch
 
     @property
     def model(self) -> str | None:
@@ -286,6 +301,56 @@ class SessionHost:
         if changed and rebuild and self.agent is not None:
             self.reconfigure()
         return changed
+
+    async def restart_mcp(self, change: Callable[[], Any] | None = None) -> list[Any]:
+        """Make ``change`` (an edit of the config, run in a thread), then start the MCP
+        servers again from their config as it is now and rebuild the agent.
+
+        For a change made while the session runs: a server added, removed, turned
+        on or off, or trusted. Raises ``HostBusy`` while a turn runs or waits on an
+        approval, or another restart is under way; the check and the flag that
+        keeps turns out are one step. A session started without them
+        (``mcp=False``) only makes the change.
+        """
+        if self.agent is not None and await self.pending_interrupts():
+            raise HostBusy("answer the pending approval first")
+        if self.busy or self._rebuilding:
+            raise HostBusy("wait for the turn to end, then try again")
+        from makker.mcp_servers import lasting_allows
+
+        self._rebuilding = True
+        try:
+            if change is not None:
+                await asyncio.to_thread(change)
+            stack = self._exit_stack
+            if self._mcp_launch is None or self.workspace is None or stack is None:
+                return self.mcp_servers
+            if self._mcp_hub is not None:
+                await self._mcp_hub.aclose()
+                self._mcp_hub = None
+            hub, statuses = await _begin_mcp(
+                stack, self.workspace, self.session.state_dir, self._mcp_launch
+            )
+            if hub is not None:
+                statuses = [*statuses, *await hub.ready()]
+                if self._exit_stack is not stack:  # the session closed meanwhile
+                    await hub.aclose()
+                    return statuses
+            self._mcp_hub = hub
+            layers = hub.capabilities() if hub is not None else []
+            self._extensions = [c for c in self._extensions if not c.name.startswith("mcp:")]
+            self._extensions += layers
+            # An "always allow" was given to a program: it holds while the entry does.
+            before = {s.name: (s.origin, s.digest) for s in self.mcp_servers}
+            same = [s.name for s in statuses if before.get(s.name) == (s.origin, s.digest)]
+            self.approval.reset_servers(keep=same, lasting=lasting_allows(statuses))
+            self.mcp_servers = statuses
+            self._mcp_window = _record_mcp(self.session, statuses, self._model)
+            if self.agent is not None:
+                self.reconfigure()
+        finally:
+            self._rebuilding = False
+        return statuses
 
     @property
     def memory_dir(self):
@@ -750,6 +815,9 @@ class SessionHost:
         )
         host.mcp_servers = mcp_statuses
         host._mcp_window = mcp_window
+        host._mcp_hub = mcp_hub
+        if mcp and with_agent and discover:
+            host._mcp_launch = tuple(mcp_config)
         if warmup:
             # Load the warm packages and prepare the surface's plot backend.
             # Only native capture needs an offscreen GL context.
@@ -795,6 +863,10 @@ class SessionHost:
             # restart that cancel causes must not start another warm-up.
             host._stop_rewarming = kernel.on_restart(rewarm)
         return host
+
+
+class HostBusy(RuntimeError):
+    """The session cannot take this change now; the message says what to wait for."""
 
 
 async def _begin_mcp(

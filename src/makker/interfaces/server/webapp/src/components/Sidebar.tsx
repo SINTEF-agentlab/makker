@@ -5,7 +5,7 @@
 import { useController, useSel } from "../context";
 import { timeAgo } from "../format";
 import type { VersionInfo } from "../api";
-import { PlusIcon, SkillsIcon } from "../icons";
+import { PlugIcon, PlusIcon, SkillsIcon } from "../icons";
 
 const LIVE_LABEL = "Live: resumes with its Julia session intact";
 
@@ -27,6 +27,9 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
       </button>
       <button className="sidebar-new sidebar-row" onClick={() => controller.openSkills()}>
         <SkillsIcon /> Skills
+      </button>
+      <button className="sidebar-new sidebar-row" onClick={() => controller.openMcp()}>
+        <PlugIcon /> MCP servers
       </button>
       <div className="sidebar-section">Chats</div>
       <div className="sidebar-list">

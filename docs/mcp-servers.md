@@ -16,7 +16,11 @@ makker mcp add-json db '{"command": "/path/to/db-server", "args": ["--read-only"
 makker mcp                        # each server, started to check it, with its tool count
 ```
 
-A change counts from the next session. In the TUI, `/mcp` lists the servers.
+In the web UI, **MCP servers** in the sidebar (or `/mcp`) does the same: add a
+server from a command line, a URL or the JSON a server's README prints, turn one
+off, and see each server's tools and why one did not start. A change there
+starts the servers again for the open session; one made with `makker mcp`
+counts from the next session. In the TUI, `/mcp` lists the servers.
 
 ## Where servers come from
 
@@ -79,22 +83,26 @@ don't need, or list the ones you use in `tools`.
 ## Approval
 
 A call to an MCP tool asks first, except in `auto` mode. The card offers
-"always allow" for that server, for the rest of the session. To let one of your
-own servers run without asking in every session, use `makker mcp allow <name>`;
-`makker mcp ask <name>` undoes it, as does removing or replacing the server. A
-server from a folder's `.mcp.json` can be allowed for a session only, since the
-same name in another folder is another program. See
+"always allow" for that server, for the rest of the session, and only for the
+program it was given to: if the server's entry changes, it asks again. To let
+one of your own servers run without asking in every session, use `makker mcp
+allow <name>` or the switch in the web UI's MCP servers dialog; `makker mcp ask
+<name>` undoes it, as does removing or replacing the server. A server from a
+folder's `.mcp.json` can be allowed for a session only, since the same name in
+another folder is another program. See
 [Approval and safety](approval.md).
 
 ## A folder's `.mcp.json`
 
 A `.mcp.json` can come with a folder you did not write, and its servers are
 programs that would run on your computer. So nothing in it starts until you
-trust it: read its entry (`makker mcp get <name>`), then `makker mcp trust
-<name>`. The answer is kept in Makker's data folder, never in the folder, and
-holds for that entry as it is: if the entry changes, Makker asks again. Trusting
-a server lets it start; its tools still ask before they run. A server you add to
-the folder yourself is trusted as you add it.
+trust it: `makker mcp trust <name>`, or **Trust** in the web UI, which shows the
+whole entry first. The answer is kept in Makker's data folder, never in the
+folder, and holds for that entry as it is: if the entry changes, Makker asks
+again. Trusting a server lets it start; its tools still ask before they run. A server you add to the folder
+yourself is trusted as you add it. Adding a program from the web UI starts it on
+the computer Makker runs on, which anyone who can use that web UI could already
+do through the agent.
 
 ## Not supported yet
 

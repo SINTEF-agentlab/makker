@@ -144,6 +144,19 @@ class ApprovalPolicy:
         elif category.startswith(ALLOWLIST_MCP_PREFIX):
             self._allowed_servers.add(safe_server_name(category[len(ALLOWLIST_MCP_PREFIX) :]))
 
+    def disallow(self, category: str) -> None:
+        """Ask again for an MCP server this session allowed."""
+        if category.startswith(ALLOWLIST_MCP_PREFIX):
+            self._allowed_servers.discard(safe_server_name(category[len(ALLOWLIST_MCP_PREFIX) :]))
+
+    def reset_servers(self, *, keep: Iterable[str], lasting: Iterable[str]) -> None:
+        """After the servers started again: keep the allows of the servers in ``keep``
+        (the same programs as before), and add the user's ``lasting`` ones."""
+        kept = {safe_server_name(s) for s in keep}
+        self._allowed_servers = {s for s in self._allowed_servers if s in kept} | {
+            safe_server_name(s) for s in lasting
+        }
+
     def needs_approval(self, name: str, args: Any) -> bool:
         """Whether a call to tool ``name`` with ``args`` must wait for a person."""
         server = server_of(name)

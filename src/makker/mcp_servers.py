@@ -95,6 +95,7 @@ class ServerStatus:
     tools: tuple[str, ...] = ()
     server: str | None = None  # the name and version the server gave
     tokens: int = 0  # about how much of the context its tools' descriptions take
+    digest: str = ""  # its entry's, so a session can tell the program changed
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -106,6 +107,7 @@ class ServerStatus:
             "tools": list(self.tools),
             "server": self.server,
             "tokens": self.tokens,
+            "digest": self.digest,
         }
 
     @classmethod
@@ -119,6 +121,7 @@ class ServerStatus:
             tools=tuple(str(t) for t in data.get("tools") or ()),
             server=data.get("server") if isinstance(data.get("server"), str) else None,
             tokens=data.get("tokens") if isinstance(data.get("tokens"), int) else 0,
+            digest=str(data.get("digest") or ""),
         )
 
     def line(self) -> str:
@@ -131,7 +134,7 @@ class ServerStatus:
 
 def held_back(entry: ServerEntry) -> ServerStatus | None:
     """The status of a server that will not be started, and why; None for one that will."""
-    status = ServerStatus(entry.name, entry.origin, entry.transport, FAILED)
+    status = ServerStatus(entry.name, entry.origin, entry.transport, FAILED, digest=entry.digest)
     if not entry.enabled:
         return replace(status, state=OFF)
     if not entry.trusted:

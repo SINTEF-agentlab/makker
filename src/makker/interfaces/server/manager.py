@@ -241,7 +241,7 @@ class SessionManager:
                     (
                         sid
                         for sid, h in self._hosts.items()
-                        if not h.attached and not h.busy and h is not host
+                        if not h.attached and not h.busy and not h.rebuilding and h is not host
                     ),
                     None,
                 )
@@ -284,7 +284,7 @@ class SessionManager:
 
     def any_busy(self) -> bool:
         """Whether a session is starting, or any live one is running a turn."""
-        return self._starting > 0 or any(host.busy for host in self._hosts.values())
+        return self._starting > 0 or any(h.busy or h.rebuilding for h in self._hosts.values())
 
     async def close(self, session_id: str, *, require_idle: bool = False) -> bool:
         """Close and unregister a session; ``False`` if it was not registered.
@@ -298,7 +298,7 @@ class SessionManager:
             host = self._hosts.get(session_id)
             if host is None:
                 return False
-            if require_idle and (host.attached or host.busy):
+            if require_idle and (host.attached or host.busy or host.rebuilding):
                 raise SessionBusyError(session_id)
             del self._hosts[session_id]
         await host.aclose()
