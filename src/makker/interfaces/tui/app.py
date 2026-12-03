@@ -1678,6 +1678,24 @@ class TUIApp(App[None]):
         )
         self._jump_to_latest()
 
+    async def _command_jobs(self, arg: str) -> None:
+        from makker.jobs.manager import describe, read_jobs, request_stop
+
+        workspace = workspace_root()
+        action, _, job_id = arg.strip().partition(" ")
+        if action == "stop" and job_id.strip():
+            found = request_stop(workspace, job_id.strip())
+            text = (
+                f"Stopping {job_id.strip()}." if found else f"There is no job `{job_id.strip()}`."
+            )
+        else:
+            jobs = read_jobs(workspace)
+            mine = self._session.session_id
+            shown = [job for job in jobs if job.running or job.session == mine]
+            text = "\n".join(f"- {describe(job, workspace)}" for job in shown) or "No jobs."
+        await self._log.mount(MessageBlock("Jobs", "system", text, markdown=True))
+        self._jump_to_latest()
+
     async def _command_skills(self, _arg: str) -> None:
         sources = skill_sources(
             self._session.simulator,

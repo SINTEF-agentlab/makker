@@ -514,10 +514,12 @@ class SessionHost:
     def runner(self) -> TurnRunner:
         """The turn runner for this session, built once and reused."""
         if self._runner is None:
+            jobs = self.session.jobs
             self._runner = TurnRunner(
                 self.agent,
                 thread_id=self.session.session_id,
                 trace=self.session.trace,
+                news=jobs.news_note if jobs is not None else None,
             )
         return self._runner
 

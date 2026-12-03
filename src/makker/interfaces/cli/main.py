@@ -21,6 +21,7 @@ Setup and utilities:
 - ``makker upgrade``                    update the install to the latest.
 - ``makker transcript [<id>]``         render a session trace.
 - ``makker sessions``                  list resumable sessions.
+- ``makker jobs [stop|log|clear]``    this workspace's background jobs.
 - ``makker eval [<suite>...]``          run bench suites through Inspect.
 - ``makker review [<id>]``              list review findings, or review a session.
 
@@ -76,7 +77,8 @@ Set up a folder first:  makker init --sim <name>
 Set an API key:         makker key <provider>
 Add your own skills:    makker skills
 Add MCP servers:        makker mcp
-More commands:          doctor, sysimage, upgrade, transcript, sessions, review, eval
+More commands:          doctor, sysimage, upgrade, transcript, sessions, jobs, review,
+                        eval
                         (add -h to any of them for options)
 """
 
@@ -95,6 +97,7 @@ COMMANDS = (
     "upgrade",
     "transcript",
     "sessions",
+    "jobs",
     "eval",
     "review",
 )
@@ -196,6 +199,13 @@ def main(argv: list[str] | None = None) -> int:
         args = transcript_cmd.build_parser().parse_args(argv[1:])
         apply_workspace_flags(args)
         return transcript_cmd.run(args)
+
+    if argv and argv[0] == "jobs":
+        from makker.interfaces.cli import jobs as jobs_cmd
+
+        args = jobs_cmd.build_parser().parse_args(argv[1:])
+        apply_workspace_flags(args)
+        return jobs_cmd.run(args)
 
     if argv and argv[0] == "sessions":
         from makker.interfaces.cli import sessions as sessions_cmd

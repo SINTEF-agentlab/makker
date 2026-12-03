@@ -49,6 +49,9 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec("/skills", "list the skills Makker uses here; /<skill> calls one up"),
     SlashCommandSpec("/mcp", "list the MCP servers this session started"),
     SlashCommandSpec(
+        "/jobs", "list the background jobs; /jobs stop <job> ends one", "[stop <job>]"
+    ),
+    SlashCommandSpec(
         "/model",
         "open the model selector, or switch to a given model",
         "[provider:model]",

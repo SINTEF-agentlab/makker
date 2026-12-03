@@ -27,6 +27,7 @@ from makker.paths import resolve_in_workspace
 # shown in the approval card. All entries use approve/reject only.
 _APPROVAL_TOOLS: dict[str, str] = {
     "execute": "Run a shell command in the workspace.",
+    "start_job": "Start a shell command as a background job.",
     "write_file": "Write a file.",
     "edit_file": "Edit a file.",
     "delete": "Delete a file or directory (directories go recursively).",

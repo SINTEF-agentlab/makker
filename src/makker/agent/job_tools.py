@@ -2,53 +2,18 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
-
 from langchain_core.tools import BaseTool
 
 from makker.agent.tool_output import error_reply_tool
-from makker.jobs.manager import EvalJob, Job, Jobs, StillRunning, tail
+from makker.jobs.manager import EvalJob, Job, Jobs, StillRunning, describe, duration, tail
 
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
 
 
-def _duration(seconds: int) -> str:
-    minutes, secs = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours} h {minutes} min"
-    return f"{minutes} min {secs} s" if minutes else f"{secs} s"
-
-
-def _log_path(job: Job, workspace: Path) -> str:
-    try:
-        return os.path.relpath(job.log, workspace)
-    except ValueError:  # another drive
-        return str(job.log)
-
-
-def describe(job: Job, workspace: Path) -> str:
-    """One line on a job: what it is, how it stands, where its output is."""
-    state = job.state.replace("_", " ")
-    if job.state in {"failed", "done"} and job.code is not None:
-        state += f" (exit code {job.code})"
-    parts = [job.id, state]
-    if job.started is not None:
-        parts.append(_duration(job.seconds()))
-    what = job.title or job.command or ""
-    if job.command and job.title:
-        what = f"{job.title}: {job.command}"
-    parts.append(what)
-    if job.kind == "process":
-        parts.append(f"log: {_log_path(job, workspace)}")
-    return "  ".join(part for part in parts if part)
-
-
 def still_running(job: EvalJob) -> str:
     """The reply of a REPL call that became a job."""
-    text = f"Still running after {_duration(job.seconds())} ({job.id}: {job.title})."
+    text = f"Still running after {duration(job.seconds())} ({job.id}: {job.title})."
     if output := job.output():
         text += f"\n\nOutput so far:\n{output}"
     return (
@@ -91,13 +56,23 @@ def make_job_tools(session) -> list[BaseTool]:
             description: What the job does, in a few words.
             cores: How many CPU cores the command uses (the `-np` of an `mpirun`,
                 a solver's thread count).
-            keep: Leave the job running when this session ends. By default a job
-                ends with its session.
+            keep: Only when the user wants the job to outlive this session. By
+                default a job ends with its session.
             time_limit: Stop the job after this many seconds.
 
         Returns:
             The job's id, its state, and the file its output is written to.
         """
+        # A job is a shell command, and the session's Julia stays in its REPL here
+        # as it does in the shell. (Imported here: the backend brings the agent stack.)
+        from makker.agent.backend import (
+            _BLOCKED_INTERPRETERS,
+            _NO_JULIA_SHELL_MSG,
+            interpreter_invocation,
+        )
+
+        if interpreter_invocation(command, _BLOCKED_INTERPRETERS) is not None:
+            return _NO_JULIA_SHELL_MSG.replace("Error:", "ERROR:", 1)
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
         return f"Started {describe(job, workspace)}"
 
@@ -164,7 +139,7 @@ def make_job_tools(session) -> list[BaseTool]:
                 )
             repl = session.python.kernel if job.title == "run_python" else session.julia
             kept = getattr(repl, "cancel_preserved_state", True)
-            text = f"Interrupted {job_id} ({job.title}) after {_duration(seconds)}. " + (
+            text = f"Interrupted {job_id} ({job.title}) after {duration(seconds)}. " + (
                 "Variables and loaded packages are intact."
                 if kept
                 else "The session had to be restarted to stop it, so its state is gone."

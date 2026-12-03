@@ -391,8 +391,11 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         # stock general-purpose subagent survives; see the test below.
         "task",
     }
-    # Everything that mutates the filesystem or spawns a process asks first.
-    assert {"write_file", "edit_file", "delete", "execute"} == set(interrupt_on_config())
+    # Everything that mutates the filesystem or spawns a process asks first
+    # (`start_job` is there when the session keeps jobs).
+    assert {"write_file", "edit_file", "delete", "execute", "start_job"} == set(
+        interrupt_on_config()
+    )
     # No tool reaches a person as its raw agent-facing id.
     from makker.tool_labels import tool_label
 

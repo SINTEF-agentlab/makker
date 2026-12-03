@@ -104,11 +104,14 @@ def _render_card_body(
 
 
 def _tool_sections(tool_name: str, tool_args: dict[str, Any], *, workspace_root: Path) -> list[str]:
-    if tool_name == "execute":
+    if tool_name in ("execute", "start_job"):
         command = str(tool_args.get("command") or "").strip()
         if not command:
             return []
-        return [fenced_block(truncate_preview(command), language="sh")]
+        lines = [fenced_block(truncate_preview(command), language="sh")]
+        if tool_args.get("keep"):
+            lines.append("Keeps running after this session ends.")
+        return lines
 
     if tool_name == "write_file":
         return _write_file_sections(tool_args, workspace_root=workspace_root)

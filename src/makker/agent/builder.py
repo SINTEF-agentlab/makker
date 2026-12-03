@@ -530,6 +530,7 @@ def build_backend(
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
     refuse_python: bool = False,
+    jobs: bool = False,
 ) -> CompositeBackend:
     """The agent's filesystem: one real-path backend over the workspace.
 
@@ -555,6 +556,7 @@ def build_backend(
             env={k: v for k, v in os.environ.items() if not is_secret_env_var(k)},
             readonly_roots=_depot_readonly_roots(package_sources),
             refuse_python=refuse_python,
+            jobs=jobs,
         ),
         routes={},
         # Where the framework writes offloaded artifacts (evicted tool results,
@@ -611,6 +613,7 @@ def build_agent(
         # there to test the other way, until the rule is settled.
         refuse_python=session.python is not None
         and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
+        jobs=getattr(session, "jobs", None) is not None,
     )
 
     # Compose the agent from layers: base tools/skills, the simulator, and any

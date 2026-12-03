@@ -137,10 +137,14 @@ class TurnRunner:
         *,
         thread_id: str,
         trace: TraceLog | None = None,
+        news: Callable[[], str | None] | None = None,
     ) -> None:
         self._agent = agent
         self._config = {"configurable": {"thread_id": thread_id}}
         self._trace = trace
+        # What happened in the session since the last turn that the agent has not
+        # been told (a job ended); asked for at the start of each turn.
+        self._news = news
 
     async def run_prompt(
         self,
@@ -148,6 +152,8 @@ class TurnRunner:
         *,
         on_message: MessageCallback | None = None,
     ) -> TurnRunResult:
+        if self._news is not None and (news := self._news()):
+            await self.add_user_action(news)
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": prompt})
         # ``skills_metadata: None`` has the skills middleware list the skill

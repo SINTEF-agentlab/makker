@@ -144,6 +144,38 @@ def tail(job: Job, chars: int = OUTPUT_SHOWN) -> str:
     return render_terminal_output(text).strip()[-chars:]
 
 
+def duration(seconds: int) -> str:
+    minutes, secs = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min {secs} s" if minutes else f"{secs} s"
+
+
+def _log_path(job: Job, workspace: Path) -> str:
+    try:
+        return os.path.relpath(job.log, workspace)
+    except ValueError:  # another drive
+        return str(job.log)
+
+
+def describe(job: Job, workspace: Path) -> str:
+    """One line on a job: what it is, how it stands, where its output is."""
+    state = job.state.replace("_", " ")
+    if job.state in {"failed", "done"} and job.code is not None:
+        state += f" (exit code {job.code})"
+    parts = [job.id, state]
+    if job.started is not None:
+        parts.append(duration(job.seconds()))
+    what = job.title or job.command or ""
+    if job.command and job.title:
+        what = f"{job.title}: {job.command}"
+    parts.append(what)
+    if job.kind == "process":
+        parts.append(f"log: {_log_path(job, workspace)}")
+    return "  ".join(part for part in parts if part)
+
+
 @dataclass
 class EvalJob:
     """A REPL call, from when it is made until its result is collected."""
@@ -302,10 +334,23 @@ class Jobs:
             stdin=subprocess.DEVNULL if keep else subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            env=self._env,
+            env=self._job_env(),
             cwd=str(self.workspace),
             **group,
         )
+
+    def _job_env(self) -> dict[str, str]:
+        """The environment a command runs in: the session's, with the project's
+        Python first on the path once the project has one, so `python script.py`
+        in a job is the interpreter the Python REPL runs."""
+        from makker.python.env import env_python, python_env_dir
+
+        env = dict(self._env if self._env is not None else os.environ)
+        python = env_python(python_env_dir(self.workspace))
+        if python.exists():
+            env["PATH"] = str(python.parent) + os.pathsep + env.get("PATH", "")
+            env["VIRTUAL_ENV"] = str(python_env_dir(self.workspace))
+        return env
 
     def _reap(self) -> None:
         for job_id, proc in list(self._procs.items()):
@@ -366,6 +411,14 @@ class Jobs:
         ]
         self._reported.update(job.id for job in ended)
         return ended
+
+    def news_note(self) -> str | None:
+        """What to tell the agent about jobs that ended while it was not looking."""
+        ended = self.news()
+        if not ended:
+            return None
+        lines = "\n".join(describe(job, self.workspace) for job in ended)
+        return f"[harness] Jobs that ended since they were last reported:\n{lines}"
 
     def seen(self, job: Job) -> None:
         """The agent has been told how ``job`` ended; ``news`` leaves it out."""

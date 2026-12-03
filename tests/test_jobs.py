@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from pathlib import Path
@@ -277,3 +278,105 @@ async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path
     finally:
         await session.jobs.aclose()
         await session.python.aclose()
+
+
+# ---- what the user and the next turn see -------------------------------------
+
+
+async def test_the_next_turn_is_told_of_jobs_that_ended_meanwhile(jobs: Jobs) -> None:
+
+    from makker.agent.turns import TurnRunner
+    from makker.lab.fakes import ScriptedV3Agent, v3_values_event
+
+    assert jobs.news_note() is None
+    job = await _ended(jobs, jobs.start(_py("print('x')"), title="a run").id)
+    untold = await _ended(jobs, jobs.start(_py("import sys; sys.exit(2)")).id)
+    jobs.seen(jobs.get(job.id))  # the agent waited for this one itself
+
+    agent = ScriptedV3Agent([v3_values_event([])])
+    told: list[str] = []
+
+    async def aupdate_state(config: dict, update: dict) -> None:
+        told.extend(message.content for message in update["messages"])
+
+    agent.aupdate_state = aupdate_state
+    runner = TurnRunner(agent, thread_id="t", news=jobs.news_note)
+    await runner.run_prompt("hi")
+    await runner.run_prompt("again")
+    (note,) = told  # once, and only the one it had not heard about
+    assert note.startswith("[harness] Jobs that ended since they were last reported:")
+    assert f"{untold.id}  failed (exit code 2)" in note and job.id not in note
+
+
+async def test_makker_jobs_lists_stops_and_clears(tmp_path: Path, capsys) -> None:
+    from makker.interfaces.cli.main import main
+
+    def makker_jobs(*args: str) -> tuple[int, str]:
+        code = main(["jobs", *args, "--workspace", str(tmp_path), "--state-home", str(tmp_path)])
+        return code, capsys.readouterr().out
+
+    assert makker_jobs() == (0, "No jobs in this workspace.\n")
+    session = Jobs(tmp_path, session_id="s")
+    try:
+        await _ended(session, session.start(_py("print('first')"), title="quick").id)
+        session.start(_py("import time; time.sleep(60)"), keep=True)
+        code, out = await asyncio.to_thread(makker_jobs)
+        assert code == 0 and "job-1  done (exit code 0)" in out and "job-2  running" in out
+        assert await asyncio.to_thread(makker_jobs, "log", "job-1") == (0, "first\n")
+        code, out = await asyncio.to_thread(makker_jobs, "stop", "job-2")
+        assert code == 0 and "job-2  stopped" in out
+        assert await asyncio.to_thread(makker_jobs, "stop", "job-7") == (
+            2,
+            "error: there is no job `job-7` here. `makker jobs` lists them.\n",
+        )
+        assert await asyncio.to_thread(makker_jobs, "clear") == (0, "Cleared 2 ended jobs.\n")
+        assert read_jobs(tmp_path) == []
+    finally:
+        await session.aclose()
+
+
+def test_a_shell_command_that_runs_out_of_time_points_at_jobs(tmp_path: Path) -> None:
+    from makker.agent.backend import WorkspaceShellBackend
+
+    def reply(jobs: bool) -> str:
+        shell = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, jobs=jobs)
+        return shell.execute(_py("import time; time.sleep(5)"), timeout=1).output
+
+    assert reply(jobs=True).endswith("background job (`start_job`), which has no time limit.")
+    assert "start_job" not in reply(jobs=False)
+
+
+async def test_a_job_is_approved_like_a_shell_command_and_keeps_julia_out(tmp_path: Path) -> None:
+    from makker.agent.approval import ApprovalPolicy, interrupt_on_config
+    from makker.approval_preview import _tool_sections
+
+    assert "start_job" in interrupt_on_config(ApprovalPolicy("ask", workspace=tmp_path))
+    card = _tool_sections(
+        "start_job", {"command": "flow CASE.DATA", "keep": True}, workspace_root=tmp_path
+    )
+    assert "flow CASE.DATA" in card[0] and card[1] == "Keeps running after this session ends."
+
+    session = _session(tmp_path)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    try:
+        refused = await _call(tools["start_job"], command="julia script.jl")
+        assert refused.startswith("ERROR: spawning `julia` through the shell is disabled")
+        assert await _call(tools["list_jobs"]) == "No jobs."
+    finally:
+        await session.jobs.aclose()
+
+
+async def test_a_jobs_python_is_the_projects(tmp_path: Path) -> None:
+    from makker.python.env import env_python, python_env_dir
+
+    jobs = Jobs(tmp_path, session_id="s")
+    try:
+        assert "VIRTUAL_ENV" not in jobs._job_env() or not python_env_dir(tmp_path).exists()
+        python = env_python(python_env_dir(tmp_path))
+        python.parent.mkdir(parents=True)
+        python.write_text("", encoding="utf-8")
+        env = jobs._job_env()
+        assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
+        assert env["VIRTUAL_ENV"] == str(python_env_dir(tmp_path))
+    finally:
+        await jobs.aclose()

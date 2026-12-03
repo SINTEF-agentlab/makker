@@ -10,6 +10,7 @@ drive-absolute glob patterns.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,14 @@ class WorkspaceCompositeBackend(CompositeBackend):
         return await super().aglob(pattern, path=path)
 
 
+# How the stock shell tool's reply starts when a command ran out of time.
+_TIMED_OUT = "Error: Command timed out"
+_JOB_HINT = (
+    " A command that needs longer can run as a background job (`start_job`), "
+    "which has no time limit."
+)
+
+
 class WorkspaceShellBackend(LocalShellBackend):
     """Workspace default backend: real paths, with a guard against shell ``julia``.
 
@@ -120,6 +129,7 @@ class WorkspaceShellBackend(LocalShellBackend):
         *args,
         readonly_roots: tuple[Path, ...] = (),
         refuse_python: bool = False,
+        jobs: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -127,6 +137,7 @@ class WorkspaceShellBackend(LocalShellBackend):
         # For a session with a Python REPL: the shell's `python` is not the
         # project's interpreter, so a script run there sees other packages.
         self._refuse_python = refuse_python
+        self._jobs = jobs
 
     def _readonly_reason(self, file_path: str) -> str | None:
         """Corrective message if ``file_path`` lands inside a read-only root, else ``None``."""
@@ -184,4 +195,7 @@ class WorkspaceShellBackend(LocalShellBackend):
             name = interpreter_invocation(command, PYTHON_INTERPRETERS)
             if name is not None:
                 return ExecuteResponse(output=_NO_PYTHON_SHELL_MSG.format(name=name), exit_code=2)
-        return super()._execute(command, **kwargs)
+        response = super()._execute(command, **kwargs)
+        if self._jobs and response.output.startswith(_TIMED_OUT):
+            response = replace(response, output=response.output + _JOB_HINT)
+        return response
