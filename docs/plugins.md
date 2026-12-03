@@ -27,14 +27,19 @@ project, which is what gives it a Julia REPL.
 
 ```
 my-plugin/
-  plugin.toml           # optional
+  plugin.json           # optional: name, version, description
+  plugin.toml           # optional: what Makker adds
   skills/<name>/SKILL.md
-  .mcp.json             # optional: MCP servers
+  mcp.json              # optional: MCP servers
 ```
 
-A folder made as a plugin for another agent, with `skills/`, `.mcp.json` or a
-`.claude-plugin/plugin.json`, loads as it is. `plugin.toml` adds what such a
-plugin cannot say:
+A folder made as a plugin for another agent loads as it is, in either layout:
+the [Agent Plugins](https://agent-plugins.org) standard (`plugin.json`,
+`skills/`, `mcp.json`) or Claude Code's (`.claude-plugin/plugin.json`,
+`skills/`, `.mcp.json`). A folder can have both. `makker plugins` lists the
+parts of such a plugin that Makker does not use, such as hooks.
+
+`plugin.toml` adds what such a plugin cannot say:
 
 ```toml
 name = "opm"
@@ -82,8 +87,11 @@ A later row replaces an earlier one of the same name. An entry with a path
 
 ## MCP servers a plugin brings
 
-The servers in a plugin's `.mcp.json` join the session like the ones you
-[add yourself](mcp-servers.md). A shipped plugin's servers and your own
+The servers in a plugin's `mcp.json` or `.mcp.json` join the session like the
+ones you [add yourself](mcp-servers.md). An entry can name the plugin's own
+folder as `${PLUGIN_ROOT}` and a folder that is its to write in as
+`${PLUGIN_DATA}` (`${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` mean the
+same). A shipped plugin's servers and your own
 start without a question. A folder a project names by path starts programs on
 your machine, so its servers wait until you agree: `makker plugins add
 <folder>` agrees for the folder you add, and `makker mcp trust <name>` for one

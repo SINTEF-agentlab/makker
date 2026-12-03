@@ -94,6 +94,49 @@ def test_a_plugin_made_for_another_agent_loads_as_it_is(tmp_path: Path) -> None:
     [entry] = plugin_folder.server_entries(folder, tmp_path)
     assert expand(entry, tmp_path)["command"] == f"{tmp_path / 'viewer'}/bin/run-server"
 
+
+def test_a_plugin_in_the_standard_layout_loads_as_it_is(tmp_path: Path) -> None:
+    # The Agent Plugins layout: plugin.json and mcp.json at the root, and each
+    # client's own parts in a folder named after its domain.
+    root = tmp_path / "viewer"
+    _skill(root, "pictures")
+    (root / "plugin.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "viewer",
+                "version": "1.0.0",
+                "description": "Pictures of simulation results.",
+                "extensions": {"com.example.client": {"hooks": True}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    server = {"type": "stdio", "command": "./bin/run-server", "args": ["--data", "${PLUGIN_DATA}"]}
+    (root / "mcp.json").write_text(json.dumps({"mcpServers": {"viewer": server}}), encoding="utf-8")
+    (root / "com.example.client" / "hooks").mkdir(parents=True)
+
+    folder = plugin_folder.read_folder(root)
+    assert (folder.name, folder.version) == ("viewer", "1.0.0")
+    assert folder.description == "Pictures of simulation results."
+    assert folder.skill_dirs == (root / "skills",)
+    assert folder.unused == ("com.example.client",) and folder.problems == ()
+
+    # Its data folder is there before the server starts, and is not the plugin's own.
+    [entry] = plugin_folder.server_entries(folder, tmp_path)
+    data = Path(expand(entry, tmp_path)["args"][1])
+    assert data.is_dir() and root not in data.parents
+    assert entry.variables["PLUGIN_ROOT"] == str(root)
+
+
+def test_a_folder_with_both_layouts_is_one_plugin(tmp_path: Path) -> None:
+    root = _plugin(tmp_path / "viewer")
+    (root / "plugin.json").write_text(json.dumps({"name": "viewer", "version": "0.3.0"}))
+    (root / "mcp.json").write_text(json.dumps({"mcpServers": {"viewer": {"command": "./run"}}}))
+    folder = plugin_folder.read_folder(root)
+    # The standard's manifest and server file win over the other layout's.
+    assert folder.version == "0.3.0" and folder.servers == {"viewer": {"command": "./run"}}
+
     layer = plugin_folder.plugin(folder, [])
     assert layer.name == "plugin:viewer"
     assert layer.skill_dirs == ((str(tmp_path / "viewer" / "skills"), "viewer"),)

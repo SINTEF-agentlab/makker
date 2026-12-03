@@ -1,12 +1,15 @@
 """A plugin as a folder on disk, and what a session gets from it.
 
-Two layouts load, and one folder can have both:
+A plugin made for another agent works as it is, in either layout, and one
+folder can have both:
 
-- An agent plugin as other agents read it: ``skills/``, ``.mcp.json`` and
-  ``.claude-plugin/plugin.json``. Such a folder works as it is.
-- ``plugin.toml`` for what Makker has beyond that: requirements (executables,
-  Python and Julia packages), hints for the prompt, starter prompts, and other
-  plugins the folder brings along.
+- The Agent Plugins standard (agent-plugins.org): ``plugin.json``, ``skills/``
+  and ``mcp.json``.
+- Claude Code's: ``.claude-plugin/plugin.json``, ``skills/`` and ``.mcp.json``.
+
+``plugin.toml`` adds what Makker has beyond that: requirements (executables,
+Python and Julia packages), hints for the prompt, starter prompts, and other
+plugins the folder brings along.
 
 Folders are looked for by name in the install, then the user's data folder, then
 the project (last wins); a project can also name one by its path.
@@ -16,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -27,7 +31,9 @@ from typing import Any
 from makker.paths import state_home
 
 MANIFEST = "plugin.toml"
-PLUGIN_MANIFEST = Path(".claude-plugin") / "plugin.json"
+STANDARD_MANIFEST = Path("plugin.json")
+CLAUDE_MANIFEST = Path(".claude-plugin") / "plugin.json"
+STANDARD_SERVERS = "mcp.json"
 PLUGINS_DIRNAME = "plugins"
 BUNDLED_DIR = Path(__file__).resolve().parent / "bundled"
 
@@ -38,8 +44,10 @@ ORIGIN_PATH = "path"
 # Where the user put a folder themself, so what it brings needs no further yes.
 TRUSTED_ORIGINS = frozenset({ORIGIN_BUNDLED, ORIGIN_USER})
 
-# Parts of an agent plugin Makker has no counterpart for.
-_PLUGIN_ONLY = ("commands", "agents", "hooks", "outputStyles", "lspServers", "monitors")
+# Parts of another agent's plugin Makker has no counterpart for. The standard
+# keeps each client's own parts in a folder named after its domain.
+_NOT_USED = ("commands", "agents", "hooks", "outputStyles", "lspServers", "monitors")
+_CLIENT_FOLDER = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
 class PluginError(ValueError):
@@ -112,12 +120,18 @@ def _strings(value: Any) -> tuple[str, ...]:
     return ()
 
 
-def _plugin_servers(folder: Path, declared: Any, problems: list[str]) -> dict[str, Any]:
-    """The MCP servers a plugin manifest names: inline, or in files it points at."""
+def _flat(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return [item for part in value for item in _flat(part)]
+    return [value]
+
+
+def _declared_servers(folder: Path, declared: Any, problems: list[str]) -> dict[str, Any]:
+    """The MCP servers a manifest names: inline, or in files it points at."""
     from makker.mcp_servers import McpConfigError, read_servers
 
     servers: dict[str, Any] = {}
-    for item in declared if isinstance(declared, list) else [declared]:
+    for item in _flat(declared):
         if isinstance(item, dict):
             servers.update({str(k): v for k, v in item.items() if isinstance(v, dict)})
         elif isinstance(item, str):
@@ -130,38 +144,39 @@ def _plugin_servers(folder: Path, declared: Any, problems: list[str]) -> dict[st
 
 def read_folder(path: Path, origin: str = ORIGIN_PATH) -> PluginFolder:
     """The plugin in ``path``. Raises ``PluginError`` for a folder that is none."""
-    from makker.mcp_servers import PROJECT_FILE, McpConfigError, read_servers
+    from makker.mcp_servers import PROJECT_FILE
 
     folder = path.expanduser()
     if not folder.is_dir():
         raise PluginError(f"no such folder: {folder}")
     problems: list[str] = []
     manifest: dict[str, Any] = {}
-    plugin: dict[str, Any] = {}
+    theirs: dict[str, Any] = {}  # another agent's manifest; the standard's wins
     if (folder / MANIFEST).is_file():
         try:
             manifest = tomllib.loads((folder / MANIFEST).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise PluginError(f"{folder / MANIFEST} cannot be read: {exc}") from exc
-    if (folder / PLUGIN_MANIFEST).is_file():
+    for name in (CLAUDE_MANIFEST, STANDARD_MANIFEST):
+        if not (folder / name).is_file():
+            continue
         try:
-            plugin = json.loads((folder / PLUGIN_MANIFEST).read_text(encoding="utf-8"))
+            data = json.loads((folder / name).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            problems.append(f"{PLUGIN_MANIFEST.as_posix()} cannot be read: {exc}")
-        if not isinstance(plugin, dict):
-            plugin = {}
+            problems.append(f"{name.as_posix()} cannot be read: {exc}")
+            continue
+        if isinstance(data, dict):
+            theirs.update(data)
 
-    skill_dirs = [folder / "skills", *(folder / p for p in _strings(plugin.get("skills")))]
+    skill_dirs = [folder / "skills", *(folder / p for p in _strings(theirs.get("skills")))]
     skill_dirs = [d for d in dict.fromkeys(skill_dirs) if d.is_dir()]
-    servers: dict[str, Any] = {}
-    try:
-        servers.update(read_servers(folder / PROJECT_FILE))
-    except McpConfigError as exc:
-        problems.append(str(exc))
-    servers.update(_plugin_servers(folder, plugin.get("mcpServers"), problems))
-    if not (manifest or plugin or skill_dirs or servers):
+    # Claude Code's two places first, so the standard's file wins a shared name.
+    servers = _declared_servers(folder, [PROJECT_FILE, theirs.get("mcpServers")], problems)
+    servers.update(_declared_servers(folder, STANDARD_SERVERS, problems))
+    if not (manifest or theirs or skill_dirs or servers):
         raise PluginError(
-            f"{folder} is not a plugin: it has no {MANIFEST}, no skills/ and no .mcp.json"
+            f"{folder} is not a plugin: it has no {MANIFEST}, no plugin.json, no skills/ "
+            "and no MCP servers"
         )
 
     executables = []
@@ -181,14 +196,17 @@ def read_folder(path: Path, origin: str = ORIGIN_PATH) -> PluginFolder:
             hints = (folder / str(hints_file)).read_text(encoding="utf-8")
         except OSError as exc:
             problems.append(f"hints_file cannot be read: {exc}")
-    unused = [part for part in _PLUGIN_ONLY if part in plugin or (folder / part).is_dir()]
+    unused = [part for part in _NOT_USED if part in theirs or (folder / part).is_dir()]
+    unused += sorted(
+        d.name for d in folder.iterdir() if d.is_dir() and _CLIENT_FOLDER.fullmatch(d.name)
+    )
     return PluginFolder(
-        name=str(manifest.get("name") or plugin.get("name") or folder.name).strip(),
+        name=str(manifest.get("name") or theirs.get("name") or folder.name).strip(),
         path=folder,
         origin=origin,
         title=str(manifest.get("title") or ""),
-        description=str(manifest.get("description") or plugin.get("description") or ""),
-        version=str(manifest.get("version") or plugin.get("version") or ""),
+        description=str(manifest.get("description") or theirs.get("description") or ""),
+        version=str(manifest.get("version") or theirs.get("version") or ""),
         hints=hints.strip(),
         example_prompts=_strings(manifest.get("example_prompts")),
         skill_dirs=tuple(skill_dirs),
@@ -397,11 +415,14 @@ def server_entries(folder: PluginFolder, workspace: Path) -> list[Any]:
     )
     from makker.mcp_servers import ORIGIN_PROJECT as SERVER_FROM_PROJECT
 
+    # The plugin's own folder, and one that is its to write in and outlives an
+    # update: under the standard's names and under Claude Code's.
     data = state_home() / "plugin-data" / folder.name
+    if folder.servers:
+        data.mkdir(parents=True, exist_ok=True)
     variables = {
-        "MAKKER_PLUGIN_ROOT": str(folder.path),
-        "MAKKER_PLUGIN_DATA": str(data),
-        # What a plugin written for another agent calls the same two folders.
+        "PLUGIN_ROOT": str(folder.path),
+        "PLUGIN_DATA": str(data),
         "CLAUDE_PLUGIN_ROOT": str(folder.path),
         "CLAUDE_PLUGIN_DATA": str(data),
     }

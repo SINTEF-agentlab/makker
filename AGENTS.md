@@ -134,9 +134,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `agent/job_tools.py`, the overview in `makker jobs`. Behind `MAKKER_JOBS`.
 - `src/makker/plugins/`: the `Plugin` class (`base.py`), one layer of a
   session: tools, skills, subagents, prompt text, and for a simulator its Julia
-  packages and folder. Plugins as folders (`folder.py`): a
-  `plugin.toml`, or an agent plugin's layout as it is; what each needs, its
-  skills and its MCP servers. `bundled/` holds the ones Makker ships (OPM
+  packages and folder. Plugins as folders (`folder.py`): another agent's
+  plugin as it is (the Agent Plugins standard's `plugin.json` and `mcp.json`,
+  or Claude Code's layout), with a `plugin.toml` for what Makker adds; what
+  each needs, its skills and its MCP servers. `bundled/` holds the ones Makker ships (OPM
   Flow); `examples/plugins/` two to copy (PyBaMM, a Python library; JUDI, a
   Julia package beside the project's simulator). The project's list is the
   `plugins` key of the workspace config (`makker plugins`).
