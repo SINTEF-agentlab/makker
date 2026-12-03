@@ -85,6 +85,10 @@ class SessionHost:
         # The MCP servers this session started with, and how each fared; what
         # ``restart_mcp`` needs to start them again.
         self.mcp_servers: list[Any] = []
+        # The project's plugin folders with what each needs, and the entries
+        # of its list that named nothing.
+        self.plugin_folders: list[tuple[Any, list[Any]]] = []
+        self.plugin_problems: list[str] = []
         # Set while ``restart_mcp`` rebuilds the agent: no turn starts on it.
         self._rebuilding = False
         self._mcp_window: int | None = None
@@ -633,6 +637,24 @@ class SessionHost:
         all_plugins = [*discover_plugins(), *plugins] if discover else list(plugins)
         dependency_paths = collect_dependency_paths(all_plugins)
         workspace_config = load_workspace_config(ws)
+        # The project's plugin folders. Each is a layer of the agent, and one
+        # that needs Python packages gives the session its Python REPL.
+        plugin_folders: list[tuple[Any, list[Any]]] = []
+        plugin_problems: list[str] = []
+        if discover:
+            from makker.plugins import folder as plugin_folder
+            from makker.simulators import registry
+
+            found = plugin_folder.load(workspace_config.plugins, ws, skip=registry.names())
+            plugin_problems = list(found.problems)
+            for item in found.folders:
+                needs = plugin_folder.requirements(item, ws, workspace_config.executables)
+                plugin_folders.append((item, needs))
+                all_plugins.append(plugin_folder.plugin(item, needs))
+            if python is None and any(item.python_packages for item, _ in plugin_folders):
+                python = True
+            for problem in plugin_problems:
+                print(f"note: {problem}", file=sys.stderr)
         # Model precedence is resolved here, once, for every front end: explicit
         # request > the model a resumed session last ran > workspace config >
         # user config > env > default.
@@ -850,6 +872,8 @@ class SessionHost:
             add_dirs=add_dirs,
         )
         host.mcp_servers = mcp_statuses
+        host.plugin_folders = plugin_folders
+        host.plugin_problems = plugin_problems
         host._mcp_window = mcp_window
         host._mcp_hub = mcp_hub
         if mcp and with_agent and discover:

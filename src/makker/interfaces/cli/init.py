@@ -139,7 +139,7 @@ def run(args: argparse.Namespace) -> int:
 
     new_config = config
     if new_config.simulator != sim_name:
-        new_config = dc_replace(new_config, simulator=sim_name)
+        new_config = new_config.with_simulator(sim_name)
     if source_path is not None:
         new_config = merge_simulator_config(new_config, sim_name, source_path=source_path)
     if args.sysimage:

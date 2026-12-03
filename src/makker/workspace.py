@@ -580,6 +580,12 @@ class WorkspaceConfig:
 
     simulator: str | None = None
     simulators: dict[str, SimulatorConfig] = field(default_factory=dict)
+    # ``plugins``: what the project works with, in order. A simulator or a
+    # plugin folder by name, or a folder by its path. ``simulator`` is the
+    # first entry that names a simulator.
+    plugins: tuple[str, ...] = ()
+    # ``[executables]``: where a program a plugin needs is on this machine.
+    executables: dict[str, str] = field(default_factory=dict)
     model: str | None = None
     # ``[julia] sysimage``: whether this workspace runs from a custom Julia system
     # image. ``None`` means unset, which is what lets a command-line flag and the
@@ -592,6 +598,20 @@ class WorkspaceConfig:
     def simulator_config(self, name: str) -> SimulatorConfig:
         return self.simulators.get(name) or SimulatorConfig()
 
+    def with_simulator(self, name: str) -> WorkspaceConfig:
+        """This config with ``name`` as its simulator, in place of the one it had."""
+        others = tuple(e for e in self.plugins if e not in (self.simulator, name))
+        return replace(self, simulator=name, plugins=(name, *others))
+
+
+def _first_simulator(entries: tuple[str, ...]) -> str | None:
+    if not entries:
+        return None
+    from makker.simulators import registry
+
+    known = set(registry.names())
+    return next((entry for entry in entries if entry in known), None)
+
 
 def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     """Read ``.makker/config.toml`` if present; else return an empty config."""
@@ -602,7 +622,19 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
 
     data = tomllib.loads(path.read_text(encoding="utf-8"))
 
+    listed = data.get("plugins")
+    plugins = tuple(e for e in listed if isinstance(e, str)) if isinstance(listed, list) else ()
+    # A config from before the list names its one simulator here.
     sim_name = (data.get("workspace") or {}).get("simulator")
+    if sim_name and sim_name not in plugins:
+        plugins = (sim_name, *plugins)
+    sim_name = sim_name or _first_simulator(plugins)
+    programs = data.get("executables")
+    executables = (
+        {str(k): str(v) for k, v in programs.items() if isinstance(v, str)}
+        if isinstance(programs, dict)
+        else {}
+    )
     model = data.get("model")
     sysimage = (data.get("julia") or {}).get("sysimage")
     python = (data.get("python") or {}).get("enabled")
@@ -619,6 +651,8 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     return WorkspaceConfig(
         simulator=sim_name,
         simulators=simulators,
+        plugins=plugins,
+        executables=executables,
         model=model if isinstance(model, str) else None,
         sysimage=sysimage if isinstance(sysimage, bool) else None,
         python=python if isinstance(python, bool) else None,
@@ -651,14 +685,11 @@ def write_workspace_config(
     # A top-level key must precede any table.
     if config.model:
         lines.append(f"model = {toml_basic_string(config.model)}")
-    workspace_lines: list[str] = []
-    if config.simulator:
-        workspace_lines.append(f'simulator = "{config.simulator}"')
-    if workspace_lines:
-        if lines:
-            lines.append("")
-        lines.append("[workspace]")
-        lines.extend(workspace_lines)
+    entries = list(config.plugins)
+    if config.simulator and config.simulator not in entries:
+        entries.insert(0, config.simulator)
+    if entries:
+        lines.append(f"plugins = [{', '.join(toml_basic_string(e) for e in entries)}]")
 
     # Unset stays unwritten: only a folder that has made a choice about the system
     # image carries the key, so rewriting this file for another reason (recording
@@ -673,6 +704,13 @@ def write_workspace_config(
             lines.append("")
         lines.append("[python]")
         lines.append(f"enabled = {str(config.python).lower()}")
+
+    if config.executables:
+        if lines:
+            lines.append("")
+        lines.append("[executables]")
+        for name, where in sorted(config.executables.items()):
+            lines.append(f"{toml_basic_string(name)} = {toml_basic_string(where)}")
 
     for name, sim in sorted(config.simulators.items()):
         if sim.source_path is None:

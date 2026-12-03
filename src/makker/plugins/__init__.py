@@ -1,1 +1,1 @@
-"""Plugins: what a session is put together from."""
+"""Plugins: folders that add knowledge, requirements and tools to a project."""

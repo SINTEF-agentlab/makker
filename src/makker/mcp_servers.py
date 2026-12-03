@@ -33,6 +33,7 @@ PROJECT_FILE = ".mcp.json"
 ORIGIN_USER = "user"
 ORIGIN_PROJECT = "project"
 ORIGIN_LAUNCH = "launch"
+ORIGIN_PLUGIN = "plugin"  # brought by a plugin the user put in place
 
 # A server's state once a session has tried it.
 CONNECTED = "connected"
@@ -138,7 +139,7 @@ def held_back(entry: ServerEntry) -> ServerStatus | None:
     if not entry.enabled:
         return replace(status, state=OFF)
     if not entry.trusted:
-        detail = f"this folder's .mcp.json starts it; `makker mcp trust {entry.name}`"
+        detail = f"this folder brings it; `makker mcp trust {entry.name}`"
         return replace(status, state=NOT_TRUSTED, detail=detail)
     if problems := entry_problems(entry.config):
         return replace(status, detail="; ".join(problems))
@@ -262,18 +263,21 @@ def load_servers(
     *,
     launch: Sequence[Path] = (),
     project: bool = True,
-    extra: Iterable[ServerEntry] = (),
+    extra: Iterable[ServerEntry] | None = None,
     problems: list[str] | None = None,
 ) -> list[ServerEntry]:
     """Every configured server, merged by name, each saying where it came from.
 
-    ``project=False`` leaves the folder's ``.mcp.json`` out. ``extra`` entries (a
-    plugin's servers) come after the user file and before the folder's.
+    ``project=False`` leaves out what the folder brings: its ``.mcp.json`` and
+    the servers of its plugins. ``extra`` entries stand in for the plugins'
+    servers, which come after the user file and before the folder's ``.mcp.json``.
     Raises ``McpConfigError`` for a file that cannot be read, or, given
     ``problems``, adds why to it and goes on without that file. An entry that is
     malformed is still listed, and fails when it is started.
     """
     off = disabled_servers()
+    if extra is None:
+        extra = _plugin_servers(workspace) if project else ()
     merged: dict[str, ServerEntry] = {}
 
     def take(path: Path, origin: str) -> None:
@@ -304,6 +308,16 @@ def load_servers(
     for path in launch:
         take(path, ORIGIN_LAUNCH)
     return list(merged.values())
+
+
+def _plugin_servers(workspace: Path) -> list[ServerEntry]:
+    from makker.plugins.folder import project_plugins, server_entries
+
+    return [
+        entry
+        for folder in project_plugins(workspace).folders
+        for entry in server_entries(folder, workspace)
+    ]
 
 
 def trust_item(name: str) -> str:

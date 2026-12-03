@@ -43,8 +43,7 @@ def test_workspace_config_persists_model(tmp_path: Path) -> None:
         workspace=tmp_path,
     )
     text = (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
-    # Top-level `model` key must precede the [workspace] table to be valid TOML.
-    assert text.index("model =") < text.index("[workspace]")
+    assert text == 'model = "anthropic:claude-sonnet-4-6"\nplugins = ["battmo"]\n'
 
     loaded = load_workspace_config(tmp_path)
     assert loaded.model == "anthropic:claude-sonnet-4-6"
@@ -763,3 +762,38 @@ def test_workspace_folder_keeps_itself_out_of_git(tmp_path: Path) -> None:
     gitignore.write_text("julia-env/\nsysimage/\n", encoding="utf-8")
     ensure_workspace_dir(tmp_path)
     assert gitignore.read_text(encoding="utf-8") == "julia-env/\nsysimage/\n"
+
+
+def test_workspace_config_lists_plugins_and_reads_the_older_key(tmp_path: Path) -> None:
+    write_workspace_config(
+        WorkspaceConfig(
+            simulator="jutuldarcy",
+            plugins=("jutuldarcy", "opm", "~/plugins/viewer"),
+            executables={"flow": "/opt/opm/bin/flow"},
+        ),
+        workspace=tmp_path,
+    )
+    path = tmp_path / ".makker" / "config.toml"
+    assert path.read_text(encoding="utf-8") == (
+        'plugins = ["jutuldarcy", "opm", "~/plugins/viewer"]\n\n'
+        '[executables]\n"flow" = "/opt/opm/bin/flow"\n'
+    )
+    loaded = load_workspace_config(tmp_path)
+    assert loaded.simulator == "jutuldarcy"
+    assert loaded.plugins == ("jutuldarcy", "opm", "~/plugins/viewer")
+    assert loaded.executables == {"flow": "/opt/opm/bin/flow"}
+
+    # Changing the simulator replaces it in the list and keeps the rest.
+    switched = loaded.with_simulator("battmo")
+    assert switched.plugins == ("battmo", "opm", "~/plugins/viewer")
+
+    # The simulator is the first entry that names one, wherever it stands.
+    path.write_text('plugins = ["opm", "battmo"]\n', encoding="utf-8")
+    assert load_workspace_config(tmp_path).simulator == "battmo"
+    path.write_text('plugins = ["opm"]\n', encoding="utf-8")
+    assert load_workspace_config(tmp_path).simulator is None
+
+    # A config written before the list names its one simulator under [workspace].
+    path.write_text('[workspace]\nsimulator = "battmo"\n', encoding="utf-8")
+    older = load_workspace_config(tmp_path)
+    assert (older.simulator, older.plugins) == ("battmo", ("battmo",))

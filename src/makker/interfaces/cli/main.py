@@ -20,6 +20,7 @@ Setup and utilities:
 - ``makker doctor``                     diagnose the workspace setup.
 - ``makker upgrade``                    update the install to the latest.
 - ``makker transcript [<id>]``         render a session trace.
+- ``makker plugins [add|remove|set]`` what this project works with.
 - ``makker sessions``                  list resumable sessions.
 - ``makker jobs [stop|log|clear]``    this workspace's background jobs.
 - ``makker eval [<suite>...]``          run bench suites through Inspect.
@@ -77,6 +78,7 @@ Set up a folder first:  makker init --sim <name>
 Set an API key:         makker key <provider>
 Add your own skills:    makker skills
 Add MCP servers:        makker mcp
+Add plugins:         makker plugins
 More commands:          doctor, sysimage, upgrade, transcript, sessions, jobs, review,
                         eval
                         (add -h to any of them for options)
@@ -92,6 +94,8 @@ COMMANDS = (
     "keys",
     "auth",
     "skills",
+    "plugins",
+    "plugin",
     "sysimage",
     "doctor",
     "upgrade",
@@ -199,6 +203,13 @@ def main(argv: list[str] | None = None) -> int:
         args = transcript_cmd.build_parser().parse_args(argv[1:])
         apply_workspace_flags(args)
         return transcript_cmd.run(args)
+
+    if argv and argv[0] in ("plugins", "plugin"):
+        from makker.interfaces.cli import plugins as plugins_cmd
+
+        args = plugins_cmd.build_parser().parse_args(argv[1:])
+        apply_workspace_flags(args)
+        return plugins_cmd.run(args)
 
     if argv and argv[0] == "jobs":
         from makker.interfaces.cli import jobs as jobs_cmd

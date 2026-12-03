@@ -188,14 +188,13 @@ def folder_simulator(name: str | None, ws: Path) -> str | None:
 def remember_simulator(name: str, ws: Path) -> None:
     """Save ``name`` as folder ``ws``'s simulator, so a later launch there needs no flag."""
     import contextlib
-    from dataclasses import replace
 
     from makker.workspace import load_workspace_config, write_workspace_config
 
     config = load_workspace_config(ws)
     if config.simulator != name:
         with contextlib.suppress(OSError):
-            write_workspace_config(replace(config, simulator=name), workspace=ws)
+            write_workspace_config(config.with_simulator(name), workspace=ws)
 
 
 def env_versions_ok(adapter: Any, ws: Path, julia_project: Path | None, sim: str) -> bool:

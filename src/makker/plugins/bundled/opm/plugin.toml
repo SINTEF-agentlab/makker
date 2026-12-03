@@ -1,0 +1,28 @@
+name = "opm"
+title = "OPM Flow"
+description = "Run the OPM Flow reservoir simulator on Eclipse-format decks and read its results."
+hints = """
+OPM Flow is a program, not a library: it reads a deck (`CASE.DATA`), runs to the
+end and writes result files next to it or in `--output-dir`. A run can take
+long, so start it as a background job when the session has job tools, and read
+the results in the Python REPL with `resdata`. The
+skills `opm-flow-running` and `opm-flow-results` have the commands. Summary
+vectors come in the deck's own units (FIELD, METRIC or LAB), so read the unit
+before comparing a number with another simulator's.
+"""
+example_prompts = [
+    "Run this deck in OPM Flow and plot the field oil rate and the producer's bottom-hole pressure.",
+    "Run the deck in both OPM Flow and JutulDarcy and compare the well rates in one figure.",
+]
+
+[[executable]]
+name = "flow"
+env = "OPM_FLOW"
+hint = "install OPM Flow (opm-project.org), or point at a build with `makker plugins set flow <path>`"
+
+[[executable]]
+name = "mpirun"
+optional = true
+
+[python]
+packages = ["resdata", "matplotlib", "pandas"]
