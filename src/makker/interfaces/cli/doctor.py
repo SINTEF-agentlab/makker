@@ -91,6 +91,7 @@ def run(args: argparse.Namespace) -> int:
     _check_simulator_version(report, ws, project, sim_name)
     _check_sysimage(report, ws, project, config)
     _check_plotting_display(report)
+    _check_mcp_servers(report, ws)
 
     # Confirm Julia actually boots in this env; catches a broken/half-resolved
     # manifest before the agent starts the kernel. Only when the cheap checks
@@ -110,6 +111,39 @@ def run(args: argparse.Namespace) -> int:
         return 0
     print("All checks passed. You're ready to run `makker`.")
     return 0
+
+
+def _check_mcp_servers(report: _Report, ws: Path) -> None:
+    """Start each configured MCP server once; one that fails is a warning, not a failure.
+
+    A session starts without a server that fails, so it never stops Makker.
+    """
+    from makker.mcp_servers import CONNECTED, OFF, McpConfigError, load_servers
+
+    try:
+        entries = load_servers(ws)
+    except McpConfigError as exc:
+        report.line(WARN, "MCP servers", str(exc), "fix the file, or `makker mcp remove <name>`")
+        return
+    if not any(entry.enabled for entry in entries):
+        return
+    import asyncio
+
+    from makker.interfaces.cli.mcp import check_servers
+
+    for status in asyncio.run(check_servers(entries, ws)):
+        if status.state == OFF:
+            continue
+        label = f"MCP server {status.name}"
+        if status.state == CONNECTED:
+            report.line(PASS, label, status.line().split(": ", 1)[1])
+        else:
+            report.line(
+                WARN,
+                label,
+                status.state + (f": {status.detail}" if status.detail else ""),
+                f"`makker mcp get {status.name}` shows its entry; sessions start without it",
+            )
 
 
 def _check_julia(report: _Report):

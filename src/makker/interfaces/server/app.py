@@ -72,6 +72,8 @@ def create_app(
     add_dirs: Sequence[Path] = (),
     ephemeral_memory: bool = False,
     sysimage: bool | None = None,
+    mcp: bool = True,
+    mcp_config: Sequence[Path] = (),
     base_path: str = "",
     updater: Updater | None = None,
     local_only: bool = False,
@@ -97,6 +99,8 @@ def create_app(
                     add_dirs=tuple(add_dirs),
                     ephemeral_memory=ephemeral_memory,
                     sysimage=sysimage,
+                    mcp=mcp,
+                    mcp_config=tuple(mcp_config),
                     base_path=base,
                 )
             )

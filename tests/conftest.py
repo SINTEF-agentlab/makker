@@ -43,6 +43,9 @@ def _reset_workspace_overrides(tmp_path: Path, monkeypatch):
     # layout use the ``workspace`` fixture which overrides these values.
     paths.set_workspace_root(tmp_path)
     paths.set_state_home(tmp_path / "state")
+    # A command run in a test without --state-home resets the override to the
+    # default, which must not be the user's own data folder.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
     # Suppress OS file-open calls (image viewer, browser) during tests.
     monkeypatch.setenv("MAKKER_NO_OPEN", "1")
     # The user's ~/.agents/skills must not reach a test's agent or listing.

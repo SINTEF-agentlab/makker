@@ -24,8 +24,6 @@ This module is the orchestration: it loads the backend, runs the generated Julia
 from __future__ import annotations
 
 import asyncio
-import base64
-import io
 import re
 import secrets
 import socket
@@ -37,6 +35,7 @@ from typing import Annotated, Any
 from langchain_core.tools import InjectedToolCallId
 
 from makker.agent import plot_julia_src as jl
+from makker.agent.pictures import model_image_block
 from makker.agent.tool_output import error_reply_tool
 from makker.paths import workspace_root
 from makker.session import Session
@@ -45,10 +44,6 @@ from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, artifact_payload
 
 _SLOT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-
-# Longest-edge cap (px) for the downscaled image fed back to the model. Keeps
-# per-image token cost bounded across an investigation loop.
-_VIEW_MAX_EDGE = 1024
 
 _INVALID_SLOT = "ERROR: invalid slot name (use letters, digits, '.', '_', '-'; max 64 characters)."
 
@@ -206,18 +201,6 @@ async def _start_live_server(session: Session) -> str | None:
     return None
 
 
-def _encode_view_image(png_path: Path, max_edge: int = _VIEW_MAX_EDGE) -> str:
-    """Downscale png_path to max_edge on its longest side and return base64 PNG."""
-    from PIL import Image
-
-    with Image.open(png_path) as im:
-        im = im.convert("RGB")
-        im.thumbnail((max_edge, max_edge))  # only shrinks; preserves aspect
-        buf = io.BytesIO()
-        im.save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode("ascii")
-
-
 def _reply(summary: str, png_path: Path, view: bool) -> str | list[dict[str, Any]]:
     """The model-facing reply: the summary alone, or summary plus the downscaled
     image when ``view`` asked to see it. Vision is best-effort and never fails the
@@ -227,13 +210,10 @@ def _reply(summary: str, png_path: Path, view: bool) -> str | list[dict[str, Any
     if not view:
         return summary
     try:
-        b64 = _encode_view_image(png_path)
+        image = model_image_block(png_path)
     except Exception as exc:
         return f"{summary}; (could not attach image for viewing: {exc})"
-    return [
-        {"type": "text", "text": summary},
-        {"type": "image", "mime_type": "image/png", "base64": b64},
-    ]
+    return [{"type": "text", "text": summary}, image]
 
 
 def _finalize(

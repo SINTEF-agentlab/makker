@@ -44,12 +44,13 @@ than restating the strings, and the table below is the payload contract.
 | `tool_result` | recorder middleware | `tool_call_id`, `name`, `content`, `status` |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |
 | `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload |
-| `artifact` | `plot_julia` / `recapture_plot` / `write_report` | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `format`, `kind` (`plot`/`report`, routes the browser viz), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url` |
+| `artifact` | `plot_julia` / `recapture_plot` / `write_report` / an MCP tool that returns a picture or file | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `format`, `kind` (`plot`/`report`, routes the browser viz; `snapshot` shows inline), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url` |
 | `attempt` | `record_attempt` | `id`, `parent_id`, `rationale`, `parameters_changed`, `metrics`, `candidate_path`, `plot_artifact_path`, `notes` |
 | `upload` | web server | `path` of a file the user uploaded into the workspace |
 | `ui` | a capability's user-interface tool | `action` and `payload`, forwarded to the front end as a `ui` message |
 | `ui_event` | web server | `payload` of an interaction the front end reported (recorded for later analysis) |
 | `host_context` | web server | `session_id` and the `context` object the embedding application had selected, recorded each time it is adopted or changes (the system prompt only ever states the current one, so this is where the earlier selections survive) |
+| `mcp_servers` | session start | `servers`: one per configured MCP server, with `name`, `origin` (`user`, `project`, `launch`), `transport`, `state` (`connected`, `failed`, `not configured`, `off`, `not trusted`), `detail` (why it did not start), `tools` (their names as the server gives them), `server` (the name and version it reported) and `tokens` (about how much of the context their descriptions take); `window`, the model's context window when they take some |
 | `eval_target` | bench solver | `expected` golden answer for an eval session |
 | `eval_result` | `makker review eval-link` | `passed`, `task`, `scores` (written onto the session after scoring) |
 

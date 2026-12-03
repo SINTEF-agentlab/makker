@@ -9,6 +9,8 @@ activity phrases (``webapp/src/steps.ts``).
 
 from __future__ import annotations
 
+from makker.mcp_servers import server_of, split_tool_name
+
 _TOOL_LABELS: dict[str, str] = {
     "run_julia": "Julia",
     "plot_julia": "Julia plot",
@@ -32,8 +34,15 @@ _TOOL_LABELS: dict[str, str] = {
 
 
 def tool_label(name: str) -> str:
-    """The user-facing name for a tool id; unknown tools show their raw id."""
-    return _TOOL_LABELS.get(name, name)
+    """The user-facing name for a tool id; unknown tools show their raw id.
+
+    An MCP server's tool reads as its server and tool: ``viewer: render``.
+    """
+    if name in _TOOL_LABELS:
+        return _TOOL_LABELS[name]
+    if parts := split_tool_name(name):
+        return f"{parts[0]}: {parts[1]}"
+    return name
 
 
 # What a tool did, for one call and for several, as a group's summary says it
@@ -60,8 +69,12 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
 
 
 def tool_activity(name: str, count: int) -> str:
-    """What ``count`` calls of a tool did, in a few words ("Read 4 files")."""
-    label = tool_label(name)
+    """What ``count`` calls of a tool did, in a few words ("Read 4 files").
+
+    An MCP server's tools count together, under the server: "Used viewer 3 times".
+    """
+    parts = split_tool_name(name)
+    label = parts[0] if parts else tool_label(name)
     one, many = _TOOL_ACTIVITY.get(name, (f"Used {label}", f"Used {label} {{n}} times"))
     return one if count == 1 else many.format(n=count)
 
@@ -71,6 +84,9 @@ def activity_summary(names: list[str]) -> str:
     ``["read_file", "grep", "read_file"]`` reads "Read 2 files, searched"."""
     counts: dict[str, int] = {}
     for name in names:
-        counts[name] = counts.get(name, 0) + 1
+        # One server's tools are one entry; any of its names stands for them all.
+        server = server_of(name)
+        key = next((n for n in counts if server and server_of(n) == server), name)
+        counts[key] = counts.get(key, 0) + 1
     phrases = [tool_activity(name, n) for name, n in counts.items()]
     return ", ".join(p if i == 0 else p[0].lower() + p[1:] for i, p in enumerate(phrases))

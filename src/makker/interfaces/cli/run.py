@@ -285,6 +285,8 @@ async def _run_session(
             prepare_env=args.julia_project is None,
             allow_missing_credential=not headless,
             sysimage=args.sysimage,
+            mcp=not args.no_mcp,
+            mcp_config=tuple(args.mcp_config or ()),
         )
     except SysimageUnavailable as exc:
         # Already a full, formatted explanation with both ways forward.
@@ -323,6 +325,8 @@ async def _run_session(
                 print(f"Added folder:  {entry.path}", file=sys.stderr)
 
         if headless:
+            for note in host.mcp_notes:
+                print(f"note: {note}", file=sys.stderr)
             return await _headless_turn(host.agent, host.session, args.prompt)
 
         from makker.interfaces.tui import TUIApp

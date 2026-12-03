@@ -50,6 +50,21 @@ def add_session_flags(parser: argparse.ArgumentParser) -> None:
             "Use a throwaway memory directory: nothing is persisted to workspace memory on disk."
         ),
     )
+    parser.add_argument(
+        "--mcp-config",
+        type=Path,
+        action="append",
+        default=None,
+        metavar="FILE",
+        dest="mcp_config",
+        help=(
+            "Also start the MCP servers in FILE (JSON with mcpServers) for this launch. "
+            "Repeatable; a later file wins for a server of the same name."
+        ),
+    )
+    parser.add_argument(
+        "--no-mcp", action="store_true", help="Start none of your MCP servers for this launch."
+    )
     add_julia_flags(parser)
 
 

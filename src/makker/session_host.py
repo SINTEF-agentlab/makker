@@ -81,6 +81,9 @@ class SessionHost:
         )
         self._surface = surface
         self._extensions = list(extensions)
+        # The MCP servers this session started with, and how each fared.
+        self.mcp_servers: list[Any] = []
+        self._mcp_window: int | None = None
         # The resolved env package sources: kept so an in-place rebuild keeps the
         # read-only depot guard and the simulator's source-path prompt note.
         self._package_sources = list(package_sources)
@@ -148,6 +151,14 @@ class SessionHost:
         running, and nothing may tear the session down until it finishes.
         """
         return self._busy or (self._active_turn is not None and not self._active_turn.done())
+
+    @property
+    def mcp_notes(self) -> list[str]:
+        """What to tell the user about the MCP servers at start: one that did not
+        start, or tools that take much of the model's context."""
+        from makker.mcp_servers import start_notes
+
+        return start_notes(self.mcp_servers, self._mcp_window)
 
     @property
     def model(self) -> str | None:
@@ -486,6 +497,8 @@ class SessionHost:
         with_agent: bool = True,
         extensions: Sequence[Capability] = (),
         sysimage: bool | None = None,
+        mcp: bool = True,
+        mcp_config: Sequence[Path] = (),
     ) -> SessionHost:
         """Stand up a real session: prepare the env, start the kernel, build the agent.
 
@@ -503,7 +516,9 @@ class SessionHost:
         supply it in-app and rebuild via ``reconfigure``. ``with_agent=False``
         builds no agent at all, for a front end whose agent is someone else's and
         only calls the session's tools (the MCP server). ``sysimage`` overrides
-        the workspace's own on/off setting for this session.
+        the workspace's own on/off setting for this session. ``mcp=False`` starts
+        none of the user's MCP servers; ``mcp_config`` adds config files for this
+        launch. Neither applies without an agent or with ``discover=False``.
         """
 
         from contextlib import AsyncExitStack
@@ -608,6 +623,10 @@ class SessionHost:
         stack = AsyncExitStack()
         session: Session | None = None
         try:
+            # The MCP servers start now and connect while Julia starts.
+            mcp_hub, mcp_statuses = None, []
+            if mcp and with_agent and discover:
+                mcp_hub, mcp_statuses = await _begin_mcp(stack, ws, sdir, mcp_config)
             # On a headless box GLMakie needs a virtual display just to load, on
             # every surface (the TUI renders PNGs, the web serves WGLMakie, and
             # both go through the native plotters). Best-effort: without it the
@@ -672,8 +691,17 @@ class SessionHost:
             package_sources = await asyncio.to_thread(resolve_package_sources, project)
             # One policy for the graph and the host, so the front end's changes reach
             # the graph (an unknown mode fails here, before anything starts).
+            if mcp_hub is not None:
+                mcp_statuses = [*mcp_statuses, *await mcp_hub.ready()]
+                all_extensions = [*all_extensions, *mcp_hub.capabilities()]
+            mcp_window = _record_mcp(session, mcp_statuses, resolved_model)
+            from makker.mcp_servers import lasting_allows
+
             approval = ApprovalPolicy(
-                approval_mode, workspace=ws, store=session.state_dir / "approval-gate.json"
+                approval_mode,
+                workspace=ws,
+                store=session.state_dir / "approval-gate.json",
+                allowed_servers=lasting_allows(mcp_statuses),
             )
             if not with_agent:
                 agent, backend = None, None
@@ -720,6 +748,8 @@ class SessionHost:
             package_sources=package_sources,
             add_dirs=add_dirs,
         )
+        host.mcp_servers = mcp_statuses
+        host._mcp_window = mcp_window
         if warmup:
             # Load the warm packages and prepare the surface's plot backend.
             # Only native capture needs an offscreen GL context.
@@ -765,6 +795,49 @@ class SessionHost:
             # restart that cancel causes must not start another warm-up.
             host._stop_rewarming = kernel.on_restart(rewarm)
         return host
+
+
+async def _begin_mcp(
+    stack: AsyncExitStack, workspace: Path, session_dir: Path, launch: Sequence[Path]
+) -> tuple[Any, list[Any]]:
+    """Start connecting the configured MCP servers; the hub, or none to wait for.
+
+    A config file that cannot be read is reported as a failed entry, never as a
+    session that will not start. FastMCP is imported only when a server is on,
+    and off the event loop (it takes about a second).
+    """
+    from makker.mcp_servers import FAILED, ServerStatus, held_back, load_servers
+
+    problems: list[str] = []
+    entries = load_servers(workspace, launch=launch, problems=problems)
+    unread = [ServerStatus("MCP config", "", "", FAILED, detail=p) for p in problems]
+    if all(held_back(e) is not None for e in entries):
+        return None, [*unread, *(status for e in entries if (status := held_back(e)) is not None)]
+    import importlib
+
+    module = await asyncio.to_thread(importlib.import_module, "makker.agent.mcp_tools")
+    hub = module.McpHub(entries, workspace=workspace, log_dir=session_dir / "mcp")
+    stack.push_async_callback(hub.aclose)
+    hub.begin()
+    return hub, unread
+
+
+def _record_mcp(session: Session, statuses: list[Any], model: Any) -> int | None:
+    """Record which MCP servers the session has and how each fared, with the model's
+    context window when their tools take some of it (for the note on their size)."""
+    if not statuses:
+        return None
+    from makker.trace.schema import MCP_SERVERS
+
+    window = None
+    if any(s.tokens for s in statuses):
+        from makker.context_budget import context_budget
+
+        with contextlib.suppress(Exception):  # a note is not worth a failed start
+            window = context_budget(model).window if isinstance(model, str) else None
+    payload = {"servers": [s.payload() for s in statuses], "window": window}
+    session.trace.append(MCP_SERVERS, payload)
+    return window
 
 
 def _add_headless_display(stack: AsyncExitStack, env: dict[str, str]) -> None:

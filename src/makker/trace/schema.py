@@ -48,6 +48,9 @@ UI_EVENT = "ui_event"
 # changes, so a session's transcript shows which of the app's objects the agent
 # was working on at each point.
 HOST_CONTEXT = "host_context"
+# The MCP servers a session started with and how each fared, so a transcript
+# says which outside tools were there.
+MCP_SERVERS = "mcp_servers"
 
 EVAL_TARGET = "eval_target"
 EVAL_RESULT = "eval_result"
@@ -76,6 +79,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         UI_COMMAND,
         UI_EVENT,
         HOST_CONTEXT,
+        MCP_SERVERS,
         EVAL_TARGET,
         EVAL_RESULT,
     }

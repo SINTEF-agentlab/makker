@@ -65,6 +65,11 @@ describe("groupSummary", () => {
     );
   });
 
+  it("counts an MCP server's tools together, under the server's name", () => {
+    const steps = [tool("mcp__viewer__render"), tool("mcp__viewer__open"), tool("read_file")];
+    expect(groupSummary(steps)).toBe("Used viewer 2 times, read a file");
+  });
+
   it("is a thought when nothing else happened", () => {
     expect(groupSummary([thought("a"), thought("b")])).toBe("Thought");
   });

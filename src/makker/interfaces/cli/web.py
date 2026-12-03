@@ -327,6 +327,8 @@ def run(args: argparse.Namespace) -> int:
         add_dirs=add_dirs,
         ephemeral_memory=args.ephemeral_memory,
         sysimage=args.sysimage,
+        mcp=not args.no_mcp,
+        mcp_config=args.mcp_config or (),
         base_path=args.base_path,
         updater=updater,
         local_only=local,
