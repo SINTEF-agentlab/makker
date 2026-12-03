@@ -71,6 +71,9 @@ export interface HistoryEntry {
 export interface SimulatorsResponse {
   simulators: string[];
   default: string | null;
+  /** The folder works without a simulator: sessions start with none, and
+   *  `branding` names its plugins. */
+  no_simulator?: boolean;
   details: Record<string, SimDetails>;
   branding?: Branding | null;
 }

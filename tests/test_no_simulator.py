@@ -137,3 +137,40 @@ def test_init_sets_up_python_alone_and_refuses_an_empty_folder(
 
     assert init_mod.run(init_mod.build_parser().parse_args(["--python"])) == 0
     assert load_workspace_config(tmp_path).python is True
+
+
+def test_the_server_starts_such_a_folder_with_no_simulator(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from makker.interfaces.server.routes.models import list_simulators
+    from makker.interfaces.server.routes.sessions import _bound_sim
+
+    # An empty folder still needs a simulator named.
+    with pytest.raises(HTTPException):
+        _bound_sim(None, None, tmp_path)
+
+    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    assert _bound_sim(None, None, tmp_path) is None
+    assert _bound_sim(None, "jutuldarcy", tmp_path) == "jutuldarcy"
+
+    from makker.interfaces.server.deps import ServerDefaults
+
+    listed = list_simulators(ServerDefaults())
+    assert listed["no_simulator"] is True and listed["default"] is None
+    assert listed["branding"]["display_name"] == "OPM Flow"
+    assert listed["branding"]["examples"]
+
+
+def test_doctor_checks_a_folder_without_a_simulator(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from makker.interfaces.cli import doctor
+
+    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    monkeypatch.setattr(doctor, "_check_julia", _no_julia)
+    monkeypatch.setattr(doctor, "_check_model_and_key", lambda report, model: None)
+
+    doctor.run(doctor.build_parser().parse_args([]))
+    out = capsys.readouterr().out
+    assert "a project without Julia" in out
+    assert "OPM Flow" in out and "Python REPL" in out

@@ -137,7 +137,8 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
 
 
 def _resolve_simulator(args: argparse.Namespace) -> str | None:
-    """The one simulator this folder is bound to, or ``None`` if none can be found.
+    """The one simulator this folder is bound to, or ``None`` when it has none.
+    Raises ``KeyError`` for a name that is no simulator.
 
     Same precedence the CLI uses everywhere: the ``--sim`` flag, then the folder's
     saved ``[workspace] simulator``, then auto-detection from its packages. The
@@ -151,19 +152,9 @@ def _resolve_simulator(args: argparse.Namespace) -> str | None:
 
     ws = workspace_root()
     sim = folder_simulator(args.sim, ws)
-    if sim is None:
-        print(
-            "error: no simulator for this folder. Pass --sim <name>, or run "
-            "`makker init --sim <name>` here first. Known: " + ", ".join(registry.names()) + ".",
-            file=sys.stderr,
-        )
-        return None
-    try:
+    if sim is not None:
         registry.get(sim)
-    except KeyError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return None
-    remember_simulator(sim, ws)
+        remember_simulator(sim, ws)
     return sim
 
 
@@ -252,8 +243,17 @@ def run(args: argparse.Namespace) -> int:
 
     apply_workspace_flags(args)  # bind the server to its --workspace folder (or the cwd)
 
-    sim = _resolve_simulator(args)
-    if sim is None:
+    from makker.interfaces.cli._helpers import not_set_up, works_without_simulator
+    from makker.paths import workspace_root
+
+    try:
+        sim = _resolve_simulator(args)
+    except KeyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    # No simulator: a project of plugins, with no Julia to check or prepare.
+    if sim is None and not works_without_simulator(workspace_root()):
+        print(f"error: {not_set_up()}", file=sys.stderr)
         return 2
 
     from makker.interfaces.cli._helpers import resolve_add_dirs
@@ -279,15 +279,16 @@ def run(args: argparse.Namespace) -> int:
         # Restarted by an update from the browser, which is waiting for this server:
         # start, and let the page report anything the update left to fix.
         print("Restarted after updating.", file=sys.stderr)
-        if not _sysimage_ready(args, ws, config, sim=sim):
+        if sim is not None and not _sysimage_ready(args, ws, config, sim=sim):
             print("Starting without the system image.", file=sys.stderr)
             args.sysimage = False
     else:
         from makker.update_check import notify_at_launch
 
         notify_at_launch()
-        if not _env_versions_ok(args, ws, sim=sim) or not _sysimage_ready(
-            args, ws, config, sim=sim
+        if sim is not None and (
+            not _env_versions_ok(args, ws, sim=sim)
+            or not _sysimage_ready(args, ws, config, sim=sim)
         ):
             return 1
 
@@ -297,7 +298,7 @@ def run(args: argparse.Namespace) -> int:
     token = server_token()
     print(
         f"makker {__version__.split('+')[0]} server on http://{args.host}:{args.port} "
-        f"(simulator: {sim}"
+        f"(simulator: {sim or 'none'}"
         + (f", model: {model}" if model else "")
         + (f", approval: {approval_mode}" if approval_mode else "")
         + (f", +{len(add_dirs)} dir(s)" if add_dirs else "")

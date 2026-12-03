@@ -598,6 +598,12 @@ class WorkspaceConfig:
     def simulator_config(self, name: str) -> SimulatorConfig:
         return self.simulators.get(name) or SimulatorConfig()
 
+    @property
+    def works_without_simulator(self) -> bool:
+        """Whether a session has something to work with when the folder names no
+        simulator: a plugin, or the Python REPL turned on."""
+        return bool(self.plugins) or self.python is True
+
     def with_simulator(self, name: str) -> WorkspaceConfig:
         """This config with ``name`` as its simulator, in place of the one it had."""
         others = tuple(e for e in self.plugins if e not in (self.simulator, name))

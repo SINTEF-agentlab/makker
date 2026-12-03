@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from makker.agent.skills import skill_index
-from makker.interfaces.cli._helpers import folder_simulator, remember_simulator
+from makker.interfaces.cli._helpers import (
+    folder_simulator,
+    remember_simulator,
+    works_without_simulator,
+)
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
 from makker.interfaces.mcp.specs import GUIDE, INTERRUPT, WAIT
@@ -202,6 +206,11 @@ class McpRuntime:
         from makker.session_host import SessionHost
 
         launch, adapter = self.launch, self.simulator()
+        if adapter is None and works_without_simulator(launch.workspace):
+            raise StartupFailed(
+                f"the project in {launch.workspace} has no simulator, and this server "
+                "serves a simulator's Julia session. Run `makker` there to work with it."
+            )
         if adapter is None:
             raise StartupFailed(
                 f"no simulator is set for {launch.workspace}. Run `makker init --sim <name>` "

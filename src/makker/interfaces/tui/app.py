@@ -550,10 +550,12 @@ class TUIApp(App[None]):
                 f"Showing the last {len(shown)} of {len(events)} messages; "
                 "/transcript has the full record."
             )
-        note.append(
-            "The Julia REPL restarted with this session: variables and loaded "
-            "packages from earlier turns are gone (files on disk remain)."
-        )
+        repl = "Julia" if self._session.julia is not None else "Python"
+        if self._session.julia is not None or self._session.python is not None:
+            note.append(
+                f"The {repl} REPL restarted with this session: variables and loaded "
+                "packages from earlier turns are gone (files on disk remain)."
+            )
         blocks: list[MessageBlock] = [MessageBlock("System", "system", "\n".join(note))]
         for event in shown:
             content = str(event.payload.get("content") or "")
@@ -1018,7 +1020,7 @@ class TUIApp(App[None]):
 
         await self._note(
             f"Added `{entry.path}`. The agent reads, greps, writes, and edits it "
-            f"by its real absolute path in every tool (file tools, Julia, and shell)."
+            f"by its real absolute path in every tool."
         )
 
     async def _command_model(self, raw: str) -> None:

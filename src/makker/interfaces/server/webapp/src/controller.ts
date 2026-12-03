@@ -201,7 +201,7 @@ export class Controller {
     ]);
     const names = sims.simulators || [];
     this.store.setState({
-      sim: sims.default || names[0] || "jutuldarcy",
+      sim: sims.no_simulator ? null : sims.default || names[0] || "jutuldarcy",
       simDetails: sims.details || {},
       branding: sims.branding || null,
       versions,
@@ -251,9 +251,9 @@ export class Controller {
     const seq = ++this.reenterSeq;
     const { sim, branding } = this.s;
     const label = branding?.display_name || sim;
-    this.store.setState({
-      meta: `starting ${label}… (first run builds its environment, this can take a few minutes)`,
-    });
+    // Only a simulator has a Julia environment to build.
+    const firstRun = sim ? " (first run builds its environment, this can take a few minutes)" : "";
+    this.store.setState({ meta: `starting ${label ?? "the session"}…${firstRun}` });
     try {
       const { session_id } = await api.createSession({
         sim: sim || undefined,

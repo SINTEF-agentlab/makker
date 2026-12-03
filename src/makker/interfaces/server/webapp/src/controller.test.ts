@@ -48,6 +48,32 @@ describe("model catalog refresh", () => {
   });
 });
 
+describe("a folder without a simulator", () => {
+  it("starts its sessions with none, named after its plugins", async () => {
+    const spies = [
+      vi.spyOn(api, "simulators").mockResolvedValue({
+        simulators: ["battmo", "jutuldarcy"], default: null, no_simulator: true, details: {},
+        branding: { display_name: "OPM Flow" },
+      }),
+      vi.spyOn(api, "models").mockResolvedValue({ default: null, providers: [], models: [] }),
+      vi.spyOn(api, "credentials").mockResolvedValue([]),
+      vi.spyOn(api, "liveModels").mockResolvedValue({ models: [] }),
+    ];
+    const create = vi.spyOn(api, "createSession").mockRejectedValue(new ApiError(409, "stop"));
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    const history = vi.spyOn(controller, "refreshHistory").mockResolvedValue();
+
+    try {
+      await controller.init();
+      expect(store.getState().sim).toBeNull();
+      expect(create.mock.calls[0][0].sim).toBeUndefined();
+    } finally {
+      for (const spy of [...spies, create, history]) spy.mockRestore();
+    }
+  });
+});
+
 describe("session startup failures", () => {
   it("shows the server refusal and leaves the composer idle", async () => {
     const create = vi

@@ -20,12 +20,14 @@ from makker.display import (
 from makker.interfaces.cli._helpers import (
     add_workspace_flags,
     folder_simulator,
+    works_without_simulator,
 )
 from makker.julia.requirements import MIN_JULIA_VERSION, check_julia
 from makker.models import key_env_var, provider_info, provider_of
 from makker.paths import workspace_root
 from makker.simulators import registry
 from makker.workspace import (
+    WorkspaceConfig,
     env_declares_warm_packages,
     load_workspace_config,
     newer_env_packages,
@@ -83,6 +85,15 @@ def run(args: argparse.Namespace) -> int:
     report = _Report()
     print(f"makker doctor - workspace: {ws}\n")
 
+    if sim_name is None and works_without_simulator(ws):
+        # A project of plugins: nothing of Julia to check.
+        _check_model_and_key(report, args.model or _resolve_model_id(config))
+        report.line(PASS, "Simulator", "none (a project without Julia)")
+        _check_plugins(report, ws, config, julia=False)
+        _check_python(report, ws, config)
+        _check_mcp_servers(report, ws)
+        return _verdict(report)
+
     julia = _check_julia(report)
     _check_model_and_key(report, args.model or _resolve_model_id(config))
     sim_name = _check_simulator(report, sim_name)
@@ -91,6 +102,9 @@ def run(args: argparse.Namespace) -> int:
     _check_simulator_version(report, ws, project, sim_name)
     _check_sysimage(report, ws, project, config)
     _check_plotting_display(report)
+    _check_plugins(report, ws, config, julia=sim_name is not None)
+    if config.python:
+        _check_python(report, ws, config)
     _check_mcp_servers(report, ws)
 
     # Confirm Julia actually boots in this env; catches a broken/half-resolved
@@ -101,7 +115,49 @@ def run(args: argparse.Namespace) -> int:
         _check_fast_startup(report, project, julia.version_str)
     else:
         report.line(WARN, "Julia runs in env", "skipped (fix the items above first)")
+    return _verdict(report)
 
+
+def _check_plugins(report: _Report, ws: Path, config: WorkspaceConfig, *, julia: bool) -> None:
+    """What each of the project's plugin folders needs, and whether it is there.
+
+    A missing program or package is a warning: the session starts without it and
+    the agent is told what is missing.
+    """
+    from makker.plugins import folder as plugin_folder
+
+    loaded = plugin_folder.load(config.plugins, ws, skip=registry.names())
+    for problem in loaded.problems:
+        report.line(WARN, "Plugins", problem, "`makker plugins` lists what can be added")
+    for folder in loaded.folders:
+        needs = plugin_folder.requirements(folder, ws, config.executables, julia=julia)
+        missing = [need for need in needs if not need.ready and not need.optional]
+        if not missing:
+            report.line(PASS, folder.label, "ready" if needs else "")
+        for need in missing:
+            report.line(WARN, folder.label, f"{need.what} is missing", need.detail)
+
+
+def _check_python(report: _Report, ws: Path, config: WorkspaceConfig) -> None:
+    """The project's Python REPL: whether its environment is there or can be made."""
+    from makker.python.env import env_python, find_uv, python_env_dir
+
+    if config.python is False:
+        report.line(PASS, "Python REPL", "turned off in the workspace config")
+    elif env_python(python_env_dir(ws)).exists():
+        report.line(PASS, "Python REPL", str(python_env_dir(ws)))
+    elif find_uv() is not None:
+        report.line(PASS, "Python REPL", "its environment is made on first use")
+    else:
+        report.line(
+            FAIL,
+            "Python REPL",
+            "`uv` is not on PATH, and it makes the project's Python environment",
+            "Install uv from https://docs.astral.sh/uv/",
+        )
+
+
+def _verdict(report: _Report) -> int:
     print()
     if report.worst == FAIL:
         print("Setup has problems — fix the [FAIL] items above, then re-run `makker doctor`.")

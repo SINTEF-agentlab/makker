@@ -12,7 +12,7 @@ before comparing a number with another simulator's.
 """
 example_prompts = [
     "Run this deck in OPM Flow and plot the field oil rate and the producer's bottom-hole pressure.",
-    "Run the deck in both OPM Flow and JutulDarcy and compare the well rates in one figure.",
+    "Run this deck in OPM Flow and summarise the production: how long the plateau lasts, and the rates and pressure at the end.",
 ]
 
 [[executable]]

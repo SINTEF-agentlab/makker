@@ -206,7 +206,16 @@ def assemble_mcp_instructions(adapter: Plugin | None, *, workspace: Path) -> str
     """
     from makker.agent.skills import skill_index
     from makker.simulators import registry
+    from makker.workspace import load_workspace_config
 
+    if adapter is None and load_workspace_config(workspace).works_without_simulator:
+        return (
+            f"The Makker project in {workspace} has no simulator, and this server serves "
+            "a simulator's Julia session, so its tools cannot start a session there. "
+            "Run `makker` in that folder to work with the project in Makker itself, or "
+            "add a simulator with `makker init --sim <name>` (known: "
+            f"{', '.join(registry.names())})."
+        )
     if adapter is None:
         return (
             f"Makker has no simulator set for {workspace}, so its tools cannot start a "

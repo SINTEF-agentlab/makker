@@ -190,8 +190,7 @@ def works_without_simulator(ws: Path) -> bool:
     no simulator: a plugin, or the Python REPL turned on."""
     from makker.workspace import load_workspace_config
 
-    config = load_workspace_config(ws)
-    return bool(config.plugins) or config.python is True
+    return load_workspace_config(ws).works_without_simulator
 
 
 def not_set_up() -> str:

@@ -94,7 +94,7 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
 
     async def factory(
         *,
-        sim: str,
+        sim: str | None,
         model: str | None,
         approval_mode: str | None,
         workspace: Any | None,
@@ -104,7 +104,8 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
     ) -> SessionHost:
         from makker.simulators import registry
 
-        adapter = registry.get(sim)
+        # No simulator: a project of plugins (see ``SessionHost.start``).
+        adapter = registry.get(sim) if sim else None
         host = await SessionHost.start(
             simulator=adapter,
             surface="web",
@@ -153,7 +154,7 @@ class SessionManager:
     async def create(
         self,
         *,
-        sim: str,
+        sim: str | None,
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,
@@ -179,7 +180,7 @@ class SessionManager:
         self,
         session_id: str,
         *,
-        sim: str,
+        sim: str | None,
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,

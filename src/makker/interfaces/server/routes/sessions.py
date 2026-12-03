@@ -29,6 +29,7 @@ from makker.plugins.base import (
 )
 from makker.simulators.env_setup import EnvOutdatedError, EnvSetupError
 from makker.sysimage import SysimageUnavailable
+from makker.workspace import load_workspace_config
 
 router = APIRouter()
 
@@ -127,8 +128,11 @@ def _request_plugins(
     return layers
 
 
-def _bound_sim(requested: str | None, default_sim: str | None) -> str:
-    """The simulator a new/resumed session must use.
+def _bound_sim(
+    requested: str | None, default_sim: str | None, workspace: Path | None = None
+) -> str | None:
+    """The simulator a new/resumed session must use, or ``None`` for a folder
+    that works without one.
 
     The server is bound to one folder, and a folder is bound to one simulator
     (chosen when ``makker web`` starts), so every session here uses that
@@ -138,6 +142,8 @@ def _bound_sim(requested: str | None, default_sim: str | None) -> str:
     """
     if default_sim is None:
         if not requested:
+            if load_workspace_config(workspace).works_without_simulator:
+                return None
             raise HTTPException(status_code=400, detail="no simulator specified")
         return requested
     if requested and requested != default_sim:
@@ -298,8 +304,8 @@ async def create_session(
     req: CreateSessionRequest, manager: ManagerDep, updater: UpdaterDep, defaults: DefaultsDep
 ) -> dict[str, str]:
     _refuse_while_updating(updater)
-    sim = _bound_sim(req.sim, defaults.sim)
     workspace = _workspace_for(req.workspace)
+    sim = _bound_sim(req.sim, defaults.sim, workspace)
     model = req.model or defaults.new_session_model(workspace)
     # Refuse before standing up the kernel if the model has no key: the UI
     # shows a key prompt on this structured error, then retries the create.
@@ -405,7 +411,7 @@ async def resume_session(
     try:
         host = await manager.resume(
             session_id,
-            sim=_bound_sim(req.sim, defaults.sim),
+            sim=_bound_sim(req.sim, defaults.sim, _workspace_for(req.workspace)),
             # The model it last ran, unless the request names one.
             model=req.model or recorded_model(state_dir) or defaults.model,
             approval_mode=req.approval_mode or defaults.approval_mode,

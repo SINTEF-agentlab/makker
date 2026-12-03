@@ -370,9 +370,35 @@ def list_simulators(defaults: DefaultsDep) -> dict[str, Any]:
             "display_name": adapter.display_name,
             "examples": list(adapter.example_prompts),
         }
+    branding = _installed_branding()
+    # A folder that works without a simulator: the page starts its sessions with
+    # none, and its plugins name the welcome screen.
+    from makker.workspace import load_workspace_config
+
+    no_simulator = defaults.sim is None and load_workspace_config().works_without_simulator
+    if no_simulator and branding is None:
+        branding = _project_branding()
     return {
         "simulators": names,
         "default": defaults.sim,
+        "no_simulator": no_simulator,
         "details": details,
-        "branding": _installed_branding(),
+        "branding": branding,
+    }
+
+
+def _project_branding() -> dict[str, Any]:
+    """What a project without a simulator calls the web UI: its plugins' titles
+    and starter prompts."""
+    from makker.paths import workspace_root
+    from makker.plugins.folder import project_plugins
+
+    folders = project_plugins(workspace_root()).folders
+    return {
+        "display_name": ", ".join(folder.label for folder in folders) or "Python",
+        "tagline": (
+            "Ask a question or describe a task. The agent runs your tools, writes and "
+            "runs code, and shows results here."
+        ),
+        "examples": [prompt for folder in folders for prompt in folder.example_prompts],
     }
