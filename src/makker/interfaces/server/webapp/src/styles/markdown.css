@@ -84,6 +84,13 @@
   color: var(--muted);
 }
 
+/* A linked picture. White behind it, as a plot with a clear background expects. */
+.markdown img {
+  max-width: 100%;
+  border-radius: 8px;
+  background: #fff;
+}
+
 /* KaTeX math. A display formula wider than the message scrolls sideways. */
 .markdown .katex-display {
   margin: 0.6rem 0;

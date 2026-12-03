@@ -35,6 +35,28 @@ describe("Markdown", () => {
   });
 });
 
+describe("Markdown pictures", () => {
+  const src = (text: string, sessionId?: string) =>
+    render(<Markdown text={text} sessionId={sessionId} />).container.querySelector("img")?.getAttribute("src");
+
+  it("fetches a linked file through the session", () => {
+    expect(src("![rate](out/fopr.png)", "s1")).toBe("/sessions/s1/picture?path=out%2Ffopr.png");
+    expect(src("![rate](/tmp/run/fopr.png)", "s1")).toBe("/sessions/s1/picture?path=%2Ftmp%2Frun%2Ffopr.png");
+    expect(src("![rate](C:\\runs\\fopr.png)", "s1")).toBe("/sessions/s1/picture?path=C%3A%5Cruns%5Cfopr.png");
+    expect(src("![rate](file:///tmp/fopr.png)", "s1")).toBe(
+      "/sessions/s1/picture?path=file%3A%2F%2F%2Ftmp%2Ffopr.png",
+    );
+  });
+
+  it("leaves a picture on the web as it is", () => {
+    expect(src("![logo](https://example.com/logo.png)", "s1")).toBe("https://example.com/logo.png");
+  });
+
+  it("leaves the link alone outside a session", () => {
+    expect(src("![rate](out/fopr.png)")).toBe("out/fopr.png");
+  });
+});
+
 describe("Markdown math", () => {
   it("renders \\(…\\) as inline math, not raw source", () => {
     const { container } = render(<Markdown text={"So \\( x = \\frac{\\pi}{2} \\approx 1.5708 \\)."} />);

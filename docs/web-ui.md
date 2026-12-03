@@ -41,6 +41,7 @@ The canvas is on the right. Interactive plots and written reports are pinned her
 as tabs, so results stay visible while the conversation continues. The canvas opens
 when the first view is produced. You can switch tabs, resize the split, pop a view
 out into its own browser tab, or close the panel and reopen it from the top bar.
+A picture the agent saved another way and links in its reply shows in the reply.
 
 Type `/` in the message box for commands (switch the model, set the approval
 policy, compact the conversation, download a transcript, and more) and for your

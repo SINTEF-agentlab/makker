@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
@@ -84,6 +86,29 @@ def get_artifact(session_id: str, path: str, manager: ManagerDep) -> FileRespons
     if target is None:
         raise HTTPException(status_code=404, detail="no such artifact")
     return FileResponse(target)
+
+
+_PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+
+
+@router.get("/sessions/{session_id}/picture")
+def get_picture(session_id: str, path: str, manager: ManagerDep) -> FileResponse:
+    """A picture file a reply links to, named as the agent names files."""
+    from makker.paths import resolve_agent_path
+
+    host = manager.get(session_id)
+    workspace = host.workspace if host is not None else None
+    if path.startswith("file:"):
+        path = url2pathname(urlsplit(path).path)
+    # A link may spell a space as %20.
+    for name in (path, unquote(path)):
+        target = resolve_agent_path(name, workspace=workspace)
+        if target is not None and target.suffix.lower() in _PICTURES and target.is_file():
+            # ``sandbox``: an SVG opened on its own is a page, and runs no script.
+            # ``no-cache``: the agent may draw the same file again.
+            headers = {"Content-Security-Policy": "sandbox", "Cache-Control": "no-cache"}
+            return FileResponse(target, headers=headers)
+    raise HTTPException(status_code=404, detail="no such picture")
 
 
 @router.get("/sessions/{session_id}/transcript")

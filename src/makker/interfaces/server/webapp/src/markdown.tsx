@@ -6,12 +6,13 @@
 
 import "katex/dist/katex.min.css";
 import "katex/contrib/copy-tex";
-import { createContext, useContext, useRef, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { withBase } from "./basePath";
 import { normalizeMath, renderTex } from "./math";
 
 // KaTeX fetches a font only when a formula first uses it, and every formula on screen
@@ -102,22 +103,48 @@ const components: Components = {
     ),
 };
 
-const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]];
+interface MdNode {
+  type: string;
+  url?: string;
+  children?: MdNode[];
+}
+
+/** Remark plugin: a linked picture that is a file on the server's machine is
+    fetched through the session. A web address stays as it is. */
+function filePictures(sessionId: string) {
+  return function visit(node: MdNode): void {
+    if (node.type === "image" && node.url && !/^(https?:)?\/\//i.test(node.url))
+      node.url = withBase(`/sessions/${sessionId}/picture?path=${encodeURIComponent(node.url)}`);
+    node.children?.forEach((child) => visit(child));
+  };
+}
+
+const remarkPlugins: NonNullable<Options["remarkPlugins"]> = [
+  remarkGfm,
+  [remarkMath, { singleDollarTextMath: false }],
+];
 const rehypePlugins: Options["rehypePlugins"] = [rehypeSanitize];
 
 export function Markdown({
   text,
   className = "markdown",
   live = false,
+  sessionId = null,
 }: {
   text: string;
   className?: string;
   live?: boolean;
+  /** The session whose files the text's pictures are. */
+  sessionId?: string | null;
 }) {
+  const remark = useMemo(
+    () => (sessionId ? [...remarkPlugins, [filePictures, sessionId] as [typeof filePictures, string]] : remarkPlugins),
+    [sessionId],
+  );
   return (
     <div className={className}>
       <Live.Provider value={live}>
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+        <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehypePlugins} components={components}>
           {normalizeMath(text)}
         </ReactMarkdown>
       </Live.Provider>

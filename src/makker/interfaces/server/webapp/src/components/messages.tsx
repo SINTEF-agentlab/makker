@@ -115,9 +115,10 @@ export function UserBubble({ text }: { text: string }) {
 
 export const AssistantMessage = memo(function AssistantMessage({ id, text }: { id: string; text: string }) {
   const live = useSel((s) => s.liveAssistantId === id);
+  const sessionId = useSel((s) => s.sessionId);
   return (
     <div className="msg assistant">
-      <Markdown text={text} live={live} />
+      <Markdown text={text} live={live} sessionId={sessionId} />
     </div>
   );
 });

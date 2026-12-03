@@ -1060,6 +1060,30 @@ def test_artifact_route_answers_head(tmp_path: Path) -> None:
         assert head.content == b""
 
 
+def test_a_picture_a_reply_links_to_is_served(tmp_path: Path) -> None:
+    # A reply names a picture the way the agent names any file: under the
+    # workspace (the test's folder), or by its full path. Only pictures are served.
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "oil rate.png").write_bytes(b"png")
+    (tmp_path / "notes.txt").write_text("not a picture", encoding="utf-8")
+    elsewhere = tmp_path / "fig.svg"
+    elsewhere.write_text("<svg/>", encoding="utf-8")
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+
+        def get(path: str):
+            return client.get(f"/sessions/{sid}/picture", params={"path": path})
+
+        assert get("out/oil rate.png").content == b"png"
+        assert get("out/oil%20rate.png").content == b"png"
+        assert get(elsewhere.as_uri()).text == "<svg/>"
+        own = get(str(elsewhere))
+        assert own.text == "<svg/>"
+        assert own.headers["content-security-policy"] == "sandbox"
+        assert get("notes.txt").status_code == 404
+        assert get("out/missing.png").status_code == 404
+
+
 def test_ws_reconnect_resurfaces_a_pending_approval(tmp_path: Path) -> None:
     # If the connection drops while an approval is pending, a fresh connection to the
     # same live session re-surfaces the interrupt (read from the persisted graph state)

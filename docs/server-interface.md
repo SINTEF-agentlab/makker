@@ -110,6 +110,7 @@ second is refused while the first is open.
 | `DELETE` | `/sessions/{id}` | Close a session |
 | `GET` | `/sessions/{id}/messages` | The full conversation (text, reasoning, tool calls and results, views), replayed as a connection's `snapshot` gives it |
 | `GET` | `/sessions/{id}/artifacts/{path}` | Fetch a file the session produced |
+| `GET` | `/sessions/{id}/picture?path=` | A picture a reply links to (`![…](out/plot.png)`), by the path the agent wrote: under the workspace, or a full path. Pictures only |
 | `GET` | `/sessions/{id}/transcript` | The transcript (`?format=html` or `md`) |
 | `GET` | `/sessions/{id}/memory` | The session's workspace memory, as a page |
 | `POST` | `/sessions/{id}/upload` | Add a file to the session workspace (`uploads/<name>`) |
