@@ -70,6 +70,19 @@ def test_a_file_is_read_as_every_readme_prints_it(tmp_path: Path) -> None:
     bad.write_text("{", encoding="utf-8")
     with pytest.raises(McpConfigError, match="not valid JSON"):
         read_servers(bad)
+    # Notepad's UTF-8 carries a BOM; PowerShell 5's `>` writes UTF-16.
+    flat.write_text(json.dumps({"a": {"command": "x"}}), encoding="utf-8-sig")
+    assert read_servers(flat) == {"a": {"command": "x"}}
+    flat.write_text(json.dumps({"a": {"command": "x"}}), encoding="utf-16")
+    with pytest.raises(McpConfigError, match="not UTF-8"):
+        read_servers(flat)
+
+
+def test_a_folders_entry_for_makker_itself_is_skipped(tmp_path: Path) -> None:
+    # The .mcp.json docs/mcp.md suggests, for other agents to reach Makker.
+    own = {"type": "stdio", "command": "makker", "args": ["mcp", "serve"]}
+    _write(tmp_path / ".mcp.json", {"makker": own, "other": {"command": "x"}})
+    assert [e.name for e in load_servers(tmp_path)] == ["other"]
 
 
 def test_a_later_file_replaces_a_server_whole(tmp_path: Path) -> None:
@@ -796,7 +809,8 @@ def test_a_refusal_without_a_bearer_challenge_may_want_a_key() -> None:
 # The command
 
 
-def test_the_command_adds_lists_and_removes(tmp_path: Path, capsys) -> None:
+def test_the_command_adds_lists_and_removes(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)  # a person at a terminal
     from makker.interfaces.cli.main import main
 
     assert main(["mcp", "add", "fixture", "--", sys.executable, str(FIXTURE)]) == 0

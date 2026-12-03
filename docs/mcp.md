@@ -35,6 +35,9 @@ everyone working there gets the server:
 }
 ```
 
+Makker's own sessions in that folder skip this entry. An agent set up for Makker
+before 0.6.0 runs `makker mcp`; change its entry to `makker mcp serve`.
+
 A session started after you add the server has its tools: ask the agent to use
 Makker. A settings dialog that asks for a URL is for servers on the internet and
 cannot reach Makker.

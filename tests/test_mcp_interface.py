@@ -231,8 +231,12 @@ def test_serving_is_makker_mcp_serve(capsys) -> None:
     with pytest.raises(SystemExit):
         main(["mcp", "serve", "--help"])
     assert "usage: makker mcp serve" in capsys.readouterr().out
-    assert main(["mcp"]) == 0
-    assert "No MCP servers yet" in capsys.readouterr().out
+    # An agent set up before 0.6.0 still starts `makker mcp`: told where serving went.
+    for old in (["mcp"], ["mcp", "--sim", "jutuldarcy"], ["mcp", "--max-wait", "60"]):
+        assert main(old) == 2
+        assert "`makker mcp serve`" in capsys.readouterr().err
+    assert main(["mcp", "--workspace", ".", "serve"]) == 2
+    assert "go after it" in capsys.readouterr().err
 
 
 def test_a_wait_limit_must_be_positive() -> None:

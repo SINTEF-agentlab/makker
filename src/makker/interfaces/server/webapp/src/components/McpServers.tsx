@@ -456,12 +456,13 @@ export function splitCommand(text: string): string[] | null {
     const c = text[i];
     if (quote) {
       if (c === quote) quote = null;
-      else if (c === "\\" && quote === '"' && i + 1 < text.length) word += text[++i];
+      else if (c === "\\" && quote === '"' && text[i + 1] === '"') word += text[++i];
       else word += c;
     } else if (c === '"' || c === "'") {
       quote = c;
       word ??= "";
-    } else if (c === "\\" && i + 1 < text.length) {
+    } else if (c === "\\" && /[\s"']/.test(text[i + 1] ?? "")) {
+      // Only before a space or a quote, so a Windows path keeps its backslashes.
       word = (word ?? "") + text[++i];
     } else if (/\s/.test(c)) {
       if (word !== null) words.push(word);

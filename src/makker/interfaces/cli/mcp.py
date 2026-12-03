@@ -58,6 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     add_workspace_flags(parser)
+    # Before 0.6.0, `makker mcp [--sim S] [--max-wait N]` was the server another agent
+    # starts; an agent set up then still runs it, and is told where it went.
+    for old in ("--sim", "--max-wait"):
+        parser.add_argument(old, dest="old_serve", help=argparse.SUPPRESS)
     verbs = parser.add_subparsers(dest="verb", metavar="<command>")
 
     add = verbs.add_parser(
@@ -138,6 +142,17 @@ def main(argv: list[str]) -> int:
 
         return serve(argv[1:])
     args = build_parser().parse_args(argv)
+    if args.verb == "serve":  # options before it: `makker mcp --workspace X serve`
+        print("error: serve's options go after it: makker mcp serve [options]", file=sys.stderr)
+        return 2
+    if args.verb is None and (args.old_serve or not sys.stdin.isatty()):
+        print(
+            "error: Makker's own MCP server is `makker mcp serve` (an agent set up for "
+            "Makker before 0.6.0 runs `makker mcp`); `makker mcp list` lists the servers "
+            "Makker uses.",
+            file=sys.stderr,
+        )
+        return 2
     apply_workspace_flags(args)
     ws = workspace_root()
     try:

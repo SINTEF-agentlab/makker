@@ -209,11 +209,13 @@ def read_servers(path: Path) -> dict[str, dict[str, Any]]:
     as FastMCP and some READMEs write it.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return {}
     except OSError as exc:
         raise McpConfigError(f"cannot read {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise McpConfigError(f"{path} is not UTF-8 text: {exc}") from exc
     if not text.strip():
         return {}
     try:
@@ -239,7 +241,7 @@ def _write_servers(path: Path, servers: Mapping[str, Mapping[str, Any]]) -> None
     data: dict[str, Any] = {}
     if path.exists():
         try:
-            loaded = json.loads(path.read_text(encoding="utf-8") or "{}")
+            loaded = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
         except ValueError as exc:
             raise McpConfigError(f"{path} is not valid JSON: {exc}") from exc
         if isinstance(loaded, dict):
@@ -287,6 +289,8 @@ def load_servers(
             problems.append(str(exc))
             return
         for name, config in servers.items():
+            if origin == ORIGIN_PROJECT and serves_makker(config):
+                continue  # a folder's entry for other agents to reach Makker
             merged[name] = ServerEntry(
                 name=name,
                 config=config,
@@ -304,6 +308,17 @@ def load_servers(
     for path in launch:
         take(path, ORIGIN_LAUNCH)
     return list(merged.values())
+
+
+def serves_makker(config: Mapping[str, Any]) -> bool:
+    """Whether an entry starts Makker's own server (``makker mcp serve``)."""
+    command, args = config.get("command"), config.get("args")
+    return (
+        isinstance(command, str)
+        and Path(command).stem == "makker"
+        and isinstance(args, list)
+        and args[:2] == ["mcp", "serve"]
+    )
 
 
 def trust_item(name: str) -> str:
