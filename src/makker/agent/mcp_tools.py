@@ -3,7 +3,7 @@
 ``McpHub`` holds one FastMCP client per server for the life of a session:
 servers keep state per connection (a viewer remembers what it last showed), and
 starting a program per call would be slow. Each server's tools become one
-``Capability`` named ``mcp:<server>``, so they join the agent the way any other
+``Plugin`` named ``mcp:<server>``, so they join the agent the way any other
 layer's do and survive a model switch.
 
 Every server starts at once, each in its own task with its own start budget,
@@ -44,7 +44,6 @@ from mcp import types as mcp_types
 from mcp.shared.auth import OAuthMetadata
 
 from makker import __version__
-from makker.agent.capabilities import Capability
 from makker.agent.pictures import model_image_block, save_picture
 from makker.agent.tools import live_output_writer
 from makker.mcp_servers import (
@@ -64,6 +63,7 @@ from makker.mcp_servers import (
     transport_of,
 )
 from makker.paths import workspace_root
+from makker.plugins.base import Plugin
 from makker.session import Session
 
 # FastMCP gives its own logger a terminal handler on import, and the MCP SDK's
@@ -266,7 +266,7 @@ class McpHub:
     def statuses(self) -> list[ServerStatus]:
         return [s.status for s in self._servers]
 
-    def capabilities(self) -> list[Capability]:
+    def plugins(self) -> list[Plugin]:
         """One layer per connected server: its tools, and its instructions."""
         layers = []
         for server in self._servers:
@@ -280,7 +280,7 @@ class McpHub:
                 if len(text) > INSTRUCTIONS_MAX:
                     text = text[:INSTRUCTIONS_MAX].rstrip() + " [...]"
                 fragment = f"## {name} (MCP server)\n\n{text}"
-            layers.append(Capability(name=f"mcp:{name}", tools=factories, prompt_fragment=fragment))
+            layers.append(Plugin(name=f"mcp:{name}", tools=factories, prompt_fragment=fragment))
         return layers
 
 

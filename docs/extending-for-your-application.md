@@ -11,7 +11,7 @@ There are three things you can contribute, independently or together:
 | You want to add | Mechanism |
 | --- | --- |
 | Your own simulator (adapter, skills, Julia env) | a `makker.simulators` entry point |
-| Tools, skills, subagents, or prompt text (per simulator and per interface) | a `makker.extensions` entry point (a `Capability`) |
+| Tools, skills, subagents, or prompt text (per simulator and per interface) | a `makker.plugins` entry point (a `Plugin`) |
 | A web app for your users | a front end over the documented WebSocket/REST protocol |
 
 A skill on its own needs no package: users add their own as described in
@@ -60,20 +60,20 @@ one. Or give it a new name to offer it alongside.
 
 How a simulator is used differs by interface: a web app might let the agent drive
 controls or a diagram that a terminal never shows. So the unit of customization
-is a `Capability` (see [the server interface](server-interface.md#capabilities)),
+is a `Plugin` (see [the server interface](server-interface.md#plugins)),
 which can contribute tools, skill directories, subagents, and a prompt fragment,
 optionally scoped to a surface (`tui`, `web`, `cli`).
 
-Publish a `Capability` (or a function returning one) under the
-`makker.extensions` entry-point group:
+Publish a `Plugin` (or a function returning one) under the
+`makker.plugins` entry-point group:
 
 ```python
-# mypackage/capability.py
-from makker.agent.capabilities import Capability
+# mypackage/plugin.py
+from makker.plugins.base import Plugin
 
 
-def my_capability() -> Capability:
-    return Capability(
+def my_plugin() -> Plugin:
+    return Plugin(
         name="mysim-web",
         tools=(make_my_tool,),  # factories taking the Session
         skill_dirs=(("/abs/path/skills", "MySim web"),),
@@ -83,11 +83,11 @@ def my_capability() -> Capability:
 ```
 
 ```toml
-[project.entry-points."makker.extensions"]
-mysim_web = "mypackage.capability:my_capability"
+[project.entry-points."makker.plugins"]
+mysim_web = "mypackage.plugin:my_plugin"
 ```
 
-Installed capabilities are discovered automatically and composed into the agent
+Installed plugins are discovered automatically and composed into the agent
 alongside the base tools and the active simulator. Further options exist for
 specific needs:
 
@@ -101,7 +101,7 @@ specific needs:
   so it can pass your identifiers to those tools instead of asking the user for
   them. Launch the UI with `?data=<base64 JSON>`, and `?apiurl=<base64 URL>` if
   your application has an API of its own; the bundled front end does the rest.
-  Your capability's tools read them from `session.host_context` and
+  Your plugin's tools read them from `session.host_context` and
   `session.host_api`. See [the server interface](server-interface.md#embedding-the-host-applications-selection)
   for how both are kept current across sessions and while one is open.
 - **Branding** replaces what the bundled front ends call the session. Without it
@@ -112,12 +112,12 @@ specific needs:
 
 By default the web welcome screen reads "What would you like to explore with
 JutulDarcy?" and offers the simulator's starter prompts. Add a `Branding` to your
-capability and it introduces your application and your workflow instead:
+plugin and it introduces your application and your workflow instead:
 
 ```python
-from makker.agent.capabilities import Branding, Capability
+from makker.plugins.base import Branding, Plugin
 
-Capability(
+Plugin(
     name="mysim-web",
     surfaces=("web", "tui"),
     branding=Branding(
@@ -135,7 +135,7 @@ Every field is optional and falls back on its own: an empty `display_name` keeps
 the simulator's name, an empty `tagline` keeps the front end's standard blurb, and
 empty `example_prompts` keeps the simulator's. The web UI reads it from
 `GET /simulators` (top-level `branding`), before any session exists, so only
-installed capabilities can brand it; the tool specs and host context a request
+installed plugins can brand it; the tool specs and host context a request
 carries describe one launch, not the product. When several layers declare
 branding, later ones win field by field.
 
@@ -159,5 +159,5 @@ figures, so they work for any simulator.
 
 You do not edit Makker's registry, builder, prompts, server, or kernel.
 Adding a simulator is an entry point and a folder; adding behavior is an entry
-point and a `Capability`; adding a UI is code against the protocol. That is the
+point and a `Plugin`; adding a UI is code against the protocol. That is the
 seam, and it is the supported way to build a product on top of Makker.

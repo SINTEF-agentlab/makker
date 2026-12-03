@@ -354,7 +354,7 @@ def _bootstrap_workspace_unlocked(
         # trivial eval is the right probe.
         verify_julia_runs(project)
         # So launch skips a redundant bake: the env is precompiled, against no
-        # capability packages, which is what a launch without any checks it for.
+        # plugin packages, which is what a launch without any checks it for.
         mark_env_precompiled(project)
         mark_dependency_source(project, None)
         _settle_warm_package(project)
@@ -571,7 +571,7 @@ def pending_env_preparation(
     An update asks this so it can do that work itself, where waiting is expected,
     rather than call the env current and leave minutes of it to the first session.
     Checks markers and files only, plus which Julia is installed when a warm package
-    is on record as failing. Capability packages are not covered: only a launch knows
+    is on record as failing. Plugin packages are not covered: only a launch knows
     them.
     """
 
@@ -864,7 +864,7 @@ def _sync_workspace_env(
 
 
 def _sync_project_dependencies(julia_project: Path, dependencies: Sequence[Path] | None) -> None:
-    """Add capability-provided deps to the active Julia project.
+    """Add plugin-provided deps to the active Julia project.
 
     Also re-resolves an already-declared dependency whose own ``Project.toml``
     gained a dep the env's ``Manifest.toml`` doesn't know about yet: see
@@ -879,7 +879,7 @@ def _sync_project_dependencies(julia_project: Path, dependencies: Sequence[Path]
             warn=lambda msg: print(f"warning: {msg}", file=sys.stderr),
         )
     except Exception as exc:
-        print(f"warning: capability dependency sync failed: {exc}", file=sys.stderr)
+        print(f"warning: plugin dependency sync failed: {exc}", file=sys.stderr)
         return
 
     if changed:
@@ -889,7 +889,7 @@ def _sync_project_dependencies(julia_project: Path, dependencies: Sequence[Path]
         except EnvSetupError as exc:
             print(
                 "Warning: could not resolve and instantiate the "
-                + f"capability dependencies: ({exc}). ",
+                + f"plugin dependencies: ({exc}). ",
                 file=sys.stderr,
             )
             return
@@ -1051,11 +1051,11 @@ def _ensure_env_warmed(
     eval. When nothing changed, a marker check skips it with no Julia process, so a
     plain launch stays fast. Best-effort: on failure the agent still starts.
 
-    A capability's own package is checked separately. It is path-sourced and lives
+    A plugin's own package is checked separately. It is path-sourced and lives
     outside the env, so editing it leaves the Manifest untouched and the marker above
     still looks current — launch would skip the bake and the session's first ``using``
     would pay it instead, with no output, inside a tool call. That is indistinguishable
-    from a hang, and a capability that bakes a workload can spend minutes there.
+    from a hang, and a plugin that bakes a workload can spend minutes there.
     """
 
     # Only the managed env carries the warm-up packages; a user-owned env is theirs.

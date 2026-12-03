@@ -105,7 +105,7 @@ class EnvState:
 
     ``versions`` are the registry packages and the version the manifest resolved.
     ``path_packages`` are the ones tracked by a path (the shared ``Makker``,
-    each ``Makker<Sim>``, every capability package, and any ``--source-path``
+    each ``Makker<Sim>``, every plugin package, and any ``--source-path``
     checkout), mapped to a hash of their sources. Those need hashing rather than
     versioning because their whole point is that they change without a release.
 
@@ -127,7 +127,7 @@ def read_env_state(julia_project: Path) -> EnvState:
     Deliberately no Julia subprocess: this runs on every launch, and everything
     needed is in the manifest. Path entries are resolved relative to the manifest,
     which is how Julia reads them, so an env-local ``path = "Makker"`` and an
-    absolute capability path both land on the right directory.
+    absolute plugin path both land on the right directory.
 
     An unreadable or unresolved manifest yields a state with no packages in it,
     which reads as "nothing to compare" and leaves the image looking complete.
@@ -173,7 +173,7 @@ def _preferences_digest(julia_project: Path) -> str | None:
     """Hash ``LocalPreferences.toml`` by what it says, not by how it is written.
 
     Parsed and re-serialised in a canonical order first, so reformatting or
-    reordering the file is not mistaken for changing a setting. Capability
+    reordering the file is not mistaken for changing a setting. Plugin
     composition rewrites this file on every launch, and it must land on the same
     digest each time or every launch would look like a change.
     """
@@ -490,7 +490,7 @@ def refusal(decision: Decision, *, command: str = "makker") -> str:
     A refusal is a wall, so it carries the way through it: what changed, the one
     command that fixes it, and the flag that starts without it. The component-level
     detail is the point. "Your system image is stale" is an obstacle;
-    "CapabilityPackage was edited" is an instruction.
+    "PluginPackage was edited" is an instruction.
     """
 
     parts = [

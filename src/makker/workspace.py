@@ -91,12 +91,12 @@ def mark_env_precompiled(env_dir: Path) -> None:
         (env_dir / PRECOMPILE_MARKER).touch()
 
 
-# Records the capability-provided package sources the env was last precompiled
+# Records the plugin-provided package sources the env was last precompiled
 # against. They are path-sourced and live outside the env, so editing one changes
 # nothing the precompile-currency check above can see: the Manifest is untouched and
 # the marker still looks fresh. Launch would then skip the bake and the first `using`
 # inside the session would pay it — silently, with no progress, in the middle of a
-# tool call. A capability whose workload is expensive turns that into what looks
+# tool call. A plugin whose workload is expensive turns that into what looks
 # exactly like a hang.
 DEP_SOURCE_MARKER = ".makker-dep-source"
 
@@ -108,7 +108,7 @@ def _package_root(dependency: Path) -> Path:
 
 
 def dependency_source_fingerprint(dependencies: Sequence[Path] | None) -> str:
-    """Content hash of the capability-provided Julia package sources."""
+    """Content hash of the plugin-provided Julia package sources."""
 
     digest = hashlib.sha256()
     for root in sorted({_package_root(d) for d in dependencies or ()}, key=str):
@@ -125,7 +125,7 @@ def dependency_source_fingerprint(dependencies: Sequence[Path] | None) -> str:
 
 
 def dependency_source_is_current(env_dir: Path, dependencies: Sequence[Path] | None) -> bool:
-    """Whether ``env_dir`` was precompiled against the current capability sources.
+    """Whether ``env_dir`` was precompiled against the current plugin sources.
 
     False for an env that predates this check, so the first launch after an upgrade
     bakes once and is current thereafter.
@@ -141,7 +141,7 @@ def dependency_source_is_current(env_dir: Path, dependencies: Sequence[Path] | N
 
 
 def mark_dependency_source(env_dir: Path, dependencies: Sequence[Path] | None) -> None:
-    """Record the capability sources ``env_dir`` has just been precompiled against."""
+    """Record the plugin sources ``env_dir`` has just been precompiled against."""
     with contextlib.suppress(OSError):
         (env_dir / DEP_SOURCE_MARKER).write_text(
             dependency_source_fingerprint(dependencies), encoding="utf-8"
@@ -809,7 +809,7 @@ def sync_julia_project_with_dependencies(
     pointing at that local path. This applies to whichever Julia project is
     active, including a user-owned root ``Project.toml``.
 
-    The dependency's own ``[deps]`` are declared here too. A capability's tools
+    The dependency's own ``[deps]`` are declared here too. A plugin's tools
     typically ``include`` source files out of the package into ``Main``, where the
     top-level ``using`` lines in those files resolve against *this* project rather
     than the package's own, so the packages they name have to be visible here.
@@ -822,7 +822,7 @@ def sync_julia_project_with_dependencies(
 
     A dependency that is already declared is also checked against the env's
     ``Manifest.toml``: if the dependency's own ``Project.toml`` now lists a dep
-    that its manifest entry doesn't (e.g. after a capability upgrade adds a new
+    that its manifest entry doesn't (e.g. after a plugin upgrade adds a new
     Julia dependency to an already-dev'd path package), that package's name is
     still returned even though nothing changed in ``Project.toml``. A dev'd path
     package's manifest entry is not recomputed by ``Pkg.instantiate`` — only
@@ -839,13 +839,13 @@ def sync_julia_project_with_dependencies(
 
     proj = julia_project / "Project.toml"
     if not proj.exists():
-        note(f"no Project.toml at {julia_project}; capability dependencies not added")
+        note(f"no Project.toml at {julia_project}; plugin dependencies not added")
         return []
 
     try:
         proj_data = tomllib.loads(proj.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        note(f"could not read {proj} ({exc}); capability dependencies not added")
+        note(f"could not read {proj} ({exc}); plugin dependencies not added")
         return []
 
     pref = julia_project / "LocalPreferences.toml"
@@ -868,7 +868,7 @@ def sync_julia_project_with_dependencies(
         )
         if package_name is None or package_uuid is None:
             note(
-                f"capability dependency {raw_dependency} is not a Julia package "
+                f"plugin dependency {raw_dependency} is not a Julia package "
                 "(no readable Project.toml with a name and uuid); skipping it"
             )
             continue
@@ -877,7 +877,7 @@ def sync_julia_project_with_dependencies(
             # Adding a [sources] path under a name the project already resolves from
             # elsewhere would make Pkg fail on the UUID mismatch; leave it alone.
             note(
-                f"capability dependency {package_name} ({package_uuid}) at "
+                f"plugin dependency {package_name} ({package_uuid}) at "
                 f"{dependency_root} clashes with the {package_name} = "
                 f'"{declared}" this project already declares; skipping it'
             )
@@ -906,7 +906,7 @@ def sync_julia_project_with_dependencies(
                 note(
                     f"{package_name} resolves {sub_name} from a local path of its own, "
                     f"so {sub_name} is left out of {julia_project.name}; declare it as a "
-                    "capability dependency too if the tools need it at the top level"
+                    "plugin dependency too if the tools need it at the top level"
                 )
                 continue
             additions[sub_name] = sub_uuid
@@ -986,7 +986,7 @@ def _manifest_package_deps(
 def _dependency_metadata(
     dependency: Path,
 ) -> tuple[Path, str | None, str | None, dict[str, Any]]:
-    """Resolve a capability dependency path to ``(root, name, uuid, project_data)``.
+    """Resolve a plugin dependency path to ``(root, name, uuid, project_data)``.
 
     The path may be a package directory or the package's ``Project.toml``.
     """
@@ -1094,7 +1094,7 @@ def _copy_source_packages(template_path: Path, env_dir: Path, sources: dict[str,
             continue
         if Path(path).is_absolute():
             # Only the template's own relative warm-package paths are copied here. A
-            # capability dependency declares an absolute path to a package that
+            # plugin dependency declares an absolute path to a package that
             # already lives on disk, and `env_dir / absolute` collapses onto that
             # package, so the rmtree below would delete the user's own source.
             continue

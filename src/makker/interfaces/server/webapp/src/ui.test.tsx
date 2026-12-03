@@ -347,7 +347,7 @@ describe("Thread rendering", () => {
     expect(screen.queryByText(/What would you like to explore/)).toBeNull();
   });
 
-  it("lets an installed capability name the welcome screen and set its prompts", () => {
+  it("lets an installed plugin name the welcome screen and set its prompts", () => {
     const { store } = renderWithStore(<Thread />);
     act(() =>
       store.getState().setConfig({
@@ -498,7 +498,7 @@ describe("Thread rendering", () => {
 });
 
 describe("canvas interaction", () => {
-  it("mounts the panel an extension registered for a view's kind", () => {
+  it("mounts the panel a plugin registered for a view's kind", () => {
     registerPanel("test-map", ({ view }) => <div>map of {view.title}</div>);
     const { store } = renderWithStore(
       <>

@@ -28,7 +28,7 @@ import type {
 import { HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
 import { toolNote } from "./toolPolicy";
 
-// The built-in kinds; any other names a panel an extension registered
+// The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
 export type ViewKind = "plot" | "report" | "image" | (string & {});
 
@@ -174,7 +174,7 @@ export interface SessionState {
   sessionId: string | null;
   sim: string | null;
   simDetails: Record<string, SimDetails>;
-  // Set when an installed capability names the UI instead of the simulator.
+  // Set when an installed plugin names the UI instead of the simulator.
   branding: Branding | null;
   // What the server runs, for the version line in the sidebar.
   versions: VersionInfo | null;

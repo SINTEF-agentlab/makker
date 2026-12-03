@@ -1,4 +1,4 @@
-"""Tests for the capability-composition and extension model."""
+"""Tests for composing plugins into a session, and for finding installed ones."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from typing import Any
 from langchain_core.tools import tool
 
 from makker.agent import builder
-from makker.agent.capabilities import (
+from makker.agent.prompts import assemble_session_prompt
+from makker.plugins.base import (
     Branding,
-    Capability,
     HttpToolSpec,
+    Plugin,
     collect_branding,
     collect_dependency_paths,
     collect_prompt_fragments,
@@ -20,11 +21,10 @@ from makker.agent.capabilities import (
     collect_subagents,
     collect_tools,
     collect_warm_packages,
-    discover_extensions,
-    http_tool_capability,
+    discover_plugins,
+    http_tool_plugin,
     select_for_surface,
 )
-from makker.agent.prompts import assemble_session_prompt
 from makker.session import Session
 
 
@@ -34,8 +34,8 @@ def _demo_tool(x: str) -> str:
     return x
 
 
-def _cap(**kwargs) -> Capability:
-    return Capability(name="ext", **kwargs)
+def _cap(**kwargs) -> Plugin:
+    return Plugin(name="ext", **kwargs)
 
 
 # --- surface selection and collection -------------------------------------
@@ -43,8 +43,8 @@ def _cap(**kwargs) -> Capability:
 
 def test_select_for_surface() -> None:
     everywhere = _cap()
-    web_only = Capability(name="web", surfaces=("web",))
-    tui_only = Capability(name="tui", surfaces=("tui",))
+    web_only = Plugin(name="web", surfaces=("web",))
+    tui_only = Plugin(name="tui", surfaces=("tui",))
     selected = select_for_surface([everywhere, web_only, tui_only], "web")
     assert selected == [everywhere, web_only]
 
@@ -75,11 +75,11 @@ def test_collect_branding_is_none_without_a_declaration() -> None:
 def test_collect_branding_merges_field_by_field_with_the_last_layer_winning() -> None:
     # A later layer renames the session without having to restate the prompts
     # the earlier one declared.
-    first = Capability(
+    first = Plugin(
         name="ext",
         branding=Branding(display_name="Demo", tagline="Old", example_prompts=("Do a thing.",)),
     )
-    second = Capability(name="host", branding=Branding(display_name="Host", tagline="New"))
+    second = Plugin(name="host", branding=Branding(display_name="Host", tagline="New"))
     merged = collect_branding([first, second])
     assert merged == Branding(display_name="Host", tagline="New", example_prompts=("Do a thing.",))
 
@@ -87,14 +87,14 @@ def test_collect_branding_merges_field_by_field_with_the_last_layer_winning() ->
 # --- entry-point discovery ------------------------------------------------
 
 
-def test_discover_extensions_returns_list() -> None:
-    assert isinstance(discover_extensions(), list)
+def test_discover_plugins_returns_list() -> None:
+    assert isinstance(discover_plugins(), list)
 
 
-def test_discover_extensions_loads_capability(monkeypatch) -> None:
+def test_discover_plugins_loads_plugin(monkeypatch) -> None:
     import importlib.metadata as importlib_metadata
 
-    cap = Capability(name="discovered")
+    cap = Plugin(name="discovered")
 
     class _EntryPoint:
         name = "ext"
@@ -103,11 +103,11 @@ def test_discover_extensions_loads_capability(monkeypatch) -> None:
             return cap
 
     monkeypatch.setattr(importlib_metadata, "entry_points", lambda group: [_EntryPoint()])
-    assert discover_extensions() == [cap]
+    assert discover_plugins() == [cap]
 
 
-def test_discover_extensions_skips_broken_but_says_why(monkeypatch, capsys) -> None:
-    """A capability that fails to load is otherwise indistinguishable from one
+def test_discover_plugins_skips_broken_but_says_why(monkeypatch, capsys) -> None:
+    """A plugin that fails to load is otherwise indistinguishable from one
     that is not installed, and the cause is usually a fixable setup step."""
     import importlib.metadata as importlib_metadata
 
@@ -117,19 +117,19 @@ def test_discover_extensions_skips_broken_but_says_why(monkeypatch, capsys) -> N
         def load(self):
             raise RuntimeError("DATA_DIR is not set")
 
-    class _NotACapability:
+    class _NotAPlugin:
         name = "wrongext"
 
         def load(self):
-            return lambda: "not a capability"
+            return lambda: "not a plugin"
 
     monkeypatch.setattr(
-        importlib_metadata, "entry_points", lambda group: [_Broken(), _NotACapability()]
+        importlib_metadata, "entry_points", lambda group: [_Broken(), _NotAPlugin()]
     )
-    assert discover_extensions() == []
+    assert discover_plugins() == []
     warned = capsys.readouterr().err
     assert "brokenext" in warned and "DATA_DIR is not set" in warned
-    assert "wrongext" in warned and "not a Capability" in warned
+    assert "wrongext" in warned and "not a Plugin" in warned
 
 
 # --- declarative HTTP tools -----------------------------------------------
@@ -152,9 +152,9 @@ class _FakeClient:
         return _FakeResponse("result-text")
 
 
-def test_http_tool_capability_builds_and_calls() -> None:
+def test_http_tool_plugin_builds_and_calls() -> None:
     client = _FakeClient()
-    cap = http_tool_capability(
+    cap = http_tool_plugin(
         "host-app",
         [
             HttpToolSpec(
@@ -176,7 +176,7 @@ def test_http_tool_capability_builds_and_calls() -> None:
 
 
 def _http_tool(client: Any) -> Any:
-    cap = http_tool_capability(
+    cap = http_tool_plugin(
         "host-app",
         [HttpToolSpec(name="run_sim", description="Run it.", endpoint="http://host/run")],
         client=client,
@@ -256,26 +256,26 @@ def _capture_create_deep_agent(monkeypatch) -> dict:
 
 def test_build_agent_composes_matching_surface(session: Session, monkeypatch) -> None:
     captured = _capture_create_deep_agent(monkeypatch)
-    cap = Capability(
+    cap = Plugin(
         name="ext",
         tools=(lambda _s: _demo_tool,),
-        prompt_fragment="EXTENSION FRAGMENT",
+        prompt_fragment="PLUGIN FRAGMENT",
         surfaces=("web",),
     )
-    builder.build_agent(session, surface="web", extensions=[cap])
+    builder.build_agent(session, surface="web", plugins=[cap])
     assert "_demo_tool" in [t.name for t in captured["tools"]]
-    assert "EXTENSION FRAGMENT" in captured["system_prompt"]
+    assert "PLUGIN FRAGMENT" in captured["system_prompt"]
 
 
 def test_build_agent_skips_other_surface(session: Session, monkeypatch) -> None:
     captured = _capture_create_deep_agent(monkeypatch)
-    cap = Capability(
+    cap = Plugin(
         name="ext",
         tools=(lambda _s: _demo_tool,),
-        prompt_fragment="EXTENSION FRAGMENT",
+        prompt_fragment="PLUGIN FRAGMENT",
         surfaces=("web",),
     )
-    builder.build_agent(session, surface="tui", extensions=[cap])
+    builder.build_agent(session, surface="tui", plugins=[cap])
     assert "_demo_tool" not in [t.name for t in captured["tools"]]
 
 
@@ -283,14 +283,14 @@ def test_build_agent_defaults_surface_to_the_session(session: Session, monkeypat
     """No explicit ``surface=`` falls back to what the session was created for."""
     captured = _capture_create_deep_agent(monkeypatch)
     session.surface = "web"
-    cap = Capability(
+    cap = Plugin(
         name="ext",
         tools=(lambda _s: _demo_tool,),
         surfaces=("web",),
     )
-    builder.build_agent(session, extensions=[cap])
+    builder.build_agent(session, plugins=[cap])
     assert "_demo_tool" in [t.name for t in captured["tools"]]
-    assert "EXTENSION FRAGMENT" not in captured["system_prompt"]
+    assert "PLUGIN FRAGMENT" not in captured["system_prompt"]
 
 
 def test_build_agent_default_has_base_tools(session: Session, monkeypatch, tmp_path: Path) -> None:
@@ -301,15 +301,15 @@ def test_build_agent_default_has_base_tools(session: Session, monkeypatch, tmp_p
 
 
 def test_collect_warm_packages_dedupes_and_keeps_first_position() -> None:
-    # Two capabilities can depend on the same Julia package; it must be loaded once,
+    # Two plugins can depend on the same Julia package; it must be loaded once,
     # and where the first one asked for it, so the bake order stays predictable.
     caps = [
-        Capability(name="a", warm_packages=("Geo", "Flow")),
-        Capability(name="b", warm_packages=("Flow", "Extra")),
-        Capability(name="c"),
+        Plugin(name="a", warm_packages=("Geo", "Flow")),
+        Plugin(name="b", warm_packages=("Flow", "Extra")),
+        Plugin(name="c"),
     ]
     assert collect_warm_packages(caps) == ["Geo", "Flow", "Extra"]
 
 
 def test_collect_warm_packages_ignores_blanks() -> None:
-    assert collect_warm_packages([Capability(name="a", warm_packages=("", "  "))]) == []
+    assert collect_warm_packages([Plugin(name="a", warm_packages=("", "  "))]) == []

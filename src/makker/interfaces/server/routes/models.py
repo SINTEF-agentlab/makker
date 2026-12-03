@@ -24,20 +24,20 @@ class CredentialRequest(BaseModel):
 
 
 def _installed_branding() -> dict[str, Any] | None:
-    """What the installed extensions call the web UI, or ``None`` when unbranded.
+    """What the installed plugins call the web UI, or ``None`` when unbranded.
 
     Read from the entry points rather than from a session, because the welcome
     screen is the first thing the page draws and no session exists yet. Only
-    installed capabilities can brand it; the per-session layers a host sends on
+    installed plugins can brand it; the per-session layers a host sends on
     create describe one launch, not the product.
     """
-    from makker.agent.capabilities import (
+    from makker.plugins.base import (
         collect_branding,
-        discover_extensions,
+        discover_plugins,
         select_for_surface,
     )
 
-    branding = collect_branding(select_for_surface(discover_extensions(), "web"))
+    branding = collect_branding(select_for_surface(discover_plugins(), "web"))
     if branding is None:
         return None
     return {

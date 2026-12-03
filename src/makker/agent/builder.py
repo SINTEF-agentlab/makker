@@ -35,14 +35,6 @@ from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
-from makker.agent.capabilities import (
-    Capability,
-    collect_prompt_fragments,
-    collect_skill_dirs,
-    collect_subagents,
-    collect_tools,
-    select_for_surface,
-)
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -61,6 +53,14 @@ from makker.credentials import is_secret_env_var
 from makker.model_settings import DEFAULT_OUTPUT, chosen_effort, effort, load_settings
 from makker.models import PROVIDERS, ProviderInfo, is_ollama_cloud, provider_info, provider_of
 from makker.paths import workspace_memory_dir, workspace_root
+from makker.plugins.base import (
+    Plugin,
+    collect_prompt_fragments,
+    collect_skill_dirs,
+    collect_subagents,
+    collect_tools,
+    select_for_surface,
+)
 from makker.session import Session
 from makker.simulators.base import SimulatorAdapter
 from makker.trace import TraceRecorder
@@ -575,7 +575,7 @@ def build_agent(
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     surface: str | None = None,
-    extensions: Sequence[Capability] = (),
+    plugins: Sequence[Plugin] = (),
 ) -> tuple[Any, CompositeBackend]:
     """Build the session agent and return it with its live ``CompositeBackend``.
 
@@ -607,8 +607,8 @@ def build_agent(
     )
 
     # Compose the agent from layers: base tools/skills, the simulator, and any
-    # extension capabilities that apply to this surface (see agent.capabilities).
-    active = select_for_surface(list(extensions), surface)
+    # plugins that apply to this surface (see plugins.base).
+    active = select_for_surface(list(plugins), surface)
 
     tools = [
         *session_tools(session, surface=surface),
@@ -624,7 +624,7 @@ def build_agent(
         factory(session) for factory in session.simulator.subagent_factories
     ] + collect_subagents(active, session)
     skills = skill_sources(
-        session.simulator, extensions=collect_skill_dirs(active), user_skills=session.user_skills
+        session.simulator, plugins=collect_skill_dirs(active), user_skills=session.user_skills
     )
     model_spec = resolve_model(model)
     resolved_model = _resolve_model_for_agent(model_spec)

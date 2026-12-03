@@ -4,7 +4,7 @@ A ``SessionHost`` owns a ``Session`` (its Julia kernel, trace, and directories),
 the agent built for it, and the ``TurnRunner`` that drives a turn. ``start`` is
 the single session bootstrap every front end uses: the TUI, the headless CLI,
 the web server, and the bench solver all stand up sessions here, so the kernel
-environment, capability discovery, and the checkpointer cannot drift between
+environment, plugin discovery, and the checkpointer cannot drift between
 them. ``aclose`` tears everything down.
 
 The constructor takes a ready-made session and agent so tests can wrap fakes;
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from contextlib import AsyncExitStack
     from pathlib import Path
 
-    from makker.agent.capabilities import Capability
+    from makker.plugins.base import Plugin
     from makker.session import Session
     from makker.simulators.base import SimulatorAdapter
 
@@ -53,7 +53,7 @@ class SessionHost:
         model: str | None = None,
         approval_mode: ApprovalPolicy | str | None = None,
         surface: str = "web",
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
         workspace: Path | None = None,
         package_sources: Sequence[Any] = (),
         add_dirs: Sequence[Path] = (),
@@ -80,7 +80,7 @@ class SessionHost:
             else ApprovalPolicy(approval_mode, workspace=workspace)
         )
         self._surface = surface
-        self._extensions = list(extensions)
+        self._plugins = list(plugins)
         # The MCP servers this session started with, and how each fared; what
         # ``restart_mcp`` needs to start them again.
         self.mcp_servers: list[Any] = []
@@ -194,14 +194,14 @@ class SessionHost:
 
     @property
     def branding(self):
-        """What this session's capabilities call it, or ``None`` when unbranded.
+        """What this session's plugins call it, or ``None`` when unbranded.
 
-        Only the layers that reach this surface count, so a capability that
+        Only the layers that reach this surface count, so a plugin that
         renames the web UI does not rename a TUI it never runs in.
         """
-        from makker.agent.capabilities import collect_branding, select_for_surface
+        from makker.plugins.base import collect_branding, select_for_surface
 
-        return collect_branding(select_for_surface(self._extensions, self._surface))
+        return collect_branding(select_for_surface(self._plugins, self._surface))
 
     def adopt_agent(self, agent: Any, backend: Any | None, *, model: str | None = None) -> None:
         """Point the host at an externally rebuilt agent.
@@ -244,7 +244,7 @@ class SessionHost:
             checkpointer=self._checkpointer,
             approval_mode=self.approval,
             surface=self._surface,
-            extensions=self._extensions,
+            plugins=self._plugins,
             added_dirs=carried or None,
             package_sources=self._package_sources or None,
         )
@@ -277,27 +277,27 @@ class SessionHost:
         """Adopt the host application's selection; return whether it changed.
 
         Keeps three things in step: the session (which persists the value and
-        records the change in the trace, and is what capability tools read), the
-        stored capability list (so a later rebuild for an unrelated reason, such
+        records the change in the trace, and is what plugin tools read), the
+        stored plugin list (so a later rebuild for an unrelated reason, such
         as a model switch, does not resurrect the previous selection), and the live
         agent's system prompt.
 
         ``rebuild=False`` is for the moment just after ``start``, where the
-        capability list the agent was built from already carries this value and a
+        plugin list the agent was built from already carries this value and a
         rebuild would only repeat the work. Every later change wants the default:
         the fragment is baked into the agent at build time, so an update reaches
         the model only by building a new one. That is safe mid-session (the
         kernel, the checkpointed history, and the live Julia state all survive)
         but *not* mid-turn, so callers must be idle before calling.
         """
-        from makker.agent.capabilities import replace_host_context
+        from makker.plugins.base import replace_host_context
 
         changed = self.session.adopt_host_context(context)
         # Rewritten even when nothing changed, so the stored layer is the one
         # invariant that always holds: what the agent is told matches what the
         # session knows. Only the rebuild is conditional, because that is the
         # expensive half.
-        self._extensions = replace_host_context(self._extensions, context)
+        self._plugins = replace_host_context(self._plugins, context)
         if changed and rebuild and self.agent is not None:
             self.reconfigure()
         return changed
@@ -337,9 +337,9 @@ class SessionHost:
                     await hub.aclose()
                     return statuses
             self._mcp_hub = hub
-            layers = hub.capabilities() if hub is not None else []
-            self._extensions = [c for c in self._extensions if not c.name.startswith("mcp:")]
-            self._extensions += layers
+            layers = hub.plugins() if hub is not None else []
+            self._plugins = [c for c in self._plugins if not c.name.startswith("mcp:")]
+            self._plugins += layers
             # An "always allow" was given to a program: it holds while the entry does.
             before = {s.name: (s.origin, s.digest) for s in self.mcp_servers}
             same = [s.name for s in statuses if before.get(s.name) == (s.origin, s.digest)]
@@ -560,7 +560,7 @@ class SessionHost:
         virtual_display: bool = True,
         allow_missing_credential: bool = False,
         with_agent: bool = True,
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
         sysimage: bool | None = None,
         mcp: bool = True,
         mcp_config: Sequence[Path] = (),
@@ -569,12 +569,12 @@ class SessionHost:
 
         The one bootstrap for every front end. ``surface`` names the front end
         driving the session (``tui``/``cli``/``web``) and selects which
-        capabilities and surface-tuned tools apply. The Julia kernel and the
+        plugins and surface-tuned tools apply. The Julia kernel and the
         SQLite checkpointer are entered on an ``AsyncExitStack`` held by the
         host, so they stay open until ``aclose``.
 
         ``discover=False`` keeps a run hermetic (the bench must not compose
-        ambient entry-point capabilities). ``warmup=False`` skips the background
+        ambient entry-point plugins). ``warmup=False`` skips the background
         Julia warm-up. ``virtual_display=False`` skips the per-session Xvfb.
         ``allow_missing_credential=True`` lets an interactive front end come up
         with no agent when the model's provider key is missing, so the user can
@@ -592,7 +592,6 @@ class SessionHost:
 
         from makker import sysimage as sysimage_mod
         from makker.agent.builder import build_agent
-        from makker.agent.capabilities import collect_dependency_paths, discover_extensions
         from makker.credentials import missing_credential, withheld_env_vars
         from makker.julia.requirements import check_julia, require_julia
         from makker.julia.threads import (
@@ -604,6 +603,7 @@ class SessionHost:
         from makker.juliakernel import JuliaKernel, KernelConfig
         from makker.models import resolve_model
         from makker.paths import workspace_root
+        from makker.plugins.base import collect_dependency_paths, discover_plugins
         from makker.session import Session, open_session_dir, session_dir
         from makker.simulators.env_setup import note_warm_load_failure, prepare_workspace_env
         from makker.user_config import load_user_config
@@ -619,14 +619,14 @@ class SessionHost:
         await asyncio.to_thread(require_julia)
         ws = workspace or workspace_root()
         project = julia_project or resolve_julia_project(ws)
-        # Capabilities are composed before the env is prepared, because their Julia
+        # Plugins are composed before the env is prepared, because their Julia
         # dependencies have to be in the project the kernel starts against. Every
-        # capability contributes them, not just the ones this surface ends up
+        # plugin contributes them, not just the ones this surface ends up
         # offering tools from: the env is per workspace, not per surface, and it
         # would otherwise be re-resolved each time the workspace is opened
         # differently.
-        all_extensions = [*discover_extensions(), *extensions] if discover else list(extensions)
-        dependency_paths = collect_dependency_paths(all_extensions)
+        all_plugins = [*discover_plugins(), *plugins] if discover else list(plugins)
+        dependency_paths = collect_dependency_paths(all_plugins)
         workspace_config = load_workspace_config(ws)
         # Model precedence is resolved here, once, for every front end: explicit
         # request > the model a resumed session last ran > workspace config >
@@ -659,7 +659,7 @@ class SessionHost:
 
         # After the env is prepared, never before: preparation is what re-copies the
         # in-env Makker runtime after an upgrade and installs anything a
-        # capability added, so asking earlier would compare the image against an
+        # plugin added, so asking earlier would compare the image against an
         # environment that is about to change.
         sysimage_decision = await asyncio.to_thread(
             sysimage_mod.decide,
@@ -758,7 +758,7 @@ class SessionHost:
             # the graph (an unknown mode fails here, before anything starts).
             if mcp_hub is not None:
                 mcp_statuses = [*mcp_statuses, *await mcp_hub.ready()]
-                all_extensions = [*all_extensions, *mcp_hub.capabilities()]
+                all_plugins = [*all_plugins, *mcp_hub.plugins()]
             mcp_window = _record_mcp(session, mcp_statuses, resolved_model)
             from makker.mcp_servers import lasting_allows
 
@@ -783,7 +783,7 @@ class SessionHost:
                     checkpointer=checkpointer,
                     approval_mode=approval,
                     surface=surface,
-                    extensions=all_extensions,
+                    plugins=all_plugins,
                     added_dirs=add_dirs or None,
                     package_sources=package_sources,
                 )
@@ -808,7 +808,7 @@ class SessionHost:
             model=resolved_model,
             approval_mode=approval,
             surface=surface,
-            extensions=all_extensions,
+            plugins=all_plugins,
             workspace=ws,
             package_sources=package_sources,
             add_dirs=add_dirs,
@@ -822,11 +822,11 @@ class SessionHost:
             # Load the warm packages and prepare the surface's plot backend.
             # Only native capture needs an offscreen GL context.
             #
-            # Every discovered capability's package is loaded, not just this
+            # Every discovered plugin's package is loaded, not just this
             # surface's, for the same reason their Julia dependencies are: the
             # kernel is per workspace, and a package left unloaded here would be
             # loaded by the first tool call that needs it, at the user's expense.
-            from makker.agent.capabilities import collect_warm_code, collect_warm_packages
+            from makker.plugins.base import collect_warm_code, collect_warm_packages
             from makker.simulators.warmup import past_loading, start_warmup
 
             def warm() -> asyncio.Event:
@@ -836,8 +836,8 @@ class SessionHost:
                 host._warmup_task = start_warmup(
                     kernel,
                     session.warm,
-                    collect_warm_packages(all_extensions),
-                    collect_warm_code(all_extensions),
+                    collect_warm_packages(all_plugins),
+                    collect_warm_code(all_plugins),
                     abandonable=abandonable,
                     native_plotting=not renders_in_browser(surface),
                 )
@@ -916,7 +916,7 @@ def _add_headless_display(stack: AsyncExitStack, env: dict[str, str]) -> None:
     """Start an Xvfb for this session (headless boxes) and set ``DISPLAY`` in ``env``.
 
     The shared warm packages still load GLMakie for native capture and simulator
-    extensions that need it. On a machine with a real display this is a no-op;
+    plugins that need it. On a machine with a real display this is a no-op;
     the Xvfb is tied to the session's exit stack.
     """
     from makker.display import managed_display, should_wrap_xvfb

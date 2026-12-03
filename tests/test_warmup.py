@@ -32,28 +32,28 @@ def test_load_statement_binds_the_shared_package_into_main() -> None:
         assert load_statement(warm_package).endswith("Makker")
 
 
-def test_load_statement_names_capability_packages_after_the_simulator() -> None:
-    # A capability package is a sibling of the warm package, not a dependant, so the
+def test_load_statement_names_plugin_packages_after_the_simulator() -> None:
+    # A plugin package is a sibling of the warm package, not a dependant, so the
     # order is settled by which bake survives rather than by depth. Measured on the
-    # measured capability package: first costs 6.08s of recompilation at load,
+    # measured plugin package: first costs 6.08s of recompilation at load,
     # second 1.56s.
-    assert load_statement("MakkerJutulDarcy", ("CapabilityPackage",)) == (
-        "using MakkerJutulDarcy, CapabilityPackage, Makker"
+    assert load_statement("MakkerJutulDarcy", ("PluginPackage",)) == (
+        "using MakkerJutulDarcy, PluginPackage, Makker"
     )
 
 
-def test_load_statement_keeps_capability_packages_without_a_warm_package() -> None:
-    # A simulator with no warm package still has to load the capability's, or the
+def test_load_statement_keeps_plugin_packages_without_a_warm_package() -> None:
+    # A simulator with no warm package still has to load the plugin's, or the
     # first tool call that needs it pays the load at the user's expense.
     assert load_statement("", ("Geo", "Flow")) == "using Geo, Flow, Makker"
 
 
-async def test_start_warmup_loads_capability_packages_too() -> None:
+async def test_start_warmup_loads_plugin_packages_too() -> None:
     julia = FakeJulia()
-    task = start_warmup(julia, "MakkerJutulDarcy", ["CapabilityPackage"])
+    task = start_warmup(julia, "MakkerJutulDarcy", ["PluginPackage"])
     assert task is not None
     await task
-    assert load_statement("MakkerJutulDarcy", ["CapabilityPackage"]) in julia.calls[0]
+    assert load_statement("MakkerJutulDarcy", ["PluginPackage"]) in julia.calls[0]
 
 
 async def test_start_warmup_loads_the_packages_in_baked_order() -> None:
@@ -274,7 +274,7 @@ async def test_warmup_is_left_alone_while_it_is_still_loading() -> None:
 
 
 async def test_warmup_is_dropped_once_the_loading_is_done() -> None:
-    # Past the load, the capability's warm_code is genuinely optional, so real work
+    # Past the load, the plugin's warm_code is genuinely optional, so real work
     # takes the kernel rather than queueing behind it.
     inner = _SlowJulia()
     inner.gate.set()

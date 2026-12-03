@@ -26,7 +26,7 @@ folder's skill is used:
 |---|---|---|
 | Built-in | the package's `simulators/shared_skills/` | Skills that ship with Makker |
 | *Simulator* | the package's `simulators/<sim>/skills/` | The active simulator's skills |
-| *Extension* | a `Capability`'s `skill_dirs` | Skills an extension package adds |
+| *Plugin* | a `Plugin`'s `skill_dirs` | Skills a plugin package adds |
 | Agents | `~/.agents/skills` | Skills shared with other agents, e.g. from `npx skills add -g` |
 | User | `skills/` in the state home (`~/.local/share/makker/skills`) | Your own skills, in every folder |
 | Project | `.agents/skills` in the workspace | Skills for this folder, which can be committed with it |

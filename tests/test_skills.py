@@ -50,7 +50,7 @@ def test_sources_run_from_bundled_to_project(tmp_path: Path) -> None:
     adapter = make_fake_adapter(tmp_path)
     ext = (str(tmp_path / "ext"), "Ext")
 
-    sources = skill_sources(adapter, extensions=[ext], workspace=tmp_path / "ws")
+    sources = skill_sources(adapter, plugins=[ext], workspace=tmp_path / "ws")
 
     assert sources == [
         (str(SHARED_SKILLS_DIR), "Built-in"),
@@ -60,7 +60,7 @@ def test_sources_run_from_bundled_to_project(tmp_path: Path) -> None:
         (str(user_skills_dir()), "User"),
         (str(tmp_path / "ws" / ".agents" / "skills"), "Project"),
     ]
-    assert skill_sources(adapter, extensions=[ext], user_skills=False) == sources[:3]
+    assert skill_sources(adapter, plugins=[ext], user_skills=False) == sources[:3]
 
 
 def test_parsing_matches_deepagents(tmp_path: Path) -> None:

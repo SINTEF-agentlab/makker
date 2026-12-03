@@ -758,11 +758,11 @@ def test_without_a_workload_the_build_asks_for_none(tmp_path: Path, julia: _Fake
     assert "precompile_execution_file" not in script
 
 
-def test_the_command_bakes_capability_warm_code(
+def test_the_command_bakes_plugin_warm_code(
     tmp_path: Path, julia: _FakeJulia, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from makker.agent.capabilities import Capability
     from makker.interfaces.cli import sysimage as cmd
+    from makker.plugins.base import Plugin
     from makker.workspace import WorkspaceConfig
 
     ws = tmp_path / "ws"
@@ -770,8 +770,8 @@ def test_the_command_bakes_capability_warm_code(
     env = write_project(ws / ".makker" / "julia-env", {"JutulDarcy": "a"})
     monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: None)
     monkeypatch.setattr(
-        "makker.agent.capabilities.discover_extensions",
-        lambda: [Capability(name="geo", warm_code=("Geo.warm()",))],
+        "makker.plugins.base.discover_plugins",
+        lambda: [Plugin(name="geo", warm_code=("Geo.warm()",))],
     )
     received: dict[str, object] = {}
     real_build = sysimage_build.build

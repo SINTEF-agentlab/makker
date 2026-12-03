@@ -60,7 +60,7 @@ simulator per request, so it can grow into that without a protocol change.)
 
 The bundled UI is a React and TypeScript application built with Vite. It ships
 prebuilt inside the Python package, so the server serves it directly and users
-never need Node. It is the default interface and the surface most extensions build
+never need Node. It is the default interface and the surface most plugins build
 on: see [the web UI](web-ui.md) for how it is built and how to add a canvas panel.
 The protocol below stays the stable contract, so an application that needs its own
 front-end stack can still code against it directly.
@@ -137,7 +137,7 @@ second is refused while the first is open.
 | `GET` | `/models/window` | A model's context window: `window`, `window_source` (`provider`, `ollama` or `assumed`) and `compact_at` |
 | `GET` | `/credentials` | Which providers have keys, and whether a shell variable shadows a saved one |
 | `POST` | `/credentials` | Save a provider API key (used by the missing-key prompt) |
-| `GET` | `/simulators` | List installed simulators (the server is bound to one, returned as `default`), each with its display name and starter prompts, plus the `branding` an installed capability puts in their place |
+| `GET` | `/simulators` | List installed simulators (the server is bound to one, returned as `default`), each with its display name and starter prompts, plus the `branding` an installed plugin puts in their place |
 | `GET` | `/version` | The Makker version, a newer release if the update check knows of one, the simulator version the folder's Julia environment resolved (each `null` when unknown), whether that environment needs updating (`env_update`), and a `boot` id that changes when the server restarts |
 | `GET` | `/update` | What an update would do here (newer release, whether this install can upgrade itself and how to otherwise, whether it does so in a separate window, outdated simulator packages), and the output of a running update (`?since=` skips lines already read). A server restarted by an update reports that update's output and outcome as its `job` |
 | `POST` | `/update` | Start an update: `{"install": bool, "sysimage": "rebuild" \| "off" \| null}`. Accepted only from this computer's own page; refused (409) while a session is starting or working. With `install`, the server restarts into the new version when done. On Windows it exits instead, and a helper in a new console window runs the update and starts the server again there |
@@ -201,12 +201,12 @@ This two-way link is the `ui` message and the user-interface event. A tool can
 emit a `ui` message, which names an action and carries a payload, and the front
 end applies it. When the user changes something in the interface, the front end
 sends a `ui_event` back, which the server records on the session's trace; feeding
-it into the agent's next turn is the seam the first canvas extension wires up.
+it into the agent's next turn is the seam the first canvas plugin wires up.
 The server fixes only the shape of these messages. Which actions exist, and what
 they mean, belong to the application, because they describe that application's
 own interface.
 
-## Capabilities
+## Plugins
 
 How a simulator is used depends on the front end, not only on the simulator. In a
 webapp the agent might operate a battery model's configuration controls, drive a
@@ -222,7 +222,7 @@ flowchart LR
     BASE["Base tools and skills"]
     SIM["Simulator"]
     SURF["Surface: terminal or web"]
-    APP["Host-app extensions"]
+    APP["Host-app plugins"]
     AGENT["The session's agent"]
     BASE --> AGENT
     SIM --> AGENT
@@ -233,7 +233,7 @@ flowchart LR
 The base layer provides the tools and skills every session has. The simulator
 layer adds what is specific to the active simulator. The surface layer adds what
 is specific to the front end, such as the controls a webapp exposes. Host-app
-extensions add what a particular application needs. A `Capability` is the unit
+plugins add what a particular application needs. A `Plugin` is the unit
 that carries each layer's tools, skills, subagents, and prompt text, optionally
 scoped to a surface.
 
@@ -249,7 +249,7 @@ An application that embeds this UI in a frame usually opens it *on something*:
 the datasets, models, or other objects the user has selected in its own
 interface. That selection reaches the agent as **host context**: an opaque JSON
 object of the application's own identifiers, which becomes a `host-context`
-capability layer in the system prompt. The agent is told these are the host's identifiers and to pass
+plugin layer in the system prompt. The agent is told these are the host's identifiers and to pass
 them to the host's tools rather than invent them or ask the user to read them out.
 
 There are three ways in, and a front end embedded in a host app uses all three:
@@ -262,7 +262,7 @@ There are three ways in, and a front end embedded in a host app uses all three:
 
 A host application that also exposes an HTTP API of its own passes its base URL
 the same way: `?apiurl=` (base64 of the URL) becomes `host_api` on create and
-resume, and lands on the session as `session.host_api` for a capability's tools
+resume, and lands on the session as `session.host_api` for a plugin's tools
 to call. Unlike the selection it is **never stored**, because it describes the
 application as it is running now, not the session: a remembered address could
 point a later session somewhere that has since moved or closed. Every resume
@@ -270,7 +270,7 @@ therefore carries it afresh, and its absence means "the application is not there
 
 Only a plain http(s) address is accepted: no credentials, no query, no fragment,
 and none of the characters that would let it escape a string literal. A
-capability may interpolate the address into code it evaluates, so anything else
+plugin may interpolate the address into code it evaluates, so anything else
 is refused with a 400 rather than stored. Any real URL passes, so a rejection
 means the caller sent something that was never an address.
 
@@ -411,7 +411,7 @@ static fallback the camera still works but those widgets are inert.
 The image form is kept as well. It is the record written to the session's history
 and report, the fallback when an interactive view is not available, and what
 headless and evaluation runs use. An application that owns its own visualization,
-such as a map, instead receives the underlying results through the extension
+such as a map, instead receives the underlying results through the plugin
 mechanism and draws them in its own stack.
 
 ## Running it, and hosting it later
@@ -491,7 +491,7 @@ it refuses, with the flag to allow it.
 The repository includes a small, runnable example under `examples/` that
 exercises the whole interface and serves as a starting point to copy. It runs on a
 tiny test library rather than a full simulator, so it stays fast and keeps the
-focus on the wiring. Its simulator and its web capability are added through the
+focus on the wiring. Its simulator and its web plugin are added through the
 extension mechanism rather than the built-in registry, which also shows how to
 bring a new simulator and front end of your own. The example covers creating a
 session, streaming a reply, a tool call, an embedded interactive plot next to the

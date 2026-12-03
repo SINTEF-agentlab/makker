@@ -30,7 +30,7 @@ export function groupSteps(items: ThreadItem[]): Block[] {
 }
 
 // What a tool did, for one call and for several. A tool not listed here reads
-// "Used <label>", so a tool an extension adds needs no entry.
+// "Used <label>", so a tool a plugin adds needs no entry.
 const DID: Record<string, [one: string, many: string]> = {
   read_file: ["Read a file", "Read {n} files"],
   grep: ["Searched", "Searched {n} times"],

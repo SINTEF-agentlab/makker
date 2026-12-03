@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from makker.session_host import SessionHost
 
 if TYPE_CHECKING:
-    from makker.agent.capabilities import Capability
+    from makker.plugins.base import Plugin
 
 HostFactory = Callable[..., Awaitable[SessionHost]]
 
@@ -100,7 +100,7 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
         workspace: Any | None,
         resume: bool,
         session_id: str | None,
-        extensions: Sequence[Capability],
+        plugins: Sequence[Plugin],
     ) -> SessionHost:
         from makker.simulators import registry
 
@@ -113,7 +113,7 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
             workspace=workspace,
             resume=resume,
             session_id=session_id,
-            extensions=extensions,
+            plugins=plugins,
             julia_project=launch.julia_project,
             prepare_env=launch.julia_project is None,
             threads=launch.threads,
@@ -157,7 +157,7 @@ class SessionManager:
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
     ) -> SessionHost:
         self._starting += 1
         try:
@@ -168,7 +168,7 @@ class SessionManager:
                 workspace=workspace,
                 resume=False,
                 session_id=None,
-                extensions=extensions,
+                plugins=plugins,
             )
         finally:
             self._starting -= 1
@@ -183,7 +183,7 @@ class SessionManager:
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
     ) -> SessionHost:
         """Stand ``session_id`` up from disk; a resume already under way is joined.
 
@@ -194,14 +194,14 @@ class SessionManager:
         task = self._resuming.get(session_id)
         if task is None:
             task = asyncio.ensure_future(
-                self._resume(session_id, sim, model, approval_mode, workspace, extensions)
+                self._resume(session_id, sim, model, approval_mode, workspace, plugins)
             )
             self._resuming[session_id] = task
             task.add_done_callback(lambda _t: self._resuming.pop(session_id, None))
         # Shielded: a caller that goes away (a closed tab) leaves the resume to finish.
         return await asyncio.shield(task)
 
-    async def _resume(self, session_id, sim, model, approval_mode, workspace, extensions):
+    async def _resume(self, session_id, sim, model, approval_mode, workspace, plugins):
         self._starting += 1
         try:
             host = await self._host_factory(
@@ -211,7 +211,7 @@ class SessionManager:
                 workspace=workspace,
                 resume=True,
                 session_id=session_id,
-                extensions=extensions,
+                plugins=plugins,
             )
         finally:
             self._starting -= 1

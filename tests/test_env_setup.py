@@ -409,7 +409,7 @@ def test_precompile_runs_instantiate_and_precompile(
     assert any("Pkg.precompile()" in cmd for cmd in captured)
     # The post-precompile boot probe still runs.
     assert any("print(1 + 1)" in cmd for cmd in captured)
-    # Baked against no capability packages, as recorded, so a launch without any
+    # Baked against no plugin packages, as recorded, so a launch without any
     # does not bake it all over again.
     from makker.workspace import dependency_source_is_current
 
@@ -625,10 +625,10 @@ def test_prepare_workspace_env_does_not_resolve_user_project_missing_simulator(
     assert root.read_text(encoding="utf-8") == original
 
 
-def test_prepare_workspace_env_syncs_capability_dependencies(
+def test_prepare_workspace_env_syncs_plugin_dependencies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A managed env gets a capability's local package merged in and resolved."""
+    """A managed env gets a plugin's local package merged in and resolved."""
     module_dir = _make_template(tmp_path)
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -657,15 +657,15 @@ def test_prepare_workspace_env_syncs_capability_dependencies(
 
     text = (env / "Project.toml").read_text(encoding="utf-8")
     assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in text
-    assert installs  # resolve_and_instantiate ran after the capability dep was added
+    assert installs  # resolve_and_instantiate ran after the plugin dep was added
 
 
-def test_prepare_workspace_env_keeps_a_capability_package_on_a_later_launch(
+def test_prepare_workspace_env_keeps_a_plugin_package_on_a_later_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The dep is already declared and the warm sources are stale (post-upgrade).
 
-    The refresh then walks every [sources] entry, including the capability's
+    The refresh then walks every [sources] entry, including the plugin's
     absolute path, so it must leave that package where it is.
     """
     module_dir = _make_template(tmp_path)
@@ -702,10 +702,10 @@ def test_prepare_workspace_env_keeps_a_capability_package_on_a_later_launch(
     assert (local_pkg / "src" / "FooCap.jl").exists()
 
 
-def test_prepare_workspace_env_syncs_capability_dependencies_into_user_root_project(
+def test_prepare_workspace_env_syncs_plugin_dependencies_into_user_root_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Capability deps are merged even into a user-owned root Project.toml."""
+    """Plugin deps are merged even into a user-owned root Project.toml."""
     module_dir = _make_template(tmp_path)
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -736,7 +736,7 @@ def test_prepare_workspace_env_syncs_capability_dependencies_into_user_root_proj
     assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in text
     assert not workspace_julia_env(workspace).exists()
     assert installs == [workspace]
-    # The capability's own package is still there; syncing must not move or copy it.
+    # The plugin's own package is still there; syncing must not move or copy it.
     assert (local_pkg / "Project.toml").exists()
 
 
@@ -763,7 +763,7 @@ def test_prepare_workspace_env_warns_when_dependency_sync_fails(
         dependencies=[tmp_path / "FooCap" / "Project.toml"],
     )
 
-    assert "warning: capability dependency sync failed" in capsys.readouterr().err
+    assert "warning: plugin dependency sync failed" in capsys.readouterr().err
 
 
 def test_prepare_workspace_env_warns_when_dependency_resolve_fails(
@@ -788,7 +788,7 @@ def test_prepare_workspace_env_warns_when_dependency_resolve_fails(
 
     monkeypatch.setattr(env_setup, "resolve_and_instantiate", _raise)
 
-    # Must not raise: a failed resolve after adding capability deps is best-effort.
+    # Must not raise: a failed resolve after adding plugin deps is best-effort.
     env_setup.prepare_workspace_env(
         _adapter(module_dir),
         workspace=workspace,
@@ -797,7 +797,7 @@ def test_prepare_workspace_env_warns_when_dependency_resolve_fails(
     )
 
     err = capsys.readouterr().err
-    assert "could not resolve and instantiate the capability dependencies" in err
+    assert "could not resolve and instantiate the plugin dependencies" in err
     # The dep was still written even though the follow-up resolve failed.
     assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in root.read_text(encoding="utf-8")
 

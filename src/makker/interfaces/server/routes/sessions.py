@@ -11,11 +11,6 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from makker.agent.capabilities import (
-    HttpToolSpec,
-    host_context_capability,
-    http_tool_capability,
-)
 from makker.interfaces.server import protocol
 from makker.interfaces.server.deps import BasePathDep, DefaultsDep, ManagerDep, UpdaterDep
 from makker.interfaces.server.manager import SessionBusyError
@@ -27,6 +22,11 @@ from makker.interfaces.server.replay import (
 )
 from makker.interfaces.server.stream import _stream_of
 from makker.interfaces.server.updates import Updater
+from makker.plugins.base import (
+    HttpToolSpec,
+    host_context_plugin,
+    http_tool_plugin,
+)
 from makker.simulators.env_setup import EnvOutdatedError, EnvSetupError
 from makker.sysimage import SysimageUnavailable
 
@@ -75,7 +75,7 @@ def _host_api_url(value: str | None) -> str | None:
 
     This is the trust boundary: the bundled UI checks the value too, but a
     request can reach here without going through it. The address ends up in URLs
-    the agent's tools call, and a capability may interpolate it into code it
+    the agent's tools call, and a plugin may interpolate it into code it
     evaluates, so only a plain http(s) origin (with an optional path prefix) is
     accepted: no credentials, no query, no fragment, and none of the characters
     that let a string escape the literal it is placed in.
@@ -107,21 +107,21 @@ def _host_api_url(value: str | None) -> str | None:
     return candidate
 
 
-def _request_extensions(
+def _request_plugins(
     tools: list[HttpToolSpec] | None, host_context: dict[str, Any] | None = None
 ) -> list:
-    """The capability layers a session-create request brings with it.
+    """The plugin layers a session-create request brings with it.
 
     Two things an embedding application declares per session: the routines it
     exposes to the agent (HTTP tool specs) and what it currently has selected.
     Both are request-scoped rather than installed, because they describe this
-    launch, which is also why they travel as capabilities instead of as
+    launch, which is also why they travel as plugins instead of as
     arguments threaded through the session bootstrap.
     """
     layers = []
     if tools:
-        layers.append(http_tool_capability("host-app", tools))
-    selection = host_context_capability(host_context)
+        layers.append(http_tool_plugin("host-app", tools))
+    selection = host_context_plugin(host_context)
     if selection is not None:
         layers.append(selection)
     return layers
@@ -313,7 +313,7 @@ async def create_session(
             model=model,
             approval_mode=req.approval_mode or defaults.approval_mode,
             workspace=workspace,
-            extensions=_request_extensions(req.tools, req.host_context),
+            plugins=_request_plugins(req.tools, req.host_context),
         )
     except KeyError as exc:  # unknown simulator
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -325,7 +325,7 @@ async def create_session(
         raise _env_conflict(exc, updater) from exc
     # The agent already carries the selection (it was built with the layer
     # above); this records it on the session, so it is persisted for a later
-    # resume, visible in the trace, and readable by capability tools. The API
+    # resume, visible in the trace, and readable by plugin tools. The API
     # URL is only ever read from the session, so assigning it is all it needs.
     host.set_host_context(req.host_context, rebuild=False)
     host.session.host_api = host_api
@@ -410,7 +410,7 @@ async def resume_session(
             model=req.model or recorded_model(state_dir) or defaults.model,
             approval_mode=req.approval_mode or defaults.approval_mode,
             workspace=_workspace_for(req.workspace),
-            extensions=_request_extensions(req.tools, host_context),
+            plugins=_request_plugins(req.tools, host_context),
         )
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -1,7 +1,7 @@
 // The canvas renderer registry: the extension seam. A pinned view has a `kind`
 // ("plot", "report", "image", …); the canvas looks up a panel component for that
 // kind and mounts it. Built-in kinds render in an <iframe> (live/HTML views) or an
-// <img> (static images, and a resumed plot's poster). An extension adds a new
+// <img> (static images, and a resumed plot's poster). A plugin adds a new
 // surface — e.g. a MapLibre map to place geothermal wells — by calling
 // `registerPanel("map", MapPanel)`; no change to the canvas core is needed.
 

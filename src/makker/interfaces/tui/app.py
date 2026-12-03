@@ -341,7 +341,7 @@ class TUIApp(App[None]):
 
     @property
     def _session_label(self) -> str:
-        """What to call this session: the application a capability declares, else the simulator."""
+        """What to call this session: the application a plugin declares, else the simulator."""
         branding = self._host.branding
         return (branding.display_name if branding else "") or self._session.simulator.display_name
 

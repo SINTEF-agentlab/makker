@@ -1,10 +1,10 @@
 """What the user has agreed a folder may bring: programs to run, packages to install.
 
 A folder can carry things that run on the user's machine (a ``.mcp.json`` that
-starts servers, and later an extension folder). Nothing it brings starts until
+starts servers, and later a plugin folder). Nothing it brings starts until
 the user agrees, and the answer is kept per folder, per item, with a hash of the
-item: a changed command asks again. One store for every kind of item, so an
-extension's servers and a project's ``.mcp.json`` are answered the same way.
+item: a changed command asks again. One store for every kind of item, so a
+plugin's servers and a project's ``.mcp.json`` are answered the same way.
 
 Stored in ``state_home()/trust.json``, never in the folder: a folder cannot vouch
 for itself.

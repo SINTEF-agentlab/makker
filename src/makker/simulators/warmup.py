@@ -71,7 +71,7 @@ class YieldsToWork:
         return getattr(self._inner, name)
 
 
-def load_statement(warm_package: str, capability_packages: Sequence[str] = ()) -> str:
+def load_statement(warm_package: str, plugin_packages: Sequence[str] = ()) -> str:
     """The ``using`` that brings up the session's Julia world, most-derived first.
 
     The warm package depends on the shared one, so naming it first loads both in the
@@ -82,11 +82,11 @@ def load_statement(warm_package: str, capability_packages: Sequence[str] = ()) -
     shared package second costs nothing, since by then it is loaded and this only
     binds it into ``Main``, which is what the generated plot code calls it through.
 
-    ``capability_packages`` follow the simulator's, not the other way round. A
-    capability package is a sibling of the warm package rather than a dependant. It
+    ``plugin_packages`` follow the simulator's, not the other way round. A
+    plugin package is a sibling of the warm package rather than a dependant. It
     is built on the simulator, but knows nothing of ``Makker<Sim>``, so "most
     derived" does not order the pair, and the question is only which bake survives.
-    Measured on one capability package: naming it first costs 6.08s of recompilation
+    Measured on one plugin package: naming it first costs 6.08s of recompilation
     at load, naming it after the warm package 1.56s. The warm package brings the
     backends and the shared runtime, so going second means arriving into a world that
     is already complete, with nothing left to invalidate it.
@@ -96,22 +96,22 @@ def load_statement(warm_package: str, capability_packages: Sequence[str] = ()) -
     """
 
     names = [warm_package] if warm_package else []
-    names.extend(n for n in capability_packages if n)
+    names.extend(n for n in plugin_packages if n)
     names.append("Makker")
     return "using " + ", ".join(names)
 
 
-def fallback_load_statement(simulator_package: str, capability_packages: Sequence[str] = ()) -> str:
+def fallback_load_statement(simulator_package: str, plugin_packages: Sequence[str] = ()) -> str:
     """What to load when the warm package cannot be: the same world, in the order
     the warm package brings it up itself.
 
     The simulator first (best-effort, the capture helpers do not need it), then the
     shared package, which brings every Makie backend with GLMakie last, then the
-    capability packages. Nothing was baked against this, so the first solve and
+    plugin packages. Nothing was baked against this, so the first solve and
     plot compile what the warm package would have had ready.
     """
 
-    using = "using " + ", ".join(["Makker", *(n for n in capability_packages if n)])
+    using = "using " + ", ".join(["Makker", *(n for n in plugin_packages if n)])
     if not simulator_package:
         return using
     return f"try; @eval import {simulator_package}; catch; end\n{using}"
@@ -134,21 +134,21 @@ class WarmPackage:
     # The warm-up and the first plot both load; the second waits for the first's verdict.
     _loading: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
-    def load_statement(self, capability_packages: Sequence[str] = ()) -> str:
+    def load_statement(self, plugin_packages: Sequence[str] = ()) -> str:
         if self.name and not self.available:
-            return fallback_load_statement(self.simulator_package, capability_packages)
-        return load_statement(self.name, capability_packages)
+            return fallback_load_statement(self.simulator_package, plugin_packages)
+        return load_statement(self.name, plugin_packages)
 
-    async def load(self, julia: Any, capability_packages: Sequence[str] = ()) -> Any:
+    async def load(self, julia: Any, plugin_packages: Sequence[str] = ()) -> Any:
         """Load the session's Julia world, without the warm package if it will not load."""
 
         async with self._loading:
-            result = await julia.eval(self.load_statement(capability_packages))
+            result = await julia.eval(self.load_statement(plugin_packages))
             if result.error and self.name and self.available:
                 self.available = False
                 if self.on_unavailable is not None:
                     self.on_unavailable(result.error)
-                result = await julia.eval(self.load_statement(capability_packages))
+                result = await julia.eval(self.load_statement(plugin_packages))
             return result
 
 
@@ -179,14 +179,14 @@ end
 def start_warmup(
     julia: Any,
     warm_package: str | WarmPackage,
-    capability_packages: Sequence[str] = (),
+    plugin_packages: Sequence[str] = (),
     warm_code: Sequence[str] = (),
     abandonable: asyncio.Event | None = None,
     *,
     native_plotting: bool = True,
 ) -> asyncio.Task[Any] | None:
     """Background warm-up shared by every front end: load the simulator's Julia world
-    (plus any capability packages), pin HYPRE's threads, then prepare its plot backend.
+    (plus any plugin packages), pin HYPRE's threads, then prepare its plot backend.
 
     Native capture warms an offscreen GL context. Web sessions activate WGLMakie
     without creating a native window: their figures and Cairo posters do not need
@@ -204,7 +204,7 @@ def start_warmup(
 
     Nothing is lost by waiting: the load is work the first tool call needs regardless,
     so cancelling it only moves the cost, and the caller queues on the kernel lock
-    either way. The capability's ``warm_code`` is the genuinely optional part -- extra
+    either way. The plugin's ``warm_code`` is the genuinely optional part -- extra
     specialisation the session would be fine without -- and that is what stays
     abandonable.
 
@@ -215,13 +215,13 @@ def start_warmup(
     async def _run() -> None:
         # Shielded: cancelling here is what kills the kernel, so a cancel that lands
         # mid-load has to leave the eval running and take effect at the next step.
-        await _shielded(warm.load(julia, capability_packages))
+        await _shielded(warm.load(julia, plugin_packages))
         backend_setup = GL_CONTEXT_WARMUP if native_plotting else WEB_BACKEND_SETUP
         for essential in (HYPRE_THREADS_SETUP, backend_setup):
             await _shielded(julia.eval(essential))
         if abandonable is not None:
             abandonable.set()
-        # Run capability snippets after loading and selecting the session's backend.
+        # Run plugin snippets after loading and selecting the session's backend.
         for code in warm_code:
             with contextlib.suppress(Exception):
                 await julia.eval(code)

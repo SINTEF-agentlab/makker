@@ -2,7 +2,7 @@
 
 `makker`, run with no command, serves a browser interface for a session
 (`makker web` is the same command). It is the default way to work with the
-agent, and the surface most users and extensions build on. It speaks the same [server interface](server-interface.md) any
+agent, and the surface most users and plugins build on. It speaks the same [server interface](server-interface.md) any
 front end would, and reuses the same agent core as the command line and the
 terminal UI.
 
@@ -105,7 +105,7 @@ For example, a MapLibre map that places geothermal wells for Fimbul would be a
 tool can drive the panel through `ui` actions), and the canvas mounts the
 registered panel. The canvas core does not change.
 
-This keeps an extension small and self-contained: a Julia or Python tool on the
+This keeps a plugin small and self-contained: a Julia or Python tool on the
 backend produces the data, a wire `kind` names the surface, and a registered panel
 draws it.
 

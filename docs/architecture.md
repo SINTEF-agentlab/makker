@@ -30,7 +30,7 @@ own page: [the server interface](server-interface.md)).
 
 Every interface funnels into the same place: `SessionHost.start`
 (`session_host.py`) stands up the session (env preparation, kernel, trace,
-checkpointer, capability discovery, agent build) for a named surface, and
+checkpointer, plugin discovery, agent build) for a named surface, and
 `host.drive_turn` runs each turn through `TurnRunner` (`agent/turns.py`) plus
 the shared approval-policy loop and end-of-turn duties. The TurnRunner consumes
 the agent's event stream, surfaces streaming output and approval interrupts,
@@ -48,7 +48,7 @@ titling), so front ends stay presentation-only.
 `build_agent` (`agent/builder.py`) assembles a
 [deepagents](https://github.com/langchain-ai/deepagents) agent around the
 session: the system prompt, the custom tools, the filesystem, the model, and
-any capability layers (see "Composition and extension seams"). The agent loop
+any plugin layers (see "Composition and extension seams"). The agent loop
 itself (planning, tool dispatch, streaming) is
 deepagents/langgraph: Makker deliberately does not own a loop. Generic
 agent machinery is built and improved elsewhere at a pace not worth
@@ -95,9 +95,9 @@ core. `build_agent` assembles:
 2. **Simulator** — the active `SimulatorAdapter`'s skills, subagents, and domain
    prompt (see "Simulators are data").
 3. **Surface** — the front end driving the session (`tui`, `web`, `cli`). It
-   selects which capabilities apply and tunes a few surface-specific tools and
+   selects which plugins apply and tunes a few surface-specific tools and
    prompt fragments (e.g. the web surface's interactive plotting).
-4. **Capabilities** — zero or more `Capability` objects (`agent/capabilities.py`),
+4. **Plugins** — zero or more `Plugin` objects (`plugins/base.py`),
    the single unit of "extra behavior." Each can contribute tools, skill
    directories, subagents, and a prompt fragment, optionally restricted to a
    surface. `build_agent` takes a list of them and, for the active surface,
@@ -105,10 +105,10 @@ core. `build_agent` assembles:
    `collect_skill_dirs` / `collect_subagents` / `collect_prompt_fragments`) and
    merges them with the base and simulator layers.
 
-Capabilities reach a session three ways: passed in directly, discovered from
-installed packages' `makker.extensions` entry points (`discover_extensions`),
+Plugins reach a session three ways: passed in directly, discovered from
+installed packages' `makker.plugins` entry points (`discover_plugins`),
 or built from a host application's declarative HTTP tool specs
-(`http_tool_capability`, which lets an app in any language expose its routines as
+(`http_tool_plugin`, which lets an app in any language expose its routines as
 tools over HTTP).
 
 Simulators are discovered separately by the registry (`simulators/registry.py`),
@@ -117,11 +117,11 @@ which collects adapters from two sources: **bundled** subpackages under
 publish a `SimulatorAdapter` under the `makker.simulators` entry-point group;
 an installed adapter overrides a bundled one of the same name. A broken or
 invalid adapter (bad import, empty name, missing env template) warns and is
-skipped, never fatal, and the same holds for a broken capability.
+skipped, never fatal, and the same holds for a broken plugin.
 
 These are the extension points, and they are deliberately additive: new behavior
-is a `Capability` in the list `build_agent` composes (or one discovered alongside
-`discover_extensions`), and a new simulator is another adapter `_discover` finds.
+is a `Plugin` in the list `build_agent` composes (or one discovered alongside
+`discover_plugins`), and a new simulator is another adapter `_discover` finds.
 The agent loop, the server, and the kernel stay put.
 
 ## The Julia kernel
@@ -192,7 +192,7 @@ same time. Splitting the web backends into a second environment stacked via
 the second one pins whatever versions of Makie and HTTP were newest when it was
 built, and at load time whichever environment comes first in the path wins for
 every package both provide. The packages on the losing side then run against
-versions they were never compiled against. Capability dependencies land in the
+versions they were never compiled against. Plugin dependencies land in the
 same env for the same reason (see
 [extending for your application](extending-for-your-application.md)).
 

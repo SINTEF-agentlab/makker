@@ -29,8 +29,8 @@ def _session(tmp_path: Path) -> Session:
     )
 
 
-def test_capability_is_web_with_two_tools() -> None:
-    cap = demo.demo_capability()
+def test_plugin_is_web_with_two_tools() -> None:
+    cap = demo.demo_plugin()
     assert cap.surfaces == ("web",)
     assert len(cap.tools) == 2
     assert cap.prompt_fragment
@@ -57,7 +57,7 @@ def test_plot_response_records_html_artifact(tmp_path: Path) -> None:
     assert any("Bonito.export_static" in code for code in session.julia.calls)
 
 
-def test_ensure_env_refreshes_capability_dependencies(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_env_refreshes_plugin_dependencies(tmp_path: Path, monkeypatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 

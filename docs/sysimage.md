@@ -78,8 +78,8 @@ it off, so the setting and the file on disk cannot drift apart.
 
 Everything in the environment is baked, path-tracked packages included. Those are
 usually the ones that matter: the shared `Makker` runtime, each
-`Makker<Sim>` warm package, and any Julia package an
-[extension](extending-for-your-application.md) contributes. Capabilities are
+`Makker<Sim>` warm package, and any Julia package a
+[plugin](extending-for-your-application.md) contributes. Plugins are
 composed before the build for exactly this reason, so an extended workspace gets
 an image of the environment it actually runs.
 
@@ -186,7 +186,7 @@ $ makker
 This workspace is set to run from a Julia system image, but it cannot be used:
 
   edited since the image was built:
-    CapabilityPackage
+    PluginPackage
 
 Rebuild it with:
     makker sysimage build
@@ -202,8 +202,8 @@ same diagnosis without having to trigger it.
 ## What a build actually does
 
 1. The environment is prepared exactly as a session would prepare it,
-   capabilities included, so the image describes what sessions really load. Any
-   warm-up code the capabilities declare runs during the build, so what it
+   plugins included, so the image describes what sessions really load. Any
+   warm-up code the plugins declare runs during the build, so what it
    compiles is baked in and the first real call finds it ready. A snippet that
    throws does not stop the build, but it is reported at the end: the image is
    still good, it is only slower at whatever that snippet covered.

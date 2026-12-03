@@ -243,7 +243,7 @@ def test_a_changed_preference_diverges(tmp_path: Path) -> None:
 
 
 def test_rewriting_the_preferences_unchanged_does_not_diverge(tmp_path: Path) -> None:
-    """Capability composition rewrites this file on every launch."""
+    """Plugin composition rewrites this file on every launch."""
     ws, env = build_workspace(tmp_path)
     (env / "LocalPreferences.toml").write_text(
         '# a comment\n[CondaPkg]\nbackend = "Null"\n', encoding="utf-8"
@@ -342,9 +342,9 @@ def test_makker_version_alone_does_not_diverge(tmp_path: Path) -> None:
 
 
 def test_the_refusal_names_the_cause_and_both_ways_out() -> None:
-    decision = Decision(status=DIVERGENT, reason="  edited: CapabilityPackage")
+    decision = Decision(status=DIVERGENT, reason="  edited: PluginPackage")
     message = refusal(decision, command="makker tui")
-    assert "CapabilityPackage" in message
+    assert "PluginPackage" in message
     assert "makker sysimage build" in message
     assert "makker tui --no-sysimage" in message
 

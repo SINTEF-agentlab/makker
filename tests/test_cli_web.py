@@ -12,8 +12,8 @@ def test_sysimage_preflight_prepares_env_before_final_decision(
 ) -> None:
     """A bundled-source refresh must refuse before uvicorn serves a dead UI."""
     from makker import sysimage
-    from makker.agent import capabilities
     from makker.interfaces.cli.web import _sysimage_ready
+    from makker.plugins import base as plugins_mod
     from makker.simulators import env_setup, registry
     from makker.workspace import WorkspaceConfig, workspace_julia_env
 
@@ -34,7 +34,7 @@ def test_sysimage_preflight_prepares_env_before_final_decision(
 
     monkeypatch.setattr(sysimage, "decide", lambda *args, **kwargs: next(decisions))
     monkeypatch.setattr(registry, "get", lambda name: adapter)
-    monkeypatch.setattr(capabilities, "discover_extensions", lambda: [])
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
     monkeypatch.setattr(
         env_setup,
         "prepare_workspace_env",

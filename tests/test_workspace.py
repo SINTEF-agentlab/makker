@@ -230,7 +230,7 @@ def test_sync_adds_missing_deps_from_template(
     assert 'Interpolations = "a98d9a8b-a2ab-59e6-89dd-64a1c18fca59"' in text
 
 
-def test_sync_adds_extra_deps_from_capabilities(tmp_path: Path) -> None:
+def test_sync_adds_extra_deps_from_plugins(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
     env = workspace_julia_env(ws)
@@ -280,7 +280,7 @@ def test_sync_adds_dependencies_to_root_project(tmp_path: Path) -> None:
 
 
 def test_sync_adds_the_dependencys_own_deps_as_plain_deps(tmp_path: Path) -> None:
-    """A capability's tools `include` its sources into Main.
+    """A plugin's tools `include` its sources into Main.
 
     The `using` lines in those files resolve against this project, so the
     dependency's own deps are declared here; only the dependency itself gets a
@@ -345,7 +345,7 @@ def test_sync_keeps_an_existing_pin_for_a_dependencys_own_dep(tmp_path: Path) ->
 def test_sync_adds_a_dependencys_own_deps_on_a_later_run(tmp_path: Path) -> None:
     """The package itself is already declared, its deps are not.
 
-    This is the state after an upgrade that added a dep to the capability's
+    This is the state after an upgrade that added a dep to the plugin's
     package, so the second sync still has work to do.
     """
     ws = tmp_path / "ws"
@@ -703,11 +703,11 @@ def test_env_precompile_marker_tracks_the_manifest(tmp_path: Path) -> None:
     assert not env_precompile_is_current(env)  # manifest changed since the bake
 
 
-# --- capability package sources gate the launch precompile -------------------
+# --- plugin package sources gate the launch precompile -------------------
 
 
 def test_dependency_source_change_is_seen_even_though_the_manifest_is_not(tmp_path) -> None:
-    """A capability's package is path-sourced and lives outside the env, so editing it
+    """A plugin's package is path-sourced and lives outside the env, so editing it
     leaves the Manifest untouched. Without this check launch skips the bake and the
     session's first `using` pays it, silently, inside a tool call."""
     from makker.workspace import (
@@ -720,11 +720,11 @@ def test_dependency_source_change_is_seen_even_though_the_manifest_is_not(tmp_pa
     env = tmp_path / "env"
     env.mkdir()
     (env / "Manifest.toml").write_text("# manifest", encoding="utf-8")
-    pkg = tmp_path / "SomeCapabilityPkg"
+    pkg = tmp_path / "SomePluginPkg"
     (pkg / "src").mkdir(parents=True)
-    (pkg / "Project.toml").write_text('name = "SomeCapabilityPkg"', encoding="utf-8")
-    src = pkg / "src" / "SomeCapabilityPkg.jl"
-    src.write_text("module SomeCapabilityPkg end", encoding="utf-8")
+    (pkg / "Project.toml").write_text('name = "SomePluginPkg"', encoding="utf-8")
+    src = pkg / "src" / "SomePluginPkg.jl"
+    src.write_text("module SomePluginPkg end", encoding="utf-8")
     deps = [pkg / "Project.toml"]
 
     mark_env_precompiled(env)
@@ -732,9 +732,9 @@ def test_dependency_source_change_is_seen_even_though_the_manifest_is_not(tmp_pa
     assert env_precompile_is_current(env)
     assert dependency_source_is_current(env, deps)
 
-    # Edit the capability's Julia source. The manifest is untouched, so the older
+    # Edit the plugin's Julia source. The manifest is untouched, so the older
     # check still reports "current" — this is exactly the case it cannot see.
-    src.write_text("module SomeCapabilityPkg\n# workload\nend", encoding="utf-8")
+    src.write_text("module SomePluginPkg\n# workload\nend", encoding="utf-8")
     assert env_precompile_is_current(env)
     assert not dependency_source_is_current(env, deps)
 
@@ -748,7 +748,7 @@ def test_dependency_source_is_not_current_for_an_env_that_never_recorded_one(tmp
     env = tmp_path / "env"
     env.mkdir()
     assert not dependency_source_is_current(env, [tmp_path / "Nope" / "Project.toml"])
-    # No capability packages at all is a stable, satisfiable state, not a forced bake.
+    # No plugin packages at all is a stable, satisfiable state, not a forced bake.
     assert not dependency_source_is_current(env, [])
 
 

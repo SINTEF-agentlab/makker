@@ -29,7 +29,7 @@ from makker.paths import state_home
 USER_FILE = "mcp.json"
 PROJECT_FILE = ".mcp.json"
 
-# Where an entry came from. An extension folder will add ``extension:<name>``.
+# Where an entry came from. A plugin folder will add ``plugin:<name>``.
 ORIGIN_USER = "user"
 ORIGIN_PROJECT = "project"
 ORIGIN_LAUNCH = "launch"
@@ -68,7 +68,7 @@ class ServerEntry:
     origin: str = ORIGIN_USER
     path: Path | None = None
     enabled: bool = True
-    # Variables only this entry sees, such as the folder an extension lives in.
+    # Variables only this entry sees, such as the folder a plugin lives in.
     variables: Mapping[str, str] = field(default_factory=dict)
     # False for a folder's server the user has not agreed to (see ``makker.trust``).
     trusted: bool = True
@@ -267,8 +267,8 @@ def load_servers(
 ) -> list[ServerEntry]:
     """Every configured server, merged by name, each saying where it came from.
 
-    ``project=False`` leaves the folder's ``.mcp.json`` out. ``extra`` entries (an
-    extension's servers) come after the user file and before the folder's.
+    ``project=False`` leaves the folder's ``.mcp.json`` out. ``extra`` entries (a
+    plugin's servers) come after the user file and before the folder's.
     Raises ``McpConfigError`` for a file that cannot be read, or, given
     ``problems``, adds why to it and goes on without that file. An entry that is
     malformed is still listed, and fails when it is started.

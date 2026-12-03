@@ -319,7 +319,7 @@ def build(
     doing the build, and unusable anywhere else. Passing a portable target trades
     some speed for an image that runs on other hardware.
 
-    ``warmup_code`` are Julia snippets (a capability's ``warm_code``, typically)
+    ``warmup_code`` are Julia snippets (a plugin's ``warm_code``, typically)
     run once during the build so their compilation lands in the image. The stamp
     does not describe them: a snippet that changes later affects how much the
     next image has pre-compiled, never whether the current one is safe to use.
@@ -480,7 +480,7 @@ def _check_loadable_size(candidate: Path) -> None:
         f"refuses to load a DLL over {WINDOWS_IMAGE_LIMIT / 2**30:.2f} GiB, so "
         f"it can never be used (it is {(size - WINDOWS_IMAGE_LIMIT) / 2**20:.0f} "
         "MiB over). The environment has too much to bake on this platform: trim "
-        "its dependencies or precompile workloads (capability packages "
+        "its dependencies or precompile workloads (plugin packages "
         "included), or run without a system image until Julia ships "
         "compressed images (planned for 1.13)."
     )

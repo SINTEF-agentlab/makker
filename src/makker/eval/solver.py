@@ -389,13 +389,11 @@ async def _run_makker_session(
 
     surface = _surface()
     under_test = _copy_skills_under_test(scratch / "skills")
-    extensions = []
+    plugins = []
     if under_test:
-        from makker.agent.capabilities import Capability
+        from makker.plugins.base import Plugin
 
-        extensions.append(
-            Capability(name=UNDER_TEST, skill_dirs=((str(scratch / "skills"), UNDER_TEST),))
-        )
+        plugins.append(Plugin(name=UNDER_TEST, skill_dirs=((str(scratch / "skills"), UNDER_TEST),)))
 
     # Persist the session trace to a discoverable eval workspace under the state
     # home (not the temp scratch, which is cleaned up) so eval runs — where the
@@ -406,22 +404,22 @@ async def _run_makker_session(
     from makker.session_host import SessionHost
 
     # The shared bootstrap, parameterized for a hermetic run: the env was
-    # prepared above (golden copy), no ambient entry-point capabilities, no
+    # prepared above (golden copy), no ambient entry-point plugins, no
     # background warm-up competing with the sample's own Julia work, and a
     # virtual display only when the task declares it needs one.
     window = min(filter(None, (context_window, _target_window())), default=None)
     _use_sample_settings(scratch / "config.toml", target, window)
     try:
-        from makker.agent.capabilities import collect_skill_dirs
         from makker.agent.skills import pinned_skill_names, skill_sources
         from makker.eval.runconfig import build_runconfig
+        from makker.plugins.base import collect_skill_dirs
 
         runconfig = build_runconfig(
             adapter,
             julia_project=julia_project,
             surface=surface,
             skill_sources=skill_sources(
-                adapter, extensions=collect_skill_dirs(extensions), user_skills=False
+                adapter, plugins=collect_skill_dirs(plugins), user_skills=False
             ),
             skills_under_test=under_test,
         )
@@ -440,7 +438,7 @@ async def _run_makker_session(
             discover=False,
             warmup=False,
             virtual_display=needs_display,
-            extensions=extensions,
+            plugins=plugins,
         )
         try:
             store.set(STORE_WORKSPACE, str(workspace))

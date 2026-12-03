@@ -106,7 +106,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   add/remove/enable/allow/trust edits behind `makker mcp`
   (`interfaces/cli/mcp.py`) and the web dialog (`server/routes/mcp.py`).
   `agent/mcp_tools.py` connects them for a session (`McpHub`: one FastMCP client
-  per server, one `Capability` named `mcp:<server>` each), shapes their results,
+  per server, one `Plugin` named `mcp:<server>` each), shapes their results,
   and signs in (`makker mcp login`). `trust.py` keeps what the user agreed a
   folder may start, in the state home. `agent/pictures.py` saves a picture a
   tool returns as an artifact and shrinks the model's copy (shared with

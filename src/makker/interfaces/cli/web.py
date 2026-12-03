@@ -205,7 +205,7 @@ def _sysimage_ready(
     # server binds its port so the terminal refuses the launch instead of serving a
     # browser application in which every session creation is doomed to fail.
     if decision.usable and args.julia_project is None:
-        from makker.agent.capabilities import collect_dependency_paths, discover_extensions
+        from makker.plugins.base import collect_dependency_paths, discover_plugins
         from makker.simulators import registry
         from makker.simulators.env_setup import EnvSetupError, prepare_workspace_env
 
@@ -215,7 +215,7 @@ def _sysimage_ready(
                 workspace=ws,
                 julia_project=project,
                 sim_name=sim,
-                dependencies=collect_dependency_paths(discover_extensions()),
+                dependencies=collect_dependency_paths(discover_plugins()),
             )
         except EnvSetupError as exc:
             print(f"error: could not prepare the Julia environment:\n{exc}", file=sys.stderr)

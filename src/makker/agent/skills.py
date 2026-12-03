@@ -5,7 +5,7 @@ folder's skill wins, as in deepagents' ``SkillsMiddleware``:
 
 - Built-in: the package's simulator-agnostic skills.
 - <Simulator>: the active simulator's own.
-- Extensions: folders a ``Capability`` adds (the agent builder appends them).
+- Plugins: folders a ``Plugin`` adds (the agent builder appends them).
 - Agents: ``~/.agents/skills``, the folder other agents and ``npx skills add -g``
   share.
 - User: ``state_home()/skills``, the user's own Makker skills.
@@ -69,7 +69,7 @@ def project_skills_dir(workspace: Path | None = None) -> Path:
 def skill_sources(
     adapter: SimulatorAdapter | None,
     *,
-    extensions: Iterable[Source] = (),
+    plugins: Iterable[Source] = (),
     workspace: Path | None = None,
     user_skills: bool = True,
 ) -> list[Source]:
@@ -83,7 +83,7 @@ def skill_sources(
     sources: list[Source] = [(str(SHARED_SKILLS_DIR), "Built-in")]
     if adapter is not None:
         sources.append((str(adapter.skills_dir), adapter.display_name))
-    sources += extensions
+    sources += plugins
     if user_skills:
         shared, project = agents_skills_home(), project_skills_dir(workspace)
         sources += [(str(shared), "Agents"), (str(user_skills_dir()), "User")]

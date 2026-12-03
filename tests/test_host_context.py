@@ -18,12 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from _server import open_stream
-from makker.agent.capabilities import (
-    HOST_CONTEXT_CAPABILITY,
-    Capability,
-    host_context_capability,
-    replace_host_context,
-)
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
 from makker.lab.fakes import (
@@ -32,6 +26,12 @@ from makker.lab.fakes import (
     echo_agent,
     interrupt_agent,
     make_fake_adapter,
+)
+from makker.plugins.base import (
+    HOST_CONTEXT_PLUGIN,
+    Plugin,
+    host_context_plugin,
+    replace_host_context,
 )
 from makker.session import (
     HOST_CONTEXT_FILENAME,
@@ -62,17 +62,17 @@ def _provider_keys(monkeypatch: pytest.MonkeyPatch) -> None:
 def _manager(
     tmp_path: Path, agent_factory: Callable[[], Any] = echo_agent, *, max_live: int = 16
 ) -> SessionManager:
-    """A fake-backed manager that forwards ``extensions``, which is what carries the
+    """A fake-backed manager that forwards ``plugins``, which is what carries the
     selection into the session (the real host factory does the same)."""
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         adapter = make_fake_adapter(tmp_path)
         maker = Session.resume if resume else Session.create
         # The default sessions root, where the server looks for a session to resume.
         session = maker(julia=FakeJulia(), simulator=adapter, session_id=session_id)
-        return SessionHost(session=session, agent=agent_factory(), extensions=extensions)
+        return SessionHost(session=session, agent=agent_factory(), plugins=plugins)
 
     return SessionManager(host_factory=host_factory, max_live=max_live)
 
@@ -80,17 +80,17 @@ def _manager(
 def _fragment(host: SessionHost) -> str:
     """The host-context layer's prompt text, or "" when the session has no selection."""
     return next(
-        (cap.prompt_fragment for cap in host._extensions if cap.name == HOST_CONTEXT_CAPABILITY),
+        (cap.prompt_fragment for cap in host._plugins if cap.name == HOST_CONTEXT_PLUGIN),
         "",
     )
 
 
-# --- the capability layer --------------------------------------------------
+# --- the plugin layer --------------------------------------------------
 
 
-def test_capability_states_the_selection_verbatim() -> None:
-    cap = host_context_capability(SELECTION)
-    assert cap is not None and cap.name == HOST_CONTEXT_CAPABILITY
+def test_plugin_states_the_selection_verbatim() -> None:
+    cap = host_context_plugin(SELECTION)
+    assert cap is not None and cap.name == HOST_CONTEXT_PLUGIN
     # Every identifier the host sent must be readable in the prompt, or the agent
     # cannot pass them to the host's tools.
     assert SELECTION["primaryId"] in cap.prompt_fragment
@@ -100,17 +100,17 @@ def test_capability_states_the_selection_verbatim() -> None:
     assert cap.surfaces == ()
 
 
-def test_capability_is_absent_when_there_is_no_selection() -> None:
-    assert host_context_capability(None) is None
-    assert host_context_capability({}) is None
+def test_plugin_is_absent_when_there_is_no_selection() -> None:
+    assert host_context_plugin(None) is None
+    assert host_context_plugin({}) is None
 
 
 def test_replace_swaps_the_layer_in_place_and_leaves_the_others() -> None:
-    others = [Capability(name="host-app"), Capability(name="sim-web")]
-    with_context = replace_host_context([*others, host_context_capability(SELECTION)], SELECTION)
+    others = [Plugin(name="host-app"), Plugin(name="sim-web")]
+    with_context = replace_host_context([*others, host_context_plugin(SELECTION)], SELECTION)
     swapped = replace_host_context(with_context, OTHER_SELECTION)
 
-    assert [cap.name for cap in swapped] == ["host-app", "sim-web", HOST_CONTEXT_CAPABILITY]
+    assert [cap.name for cap in swapped] == ["host-app", "sim-web", HOST_CONTEXT_PLUGIN]
     assert OTHER_SELECTION["primaryId"] in swapped[-1].prompt_fragment
     assert SELECTION["primaryId"] not in swapped[-1].prompt_fragment
     # Clearing the selection drops the layer rather than leaving an empty one.
@@ -324,7 +324,7 @@ def test_resume_takes_the_url_from_the_request_only(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        # A quote or backtick would escape the string literal a capability
+        # A quote or backtick would escape the string literal a plugin
         # interpolates the address into, turning a launch parameter into code.
         'http://127.0.0.1:5000/";run(`id`);x=raw"',
         "http://127.0.0.1:5000/$(read(`id`))",

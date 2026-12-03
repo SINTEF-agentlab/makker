@@ -20,7 +20,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from _server import open_stream
-from makker.agent.capabilities import Branding, Capability
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionBusyError, SessionManager
 from makker.interfaces.server.replay import artifact_wire_events
@@ -31,6 +30,7 @@ from makker.lab.fakes import (
     make_fake_adapter,
     streaming_agent,
 )
+from makker.plugins.base import Branding, Plugin
 from makker.session import Session, default_session_id
 from makker.session_host import SessionHost
 
@@ -41,7 +41,7 @@ def _manager(
     """A manager whose sessions wrap a fresh fake agent and a real (fake-kernel) Session."""
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         adapter = make_fake_adapter(tmp_path)
         session = Session.create(
@@ -265,7 +265,7 @@ def test_a_model_chosen_before_any_session_is_the_one_new_sessions_start_on(
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(model)
         adapter = make_fake_adapter(tmp_path)
@@ -447,18 +447,18 @@ def test_simulators_endpoint_reports_no_branding_when_nothing_declares_it(
 
 
 def test_simulators_endpoint_carries_installed_branding(tmp_path: Path, monkeypatch) -> None:
-    # An installed capability names the welcome screen and supplies its starter
+    # An installed plugin names the welcome screen and supplies its starter
     # prompts, so a demo built on Makker introduces itself, not the simulator.
-    from makker.agent import capabilities as capabilities_mod
+    from makker.plugins import base as plugins_mod
 
-    branded = Capability(
+    branded = Plugin(
         name="demo",
         surfaces=("web",),
         branding=Branding(
             display_name="Demo", tagline="Build a thing.", example_prompts=("Do a thing.",)
         ),
     )
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [branded])
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [branded])
     with _client(echo_agent, tmp_path) as client:
         body = client.get("/simulators").json()
     assert body["branding"] == {
@@ -473,10 +473,10 @@ def test_simulators_endpoint_carries_installed_branding(tmp_path: Path, monkeypa
 def test_simulators_endpoint_ignores_branding_from_another_surface(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from makker.agent import capabilities as capabilities_mod
+    from makker.plugins import base as plugins_mod
 
-    tui_only = Capability(name="demo", surfaces=("tui",), branding=Branding(display_name="Demo"))
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [tui_only])
+    tui_only = Plugin(name="demo", surfaces=("tui",), branding=Branding(display_name="Demo"))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [tui_only])
     with _client(echo_agent, tmp_path) as client:
         assert client.get("/simulators").json()["branding"] is None
 
@@ -500,7 +500,7 @@ def test_default_approval_mode_applies_when_request_omits_it(tmp_path: Path) -> 
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(approval_mode)
         adapter = make_fake_adapter(tmp_path)
@@ -525,7 +525,7 @@ def test_default_model_applies_when_request_omits_it(tmp_path: Path) -> None:
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(model)
         adapter = make_fake_adapter(tmp_path)
@@ -576,7 +576,7 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         workspace=None,
         resume=False,
         session_id=None,
-        extensions=(),
+        plugins=(),
     )
     assert captured["threads"] == "3"
     assert captured["ephemeral_memory"] is True
@@ -592,24 +592,24 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         workspace=None,
         resume=False,
         session_id=None,
-        extensions=(),
+        plugins=(),
     )
     assert captured["prepare_env"] is True
 
 
 @pytest.mark.parametrize("surface", ["tui", "web"])
-async def test_start_wires_surface_and_capability_dependencies(
+async def test_start_wires_surface_and_plugin_dependencies(
     monkeypatch, tmp_path: Path, surface: str
 ) -> None:
     """``SessionHost.start`` threads ``surface`` into the ``Session`` it creates,
-    and merges discovered + passed-in capabilities' dependency paths into the
+    and merges discovered + passed-in plugins' dependency paths into the
     ``prepare_workspace_env`` call — both added in this branch alongside the
-    capability-dependencies feature.
+    plugin-dependencies feature.
     """
     import makker.juliakernel as juliakernel_mod
     from makker.agent import builder as builder_mod
-    from makker.agent import capabilities as capabilities_mod
     from makker.julia import requirements as requirements_mod
+    from makker.plugins import base as plugins_mod
     from makker.simulators import env_setup as env_setup_mod
     from makker.simulators import warmup as warmup_mod
 
@@ -629,9 +629,9 @@ async def test_start_wires_surface_and_capability_dependencies(
 
     discovered_dep = tmp_path / "DiscoveredCap" / "Project.toml"
     passed_dep = tmp_path / "PassedCap" / "Project.toml"
-    discovered_cap = Capability(name="discovered", dependencies=(discovered_dep,))
-    passed_cap = Capability(name="passed", dependencies=(passed_dep,))
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [discovered_cap])
+    discovered_cap = Plugin(name="discovered", dependencies=(discovered_dep,))
+    passed_cap = Plugin(name="passed", dependencies=(passed_dep,))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [discovered_cap])
 
     prepare_calls: dict[str, Any] = {}
 
@@ -644,7 +644,7 @@ async def test_start_wires_surface_and_capability_dependencies(
 
     def _fake_build_agent(session, **kwargs):
         build_calls["surface"] = kwargs.get("surface")
-        build_calls["extensions"] = kwargs.get("extensions")
+        build_calls["plugins"] = kwargs.get("plugins")
         return object(), object()
 
     monkeypatch.setattr(builder_mod, "build_agent", _fake_build_agent)
@@ -654,15 +654,15 @@ async def test_start_wires_surface_and_capability_dependencies(
         workspace=workspace,
         state_root=tmp_path,
         surface=surface,
-        extensions=[passed_cap],
+        plugins=[passed_cap],
     )
     try:
         assert prepare_calls["dependencies"] == [discovered_dep, passed_dep]
         assert host.session.surface == surface
         assert build_calls["surface"] == surface
         assert warmup_calls["native_plotting"] is (surface != "web")
-        assert discovered_cap in build_calls["extensions"]
-        assert passed_cap in build_calls["extensions"]
+        assert discovered_cap in build_calls["plugins"]
+        assert passed_cap in build_calls["plugins"]
     finally:
         await host.aclose()
 
@@ -673,8 +673,8 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     a restart that stopping it causes starts no warm-up of its own."""
     import makker.juliakernel as juliakernel_mod
     from makker.agent import builder as builder_mod
-    from makker.agent import capabilities as capabilities_mod
     from makker.julia import requirements as requirements_mod
+    from makker.plugins import base as plugins_mod
     from makker.simulators import warmup as warmup_mod
 
     kernel = FakeJulia()
@@ -697,7 +697,7 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     monkeypatch.setattr(juliakernel_mod, "JuliaKernel", lambda config: kernel)
     monkeypatch.setattr(warmup_mod, "start_warmup", _start_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [])
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
     monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), object()))
 
     host = await SessionHost.start(
@@ -891,7 +891,7 @@ def test_reattach_leaves_the_live_host_as_is(tmp_path: Path) -> None:
     # name and never sends the approval mode, so honouring the request here would
     # revert the user's in-session choice on every reconnect.
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         adapter = make_fake_adapter(tmp_path)
         session = Session.create(
@@ -1177,7 +1177,7 @@ def test_ws_decision_without_pending_is_error(tmp_path: Path) -> None:
 async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) -> None:
     """Both directions of the user-interface channel meet at the trace.
 
-    A capability's tool drives the front end by appending a ``ui`` event; the
+    A plugin's tool drives the front end by appending a ``ui`` event; the
     flush turns it into a ``ui`` wire message. The kinds are read back from the
     trace, so a writer and this reader agreeing is the whole contract.
     """

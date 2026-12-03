@@ -93,7 +93,7 @@ async def _plot(session: Session, slot: str = "a") -> str:
 
 
 def test_fallback_loads_the_simulator_then_the_shared_package() -> None:
-    # The order the warm package brings things up in itself; capabilities last.
+    # The order the warm package brings things up in itself; plugins last.
     assert fallback_load_statement("FakePkg", ("Cap",)) == (
         "try; @eval import FakePkg; catch; end\nusing Makker, Cap"
     )

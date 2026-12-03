@@ -49,7 +49,7 @@ export interface SimDetails {
   examples?: string[];
 }
 
-/** What an installed capability calls this UI, when it takes the simulator's place
+/** What an installed plugin calls this UI, when it takes the simulator's place
  *  on the welcome screen. Each field falls back to the simulator's own on its own. */
 export interface Branding {
   display_name?: string;

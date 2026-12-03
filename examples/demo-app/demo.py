@@ -1,8 +1,8 @@
-"""A minimal Makker extension, end to end.
+"""A minimal Makker plugin, end to end.
 
 This example wires a custom simulator and tools into the agent to show the
 extension seam in one place: a toy library (``DemoSim``) added as a simulator, and
-a web ``Capability`` that adds two tools, an interactive WGLMakie plot served as
+a web ``Plugin`` that adds two tools, an interactive WGLMakie plot served as
 self-contained HTML (the non-trivial bit) and a UI action. Everything is added
 through the extension seam rather than the built-in registry, so it doubles as a
 template for adding a simulator and tools of your own, or for embedding the agent
@@ -23,7 +23,7 @@ from uuid import uuid4
 
 from langchain_core.tools import tool
 
-from makker.agent.capabilities import Capability
+from makker.plugins.base import Plugin
 from makker.session import Session
 from makker.simulators.base import SimulatorAdapter
 from makker.simulators.env_setup import prepare_workspace_env
@@ -97,9 +97,9 @@ def _export_snippet(p: float, target: Path) -> str:
     )
 
 
-def demo_capability() -> Capability:
-    """The web capability for the demo: an interactive-plot tool and a UI control."""
-    return Capability(
+def demo_plugin() -> Plugin:
+    """The web plugin for the demo: an interactive-plot tool and a UI control."""
+    return Plugin(
         name="demosim-web",
         tools=(_make_set_param_tool, _make_plot_tool),
         prompt_fragment=_PROMPT_FRAGMENT,
@@ -120,7 +120,7 @@ def create_demo_app(token: str | None = None):
     WORKSPACE.mkdir(exist_ok=True)
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace=None, resume, session_id, extensions=()
+        *, sim, model, approval_mode, workspace=None, resume, session_id, plugins=()
     ):
         # The demo always runs DemoSim from its own prepared env, ignoring the
         # requested simulator/workspace; a real deployment would honour them.
@@ -131,7 +131,7 @@ def create_demo_app(token: str | None = None):
             workspace=WORKSPACE,
             prepare_env=False,
             surface="web",
-            extensions=[demo_capability(), *extensions],
+            plugins=[demo_plugin(), *plugins],
             resume=resume,
             session_id=session_id,
         )

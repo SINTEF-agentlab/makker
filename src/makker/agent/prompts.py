@@ -119,7 +119,7 @@ def _surface_note(surface: str) -> str | None:
 
     The terminal is the default and needs no note. On the web the agent talks to
     an application that can show richer output and expose interface controls, so
-    say so; the specific controls arrive as extension tools.
+    say so; the specific controls arrive as plugin tools.
     """
 
     if surface == "web":

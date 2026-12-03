@@ -42,7 +42,7 @@ function Welcome() {
   const busy = useSel((s) => s.busy);
   const controller = useController();
   const d = sim ? details[sim] : undefined;
-  // An installed capability speaks for the whole session, so it names the screen
+  // An installed plugin speaks for the whole session, so it names the screen
   // and sets its starter prompts ahead of the simulator underneath it.
   const display = branding?.display_name || d?.display_name || sim;
   const tagline = branding?.tagline || DEFAULT_TAGLINE;

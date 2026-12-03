@@ -312,13 +312,13 @@ class Session:
     title: str | None = None
     # The host application's current selection, when the agent is embedded in one
     # (see ``adopt_host_context``): an opaque JSON object naming the app's own
-    # objects. Capability tools read it to default their arguments; the agent is
-    # told about it through the ``host-context`` capability's prompt fragment.
+    # objects. Plugin tools read it to default their arguments; the agent is
+    # told about it through the ``host-context`` plugin's prompt fragment.
     host_context: dict[str, Any] | None = None
     # Where the host application's own HTTP API listens, for this launch only.
     # Never persisted: it describes the application as it is running now, so a
     # remembered address could point a later session somewhere that has moved.
-    # A capability's tools read it to reach the application (``None`` when the
+    # A plugin's tools read it to reach the application (``None`` when the
     # session was not launched from one, which means those tools cannot work).
     host_api: str | None = None
     # The running agent's context budget (window, its source, compaction point),
@@ -328,7 +328,7 @@ class Session:
     # is restored from the checkpointer; the Julia REPL is not.
     resumed: bool = False
     # The front end driving this session ("tui" or "web"); tools that only receive
-    # the session (e.g. a capability's ToolFactory) read this to match the surface
+    # the session (e.g. a plugin's ToolFactory) read this to match the surface
     # ``build_agent`` was composed for.
     surface: str = "tui"
     # The bound port of this session's Bonito live-plot server (web surface only),

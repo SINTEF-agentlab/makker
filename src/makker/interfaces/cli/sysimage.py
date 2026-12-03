@@ -137,16 +137,16 @@ def build_for_workspace(
 
     from makker import sysimage as sysimage_mod
     from makker import sysimage_build
-    from makker.agent.capabilities import collect_warm_code, discover_extensions
+    from makker.plugins.base import collect_warm_code, discover_plugins
     from makker.simulators.env_setup import EnvSetupError
 
     result = None
     try:
-        # Discovered once, for both halves of the build: the same capabilities
+        # Discovered once, for both halves of the build: the same plugins
         # whose Julia dependencies the environment is prepared with also carry
         # the warm-up code the image bakes.
-        extensions = discover_extensions()
-        prepare_environment(adapter, workspace=ws, julia_project=project, extensions=extensions)
+        plugins = discover_plugins()
+        prepare_environment(adapter, workspace=ws, julia_project=project, plugins=plugins)
         current = (
             skip_current
             and sysimage_mod.decide(ws, project, enabled=True).status == sysimage_mod.CURRENT
@@ -158,7 +158,7 @@ def build_for_workspace(
                 workspace=ws,
                 julia_project=project,
                 cpu_target=cpu_target,
-                warmup_code=collect_warm_code(extensions),
+                warmup_code=collect_warm_code(plugins),
             )
     except (EnvSetupError, sysimage_build.SysimageBuildError) as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
@@ -193,23 +193,23 @@ def build_for_workspace(
     return True
 
 
-def prepare_environment(adapter, *, workspace: Path, julia_project: Path, extensions=None) -> None:
+def prepare_environment(adapter, *, workspace: Path, julia_project: Path, plugins=None) -> None:
     """Bring the environment to exactly what a session would run against.
 
-    Capabilities are composed here for the same reason a session composes them
+    Plugins are composed here for the same reason a session composes them
     before preparing its environment: their Julia dependencies belong to the
     project, and an image built before they are installed is missing precisely
-    the packages an extended workspace exists to use. ``extensions`` lets a
+    the packages an extended workspace exists to use. ``plugins`` lets a
     caller that has already discovered them (to read their warm-up code, say)
     pass the same list rather than discover twice.
     """
 
-    from makker.agent.capabilities import collect_dependency_paths, discover_extensions
+    from makker.plugins.base import collect_dependency_paths, discover_plugins
     from makker.simulators.env_setup import prepare_workspace_env
     from makker.sysimage_build import apply_windows_preferences
 
-    if extensions is None:
-        extensions = discover_extensions()
+    if plugins is None:
+        plugins = discover_plugins()
     # Before the environment precompiles, so a workload turned off here is one
     # nothing compiles twice. The build sets them again anyway.
     apply_windows_preferences(julia_project)
@@ -218,5 +218,5 @@ def prepare_environment(adapter, *, workspace: Path, julia_project: Path, extens
         workspace=workspace,
         julia_project=julia_project,
         sim_name=adapter.name,
-        dependencies=collect_dependency_paths(extensions),
+        dependencies=collect_dependency_paths(plugins),
     )

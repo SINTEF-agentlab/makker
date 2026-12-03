@@ -1,14 +1,14 @@
-"""Capabilities: the layers an agent is composed from.
+"""Plugins: the layers an agent is composed from.
 
 The agent for a session is built from layers: the base tools and skills, the
 active simulator, the front end (surface), and whatever a host application adds.
-Each layer is a ``Capability`` that can contribute tools, skills, subagents, and
+Each layer is a ``Plugin`` that can contribute tools, skills, subagents, and
 a fragment of the system prompt. ``build_agent`` collects the contributions of
-every capability that applies to the current surface.
+every plugin that applies to the current surface.
 
-A capability reaches the agent three ways: passed in directly, discovered from
-an installed package's entry points (``discover_extensions``), or built from a
-host application's declarative tool specs (``http_tool_capability``). The first
+A plugin reaches the agent three ways: passed in directly, discovered from
+an installed package's entry points (``discover_plugins``), or built from a
+host application's declarative tool specs (``http_tool_plugin``). The first
 two carry in-process Python tools; the third lets an application in any language
 expose its own routines over HTTP.
 """
@@ -39,14 +39,14 @@ class Branding:
 
     An application built on Makker is what the user thinks they opened; the
     simulator underneath is an implementation detail. Declaring branding on a
-    capability lets that application name itself and offer starter prompts for
+    plugin lets that application name itself and offer starter prompts for
     its own workflow instead of the simulator's.
 
     Every field is optional and each one falls back on its own: an empty
     ``display_name`` keeps the simulator's name, an empty ``tagline`` keeps the
     front end's standard blurb, and empty ``example_prompts`` keeps the
     simulator's. ``example_prompts`` are phrased the way a user would type them,
-    short and runnable, and should follow the workflow the capability's prompt
+    short and runnable, and should follow the workflow the plugin's prompt
     describes.
     """
 
@@ -56,10 +56,10 @@ class Branding:
 
 
 @dataclass(frozen=True)
-class Capability:
+class Plugin:
     """One layer's contributions to a session's agent.
 
-    ``surfaces`` restricts the capability to certain front ends (``"tui"``,
+    ``surfaces`` restricts the plugin to certain front ends (``"tui"``,
     ``"web"``, ``"cli"``); empty means it applies to every surface. ``skill_dirs``
     are ``(path, label)`` pairs in the form the skills middleware expects.
     ``dependencies`` are paths to local Julia package roots or their
@@ -96,59 +96,59 @@ class Capability:
     branding: Branding | None = None
 
 
-def select_for_surface(capabilities: Sequence[Capability], surface: str) -> list[Capability]:
-    """The capabilities that apply to ``surface``: unrestricted ones plus those that name it."""
-    return [cap for cap in capabilities if not cap.surfaces or surface in cap.surfaces]
+def select_for_surface(plugins: Sequence[Plugin], surface: str) -> list[Plugin]:
+    """The plugins that apply to ``surface``: unrestricted ones plus those that name it."""
+    return [plugin for plugin in plugins if not plugin.surfaces or surface in plugin.surfaces]
 
 
-def collect_tools(capabilities: Sequence[Capability], session: Session) -> list[BaseTool]:
-    return [factory(session) for cap in capabilities for factory in cap.tools]
+def collect_tools(plugins: Sequence[Plugin], session: Session) -> list[BaseTool]:
+    return [factory(session) for plugin in plugins for factory in plugin.tools]
 
 
-def collect_skill_dirs(capabilities: Sequence[Capability]) -> list[tuple[str, str]]:
-    return [pair for cap in capabilities for pair in cap.skill_dirs]
+def collect_skill_dirs(plugins: Sequence[Plugin]) -> list[tuple[str, str]]:
+    return [pair for plugin in plugins for pair in plugin.skill_dirs]
 
 
-def collect_dependency_paths(capabilities: Sequence[Capability]) -> list[Path]:
-    return [Path(path) for cap in capabilities for path in cap.dependencies]
+def collect_dependency_paths(plugins: Sequence[Plugin]) -> list[Path]:
+    return [Path(path) for plugin in plugins for path in plugin.dependencies]
 
 
-def collect_warm_packages(capabilities: Sequence[Capability]) -> list[str]:
-    """The capability-provided Julia packages to load at session start, de-duplicated.
+def collect_warm_packages(plugins: Sequence[Plugin]) -> list[str]:
+    """The plugin-provided Julia packages to load at session start, de-duplicated.
 
     Order is first-declared-first and duplicates keep their first position, so two
-    capabilities naming the same package load it once, where the earlier one put it.
+    plugins naming the same package load it once, where the earlier one put it.
     """
     seen: dict[str, None] = {}
-    for cap in capabilities:
-        for name in cap.warm_packages:
+    for plugin in plugins:
+        for name in plugin.warm_packages:
             if name.strip():
                 seen.setdefault(name.strip(), None)
     return list(seen)
 
 
-def collect_warm_code(capabilities: Sequence[Capability]) -> list[str]:
-    """The capability-provided Julia snippets to run at session start, in order."""
-    return [code for cap in capabilities for code in cap.warm_code if code.strip()]
+def collect_warm_code(plugins: Sequence[Plugin]) -> list[str]:
+    """The plugin-provided Julia snippets to run at session start, in order."""
+    return [code for plugin in plugins for code in plugin.warm_code if code.strip()]
 
 
-def collect_subagents(capabilities: Sequence[Capability], session: Session) -> list[dict[str, Any]]:
-    return [factory(session) for cap in capabilities for factory in cap.subagents]
+def collect_subagents(plugins: Sequence[Plugin], session: Session) -> list[dict[str, Any]]:
+    return [factory(session) for plugin in plugins for factory in plugin.subagents]
 
 
-def collect_prompt_fragments(capabilities: Sequence[Capability]) -> list[str]:
-    return [cap.prompt_fragment for cap in capabilities if cap.prompt_fragment.strip()]
+def collect_prompt_fragments(plugins: Sequence[Plugin]) -> list[str]:
+    return [plugin.prompt_fragment for plugin in plugins if plugin.prompt_fragment.strip()]
 
 
-def collect_branding(capabilities: Sequence[Capability]) -> Branding | None:
+def collect_branding(plugins: Sequence[Plugin]) -> Branding | None:
     """The welcome-screen identity for these layers, field by field.
 
-    Later layers win per field, so an application layered on top of an extension
+    Later layers win per field, so an application layered on top of a plugin
     can rename the session without also having to restate its example prompts.
     ``None`` when no layer declares anything, which is the unbranded run every
     front end already handles.
     """
-    declared = [cap.branding for cap in capabilities if cap.branding is not None]
+    declared = [plugin.branding for plugin in plugins if plugin.branding is not None]
     if not declared:
         return None
     merged = Branding()
@@ -161,65 +161,63 @@ def collect_branding(capabilities: Sequence[Capability]) -> Branding | None:
     return merged
 
 
-# Entry-point group an installed package publishes a Capability under.
-EXTENSION_ENTRY_POINT_GROUP = "makker.extensions"
+# Entry-point group an installed package publishes a Plugin under.
+PLUGIN_ENTRY_POINT_GROUP = "makker.plugins"
 
 
-def discover_extensions() -> list[Capability]:
-    """Capabilities published by installed packages under the extension entry point.
+def discover_plugins() -> list[Plugin]:
+    """Plugins published by installed packages under the plugin entry point.
 
-    Each entry point resolves to a ``Capability`` or a zero-argument callable
+    Each entry point resolves to a ``Plugin`` or a zero-argument callable
     that returns one. A broken entry point is warned about and skipped rather
-    than failing the whole session: one bad extension must not cost the user
+    than failing the whole session: one bad plugin must not cost the user
     every other tool. The warning matters as much as the skip, because a
-    capability that fails to load is otherwise indistinguishable from one that
+    plugin that fails to load is otherwise indistinguishable from one that
     is not installed, and the usual cause is a setup step the user can fix
     (an unset environment variable, a missing data folder).
     """
     import importlib.metadata as importlib_metadata
 
-    capabilities: list[Capability] = []
+    plugins: list[Plugin] = []
     try:
-        entry_points = importlib_metadata.entry_points(group=EXTENSION_ENTRY_POINT_GROUP)
+        entry_points = importlib_metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP)
     except Exception as exc:
-        print(f"warning: could not read installed extensions: {exc}", file=sys.stderr)
-        return capabilities
+        print(f"warning: could not read installed plugins: {exc}", file=sys.stderr)
+        return plugins
     for entry_point in entry_points:
         try:
             loaded = entry_point.load()
-            capability = (
-                loaded() if not isinstance(loaded, Capability) and callable(loaded) else loaded
-            )
+            plugin = loaded() if not isinstance(loaded, Plugin) and callable(loaded) else loaded
         except Exception as exc:
             print(
-                f"warning: skipping extension {entry_point.name!r}: {exc}",
+                f"warning: skipping plugin {entry_point.name!r}: {exc}",
                 file=sys.stderr,
             )
             continue
-        if not isinstance(capability, Capability):
+        if not isinstance(plugin, Plugin):
             print(
-                f"warning: skipping extension {entry_point.name!r}: it resolved to "
-                f"{type(capability).__name__}, not a Capability",
+                f"warning: skipping plugin {entry_point.name!r}: it resolved to "
+                f"{type(plugin).__name__}, not a Plugin",
                 file=sys.stderr,
             )
             continue
-        capabilities.append(capability)
-    return capabilities
+        plugins.append(plugin)
+    return plugins
 
 
 # ---------------------------------------------------------------------------
 # Host context: what the application the agent is embedded in has selected.
 
-# The capability name reserved for host context, so a host that changes its
+# The plugin name reserved for host context, so a host that changes its
 # selection mid-session can replace exactly this layer and leave the rest.
-HOST_CONTEXT_CAPABILITY = "host-context"
+HOST_CONTEXT_PLUGIN = "host-context"
 
 
-def host_context_capability(context: dict[str, Any] | None) -> Capability | None:
+def host_context_plugin(context: dict[str, Any] | None) -> Plugin | None:
     """The host application's current selection, as a system-prompt layer.
 
     ``None`` when there is nothing to say, so callers can splice the result into
-    an extension list without a special case for the unembedded run.
+    a plugin list without a special case for the unembedded run.
 
     A prompt fragment rather than a message in the conversation, because the
     selection is a fact about the present: rebuilding with a new one leaves no
@@ -239,19 +237,17 @@ def host_context_capability(context: dict[str, Any] | None) -> Capability | None
         "This is the selection as it stands now, and supersedes any identifier "
         "mentioned earlier in the conversation."
     )
-    return Capability(name=HOST_CONTEXT_CAPABILITY, prompt_fragment=fragment)
+    return Plugin(name=HOST_CONTEXT_PLUGIN, prompt_fragment=fragment)
 
 
-def replace_host_context(
-    capabilities: Sequence[Capability], context: dict[str, Any] | None
-) -> list[Capability]:
-    """``capabilities`` with its host-context layer swapped for ``context``.
+def replace_host_context(plugins: Sequence[Plugin], context: dict[str, Any] | None) -> list[Plugin]:
+    """``plugins`` with its host-context layer swapped for ``context``.
 
     The layer goes last; the others keep their order. Where it sits does not
     matter, because prompt fragments are independent sections.
     """
-    others = [cap for cap in capabilities if cap.name != HOST_CONTEXT_CAPABILITY]
-    fresh = host_context_capability(context)
+    others = [plugin for plugin in plugins if plugin.name != HOST_CONTEXT_PLUGIN]
+    fresh = host_context_plugin(context)
     return [*others, fresh] if fresh is not None else others
 
 
@@ -281,14 +277,14 @@ _PY_TYPES: dict[str, type] = {
 }
 
 
-def http_tool_capability(
+def http_tool_plugin(
     name: str,
     specs: Sequence[HttpToolSpec],
     *,
     client: Any | None = None,
     surfaces: tuple[str, ...] = (),
-) -> Capability:
-    """Build a capability whose tools call a host application's HTTP endpoints.
+) -> Plugin:
+    """Build a plugin whose tools call a host application's HTTP endpoints.
 
     ``client`` is an optional ``httpx.AsyncClient`` (or anything with a matching
     async ``post``); when omitted, each call opens and closes its own client.
@@ -296,7 +292,7 @@ def http_tool_capability(
     routines: it sends the specs, and the agent gets tools that POST to them.
     """
     tools = tuple(_http_tool_factory(spec, client) for spec in specs)
-    return Capability(name=name, tools=tools, surfaces=surfaces)
+    return Plugin(name=name, tools=tools, surfaces=surfaces)
 
 
 def _http_tool_factory(spec: HttpToolSpec, client: Any | None) -> ToolFactory:

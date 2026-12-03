@@ -9,7 +9,7 @@ never drifts from what the runner emits.
 The streaming events (``to_wire``) come from the runner's callback; the
 end-of-turn events (interrupts, usage, final text) are built from the
 ``TurnRunResult`` after the turn drains. ``artifact``/``viz``/``ui`` are emitted
-out of band by the server and capability tools.
+out of band by the server and plugin tools.
 
 Import-light on purpose (no FastAPI): the schema can be used and tested without
 loading the web server stack.
@@ -409,7 +409,7 @@ def notice_to_wire(text: str) -> dict[str, Any]:
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """A UI-control command for the front end: an opaque action plus its payload.
 
-    The envelope is fixed; the ``action`` vocabulary belongs to the capability
+    The envelope is fixed; the ``action`` vocabulary belongs to the plugin
     bundle that owns that part of the UI, not to this module.
     """
 
