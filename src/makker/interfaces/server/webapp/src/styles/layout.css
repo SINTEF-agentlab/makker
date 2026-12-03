@@ -1036,6 +1036,70 @@ body.canvas-resizing iframe {
   cursor: default;
 }
 
+/* --- MCP servers dialog ---------------------------------------------------- */
+/* The skills dialog's frame and rows; a row opens in place to show its tools. */
+
+.mcp-note {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.mcp-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.4rem;
+}
+.mcp-server.open {
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.mcp-detail {
+  padding: 0 0.5rem 0.5rem;
+  font-size: 0.8rem;
+}
+.mcp-detail p {
+  margin: 0 0 0.4rem;
+  color: var(--muted);
+}
+.mcp-detail .mcp-reason {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcp-entry {
+  margin: 0 0 0.5rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mcp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.mcp-tools li {
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
+.mcp-allow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  color: var(--muted);
+}
+
 @media (prefers-color-scheme: dark) {
   .skill-note.warn {
     color: #f59e0b;

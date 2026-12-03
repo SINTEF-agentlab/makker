@@ -343,6 +343,8 @@ class _SessionStream:
         if self._busy():
             await self._send(protocol.error_to_wire("a turn is already running"))
             return
+        if await self._refused_while_rebuilding():
+            return
         # Name the session from its first prompt, like the CLI/TUI do, so it reads
         # well in the history list. Idempotent (only the first prompt sets it).
         with contextlib.suppress(Exception):
@@ -353,6 +355,8 @@ class _SessionStream:
     async def _start_decision(self, message: dict[str, Any]) -> None:
         if self._busy():
             await self._send(protocol.error_to_wire("a turn is already running"))
+            return
+        if await self._refused_while_rebuilding():
             return
         if not self._pending:
             await self._send(protocol.error_to_wire("no approval is pending"))
@@ -591,6 +595,16 @@ class _SessionStream:
 
     def _busy(self) -> bool:
         return self._host.busy or (self._turn is not None and not self._turn.done())
+
+    async def _refused_while_rebuilding(self) -> bool:
+        """The MCP servers are starting again, with the agent rebuilt around them: a
+        turn cannot start meanwhile (the host would refuse it without a word)."""
+        if not self._host.rebuilding:
+            return False
+        await self._send(
+            protocol.error_to_wire("wait for the MCP servers to start, then try again")
+        )
+        return True
 
     async def attach(self, websocket: WebSocket) -> None:
         """Send this session's messages to ``websocket`` from now on.

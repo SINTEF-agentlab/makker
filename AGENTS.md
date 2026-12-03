@@ -104,7 +104,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `agent/skills.py`): the files (the state home's `mcp.json`, the workspace's
   `.mcp.json`, `--mcp-config`; last wins), `${VAR}` expansion, checks, and the
   add/remove/enable/allow/trust edits behind `makker mcp`
-  (`interfaces/cli/mcp.py`).
+  (`interfaces/cli/mcp.py`) and the web dialog (`server/routes/mcp.py`).
   `agent/mcp_tools.py` connects them for a session (`McpHub`: one FastMCP client
   per server, one `Capability` named `mcp:<server>` each) and shapes their
   results. `trust.py` keeps what the user agreed a
@@ -135,7 +135,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
   the UI mount; `routes/` holds the REST routers by group (sessions, models,
-  update, artifacts, skills); `stream.py` is the per-session turn WebSocket; `live.py`
+  update, artifacts, skills, mcp); `stream.py` is the per-session turn WebSocket; `live.py`
   the live-plot proxy and popout routes; `replay.py` reads a recorded session
   back for the browser; `deps.py` holds the shared state routes read from
   `app.state`, and `urls.py` the base-path URL helpers. The browser UI is a

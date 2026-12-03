@@ -13,6 +13,7 @@ import type {
   ModelSettings,
   SimDetails,
   SkillsListing,
+  McpListing,
   UpdateStatus,
   VersionInfo,
 } from "./api";
@@ -219,6 +220,9 @@ export interface SessionState {
   // the session's skills (the slash menu and the Skills dialog), and the dialog
   skills: SkillsListing | null;
   skillsOpen: boolean;
+  // the session's MCP servers, and their dialog
+  mcp: McpListing | null;
+  mcpOpen: boolean;
   // the dialog that adds an OpenAI-compatible endpoint
   providersOpen: boolean;
 }
@@ -297,6 +301,8 @@ const initialState: SessionState = {
   update: { open: false, status: null, phase: "idle", lines: [], error: null },
   skills: null,
   skillsOpen: false,
+  mcp: null,
+  mcpOpen: false,
   providersOpen: false,
 };
 
@@ -682,7 +688,13 @@ export function createSessionStore() {
       },
 
       setConfig: (patch) => set(patch),
-      setSession: (id, meta) => set({ sessionId: id, meta }),
+      // Another session's MCP servers are not this one's: the dialog starts over.
+      setSession: (id, meta) =>
+        set((s) =>
+          s.sessionId === id
+            ? { sessionId: id, meta }
+            : { sessionId: id, meta, mcp: null, mcpOpen: false },
+        ),
       setModel: (model) => set({ model }),
       setModelMenu: (modelMenu) => set({ modelMenu }),
       setContextView: (patch) => set((s) => ({ contextView: { ...s.contextView, ...patch } })),

@@ -198,6 +198,38 @@ export interface SkillsListing {
   skills: SkillInfo[];
 }
 
+/** One MCP server as the MCP dialog lists it (`GET /sessions/{id}/mcp`). */
+export interface McpServerInfo {
+  name: string;
+  /** Where its entry is: "user", "project" (this folder's .mcp.json) or "launch". */
+  origin: string;
+  transport: string;
+  /** The command and its arguments, or the URL. */
+  target: string;
+  enabled: boolean;
+  /** False for one this folder's .mcp.json brings that the user has not agreed to. */
+  trusted: boolean;
+  /** Its tools run without asking. */
+  allowed: boolean;
+  /** Its entry, as the file has it, and that entry's digest (what Trust agrees to). */
+  config: Record<string, unknown>;
+  digest: string;
+  /** How it fared in this session: "connected", "failed", "not configured", "off",
+   *  "not trusted", or "" when its entry changed since. */
+  state: string;
+  detail: string;
+  tools: string[];
+}
+
+export interface McpListing {
+  servers: McpServerInfo[];
+  /** The session started without MCP servers: changes count from the next one. */
+  off: boolean;
+  /** Why a config file could not be read, if one could not. */
+  problem: string | null;
+  files: { user: string; project: string };
+}
+
 // Endpoints use unprefixed paths; apply the deployment prefix only at this boundary.
 function request(path: string, init?: RequestInit): Promise<Response> {
   return fetch(withBase(path), init);
@@ -400,6 +432,27 @@ export const api = {
     const resp = await request(`/sessions/${id}/skills/upload`, { method: "POST", body: fd });
     return parseJSON<SkillsListing>(resp);
   },
+
+  mcp: (id: string) => getJSON<McpListing | null>(`/sessions/${id}/mcp`, null),
+
+  addMcpServer: (
+    id: string,
+    server: { name: string; config: Record<string, unknown>; scope: "user" | "project" },
+  ) => postJSON<McpListing>(`/sessions/${id}/mcp`, server),
+
+  changeMcpServer: (
+    id: string,
+    name: string,
+    change: { enabled?: boolean; allowed?: boolean; trusted?: boolean; digest?: string },
+  ) => sendJSON<McpListing>("PATCH", `/sessions/${id}/mcp/${encodeURIComponent(name)}`, change),
+
+  removeMcpServer: (id: string, name: string, scope: "user" | "project") =>
+    sendJSON<McpListing>(
+      "DELETE",
+      `/sessions/${id}/mcp/${encodeURIComponent(name)}?scope=${scope}`,
+    ),
+
+  restartMcp: (id: string) => postJSON<McpListing>(`/sessions/${id}/mcp/restart`, {}),
 
   setSkillEnabled: (id: string, name: string, enabled: boolean) =>
     sendJSON<SkillsListing>("PATCH", `/sessions/${id}/skills/${encodeURIComponent(name)}`, {

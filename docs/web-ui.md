@@ -54,6 +54,12 @@ each off; a click opens one. **Add** uploads a `.zip` of a skill folder or a
 asks the agent to turn the chat into one. See
 [Skills](skills.md).
 
+**MCP servers** in the sidebar (or `/mcp`) lists the [MCP servers](mcp-servers.md)
+the session uses, each with its state and a switch to turn it off; a click shows
+its tools, why it did not start, and whether its tools run without asking. **Add**
+takes a command line, a URL or a pasted JSON entry, for you or for this folder.
+A server this folder's `.mcp.json` brings waits for **Trust**.
+
 The foot of the sidebar names the Makker and simulator versions. When a new
 release or an environment update is due, a link there opens the update dialog,
 which runs the update and reloads the page when it is done (see

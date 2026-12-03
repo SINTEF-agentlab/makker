@@ -197,18 +197,26 @@ def test_mcp_tools_ask_outside_auto_mode_and_one_server_can_be_allowed() -> None
     )
 
 
-def test_a_lasting_allow_is_for_the_users_own_server(tmp_path: Path) -> None:
+def test_a_lasting_allow_is_for_the_users_own_server_and_the_same_program(
+    tmp_path: Path,
+) -> None:
     """``makker mcp allow viewer`` covers the user's viewer, not a folder's server of
-    that name."""
+    that name; a session's allow lasts while the program it was given to does."""
     from makker.mcp_servers import ORIGIN_PROJECT, lasting_allows, set_server_allowed
 
     set_server_allowed("viewer", True)
-    mine = ServerStatus("viewer", "user", "stdio", CONNECTED)
-    theirs = ServerStatus("viewer", ORIGIN_PROJECT, "stdio", CONNECTED)
+    mine = ServerStatus("viewer", "user", "stdio", CONNECTED, digest="a")
+    theirs = ServerStatus("viewer", ORIGIN_PROJECT, "stdio", CONNECTED, digest="b")
     assert lasting_allows([mine]) == ["viewer"]
     assert lasting_allows([theirs]) == []
-    policy = ApprovalPolicy("ask", allowed_servers=lasting_allows([theirs]))
+
+    policy = ApprovalPolicy("ask", allowed_servers=lasting_allows([mine]))
+    policy.allow("mcp:other")
+    policy.reset_servers(keep=["other"], lasting=lasting_allows([theirs]))
     assert policy.needs_approval("mcp__viewer__delete_all", {})
+    assert not policy.needs_approval("mcp__other__x", {})
+    policy.reset_servers(keep=[], lasting=[])
+    assert policy.needs_approval("mcp__other__x", {})
 
 
 # ---------------------------------------------------------------------------
@@ -390,15 +398,21 @@ def _host(tmp_path: Path, hub, responses: list, mode: str = "ask") -> SessionHos
 
     session = _session(tmp_path)
     policy = ApprovalPolicy(mode)
+    saver = InMemorySaver()
     agent, backend = build_agent(
         session,
         model=make_scripted_model([*responses, scripted_final("done")]),
-        checkpointer=InMemorySaver(),
+        checkpointer=saver,
         approval_mode=policy,
         extensions=hub.capabilities(),
     )
     return SessionHost(
-        session=session, agent=agent, backend=backend, approval_mode=policy, surface="tui"
+        session=session,
+        agent=agent,
+        backend=backend,
+        checkpointer=saver,
+        approval_mode=policy,
+        surface="tui",
     )
 
 
@@ -600,6 +614,63 @@ async def test_a_session_starts_the_users_servers(tmp_path: Path, monkeypatch) -
     async with AsyncExitStack() as stack:
         hub, statuses = await _begin_mcp(stack, tmp_path, tmp_path / "session", ())
         assert hub is None and {s.state for s in statuses} == {OFF}
+
+
+async def test_a_server_added_while_the_session_runs_is_used_from_the_next_turn(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """``restart_mcp`` makes a change and starts the servers as their config is then,
+    with the agent rebuilt around their tools; one turned off goes, tools and all. A
+    session allow holds while the program does. No turn, and no second change,
+    starts meanwhile."""
+    import contextlib
+    from types import SimpleNamespace
+
+    import makker.agent.mcp_tools as mcp_tools
+    from makker.session_host import HostBusy
+
+    monkeypatch.setattr(mcp_tools, "_transport", _in_process)
+    host = _host(tmp_path, SimpleNamespace(capabilities=list), [], mode="auto")
+    host.workspace, host._mcp_launch = tmp_path, ()
+    host._exit_stack = contextlib.AsyncExitStack()
+    host._model = make_scripted_model(
+        [_calls(("c1", "mcp__fixture__echo", {"text": "hi"})), scripted_final("done")]
+    )
+    try:
+        [status] = await host.restart_mcp(lambda: add_server("fixture", {"command": "unused"}))
+        assert status.state == CONNECTED and host.mcp_servers == [status]
+        result = await host.drive_turn(lambda: host.runner.run_prompt("go"))
+        assert result.interrupts == []
+        assert _results(host) == [("mcp__fixture__echo", "hi")]
+
+        host.approval.allow("mcp:fixture")
+        await host.restart_mcp()  # the same program: the allow holds
+        assert "mcp:fixture" in host.approval.allowlist
+        await host.restart_mcp(lambda: add_server("fixture", {"command": "other"}))
+        assert "mcp:fixture" not in host.approval.allowlist
+
+        started = asyncio.Event()
+
+        def slow_change() -> None:
+            asyncio.run_coroutine_threadsafe(_set(started), loop)
+            set_server_enabled("fixture", False)
+
+        loop = asyncio.get_running_loop()
+        restart = asyncio.ensure_future(host.restart_mcp(slow_change))
+        await started.wait()
+        assert not host.claim_turn(asyncio.ensure_future(asyncio.sleep(0)))
+        with pytest.raises(HostBusy):
+            await host.restart_mcp()
+        assert [s.state for s in await restart] == [OFF]
+        assert not [c for c in host._extensions if c.name.startswith("mcp:")]
+        recorded = [e for e in host.session.trace.iter_events() if e.kind == schema.MCP_SERVERS]
+        assert len(recorded) == 4
+    finally:
+        await host.aclose()
+
+
+async def _set(event: asyncio.Event) -> None:
+    event.set()
 
 
 def test_a_folders_servers_wait_until_the_user_trusts_them(tmp_path: Path) -> None:

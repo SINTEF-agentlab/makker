@@ -333,7 +333,7 @@ function SkillRow({
   );
 }
 
-function Switch({
+export function Switch({
   checked,
   label,
   onChange,

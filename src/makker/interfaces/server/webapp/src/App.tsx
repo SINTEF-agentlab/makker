@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiKeys } from "./components/ApiKeys";
 import { MoreModels } from "./components/Models";
 import { Providers } from "./components/Providers";
+import { McpServers } from "./components/McpServers";
 import { Skills } from "./components/Skills";
 import { Canvas } from "./components/Canvas";
 import { Composer } from "./components/Composer";
@@ -109,6 +110,7 @@ export function App() {
         </ErrorBoundary>
         <ApiKeys />
         <Skills />
+        <McpServers />
         <Providers />
         <MoreModels />
         <UpdateDialog />

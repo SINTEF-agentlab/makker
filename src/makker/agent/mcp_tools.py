@@ -156,6 +156,7 @@ class McpHub:
                 origin=entry.origin,
                 transport=transport_of(entry.config),
                 state=FAILED,
+                digest=entry.digest,
             )
             server = _Server(entry=entry, status=status)
             self._servers.append(server)

@@ -13,6 +13,7 @@ import {
   type ModelSettingsPatch,
   type SkillInfo,
   type SkillsListing,
+  type McpListing,
   type SysimageChoice,
   type UpdateStatus,
 } from "./api";
@@ -40,6 +41,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "/transcript", hint: "[md]", desc: "download the conversation to share" },
   { name: "/memory", desc: "view the workspace memory" },
   { name: "/skills", desc: "add skills, or turn them on and off" },
+  { name: "/mcp", desc: "add MCP servers, or turn them on and off" },
   { name: "/compact", desc: "summarize older turns to free context" },
   { name: "/add-dir", hint: "<path>", desc: "give the agent another folder" },
 ];
@@ -669,6 +671,8 @@ export class Controller {
         return this.memory();
       case "/skills":
         return this.openSkills();
+      case "/mcp":
+        return this.openMcp();
       case "/compact":
         return this.compact();
       case "/add-dir":
@@ -921,6 +925,40 @@ export class Controller {
     const { sessionId } = this.s;
     if (!sessionId) return this.s.addSysNote("No active session.");
     this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory");
+  }
+
+  // --- MCP servers ----------------------------------------------------------
+
+  openMcp(): void {
+    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    this.store.setState({ mcpOpen: true });
+    void this.refreshMcp();
+  }
+
+  closeMcp(): void {
+    this.store.setState({ mcpOpen: false });
+  }
+
+  async refreshMcp(): Promise<void> {
+    const { sessionId } = this.s;
+    if (!sessionId) return;
+    const mcp = await api.mcp(sessionId);
+    if (mcp && this.s.sessionId === sessionId) this.store.setState({ mcp });
+  }
+
+  /** Run a change to the MCP servers and show the list it answers with. Resolves
+   *  to the server's reason when the change was refused, else null. */
+  async changeMcp(change: (id: string) => Promise<McpListing>): Promise<string | null> {
+    const { sessionId } = this.s;
+    if (!sessionId) return "No active session.";
+    try {
+      const mcp = await change(sessionId);
+      if (this.s.sessionId === sessionId) this.store.setState({ mcp });
+      return null;
+    } catch (e) {
+      void this.refreshMcp(); // what the refusal was about may have changed
+      return failureMessage(e, "Could not change the MCP servers.");
+    }
   }
 
   // --- skills ---------------------------------------------------------------
