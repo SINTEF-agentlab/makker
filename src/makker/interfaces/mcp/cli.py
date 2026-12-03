@@ -1,4 +1,4 @@
-"""``makker mcp``: serve this folder's session to an MCP client over stdin/stdout.
+"""``makker mcp serve``: serve this folder's session to an MCP client over stdin/stdout.
 
 The client starts this command itself, from an entry in its MCP configuration;
 see docs/mcp.md. ``makker.__main__``
@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     from makker.interfaces.mcp.runtime import DEFAULT_WAIT
 
     parser = argparse.ArgumentParser(
-        prog="makker mcp",
+        prog="makker mcp serve",
         description=(
             "Serve this folder's Makker session to another agent over the Model "
             "Context Protocol, on stdin/stdout. An MCP client starts it; it is not "

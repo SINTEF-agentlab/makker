@@ -7,7 +7,7 @@ web UI, the normal way to work:
   ``makker web`` is the same command.
 - ``makker tui [--sim <name>]``         terminal UI.
 - ``makker run "<prompt>" [--sim …]``   one headless turn, then print the result.
-- ``makker mcp [--sim <name>]``         serve the session to another agent over MCP
+- ``makker mcp serve [--sim <name>]``   serve the session to another agent over MCP
   (``makker.__main__`` dispatches it before this module loads; see there).
 
 Setup and utilities:
@@ -65,7 +65,7 @@ with interactive plots and reports, in the browser at the link it prints.
   makker                  Web UI (`makker web` is the same).
   makker tui              Terminal UI.
   makker run "<prompt>"   Run a single turn headlessly and print the result.
-  makker mcp              Serve this folder to another agent over MCP; that
+  makker mcp serve        Serve this folder to another agent over MCP; that
                           agent's MCP settings start it.
 
 The web UI's options (--sim, --port, --model, ...) work with or without `web`;
@@ -146,6 +146,19 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         apply_workspace_flags(args)
         return run_cmd.dispatch(args)
+
+    if argv[0] == "mcp":
+        if argv[1:2] == ["serve"]:  # `makker.__main__` takes this first; tests come here
+            from makker.interfaces.mcp.cli import main as serve
+
+            return serve(argv[2:])
+        print(
+            "usage: makker mcp serve [options]\n"
+            "Serving this folder to another agent over MCP is `makker mcp serve`; "
+            'set the agent\'s MCP entry to run `makker` with the arguments `["mcp", "serve"]`.',
+            file=sys.stderr,
+        )
+        return 2
 
     if argv and argv[0] in init_cmd.INIT_COMMANDS:
         sub = argv[0]

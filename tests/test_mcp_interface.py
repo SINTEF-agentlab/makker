@@ -224,6 +224,18 @@ async def test_an_interrupt_passes_over_a_finished_call_nobody_collected(tmp_pat
     assert "Interrupted job-2 (run_julia)" in _text(stopped)
 
 
+def test_serving_is_makker_mcp_serve(capsys) -> None:
+    # A client still set up with bare `makker mcp` gets a line in its log that
+    # names the command, not a session.
+    from makker.__main__ import main
+
+    assert main(["mcp"]) == 2
+    assert '["mcp", "serve"]' in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["mcp", "serve", "--help"])
+    assert "usage: makker mcp serve" in capsys.readouterr().out
+
+
 def test_a_wait_limit_must_be_positive() -> None:
     from makker.interfaces.mcp.cli import build_parser
 
