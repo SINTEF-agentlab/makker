@@ -45,7 +45,11 @@ dependencies = [
     "tomli-w>=1.2.0",
     # `makker mcp serve` serves the session's tools to another agent (interfaces/mcp).
     # Version 2 of the SDK speaks both the stateless protocol and the older ones.
-    "mcp>=2.2,<3",
+    "mcp>=2.3,<3",
+    # The other way round: the MCP servers a user adds, as tools for Makker's agent
+    # (agent/mcp_tools.py). FastMCP's client half holds the connections, and
+    # langchain.mcp (in langchain) turns their tools into LangChain tools.
+    "fastmcp-slim[client]>=4.2,<5",
     # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
     # and reports render math to MathML without a browser (transcript/math.py).
     "dukpy>=0.6",

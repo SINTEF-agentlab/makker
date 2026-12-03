@@ -24,9 +24,11 @@ export function Approval() {
 
   if (!pending) return null;
   const names = pending.actions.map((a) => a.label || a.name).join(", ");
-  const allowEdits =
-    pending.allowlist.length === 1 && pending.allowlist[0] === "file_edits";
   const canAlwaysAllow = pending.allowed.includes("approve") && pending.allowlist.length > 0;
+  // What "always allow" covers: file edits, or one MCP server (`mcp:<server>`).
+  const allowWhat = pending.allowlist
+    .map((c) => (c === "file_edits" ? "edits" : c.replace(/^mcp:/, "")))
+    .join(", ");
 
   return (
     <div className="approval" ref={ref}>
@@ -61,7 +63,7 @@ export function Approval() {
             title="Approve, and don't ask again for this kind of action this session"
             onClick={() => controller.sendDecision("always_allow")}
           >
-            {allowEdits ? "always allow edits" : "always allow"}
+            {allowWhat ? `always allow ${allowWhat}` : "always allow"}
           </button>
         ) : null}
       </div>

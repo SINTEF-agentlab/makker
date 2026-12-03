@@ -31,6 +31,10 @@ class UserConfig:
     compact_at: int | None = None
     # Skills turned off by name, wherever they are; see ``agent.skills``.
     disabled_skills: tuple[str, ...] = ()
+    # MCP servers turned off by name, wherever they are configured, and those
+    # whose tools run without asking; see ``mcp_servers`` and ``agent.approval``.
+    disabled_mcp_servers: tuple[str, ...] = ()
+    allowed_mcp_servers: tuple[str, ...] = ()
 
 
 def load_user_config() -> UserConfig:
@@ -46,6 +50,11 @@ def load_user_config() -> UserConfig:
     settings = data.get("model_settings")
     compact_at = data.get("compact_at")
     disabled = data.get("disabled_skills")
+
+    def names(key: str) -> tuple[str, ...]:
+        value = data.get(key)
+        return tuple(n for n in value if isinstance(n, str)) if isinstance(value, list) else ()
+
     return UserConfig(
         model=model if isinstance(model, str) else None,
         pinned_models=tuple(m for m in pinned if isinstance(m, str))
@@ -60,6 +69,8 @@ def load_user_config() -> UserConfig:
         disabled_skills=tuple(n for n in disabled if isinstance(n, str))
         if isinstance(disabled, list)
         else (),
+        disabled_mcp_servers=names("disabled_mcp_servers"),
+        allowed_mcp_servers=names("allowed_mcp_servers"),
     )
 
 
@@ -79,9 +90,10 @@ def write_user_config(config: UserConfig) -> Path:
         lines.append(f"pinned_models = [{pinned}]")
     if config.compact_at is not None:
         lines.append(f"compact_at = {int(config.compact_at)}")
-    if config.disabled_skills:
-        names = ", ".join(toml_basic_string(n) for n in config.disabled_skills)
-        lines.append(f"disabled_skills = [{names}]")
+    for key in ("disabled_skills", "disabled_mcp_servers", "allowed_mcp_servers"):
+        if values := getattr(config, key):
+            names = ", ".join(toml_basic_string(n) for n in values)
+            lines.append(f"{key} = [{names}]")
     for model_id, values in sorted(config.model_settings.items()):
         if not values:
             continue

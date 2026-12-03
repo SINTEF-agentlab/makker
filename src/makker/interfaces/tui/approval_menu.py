@@ -10,7 +10,7 @@ from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import Static
 
-from makker.agent.approval import SUPPORTED_APPROVAL_DECISIONS
+from makker.agent.approval import SUPPORTED_APPROVAL_DECISIONS, always_allow_label
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,8 @@ def build_approval_options(
     """Build Approve / always-allow / Reject options for the current interrupt.
 
     ``always_allow`` is what the policy lets this card offer to always allow
-    (``ApprovalPolicy.always_allow_offer``): file edits in the workspace, or nothing.
+    (``ApprovalPolicy.always_allow_offer``): file edits in the workspace, one MCP
+    server, or nothing.
     """
 
     supported = allowed_decisions & SUPPORTED_APPROVAL_DECISIONS
@@ -43,7 +44,7 @@ def build_approval_options(
         if always_allow:
             options.append(
                 ApprovalOption(
-                    label="Yes, and always allow file edits in this workspace",
+                    label=f"Yes, and always allow {always_allow_label(always_allow)}",
                     decision={"type": "approve"},
                     allowlist_categories=always_allow,
                 ),

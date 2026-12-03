@@ -52,6 +52,8 @@ changed per session in the UI.
 | `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one) |
 | `--add-dir <path>` | Add an extra folder the agent can read and edit (repeatable; also runtime `/add-dir`) |
 | `--ephemeral-memory` | Use a throwaway memory directory; nothing persists to workspace memory |
+| `--mcp-config <file>` | Also start the [MCP servers](mcp-servers.md) in this file (repeatable) |
+| `--no-mcp` | Start no MCP servers |
 | `--sysimage` / `--no-sysimage` | Start sessions from the folder's [system image](sysimage.md), or skip it, overriding the folder's setting |
 | `--host <addr>` | Address to bind (default `127.0.0.1`, localhost only) |
 | `--port <n>` | Port to bind (default `8742`) |
@@ -77,6 +79,8 @@ Launches the interactive terminal UI.
 | `--resume [id]` | Resume a session by id or unique prefix; with no value, pick from a list |
 | `--approval-mode ask\|workspace\|auto` | Human-in-the-loop policy |
 | `--ephemeral-memory` | Throwaway memory directory for this session |
+| `--mcp-config <file>` | Also start the [MCP servers](mcp-servers.md) in this file (repeatable) |
+| `--no-mcp` | Start no MCP servers |
 | `--sysimage` / `--no-sysimage` | Start from the folder's [system image](sysimage.md), or skip it, overriding the folder's setting |
 
 ### makker run
@@ -177,6 +181,26 @@ makker skills test my-skill          # its evals/ tests, with it and without it
 `--epochs` (per case, default 1), `--triggers-only` or `--cases-only`,
 `--grader` (the model that judges assertions) and `--log-dir`. See
 [testing a skill](skills.md#testing-a-skill).
+
+## makker mcp
+
+The MCP servers Makker's agent uses: other programs whose tools join every
+session. Changes count from the next session. See [Add MCP servers](mcp-servers.md).
+
+```sh
+makker mcp                                  # each server, started to check it
+makker mcp add viewer -- /path/to/server    # a program; --scope project for this folder
+makker mcp add -t http docs https://example.com/mcp   # a URL (-H 'K: V' for headers)
+makker mcp add-json db '{"command": "/path/to/db-server", "args": ["--read-only"]}'
+makker mcp list --no-connect                # list without starting any
+makker mcp get viewer                       # one server's entry
+makker mcp remove viewer                    # --scope project for this folder's
+makker mcp disable viewer                   # turn off (enable turns it back on)
+makker mcp allow viewer                     # its tools run without asking (ask undoes it)
+makker mcp trust tool                       # start one this folder's .mcp.json brings
+```
+
+`makker mcp serve` is the other direction, [Makker as a server](mcp.md).
 
 ## makker upgrade
 

@@ -47,6 +47,7 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
         "[note | edit [note]]",
     ),
     SlashCommandSpec("/skills", "list the skills Makker uses here; /<skill> calls one up"),
+    SlashCommandSpec("/mcp", "list the MCP servers this session started"),
     SlashCommandSpec(
         "/model",
         "open the model selector, or switch to a given model",

@@ -77,6 +77,8 @@ class SessionLaunchDefaults:
     add_dirs: tuple[Path, ...] = ()
     ephemeral_memory: bool = False
     sysimage: bool | None = None
+    mcp: bool = True
+    mcp_config: tuple[Path, ...] = ()
     # Public URL prefix (e.g. ``/restricted``); see ``Session.base_path``.
     base_path: str = ""
 
@@ -118,6 +120,8 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
             add_dirs=launch.add_dirs,
             ephemeral_memory=launch.ephemeral_memory,
             sysimage=launch.sysimage,
+            mcp=launch.mcp,
+            mcp_config=launch.mcp_config,
         )
         host.session.base_path = launch.base_path
         return host

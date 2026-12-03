@@ -225,15 +225,14 @@ async def test_an_interrupt_passes_over_a_finished_call_nobody_collected(tmp_pat
 
 
 def test_serving_is_makker_mcp_serve(capsys) -> None:
-    # A client still set up with bare `makker mcp` gets a line in its log that
-    # names the command, not a session.
+    # `makker mcp` itself manages the servers Makker uses, as other agents' CLIs do.
     from makker.__main__ import main
 
-    assert main(["mcp"]) == 2
-    assert '["mcp", "serve"]' in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["mcp", "serve", "--help"])
     assert "usage: makker mcp serve" in capsys.readouterr().out
+    assert main(["mcp"]) == 0
+    assert "No MCP servers yet" in capsys.readouterr().out
 
 
 def test_a_wait_limit_must_be_positive() -> None:

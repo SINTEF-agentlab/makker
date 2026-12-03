@@ -42,6 +42,7 @@ from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import (
     ApprovalMode,
     ApprovalPolicy,
+    always_allow_label,
     build_resume_payload,
     pending_allowed_decisions,
 )
@@ -388,7 +389,14 @@ class TUIApp(App[None]):
         if self._warming:
             self.query_one("#status", StatusBar).set_warming(True)
             self.run_worker(self._watch_warmup(), name="warmup-watch")
+        if self._host.mcp_notes:
+            self.run_worker(self._note_mcp_failures(), name="mcp-notes")
         self._refresh_context_status()
+
+    async def _note_mcp_failures(self) -> None:
+        """A line for each MCP server that did not start; the session goes on without it."""
+        for note in self._host.mcp_notes:
+            await self._note(note)
 
     async def _resync_pending(self) -> None:
         """Re-surface an approval the session was paused on when it was left.
@@ -652,8 +660,7 @@ class TUIApp(App[None]):
         option = event.option
         for category in option.allowlist_categories:
             self._approval.allow(category)
-            label = category.replace("_", " ")
-            await self._note(f"Always allow {label} for this session.")
+            await self._note(f"Always allow {always_allow_label([category])} for this session.")
         self._hide_approval_menu()
         await self._resume_pending(option.decision)
 
@@ -1659,6 +1666,17 @@ class TUIApp(App[None]):
         if find_command(head.lower()) is not None:
             return False
         return head[1:] in {skill.name for skill in self._skills()}
+
+    async def _command_mcp(self, _arg: str) -> None:
+        statuses = self._host.mcp_servers
+        lines = [f"- {status.line()}" for status in statuses] or [
+            "None yet. Add one with `makker mcp add <name> -- <command>`."
+        ]
+        lines += ["", "Change them with `makker mcp`; a change counts from the next session."]
+        await self._log.mount(
+            MessageBlock("MCP servers", "system", "\n".join(lines), markdown=True)
+        )
+        self._jump_to_latest()
 
     async def _command_skills(self, _arg: str) -> None:
         sources = skill_sources(

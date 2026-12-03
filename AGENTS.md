@@ -100,6 +100,17 @@ and check on staged `.py` files. To verify the whole tree like CI:
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
   installing or removing one (`makker skills`, `interfaces/cli/skills.py`).
+- `src/makker/mcp_servers.py`: the MCP servers a user adds (no FastMCP, like
+  `agent/skills.py`): the files (the state home's `mcp.json`, the workspace's
+  `.mcp.json`, `--mcp-config`; last wins), `${VAR}` expansion, checks, and the
+  add/remove/enable/allow/trust edits behind `makker mcp`
+  (`interfaces/cli/mcp.py`).
+  `agent/mcp_tools.py` connects them for a session (`McpHub`: one FastMCP client
+  per server, one `Capability` named `mcp:<server>` each) and shapes their
+  results. `trust.py` keeps what the user agreed a
+  folder may start, in the state home. `agent/pictures.py` saves a picture a
+  tool returns as an artifact and shrinks the model's copy (shared with
+  `plot_julia`).
 - `src/makker/eval/skill_tests.py`: a skill's own tests, the Agent Skills
   files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
   tasks, and runs with a skill and without (`makker skills test`,
@@ -233,6 +244,16 @@ silently at runtime. The contacts:
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the
   exact tool set the framework installs, since a bump can add or drop one.
+
+## MCP client beta-surface contacts
+
+`langchain.mcp` is in beta and FastMCP's client moves fast.
+`agent/mcp_tools.py` builds each tool with `langchain.mcp.as_langchain_tool`,
+reads a failed call's text from `_MCPToolExecutionError.tool_content`, and
+hands it a client wrapper whose `call_tool` adds FastMCP's per-call
+`progress_handler`. FastMCP's import gives its logger a terminal handler, which
+`mcp_tools` removes. `test_beta_surfaces_we_rely_on`
+in `tests/test_mcp_servers.py` checks each one.
 
 ## Inspect AI private-surface contact
 

@@ -660,7 +660,7 @@ def build_agent(
         ),
         skills=skills,
         subagents=subagents,
-        interrupt_on=interrupt_on_config(policy),
+        interrupt_on=interrupt_on_config(policy, tools=[tool.name for tool in tools]),
         # Auto-compaction is deepagents' stock SummarizationMiddleware (installed
         # by create_deep_agent); its trigger is sized from the model profile,
         # which _fit_to_budget points at the real loaded window. The

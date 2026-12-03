@@ -51,16 +51,24 @@ const DID: Record<string, [one: string, many: string]> = {
   remember: ["Saved a note", "Saved {n} notes"],
 };
 
+/** The MCP server a tool belongs to: `mcp__<server>__<tool>` (see `mcp_servers.py`). */
+export function mcpServer(name: string | null | undefined): string | null {
+  const match = name?.match(/^mcp__(.+?)__(.+)$/);
+  return match ? match[1] : null;
+}
+
 /** A group's one-line summary: "Read 4 files, searched 2 times, ran Julia". It
- *  counts the calls that ran: one the user declined or stopped did not happen. */
+ *  counts the calls that ran: one the user declined or stopped did not happen.
+ *  An MCP server's tools count together, under the server's name. */
 export function groupSummary(steps: Step[]): string {
   const counts = new Map<string, { n: number; label: string }>();
   for (const step of steps) {
     if (step.kind !== "tool" || step.status === "rejected" || step.status === "stopped") continue;
-    const key = step.name ?? "tool";
+    const server = mcpServer(step.name);
+    const key = server ? `mcp:${server}` : (step.name ?? "tool");
     const seen = counts.get(key);
     if (seen) seen.n += 1;
-    else counts.set(key, { n: 1, label: step.label || key });
+    else counts.set(key, { n: 1, label: server ?? (step.label || key) });
   }
   const phrases = [...counts].map(([name, { n, label }]) => {
     const [one, many] = DID[name] ?? [`Used ${label}`, `Used ${label} {n} times`];

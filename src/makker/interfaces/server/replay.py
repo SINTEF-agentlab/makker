@@ -172,6 +172,12 @@ def replay_events(
             items.append(protocol.compaction_to_wire(COMPACTION_NOTE, ev.payload))
         elif ev.kind == schema.TURN_NO_REPLY:
             items.append(protocol.note_to_wire(schema.NO_REPLY_NOTE))
+        elif ev.kind == schema.MCP_SERVERS:
+            from makker.mcp_servers import ServerStatus, start_notes
+
+            statuses = [ServerStatus.from_payload(s) for s in ev.payload.get("servers") or ()]
+            notes = start_notes(statuses, ev.payload.get("window"))
+            items.extend(protocol.note_to_wire(note) for note in notes)
         elif ev.kind == schema.ARTIFACT:
             items.extend(
                 artifact_wire_events(

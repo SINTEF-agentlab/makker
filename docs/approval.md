@@ -7,7 +7,8 @@ against.
 
 ## What is gated
 
-Four tools require approval (`agent/approval.py`):
+Four tools require approval (`agent/approval.py`), and so does every tool of an
+[MCP server](mcp-servers.md) you add:
 
 | Tool | Action |
 |---|---|
@@ -15,6 +16,7 @@ Four tools require approval (`agent/approval.py`):
 | `write_file` | write a file |
 | `edit_file` | edit a file |
 | `delete` | delete a file or directory (directories recursively) |
+| `mcp__<server>__<tool>` | call a tool of another program |
 
 The gate is implemented as a langgraph interrupt: when the agent calls a
 gated tool, the session's approval policy decides whether this call needs a
@@ -28,17 +30,21 @@ shows them all and one decision answers every one. Every request and decision
 is recorded in the trace (`hitl_request`, `hitl_response`).
 
 A card that holds only edits to files inside the workspace offers "always
-allow file edits" for the rest of the session. Nothing else can be always
-allowed: each shell command and each delete gets its own prompt, and so does
-an edit to a file outside the workspace.
+allow file edits" for the rest of the session, and one that holds only calls to
+one MCP server offers "always allow" for that server. Nothing else can be
+always allowed: each shell command and each delete gets its own prompt, and so
+does an edit to a file outside the workspace. One of your own MCP servers can
+be allowed in every session too (`makker mcp allow <name>`). A server from a
+folder's `.mcp.json` can be allowed for a session only: the same name in
+another folder is another program.
 
 ## Modes
 
 | Mode | Behavior |
 |---|---|
-| `ask` (default) | prompt for all four tools |
+| `ask` (default) | prompt for all of them |
 | `workspace` ("accept edits") | allow `write_file`/`edit_file` inside the workspace; prompt for the rest |
-| `auto` | allow all four |
+| `auto` | allow all |
 
 Set it at launch (`--approval-mode`), with `/approval-mode` in the TUI and
 web UI, or cycle with `Shift+Tab` in the TUI. A folder never sets it, so a

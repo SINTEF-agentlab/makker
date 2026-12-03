@@ -1,4 +1,4 @@
-"""Human-in-the-loop approval for the workspace file and shell tools.
+"""Human-in-the-loop approval for the workspace file and shell tools, and MCP tools.
 
 Every gated tool sits in the graph's ``interrupt_on`` map with a ``when`` check
 that asks the session's :class:`ApprovalPolicy` whether this one call needs a
@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 from langchain.agents.middleware import InterruptOnConfig
 
+from makker.mcp_servers import safe_server_name, server_of, split_tool_name
 from makker.paths import resolve_in_workspace
 
 # Tools that require human approval. Action name → human-readable description
@@ -36,8 +37,24 @@ _APPROVAL_TOOLS: dict[str, str] = {
 # get their own prompt outside auto mode.
 _EDIT_TOOLS = frozenset({"write_file", "edit_file"})
 
-# The one category a session can "always allow".
+# What a session can "always allow": file edits in the workspace, and the tools
+# of one MCP server (``mcp:<server>``). An MCP server is someone else's program,
+# so its tools ask outside auto mode, and the server is the unit a person trusts.
 ALLOWLIST_FILE_EDITS = "file_edits"
+ALLOWLIST_MCP_PREFIX = "mcp:"
+
+
+def always_allow_label(categories: Iterable[str]) -> str:
+    """What an "always allow" choice covers, in words: "file edits in this workspace"."""
+    parts = []
+    for category in sorted(categories):
+        if category == ALLOWLIST_FILE_EDITS:
+            parts.append("file edits in this workspace")
+        elif category.startswith(ALLOWLIST_MCP_PREFIX):
+            parts.append(category[len(ALLOWLIST_MCP_PREFIX) :])
+        else:
+            parts.append(category.replace("_", " "))
+    return ", ".join(parts)
 
 
 class ApprovalMode(StrEnum):
@@ -100,10 +117,14 @@ class ApprovalPolicy:
         *,
         workspace: Path | None = None,
         store: Path | None = None,
+        allowed_servers: Iterable[str] = (),
     ) -> None:
         self.mode = mode if isinstance(mode, ApprovalMode) else parse_approval_mode(mode)
         self._workspace = workspace
         self._allow_edits = False
+        # MCP servers whose tools run unasked: the user's lasting choices, and
+        # those allowed for this session. By the name in their tool names.
+        self._allowed_servers = {safe_server_name(s) for s in allowed_servers}
         # The gate's answers for the turn in progress. Kept in ``store`` (a file
         # beside the session's checkpoints) so that a card left pending when
         # Makker stops is answered, after a restart, as the card that was shown.
@@ -113,15 +134,21 @@ class ApprovalPolicy:
     @property
     def allowlist(self) -> frozenset[str]:
         """The categories this session always allows."""
-        return frozenset({ALLOWLIST_FILE_EDITS}) if self._allow_edits else frozenset()
+        edits = {ALLOWLIST_FILE_EDITS} if self._allow_edits else set()
+        return frozenset(edits | {ALLOWLIST_MCP_PREFIX + s for s in self._allowed_servers})
 
     def allow(self, category: str) -> None:
-        """Always allow ``category`` for the rest of the session (file edits only)."""
+        """Always allow ``category`` for the rest of the session."""
         if category == ALLOWLIST_FILE_EDITS:
             self._allow_edits = True
+        elif category.startswith(ALLOWLIST_MCP_PREFIX):
+            self._allowed_servers.add(safe_server_name(category[len(ALLOWLIST_MCP_PREFIX) :]))
 
     def needs_approval(self, name: str, args: Any) -> bool:
         """Whether a call to tool ``name`` with ``args`` must wait for a person."""
+        server = server_of(name)
+        if server is not None:
+            return self.mode is not ApprovalMode.AUTO and server not in self._allowed_servers
         if name not in _APPROVAL_TOOLS or self.mode is ApprovalMode.AUTO:
             return False
         if name in _EDIT_TOOLS and (self.mode is ApprovalMode.WORKSPACE or self._allow_edits):
@@ -195,12 +222,16 @@ class ApprovalPolicy:
         )
 
     def always_allow_offer(self, value: Any) -> frozenset[str]:
-        """What a card may offer to "always allow": file edits, when that is all it holds.
+        """What a card may offer to "always allow": file edits, or one MCP server.
 
-        Offered only when every action is an edit inside the workspace, so the
-        choice never covers a delete, a shell command, or a file elsewhere.
+        File edits only when every action is an edit inside the workspace, so the
+        choice never covers a delete, a shell command, or a file elsewhere; a
+        server only when every action is a call to that one server.
         """
         actions = _actions(value)
+        servers = {server_of(str(action.get("name") or "")) for action in actions}
+        if actions and len(servers) == 1 and None not in servers:
+            return frozenset({ALLOWLIST_MCP_PREFIX + str(servers.pop())})
         if actions and all(
             action.get("name") in _EDIT_TOOLS and self._in_workspace(action.get("args"))
             for action in actions
@@ -209,15 +240,22 @@ class ApprovalPolicy:
         return frozenset()
 
 
-def interrupt_on_config(policy: ApprovalPolicy | None = None) -> dict[str, InterruptOnConfig]:
+def interrupt_on_config(
+    policy: ApprovalPolicy | None = None, *, tools: Iterable[str] = ()
+) -> dict[str, InterruptOnConfig]:
     """``interrupt_on`` map keyed by tool name (used by `create_deep_agent`).
 
-    With a ``policy``, each tool interrupts only for the calls the policy says
-    need a person; without one, every call interrupts.
+    The file and shell tools, and every MCP tool among ``tools``. With a
+    ``policy``, each tool interrupts only for the calls the policy says need a
+    person; without one, every call interrupts.
     """
 
+    gated = dict(_APPROVAL_TOOLS)
+    for name in tools:
+        if parts := split_tool_name(name):
+            gated[name] = f"Call {parts[1]} on the {parts[0]} MCP server."
     config: dict[str, InterruptOnConfig] = {}
-    for name, description in _APPROVAL_TOOLS.items():
+    for name, description in gated.items():
         config[name] = {"allowed_decisions": ["approve", "reject"], "description": description}
         if policy is not None:
             config[name]["when"] = policy.gate
