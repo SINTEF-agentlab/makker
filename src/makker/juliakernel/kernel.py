@@ -1,16 +1,17 @@
-"""A supervised, persistent Julia runtime with live output and interrupt.
+"""A supervised, persistent code session with live output and interrupt.
 
-``JuliaKernel`` owns one Julia subprocess and talks to it over a single
-loopback-TCP control connection carrying length-prefixed frames: code out,
-live output and one authoritative ``ok``/``err``/``int`` result back per eval
-(see :mod:`.connection` for the framing). Output is captured *inside* the Julia
+A ``Kernel`` owns one subprocess that runs a language's server (``server.jl``
+for ``JuliaKernel``, ``server.py`` for ``PythonKernel``) and talks to it over a
+single loopback-TCP control connection carrying length-prefixed frames: code
+out, live output and one authoritative ``ok``/``err``/``int`` result back per
+eval (see :mod:`.connection` for the framing). Output is captured *inside* the
 process at the fd level, so an eval's result frame arrives only after all of
 its output; completion is one event, ordered by TCP. Evaluation runs
-in-process in that Julia process, so a ``Distributed`` worker pool launched
+in-process in that process, so a Julia ``Distributed`` worker pool launched
 from user code uses it the normal way (the process is the cluster master). The
 kernel is the supervisor: it spawns, interrupts (an ``INT`` frame, then SIGINT
 on POSIX or CTRL_BREAK on Windows), and respawns the process, so a reset never
-takes the surrounding Python session down with it. It counts the processes it
+takes the surrounding session down with it. It counts the processes it
 has started (``generation``), records why the latest one replaced the one
 before (``last_restart``), and tells whoever asked (``on_restart``), so that what
 set the last process up can set the new one up too, before other evals reach it.
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Self
 
-from .config import KernelConfig
+from .config import KernelConfig, LaunchConfig
 from .connection import KernelConnection, KernelDied, PendingEval
 from .result import EvalResult, OnChunk
 from .text import render_terminal_output
@@ -49,9 +50,6 @@ _INTERRUPT_DRAIN_TIMEOUT = 10.0
 # The pipes usually reach EOF a moment before the process is reaped, so allow the
 # exit status a short wait rather than reporting it as unknown.
 _EXIT_STATUS_TIMEOUT = 2.0
-# How much of Julia's own last output to quote back; a crash banner and the top of
-# its backtrace fit, a whole solver log does not.
-_DEATH_TAIL_CHARS = 600
 # Set while the restart callbacks run, so every task they start carries it: their
 # evals set the fresh process up, and so are the ones that do not wait for that.
 _SETTING_UP: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -59,13 +57,44 @@ _SETTING_UP: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
-class JuliaStartupError(RuntimeError):
-    """The Julia process died or never connected before the kernel was ready.
+class KernelStartupError(RuntimeError):
+    """The kernel process died or never connected before the kernel was ready.
 
-    Carries the diagnostic context a bare transport error throws away: which
-    Julia and project were used, the tail of Julia's own stderr (the actual
-    error, usually a package-load failure), and where the full log lives.
+    Carries the diagnostic context a bare transport error throws away: what was
+    launched (``details``, label to value), the tail of the process's own stderr
+    (the actual error, usually a package-load failure), and where the full log
+    lives.
     """
+
+    def __init__(
+        self,
+        summary: str,
+        *,
+        language: str,
+        details: dict[str, object],
+        stderr_tail: str = "",
+        log_file: Path | None = None,
+    ) -> None:
+        self.summary = summary
+        self.language = language
+        self.details = details
+        self.stderr_tail = stderr_tail
+        self.log_file = log_file
+        super().__init__(self.format())
+
+    def format(self) -> str:
+        lines = [f"{self.language} failed to start before the kernel was ready: {self.summary}"]
+        lines.extend(f"  {label + ':':<14} {value}" for label, value in self.details.items())
+        if self.stderr_tail.strip():
+            lines.append(f"  {self.language} said:")
+            lines.extend(f"    {line}" for line in self.stderr_tail.strip().splitlines()[-40:])
+        if self.log_file is not None:
+            lines.append(f"  {'full log:':<14} {self.log_file}")
+        return "\n".join(lines)
+
+
+class JuliaStartupError(KernelStartupError):
+    """A Julia kernel that did not start: which Julia and project were used."""
 
     def __init__(
         self,
@@ -76,44 +105,46 @@ class JuliaStartupError(RuntimeError):
         stderr_tail: str = "",
         log_file: Path | None = None,
     ) -> None:
-        self.summary = summary
         self.julia_executable = julia_executable
         self.julia_project = julia_project
-        self.stderr_tail = stderr_tail
-        self.log_file = log_file
-        super().__init__(self.format())
-
-    def format(self) -> str:
-        lines = [
-            f"Julia failed to start before the kernel was ready: {self.summary}",
-            f"  julia:         {self.julia_executable}",
-            f"  julia project: {self.julia_project if self.julia_project else '(default)'}",
-        ]
-        if self.stderr_tail.strip():
-            lines.append("  Julia said:")
-            lines.extend(f"    {line}" for line in self.stderr_tail.strip().splitlines()[-40:])
-        if self.log_file is not None:
-            lines.append(f"  full log:      {self.log_file}")
-        return "\n".join(lines)
+        super().__init__(
+            summary,
+            language="Julia",
+            details={
+                "julia": julia_executable,
+                "julia project": julia_project if julia_project else "(default)",
+            },
+            stderr_tail=stderr_tail,
+            log_file=log_file,
+        )
 
 
 @dataclass(frozen=True)
 class KernelRestart:
-    """When a fresh Julia process replaced a running one, and why."""
+    """When a fresh kernel process replaced a running one, and why."""
 
     at: float  # wall-clock time (``time.time()``) the fresh process was ready
-    reason: str  # completes "Julia restarted because ..."
+    reason: str  # completes "<language> restarted because ..."
 
 
 # Told of each restart; may return an awaitable that sets the fresh process up.
 RestartCallback = Callable[[KernelRestart], Awaitable[object] | None]
 
 
-class JuliaKernel:
-    """A ``JuliaSession``-compatible persistent Julia runtime."""
+class Kernel:
+    """The supervisor of one persistent code session, whatever its language.
 
-    def __init__(self, config: KernelConfig | None = None) -> None:
-        self._config = config or KernelConfig()
+    A subclass names the language and says how its server is launched.
+    """
+
+    language = ""  # as written in messages: "Julia", "Python"
+    interrupt_error = ""  # the error text of an interrupted eval
+    # How much of the process's own last output to quote back on a death; a crash
+    # banner and the top of its backtrace fit, a whole solver log does not.
+    death_tail_chars = 600
+
+    def __init__(self, config: LaunchConfig) -> None:
+        self._config = config
         self._proc: asyncio.subprocess.Process | None = None
         self._listener: socket.socket | None = None
         self._conn: KernelConnection | None = None
@@ -158,7 +189,7 @@ class JuliaKernel:
 
     @property
     def generation(self) -> int:
-        """How many Julia processes this kernel has started; a change means the
+        """How many processes this kernel has started; a change means the
         session's state (variables, packages, live plots) was lost."""
         return self._generation
 
@@ -188,17 +219,17 @@ class JuliaKernel:
         return remove
 
     async def reset(self) -> EvalResult:
-        """Respawn a fresh Julia process (cooperative; never raises)."""
+        """Respawn a fresh process (cooperative; never raises)."""
         with contextlib.suppress(BaseException):
             await self._teardown(graceful=True)
         await self._spawn()
         self._restarted("it was reset")
-        return EvalResult(output="Julia restarted with a fresh session.")
+        return EvalResult(output=f"{self.language} restarted with a fresh session.")
 
     async def restart(self, reason: str = "it was restarted") -> None:
         """Force the process down (SIGKILL) and respawn, ignoring responsiveness.
 
-        ``reason`` completes "Julia restarted because ..." in ``last_restart``.
+        ``reason`` completes "<language> restarted because ..." in ``last_restart``.
         """
         await self._teardown(graceful=False)
         await self._spawn()
@@ -219,7 +250,10 @@ class JuliaKernel:
                     # The restart has happened either way; a broken callback is
                     # reported the way asyncio reports one, and the rest still hear.
                     asyncio.get_running_loop().call_exception_handler(
-                        {"message": "a Julia restart callback failed", "exception": exc}
+                        {
+                            "message": f"a {self.language} restart callback failed",
+                            "exception": exc,
+                        }
                     )
         finally:
             _SETTING_UP.reset(token)
@@ -234,14 +268,15 @@ class JuliaKernel:
     async def interrupt(self) -> bool:
         """Try to soft-interrupt the running eval; return whether a signal was sent.
 
-        The eval cancels as an ``InterruptException`` while the session and its
-        loaded state survive. On POSIX that's SIGINT to the kernel's own process
-        group (``start_new_session`` isolated it from ours). On Windows there is no
-        per-process SIGINT, but ``CTRL_BREAK_EVENT`` to the kernel's process group
-        (created via ``CREATE_NEW_PROCESS_GROUP``) reaches Julia's console handler,
-        which — with ``exit_on_sigint(false)``, set in server.jl — delivers the same
-        catchable ``InterruptException`` rather than killing the process. Both stay
-        off our own process group, so the agent is never hit.
+        The eval cancels as the language's interrupt exception while the session
+        and its loaded state survive. On POSIX that's SIGINT to the kernel's own
+        process group (``start_new_session`` isolated it from ours). On Windows
+        there is no per-process SIGINT, but ``CTRL_BREAK_EVENT`` to the kernel's
+        process group (created via ``CREATE_NEW_PROCESS_GROUP``) reaches the
+        server's handler (Julia's console handler with ``exit_on_sigint(false)``,
+        Python's ``SIGBREAK`` handler), which delivers the same catchable
+        exception rather than killing the process. Both stay off our own process
+        group, so the agent is never hit.
 
         Returns ``False`` only if no signal could be sent (e.g. no console to
         target on Windows); the caller then restarts to stop a runaway eval.
@@ -253,9 +288,10 @@ class JuliaKernel:
             if os.name == "nt":
                 proc.send_signal(signal.CTRL_BREAK_EVENT)
             else:
-                # The whole process group, not just the master: Distributed
-                # workers an ensemble spawned must see the interrupt too, or a
-                # compute-bound worker outlives the drain window and forces a
+                # The whole process group, not just the master: the processes
+                # the code started (Distributed workers of an ensemble, a
+                # simulator run as a child) must see the interrupt too, or a
+                # compute-bound one outlives the drain window and forces a
                 # full restart. ``start_new_session`` made the kernel its own
                 # group leader, so pgid == pid.
                 os.killpg(proc.pid, signal.SIGINT)
@@ -272,7 +308,7 @@ class JuliaKernel:
         cleaned output plus the structured value/error.
         """
         if self._proc is None:
-            raise RuntimeError("JuliaKernel must be used inside an `async with` block")
+            raise RuntimeError(f"{type(self).__name__} must be used inside an `async with` block")
         self._evals += 1
         try:
             while True:
@@ -292,12 +328,14 @@ class JuliaKernel:
             if self._setting_up():
                 return None
             # Checked under the lock: an eval queued behind a cancelled one can find
-            # that the cancel's recovery restarted Julia, with a new connection.
+            # that the cancel's recovery restarted the process, with a new connection.
             if not self.running:
                 # Every call after a death lands here, so it explains itself the same
                 # way the one that witnessed the death does; otherwise only the first
                 # caller learns why and the rest see a bare "not running".
-                raise await self._explain_death(KernelDied("the Julia kernel exited unexpectedly"))
+                raise await self._explain_death(
+                    KernelDied(f"the {self.language} kernel exited unexpectedly")
+                )
             conn = self._conn
             assert conn is not None
             pending = conn.begin_eval(on_chunk)
@@ -328,7 +366,7 @@ class JuliaKernel:
         return self._build_result(status, payload, pending)
 
     async def _explain_death(self, exc: KernelDied) -> KernelDied:
-        """Restate a kernel death with the exit status and Julia's last output.
+        """Restate a kernel death with the exit status and the process's last output.
 
         The transport only knows that the connection went away, which leaves a
         crash, an out-of-memory kill and a plain exit indistinguishable to the
@@ -345,7 +383,7 @@ class JuliaKernel:
         parts = [f"{exc}: {describe_exit(code)}"]
         tail = self._conn.stderr_tail.decode("utf-8", "replace").strip() if self._conn else ""
         if tail:
-            parts.append(f"Julia's last output:\n{tail[-_DEATH_TAIL_CHARS:]}")
+            parts.append(f"{self.language}'s last output:\n{tail[-self.death_tail_chars :]}")
         if self._config.stderr_file is not None:
             parts.append(f"Full log: {self._config.stderr_file}")
         return KernelDied("\n".join(parts))
@@ -419,7 +457,7 @@ class JuliaKernel:
         if status == "int":
             return EvalResult(
                 output="\n".join(parts),
-                error="InterruptException: evaluation was interrupted",
+                error=self.interrupt_error,
                 stdout=out,
                 stderr=err,
                 interrupted=True,
@@ -474,15 +512,14 @@ class JuliaKernel:
             )
         except FileNotFoundError as exc:
             await self._teardown(graceful=False)  # close the listener / stderr log we opened
-            raise JuliaStartupError(
-                f"`{command}` is not on PATH",
-                julia_executable=self._config.julia_executable,
-                julia_project=self._config.julia_project,
-            ) from exc
+            raise self._startup_error(f"`{command}` is not on PATH", log=False) from exc
 
         assert self._proc.stdout is not None and self._proc.stderr is not None
         self._conn = KernelConnection(
-            self._proc.stdout, self._proc.stderr, stderr_fh=self._stderr_fh
+            self._proc.stdout,
+            self._proc.stderr,
+            stderr_fh=self._stderr_fh,
+            language=self.language,
         )
         self._watch_task = asyncio.create_task(self._watch_proc(self._proc, self._conn))
 
@@ -490,19 +527,16 @@ class JuliaKernel:
             conn = await self._accept_control(loop, port)
             await self._conn.attach_control(conn)
             await self._await_ready()
-        except JuliaStartupError:
+        except KernelStartupError:
             await self._teardown(graceful=False)
             raise
         except BaseException as exc:
-            tail = self._conn.stderr_tail.decode("utf-8", "replace") if self._conn else ""
+            error = self._startup_error(
+                f"the {self.language} process exited before it was ready "
+                f"(see {self.language} output below)"
+            )
             await self._teardown(graceful=False)
-            raise JuliaStartupError(
-                "the Julia process exited before it was ready (see Julia output below)",
-                julia_executable=self._config.julia_executable,
-                julia_project=self._config.julia_project,
-                stderr_tail=tail,
-                log_file=self._config.stderr_file,
-            ) from exc
+            raise error from exc
         self._generation += 1
 
     async def _accept_control(self, loop: asyncio.AbstractEventLoop, port: int) -> socket.socket:
@@ -518,15 +552,11 @@ class JuliaKernel:
             accept.cancel()
             dead.cancel()
             why = (
-                "the Julia process exited" if self._conn.closed.is_set() else "timed out connecting"
+                f"the {self.language} process exited"
+                if self._conn.closed.is_set()
+                else "timed out connecting"
             )
-            raise JuliaStartupError(
-                f"{why} before the control channel came up",
-                julia_executable=self._config.julia_executable,
-                julia_project=self._config.julia_project,
-                stderr_tail=self._conn.stderr_tail.decode("utf-8", "replace"),
-                log_file=self._config.stderr_file,
-            )
+            raise self._startup_error(f"{why} before the control channel came up")
         dead.cancel()
         conn, _ = accept.result()
         return conn
@@ -540,19 +570,9 @@ class JuliaKernel:
             async with asyncio.timeout(self._config.startup_timeout):
                 token = await self._conn.ready_token()
         except TimeoutError:
-            raise JuliaStartupError(
-                "timed out waiting for the control handshake",
-                julia_executable=self._config.julia_executable,
-                julia_project=self._config.julia_project,
-                stderr_tail=self._conn.stderr_tail.decode("utf-8", "replace"),
-                log_file=self._config.stderr_file,
-            ) from None
+            raise self._startup_error("timed out waiting for the control handshake") from None
         if token != self._token:
-            raise JuliaStartupError(
-                "the control handshake failed (token mismatch)",
-                julia_executable=self._config.julia_executable,
-                julia_project=self._config.julia_project,
-            )
+            raise self._startup_error("the control handshake failed (token mismatch)", log=False)
 
     async def _watch_proc(self, proc: asyncio.subprocess.Process, conn: KernelConnection) -> None:
         with contextlib.suppress(Exception):
@@ -590,6 +610,57 @@ class JuliaKernel:
         self._proc = None
         self._token = ""
 
+    def _startup_error(self, summary: str, *, log: bool = True) -> KernelStartupError:
+        """The startup failure ``summary`` with what was launched; with the
+        process's own last output and its log too, unless ``log`` is off (a
+        failure that output says nothing about)."""
+        tail = ""
+        if log and self._conn is not None:
+            tail = self._conn.stderr_tail.decode("utf-8", "replace")
+        return self._describe_startup_error(
+            summary, stderr_tail=tail, log_file=self._config.stderr_file if log else None
+        )
+
+    def _describe_startup_error(
+        self, summary: str, *, stderr_tail: str, log_file: Path | None
+    ) -> KernelStartupError:
+        raise NotImplementedError
+
+    def _build_launch(self, port: int) -> tuple[str, list[str], dict[str, str]]:
+        """The command, its arguments and the environment of the kernel process."""
+        raise NotImplementedError
+
+    def _launch_env(self) -> dict[str, str]:
+        """The inherited environment with the config's changes and the token."""
+        cfg = self._config
+        env = {key: value for key, value in os.environ.items() if key not in cfg.env_remove}
+        if cfg.env:
+            env.update(cfg.env)
+        env["JK_TOKEN"] = self._token
+        return env
+
+
+class JuliaKernel(Kernel):
+    """A ``JuliaSession``-compatible persistent Julia runtime."""
+
+    language = "Julia"
+    interrupt_error = "InterruptException: evaluation was interrupted"
+    _config: KernelConfig
+
+    def __init__(self, config: KernelConfig | None = None) -> None:
+        super().__init__(config or KernelConfig())
+
+    def _describe_startup_error(
+        self, summary: str, *, stderr_tail: str, log_file: Path | None
+    ) -> JuliaStartupError:
+        return JuliaStartupError(
+            summary,
+            julia_executable=self._config.julia_executable,
+            julia_project=self._config.julia_project,
+            stderr_tail=stderr_tail,
+            log_file=log_file,
+        )
+
     def _build_launch(self, port: int) -> tuple[str, list[str], dict[str, str]]:
         cfg = self._config
         args: list[str] = []
@@ -600,13 +671,7 @@ class JuliaKernel:
         args.append(f"--threads={_thread_flag(cfg.threads)}")
         args.extend(cfg.extra_args)
         args.extend([str(_SERVER_JL), str(port)])
-
-        env = {key: value for key, value in os.environ.items() if key not in cfg.env_remove}
-        if cfg.env:
-            env.update(cfg.env)
-        env["JK_TOKEN"] = self._token
-
-        return cfg.julia_executable, args, env
+        return cfg.julia_executable, args, self._launch_env()
 
 
 def _keep_previous_log(log: Path) -> None:

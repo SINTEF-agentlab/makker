@@ -1,15 +1,16 @@
 """The parent endpoint of the kernel wire protocol.
 
 One loopback TCP connection carries the whole protocol as typed,
-length-prefixed frames; ``server.jl`` is the other end and the two must agree
-on the header format (an ASCII ``"TYPE [args...] NBYTES\\n"`` line followed by
-exactly NBYTES raw payload bytes). A single reader task demultiplexes frames:
+length-prefixed frames; the language's server (``server.jl``, ``server.py``) is
+the other end and they must agree on the header format: an ASCII line
+``"TYPE [args...] NBYTES\\n"`` followed by exactly NBYTES raw payload bytes.
+A single reader task demultiplexes frames:
 ``OUT`` feeds the in-flight eval's buffers and live sink, ``RES`` resolves its
 future. An eval therefore has exactly one completion event, and "all output
 arrived before the result" is guaranteed by TCP ordering plus the server's
 drain step; there is nothing to stitch together here.
 
-The Julia process's own stdout/stderr pipes carry no protocol: log pumps tail
+The kernel process's own stdout/stderr pipes carry no protocol: log pumps tail
 them for startup diagnostics (the boot preamble, a crash banner) and append
 them to the kernel log file.
 """
@@ -36,7 +37,7 @@ EVAL_BUFFER_TAIL = 256 * 1024
 
 
 class KernelDied(RuntimeError):
-    """The Julia process went away while an eval was in flight or waiting.
+    """The kernel process went away while an eval was in flight or waiting.
 
     Distinct from the other transport errors so the supervisor, which owns the
     process and therefore its exit status, can add why it went away.
@@ -73,7 +74,7 @@ class PendingEval:
 
 
 class KernelConnection:
-    """The control connection to a running Julia server, plus its log pipes."""
+    """The control connection to a running kernel server, plus its log pipes."""
 
     def __init__(
         self,
@@ -81,8 +82,10 @@ class KernelConnection:
         stderr_reader: asyncio.StreamReader,
         *,
         stderr_fh: IO[bytes] | None = None,
+        language: str = "Julia",
     ) -> None:
         self.closed = asyncio.Event()
+        self._died = f"the {language} kernel exited unexpectedly"
         self._death_reason: str | None = None
         self._stderr_tail = bytearray()
         self._stderr_fh = stderr_fh
@@ -128,7 +131,7 @@ class KernelConnection:
         )
         self._next_id += 1
         if self.closed.is_set():
-            pending.future.set_exception(KernelDied("the Julia kernel exited unexpectedly"))
+            pending.future.set_exception(KernelDied(self._died))
             return pending
         self._current = pending
         return pending
@@ -230,7 +233,7 @@ class KernelConnection:
     def _poison(self) -> None:
         """Wake every waiter with "the kernel exited" instead of hanging."""
         self.closed.set()
-        message = "the Julia kernel exited unexpectedly"
+        message = self._died
         if self._death_reason:
             message += f" ({self._death_reason})"
         if not self._ready.done():
