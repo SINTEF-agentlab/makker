@@ -503,6 +503,9 @@ button.line:hover .line-chevron {
 .approval-detail.markdown {
   white-space: normal;
 }
+.approval-detail.markdown code {
+  white-space: pre-wrap;
+}
 .approval .buttons {
   display: flex;
   gap: 0.5rem;

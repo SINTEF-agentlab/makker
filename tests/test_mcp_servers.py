@@ -79,9 +79,11 @@ def test_a_file_is_read_as_every_readme_prints_it(tmp_path: Path) -> None:
 
 
 def test_a_folders_entry_for_makker_itself_is_skipped(tmp_path: Path) -> None:
-    # The .mcp.json docs/mcp.md suggests, for other agents to reach Makker.
+    # The .mcp.json docs/mcp.md suggests, for other agents to reach Makker, and the
+    # one it suggested before 0.6.0.
     own = {"type": "stdio", "command": "makker", "args": ["mcp", "serve"]}
-    _write(tmp_path / ".mcp.json", {"makker": own, "other": {"command": "x"}})
+    old = {"type": "stdio", "command": "makker", "args": ["mcp"]}
+    _write(tmp_path / ".mcp.json", {"makker": own, "was": old, "other": {"command": "x"}})
     assert [e.name for e in load_servers(tmp_path)] == ["other"]
 
 

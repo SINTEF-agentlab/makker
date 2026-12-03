@@ -311,13 +311,14 @@ def load_servers(
 
 
 def serves_makker(config: Mapping[str, Any]) -> bool:
-    """Whether an entry starts Makker's own server (``makker mcp serve``)."""
+    """Whether an entry starts Makker's own server: ``makker mcp serve``, or
+    ``makker mcp`` as it was before 0.6.0."""
     command, args = config.get("command"), config.get("args")
     return (
         isinstance(command, str)
-        and Path(command).stem == "makker"
+        and Path(command).stem.lower() == "makker"
         and isinstance(args, list)
-        and args[:2] == ["mcp", "serve"]
+        and args[:1] == ["mcp"]
     )
 
 

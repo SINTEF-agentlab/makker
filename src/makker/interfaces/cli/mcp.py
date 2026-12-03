@@ -145,7 +145,7 @@ def main(argv: list[str]) -> int:
     if args.verb == "serve":  # options before it: `makker mcp --workspace X serve`
         print("error: serve's options go after it: makker mcp serve [options]", file=sys.stderr)
         return 2
-    if args.verb is None and (args.old_serve or not sys.stdin.isatty()):
+    if args.verb is None and (args.old_serve or not (sys.stdin and sys.stdin.isatty())):
         print(
             "error: Makker's own MCP server is `makker mcp serve` (an agent set up for "
             "Makker before 0.6.0 runs `makker mcp`); `makker mcp list` lists the servers "
