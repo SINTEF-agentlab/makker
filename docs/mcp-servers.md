@@ -104,11 +104,19 @@ yourself is trusted as you add it. Adding a program from the web UI starts it on
 the computer Makker runs on, which anyone who can use that web UI could already
 do through the agent.
 
+## Sign in
+
+A server that needs you to sign in (OAuth) fails at the start of a session with
+`makker mcp login <name>`. That command opens the server's sign-in page in a
+browser on the computer Makker runs on, and keeps the result in `mcp-auth/` in
+Makker's data folder, a folder only you can read. Sessions use it from then on
+and renew it as needed; a session never opens a sign-in page itself, and when
+the server stops taking the sign-in, its calls fail with the same command.
+`makker mcp logout <name>` forgets it. A server that takes a fixed token instead
+gets it in `headers`.
+
 ## Not supported yet
 
 A server that asks you a question in the middle of a call (elicitation) or asks
 Makker's model for a completion (sampling) is told no, and the call fails. Its
 prompts and resources are not offered either: only its tools.
-
-Nor can Makker sign in to a server (OAuth). One that takes a fixed token gets it
-in `headers`.

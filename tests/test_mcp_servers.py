@@ -8,6 +8,7 @@ import io
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -703,6 +704,94 @@ def test_a_folders_servers_wait_until_the_user_trusts_them(tmp_path: Path) -> No
     assert load_servers(tmp_path)[0].trusted
 
 
+async def test_a_server_behind_a_sign_in_waits_for_makker_mcp_login(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A session never starts a sign-in: a server that wants one fails with the
+    command to run, having registered no client and opened no browser. ``makker
+    mcp login`` signs in once, in a browser; sessions use and renew it from then on."""
+    import httpx
+
+    import mcp_oauth_server
+    from makker.agent import mcp_tools
+    from makker.mcp_servers import sign_in_folder, sign_in_hint
+
+    opened: list[str] = []
+
+    def browser(url: str) -> bool:  # a browser that signs in as soon as it opens
+        opened.append(url)
+        threading.Thread(target=httpx.get, args=(url,), kwargs={"follow_redirects": True}).start()
+        return True
+
+    monkeypatch.setattr("webbrowser.open", browser)
+    with mcp_oauth_server.serve() as (url, provider):
+        entry = ServerEntry("guarded", {"type": "http", "url": url})
+
+        async def check() -> ServerStatus:
+            hub = await _hub(tmp_path, [entry], transport=mcp_tools._transport, budget=10)
+            await hub.aclose()
+            return hub.statuses[0]
+
+        refused = await check()
+        assert refused.state == FAILED and refused.detail == sign_in_hint("guarded")
+        assert opened == [] and provider.clients == {}
+
+        provider.lasts = 1
+        assert await mcp_tools.sign_in(entry, tmp_path) == ["secret"]
+        assert len(opened) == 1 and any(sign_in_folder().rglob("*.json"))
+        await asyncio.sleep(1.2)
+        provider.lasts = 3600
+        assert (await check()).state == CONNECTED  # renewed, as the access ran out
+        assert len(provider.tokens) == 2
+
+        # The server takes the sign-in back: the session stops at its refusal, even
+        # with the client's registration gone from the store, which would otherwise
+        # have it register a new one.
+        from fastmcp.client.auth.oauth import TokenStorageAdapter
+
+        stored = TokenStorageAdapter(mcp_tools._token_store(), url)
+        await stored._storage_client_info.delete(key=stored._get_client_info_cache_key())
+        clients = len(provider.clients)
+        provider.tokens.clear()
+        provider.refresh.clear()
+        assert (await check()).detail == sign_in_hint("guarded")
+        assert len(provider.clients) == clients and len(opened) == 1
+
+        # The same in the middle of a session: the call says what to run.
+        assert await mcp_tools.sign_in(entry, tmp_path) == ["secret"]
+        hub = await _hub(tmp_path, [entry], transport=mcp_tools._transport, budget=10)
+        try:
+            [(_, secret)] = hub._servers[0].tools
+            provider.tokens.clear()
+            with pytest.raises(Exception, match="makker mcp login guarded"):
+                await secret.coroutine()
+        finally:
+            await hub.aclose()
+
+        # The tokens are kept under the URL without its trailing "/", as FastMCP binds it.
+        slashed = await mcp_tools._with_sign_in("guarded", {"url": url + "/"})
+        assert isinstance(slashed["auth"], mcp_tools._StoredSignIn)
+        assert await mcp_tools.sign_out(ServerEntry("guarded", {"url": url + "/"}), tmp_path)
+        assert (await check()).state == FAILED
+        assert len(opened) == 2  # signing out never sends a session to the browser
+
+
+def test_a_refusal_without_a_bearer_challenge_may_want_a_key() -> None:
+    import httpx2
+
+    from makker.agent.mcp_tools import _refusal
+    from makker.mcp_servers import sign_in_hint
+
+    def answer(status: int, challenge: str = "") -> httpx2.Response:
+        return httpx2.Response(status, headers={"WWW-Authenticate": challenge} if challenge else {})
+
+    assert _refusal(answer(401, 'Bearer resource_metadata="x"'), "s") == sign_in_hint("s")
+    assert _refusal(answer(401), "s") == sign_in_hint("s", asked=False)
+    assert _refusal(answer(403, 'Bearer error="insufficient_scope"'), "s") == sign_in_hint("s")
+    assert _refusal(answer(403), "s") is None
+    assert _refusal(answer(200), "s") is None
+
+
 # ---------------------------------------------------------------------------
 # The command
 
@@ -779,3 +868,13 @@ def test_beta_surfaces_we_rely_on() -> None:
     assert "tool_content" in inspect.signature(_MCPToolExecutionError).parameters
     # Progress: the call `as_langchain_tool` makes, given a handler per call.
     assert "progress_handler" in inspect.signature(Client.call_tool).parameters
+    # Signing in: the flow a session cuts short, where it reloads the store, the
+    # browser step, and where the tokens and the authorization server are kept.
+    from fastmcp.client.auth import OAuth
+    from fastmcp.client.auth.oauth import TokenStorageAdapter
+    from mcp.client.auth.oauth2 import OAuthContext
+
+    assert {"async_auth_flow", "_initialize", "redirect_handler"} <= set(vars(OAuth))
+    assert "_initialized" in inspect.getsource(OAuth.__mro__[1])
+    assert {"get_tokens", "clear"} <= set(vars(TokenStorageAdapter))
+    assert "oauth_metadata" in OAuthContext.__dataclass_fields__

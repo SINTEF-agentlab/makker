@@ -198,6 +198,7 @@ makker mcp remove viewer                    # --scope project for this folder's
 makker mcp disable viewer                   # turn off (enable turns it back on)
 makker mcp allow viewer                     # its tools run without asking (ask undoes it)
 makker mcp trust tool                       # start one this folder's .mcp.json brings
+makker mcp login docs                       # sign in, in a browser (logout forgets it)
 ```
 
 `makker mcp serve` is the other direction, [Makker as a server](mcp.md).

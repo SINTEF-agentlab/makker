@@ -185,6 +185,19 @@ def user_config_file() -> Path:
     return state_home() / USER_FILE
 
 
+def sign_in_folder() -> Path:
+    """Where ``makker mcp login`` keeps a server's sign-in (OAuth tokens)."""
+    return state_home() / "mcp-auth"
+
+
+def sign_in_hint(name: str, *, asked: bool = True) -> str:
+    """What to tell the user when a server turns Makker away. ``asked``: it asked for
+    a sign-in; otherwise it may want a key instead."""
+    if asked:
+        return f"it needs you to sign in: `makker mcp login {name}`"
+    return f"it turned Makker away: give it a key in `headers`, or `makker mcp login {name}`"
+
+
 def project_config_file(workspace: Path) -> Path:
     return workspace / PROJECT_FILE
 
