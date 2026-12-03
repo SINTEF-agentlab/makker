@@ -92,7 +92,7 @@ core. `build_agent` assembles:
 
 1. **Base** — the always-present tools (`run_julia`, `plot_julia`, memory, …) and
    the shared + active-simulator skill directories.
-2. **Simulator** — the active `SimulatorAdapter`'s skills, subagents, and domain
+2. **Simulator** — the active `Plugin`'s skills, subagents, and domain
    prompt (see "Simulators are data").
 3. **Surface** — the front end driving the session (`tui`, `web`, `cli`). It
    selects which plugins apply and tunes a few surface-specific tools and
@@ -114,7 +114,7 @@ tools over HTTP).
 Simulators are discovered separately by the registry (`simulators/registry.py`),
 which collects adapters from two sources: **bundled** subpackages under
 `makker.simulators` (found with `pkgutil`) and **installed** packages that
-publish a `SimulatorAdapter` under the `makker.simulators` entry-point group;
+publish a `Plugin` under the `makker.simulators` entry-point group;
 an installed adapter overrides a bundled one of the same name. A broken or
 invalid adapter (bad import, empty name, missing env template) warns and is
 skipped, never fatal, and the same holds for a broken plugin.

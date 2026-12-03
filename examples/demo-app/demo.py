@@ -25,7 +25,6 @@ from langchain_core.tools import tool
 
 from makker.plugins.base import Plugin
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 from makker.simulators.env_setup import prepare_workspace_env
 from makker.trace import schema
 from makker.workspace import resolve_julia_project
@@ -43,7 +42,7 @@ _PROMPT_FRAGMENT = (
     "user can also move that control themselves, which you will be told about."
 )
 
-DEMO_ADAPTER = SimulatorAdapter(
+DEMO_ADAPTER = Plugin(
     name="demo",
     display_name="DemoSim",
     module_dir=DEMO_DIR,

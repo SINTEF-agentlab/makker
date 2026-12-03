@@ -1,7 +1,7 @@
 """Build the per-session system prompt.
 
 Everything Makker adds to the model's system prompt is assembled here,
-deterministically from the ``SimulatorAdapter`` and the session's display
+deterministically from the ``Plugin`` and the session's display
 capability; Deep Agents appends its built-in BASE prompt after it. Each
 behavioral rule is stated exactly once; the per-provider ``HarnessProfile``
 registered in ``agent.builder`` carries no prompt text, only the
@@ -13,11 +13,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
 
 def assemble_session_prompt(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     *,
     open_windows: bool = True,
     resumed: bool = False,
@@ -75,7 +75,7 @@ def python_note() -> str:
     )
 
 
-def assemble_mcp_instructions(adapter: SimulatorAdapter | None, *, workspace: Path) -> str:
+def assemble_mcp_instructions(adapter: Plugin | None, *, workspace: Path) -> str:
     """What another agent's model is told about Makker's MCP server.
 
     That agent has its own system prompt and its own file and shell tools, so this
@@ -197,7 +197,7 @@ def _display_note(open_windows: bool) -> str:
     )
 
 
-def _source_note(adapter: SimulatorAdapter, primary_source: str | Path) -> str:
+def _source_note(adapter: Plugin, primary_source: str | Path) -> str:
     """State the simulator package's already-resolved source path.
 
     So the agent greps/reads it directly instead of paying ``using <Sim>`` just to
@@ -216,7 +216,7 @@ def _source_note(adapter: SimulatorAdapter, primary_source: str | Path) -> str:
     )
 
 
-def _tool_guide(adapter: SimulatorAdapter) -> str:
+def _tool_guide(adapter: Plugin) -> str:
     return (
         "You operate in the user's *workspace* (their current working "
         "directory). Two tool families:\n"

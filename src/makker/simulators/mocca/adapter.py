@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
-MOCCA = SimulatorAdapter(
+MOCCA = Plugin(
     name="mocca",
     display_name="Mocca",
     module_dir=Path(__file__).resolve().parent,

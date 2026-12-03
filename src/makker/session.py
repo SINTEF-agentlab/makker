@@ -16,7 +16,7 @@ from typing import Any
 from makker.context_budget import ContextBudget
 from makker.julia.session import JuliaSession
 from makker.paths import session_output_dir, workspace_state_dir
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 from makker.simulators.warmup import WarmPackage
 from makker.trace import TraceLog
 from makker.trace.schema import (
@@ -303,7 +303,7 @@ class Session:
     state_dir: Path
     output_dir: Path
     trace: TraceLog
-    simulator: SimulatorAdapter
+    simulator: Plugin
     session_id: str
     ephemeral_memory: bool = False
     # Whether the agent gets the user's own skills (their folders under the home
@@ -377,7 +377,7 @@ class Session:
         cls,
         *,
         julia: JuliaSession,
-        simulator: SimulatorAdapter,
+        simulator: Plugin,
         session_id: str | None = None,
         state_root: Path | None = None,
         ephemeral_memory: bool = False,
@@ -420,7 +420,7 @@ class Session:
         cls,
         *,
         julia: JuliaSession,
-        simulator: SimulatorAdapter,
+        simulator: Plugin,
         session_id: str,
         state_root: Path | None = None,
         ephemeral_memory: bool = False,

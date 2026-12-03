@@ -19,15 +19,15 @@ import shutil
 import pytest
 
 from makker.juliakernel import JuliaKernel, KernelConfig
+from makker.plugins.base import Plugin
 from makker.simulators import registry
-from makker.simulators.base import SimulatorAdapter
 
 pytestmark = pytest.mark.integration
 
 _ADAPTERS = [registry.get(name) for name in registry.names()]
 
 
-def _env_ready(adapter: SimulatorAdapter) -> bool:
+def _env_ready(adapter: Plugin) -> bool:
     env = adapter.julia_env_template_path
     return (
         shutil.which("julia") is not None
@@ -37,7 +37,7 @@ def _env_ready(adapter: SimulatorAdapter) -> bool:
 
 
 @pytest.mark.parametrize("adapter", _ADAPTERS, ids=[a.name for a in _ADAPTERS])
-async def test_simulator_env_loads(adapter: SimulatorAdapter) -> None:
+async def test_simulator_env_loads(adapter: Plugin) -> None:
     env = adapter.julia_env_template_path
     if not _env_ready(adapter):
         pytest.skip(f"{adapter.name} env not instantiated (run `Pkg.instantiate()` on {env})")
@@ -75,7 +75,7 @@ def warm_display():
     [a for a in _ADAPTERS if a.warm_package],
     ids=[a.name for a in _ADAPTERS if a.warm_package],
 )
-async def test_simulator_warm_package_loads(adapter: SimulatorAdapter, warm_display) -> None:
+async def test_simulator_warm_package_loads(adapter: Plugin, warm_display) -> None:
     """The env's warm package (and so GLMakie) actually loads.
 
     ``using <Sim>`` alone stays green when the GL half of the env failed to
@@ -100,7 +100,7 @@ async def test_simulator_warm_package_loads(adapter: SimulatorAdapter, warm_disp
     [a for a in _ADAPTERS if a.warm_package],
     ids=[a.name for a in _ADAPTERS if a.warm_package],
 )
-async def test_simulator_warm_workload_runs(adapter: SimulatorAdapter, warm_display) -> None:
+async def test_simulator_warm_workload_runs(adapter: Plugin, warm_display) -> None:
     """The warm package's workload still runs, so its bake is not a silent no-op.
 
     ``@compile_workload`` has to swallow exceptions: a context-less precompile
@@ -138,7 +138,7 @@ end"""
     [a for a in _ADAPTERS if a.warm_package],
     ids=[a.name for a in _ADAPTERS if a.warm_package],
 )
-async def test_a_reset_comes_back_warm(adapter: SimulatorAdapter, tmp_path, monkeypatch) -> None:
+async def test_a_reset_comes_back_warm(adapter: Plugin, tmp_path, monkeypatch) -> None:
     """A reset returns the session to how it started, not to a bare Julia.
 
     The warm-up binds GLMakie into ``Main``, which plotting code calls ``Figure``

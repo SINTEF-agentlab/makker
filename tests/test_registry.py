@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from makker.plugins.base import Plugin
 from makker.simulators import registry
-from makker.simulators.base import SimulatorAdapter
 
 
 def test_known_simulators_are_discovered() -> None:
@@ -16,7 +16,7 @@ def test_known_simulators_are_discovered() -> None:
 
 def test_get_returns_the_adapter() -> None:
     adapter = registry.get("jutuldarcy")
-    assert isinstance(adapter, SimulatorAdapter)
+    assert isinstance(adapter, Plugin)
     assert adapter.name == "jutuldarcy"
 
 
@@ -29,7 +29,7 @@ def test_unknown_simulator_raises() -> None:
         registry.get("does-not-exist")
 
 
-def _adapter(tmp_path, name: str) -> SimulatorAdapter:
+def _adapter(tmp_path, name: str) -> Plugin:
     from makker.lab.fakes import make_fake_adapter
 
     adapter = make_fake_adapter(tmp_path, name=name, display_name=name.title())

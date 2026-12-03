@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
-BATTMO = SimulatorAdapter(
+BATTMO = Plugin(
     name="battmo",
     display_name="BattMo",
     module_dir=Path(__file__).resolve().parent,

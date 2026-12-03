@@ -273,7 +273,7 @@ def _env_with(ws: Path, project: str) -> Path:
 
 
 def _second_simulator(tmp_path: Path):
-    from makker.simulators.base import SimulatorAdapter
+    from makker.plugins.base import Plugin
 
     module = tmp_path / "second"
     (module / "julia_env" / "MakkerSecond").mkdir(parents=True)
@@ -285,7 +285,7 @@ def _second_simulator(tmp_path: Path):
         '[sources]\nMakkerSecond = {path = "MakkerSecond"}\n',
         encoding="utf-8",
     )
-    return SimulatorAdapter(
+    return Plugin(
         name="second",
         display_name="Second",
         module_dir=module,

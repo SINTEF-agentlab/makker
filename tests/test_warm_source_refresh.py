@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from makker import workspace
+from makker.plugins.base import Plugin
 from makker.simulators import env_setup
-from makker.simulators.base import SimulatorAdapter
 from makker.workspace import (
     PRECOMPILE_MARKER,
     WARM_SOURCE_MARKER,
@@ -132,11 +132,9 @@ def test_recopy_ignores_paths_the_env_names_itself(tmp_path, template, shared_pk
     assert (env / "MakkerSim" / "src" / "warm.jl").read_text() == "# warm v1\n"
 
 
-def _adapter(template: Path, monkeypatch: pytest.MonkeyPatch) -> SimulatorAdapter:
-    monkeypatch.setattr(
-        SimulatorAdapter, "julia_env_template_path", property(lambda _self: template)
-    )
-    return SimulatorAdapter(
+def _adapter(template: Path, monkeypatch: pytest.MonkeyPatch) -> Plugin:
+    monkeypatch.setattr(Plugin, "julia_env_template_path", property(lambda _self: template))
+    return Plugin(
         name="test",
         display_name="Test",
         module_dir=template.parent,
@@ -239,7 +237,7 @@ def test_failed_refresh_restores_previous_sources_and_markers(
         raise env_setup.EnvSetupError("resolve failed")
 
     monkeypatch.setattr(env_setup, "resolve_and_instantiate", failed_resolve)
-    adapter = SimulatorAdapter(
+    adapter = Plugin(
         name="test",
         display_name="Test",
         module_dir=template.parent,
@@ -247,9 +245,7 @@ def test_failed_refresh_restores_previous_sources_and_markers(
         primary_package="MakkerSim",
         domain_hints="",
     )
-    monkeypatch.setattr(
-        SimulatorAdapter, "julia_env_template_path", property(lambda _self: template)
-    )
+    monkeypatch.setattr(Plugin, "julia_env_template_path", property(lambda _self: template))
 
     env_setup._refresh_warm_sources(adapter, tmp_path, env, "test")
 

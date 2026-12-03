@@ -11,6 +11,10 @@ an installed package's entry points (``discover_plugins``), or built from a
 host application's declarative tool specs (``http_tool_plugin``). The first
 two carry in-process Python tools; the third lets an application in any language
 expose its own routines over HTTP.
+
+A simulator is a plugin too: one that names the Julia packages a session
+loads and a folder with its ``julia_env/`` and ``skills/`` (see
+``makker.simulators``). A project's first simulator leads its session.
 """
 
 from __future__ import annotations
@@ -95,8 +99,36 @@ class Plugin:
     surfaces: tuple[str, ...] = ()
     branding: Branding | None = None
 
+    # What a simulator adds to the above. Its folder (``module_dir``) holds
+    # ``julia_env/`` (the env template with its warm package) and ``skills/``.
+    display_name: str = ""
+    module_dir: Path | None = None
+    package_imports: tuple[str, ...] = ()
+    primary_package: str = ""
+    # Short orientation for the system prompt.
+    domain_hints: str = ""
+    # Plausibility ranges for the session reviewer (the critic prompt).
+    review_hints: str = ""
+    # The env's warm package (``"MakkerJutulDarcy"``), loaded in the background at
+    # session start; its baked solve and plot make the first call fast. Empty
+    # means no warm-up.
+    warm_package: str = ""
+    # Starter tasks for a welcome screen, phrased as a user would. The first
+    # should simulate and plot, so a new user sees the whole loop.
+    example_prompts: tuple[str, ...] = ()
 
-def simulator_layer(adapter: Any) -> Plugin:
+    @property
+    def julia_env_template_path(self) -> Path:
+        assert self.module_dir is not None, f"{self.name} is not a simulator"
+        return self.module_dir / "julia_env"
+
+    @property
+    def skills_dir(self) -> Path:
+        assert self.module_dir is not None, f"{self.name} is not a simulator"
+        return self.module_dir / "skills"
+
+
+def simulator_layer(adapter: Plugin) -> Plugin:
     """A simulator beside the session's first, as a layer: its skills, its hints and
     its warm package."""
     hints = str(adapter.domain_hints or "").strip()

@@ -10,8 +10,8 @@ from makker.agent.builder import build_backend, skill_sources
 from makker.agent.prompts import assemble_session_prompt
 from makker.lab.fakes import make_fake_adapter
 from makker.paths import SHARED_SKILLS_DIR
+from makker.plugins.base import Plugin
 from makker.simulators import registry
-from makker.simulators.base import SimulatorAdapter
 
 
 def test_registry_lists_known_simulators() -> None:
@@ -22,7 +22,7 @@ def test_registry_lists_known_simulators() -> None:
 
 
 def test_assemble_session_prompt_includes_runtime_context(tmp_path: Path) -> None:
-    adapter = SimulatorAdapter(
+    adapter = Plugin(
         name="testsim",
         display_name="TestSim",
         module_dir=tmp_path,
@@ -52,7 +52,7 @@ def test_assemble_session_prompt_hands_over_resolved_source_path(tmp_path: Path)
     # When the simulator package's source path is resolved at session start, the
     # prompt states it directly so the agent reads it without `using <Sim>;
     # pkgdir(<Sim>)` (which would load the package just to find a known path).
-    adapter = SimulatorAdapter(
+    adapter = Plugin(
         name="testsim",
         display_name="TestSim",
         module_dir=tmp_path,

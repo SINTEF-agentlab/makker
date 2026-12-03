@@ -7,7 +7,7 @@ folder on its own and the agent code reads it generically.
 ```
 <name>/
   __init__.py         # exports the adapter
-  adapter.py          # SimulatorAdapter instance
+  adapter.py          # Plugin instance
   julia_env/          # Project.toml + Makker<Sim>/ warm package
   skills/             # one folder per skill, each with a SKILL.md
 ```
@@ -31,9 +31,9 @@ edit and no core code to change.
 
 ```python
 from pathlib import Path
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
-MYSIM = SimulatorAdapter(
+MYSIM = Plugin(
     name="mysim",
     display_name="MySim",
     module_dir=Path(__file__).resolve().parent,
@@ -51,7 +51,7 @@ the agent is told it can `using`, and `primary_package` is what `doctor`
 checks is actually resolved in the env. `example_prompts` are starter tasks the
 web UI offers on its welcome screen (optional; lead with a simulate-and-plot
 one). Adapters can also contribute simulator subagents through
-`subagent_factories`.
+`subagents`.
 
 That is all the registration needed: dropping the folder in place is enough for
 the registry to find it.

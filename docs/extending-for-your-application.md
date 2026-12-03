@@ -26,13 +26,13 @@ small pieces of glue.
 A simulator is a folder with an adapter, skill markdown, and a Julia environment
 template (see [adding a simulator](adding-a-simulator.md) for the folder's
 contents). To ship one from your own package, lay it out the same way inside your
-package and publish its `SimulatorAdapter` under the `makker.simulators`
+package and publish its `Plugin` under the `makker.simulators`
 entry-point group:
 
 ```
 mypackage/
   mysim/
-    adapter.py        # MYSIM = SimulatorAdapter(name="mysim", module_dir=Path(__file__).parent, ...)
+    adapter.py        # MYSIM = Plugin(name="mysim", module_dir=Path(__file__).parent, ...)
     skills/           # your SKILL.md folders
     julia_env/        # Project.toml (+ optional warm package)
 ```

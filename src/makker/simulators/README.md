@@ -5,7 +5,7 @@ self-contained:
 
 ```
 simulators/<name>/
-  adapter.py          # the SimulatorAdapter instance, exported from __init__.py
+  adapter.py          # the Plugin instance, exported from __init__.py
   julia_env/          # Project.toml + Makker<Sim>/ warm package
   skills/             # one sub-folder per skill, each with a SKILL.md
 ```
@@ -16,7 +16,7 @@ of the active simulator.
 ## Adding a new simulator
 
 1. Create `simulators/<name>/`.
-2. Write `adapter.py` exporting a `SimulatorAdapter`. Set
+2. Write `adapter.py` exporting a `Plugin`. Set
    `module_dir = Path(__file__).resolve().parent` — the base class derives
    `julia_env_template_path` and `skills_dir` from that.
 3. Add `julia_env/Project.toml` with the deps the agent should be able to

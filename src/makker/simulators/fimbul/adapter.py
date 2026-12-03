@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
-FIMBUL = SimulatorAdapter(
+FIMBUL = Plugin(
     name="fimbul",
     display_name="Fimbul",
     module_dir=Path(__file__).resolve().parent,

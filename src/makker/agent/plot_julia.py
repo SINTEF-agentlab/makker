@@ -38,8 +38,8 @@ from makker.agent import plot_julia_src as jl
 from makker.agent.pictures import model_image_block
 from makker.agent.tool_output import error_reply_tool
 from makker.paths import workspace_root
+from makker.plugins.base import Plugin
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, artifact_payload
 
@@ -67,7 +67,7 @@ def _truncate(text: str | None, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-async def _load_plot_backend(session: Session, adapter: SimulatorAdapter) -> str | None:
+async def _load_plot_backend(session: Session, adapter: Plugin) -> str | None:
     """Load GLMakie and the capture helpers into the REPL once per session.
 
     Returns an error string, or ``None`` on success. The error is actionable when
@@ -117,7 +117,7 @@ async def _load_agent_runtime(session: Session) -> str | None:
 WEB_BACKENDS = "import CairoMakie, WGLMakie, Bonito; using WGLMakie"
 
 
-async def _load_web_plot_backend(session: Session, adapter: SimulatorAdapter) -> str | None:
+async def _load_web_plot_backend(session: Session, adapter: Plugin) -> str | None:
     """Load the web plotting backends once: WGLMakie + Bonito, plus GLMakie.
 
     The web surface builds and renders figures with WGLMakie. The shared

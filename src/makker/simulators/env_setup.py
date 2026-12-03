@@ -30,7 +30,7 @@ import tomli_w
 
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.paths import workspace_root
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 from makker.workspace import (
     PRECOMPILE_MARKER,
     SHARED_JULIA_PACKAGE_DIRNAME,
@@ -286,7 +286,7 @@ def note_warm_load_failure(project: Path, error: str) -> None:
 
 
 def bootstrap_workspace(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     *,
     workspace: Path | None = None,
     source_path: Path | None = None,
@@ -316,7 +316,7 @@ def bootstrap_workspace(
 
 
 def _bootstrap_workspace_unlocked(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     *,
     workspace: Path,
     source_path: Path | None = None,
@@ -365,7 +365,7 @@ def _bootstrap_workspace_unlocked(
 
 @contextmanager
 def _local_source_compat(
-    adapter: SimulatorAdapter, workspace: Path, project: Path, source_path: Path | None
+    adapter: Plugin, workspace: Path, project: Path, source_path: Path | None
 ) -> Iterator[None]:
     """Let a simulator checkout's own compat decide; roll back on failure.
 
@@ -533,13 +533,13 @@ def _run_pkg(project: Path, cmds: list[str], *, capture: bool = False, echo: boo
 
 
 def prepare_workspace_env(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     *,
     workspace: Path,
     julia_project: Path,
     sim_name: str | None = None,
     dependencies: Sequence[Path] | None = None,
-    also: Sequence[SimulatorAdapter] = (),
+    also: Sequence[Plugin] = (),
 ) -> dict[str, str]:
     """Make the workspace's Julia env ready for ``adapter`` before launch.
 
@@ -567,9 +567,7 @@ def prepare_workspace_env(
         )
 
 
-def pending_env_preparation(
-    adapter: SimulatorAdapter, workspace: Path, julia_project: Path
-) -> str | None:
+def pending_env_preparation(adapter: Plugin, workspace: Path, julia_project: Path) -> str | None:
     """What :func:`prepare_workspace_env` would still do to a managed env before its
     first session: ``"packages"`` when its packages are to change (the in-env Makker
     runtime or the template moved on, or the simulator is not resolved yet),
@@ -632,12 +630,12 @@ def _workspace_env_lock(workspace: Path):
 
 
 def _prepare_workspace_env_unlocked(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     workspace: Path,
     julia_project: Path,
     sim_name: str | None,
     dependencies: Sequence[Path] | None,
-    also: Sequence[SimulatorAdapter] = (),
+    also: Sequence[Plugin] = (),
 ) -> dict[str, str]:
     if not is_workspace_env_ready(workspace):
         # Implicit auto-bootstrap (without dev or precompile; those are init's job).
@@ -672,7 +670,7 @@ _RESOLVE_AS_INSTALLED = (
 )
 
 
-def add_simulator_to_env(other: SimulatorAdapter, ws: Path, julia_project: Path) -> str | None:
+def add_simulator_to_env(other: Plugin, ws: Path, julia_project: Path) -> str | None:
     """Bring another simulator's packages into a working env; why not, or ``None``.
 
     Nothing the env already has changes version: the other simulator fits beside
@@ -714,7 +712,7 @@ def why_unsatisfiable(error: str) -> str:
 
 
 def check_env_versions(
-    adapter: SimulatorAdapter, workspace: Path, julia_project: Path, sim_name: str | None
+    adapter: Plugin, workspace: Path, julia_project: Path, sim_name: str | None
 ) -> None:
     """Refuse a managed env whose simulator is older than this install supports.
 
@@ -742,9 +740,7 @@ def check_env_versions(
     )
 
 
-def newer_simulator_note(
-    adapter: SimulatorAdapter, workspace: Path, julia_project: Path
-) -> str | None:
+def newer_simulator_note(adapter: Plugin, workspace: Path, julia_project: Path) -> str | None:
     """A note when the env runs simulator packages newer than this install was made for.
 
     Not a refusal: a simulator developer trying an unreleased or just-released
@@ -766,7 +762,7 @@ def newer_simulator_note(
 
 
 def upgrade_env(
-    adapter: SimulatorAdapter, workspace: Path, julia_project: Path, sim_name: str | None
+    adapter: Plugin, workspace: Path, julia_project: Path, sim_name: str | None
 ) -> None:
     """Move a managed env forward to the installed template, keeping added packages.
 
@@ -806,7 +802,7 @@ def upgrade_env(
             mark_warm_source(julia_project, template)
 
 
-def _foreign_simulator(julia_project: Path, adapter: SimulatorAdapter) -> str | None:
+def _foreign_simulator(julia_project: Path, adapter: Plugin) -> str | None:
     """Display name of the simulator this env was built for, when ``adapter`` can't share it.
 
     The template stamp names the simulator that last prepared the env, so a
@@ -840,9 +836,7 @@ def _foreign_simulator(julia_project: Path, adapter: SimulatorAdapter) -> str | 
     return None
 
 
-def _rebuild_managed_env(
-    adapter: SimulatorAdapter, ws: Path, sim_name: str | None, *, reason: str
-) -> None:
+def _rebuild_managed_env(adapter: Plugin, ws: Path, sim_name: str | None, *, reason: str) -> None:
     """Replace the managed workspace env with the active simulator's template."""
 
     _info(
@@ -868,7 +862,7 @@ def _warn_rebuild(pkg: str, sim_name: str | None, exc: Exception) -> None:
 
 
 def _sync_workspace_env(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     ws: Path,
     julia_project: Path,
     sim_name: str | None,
@@ -958,7 +952,7 @@ def _sync_project_dependencies(julia_project: Path, dependencies: Sequence[Path]
 
 
 def _refresh_warm_sources(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     ws: Path,
     julia_project: Path,
     sim_name: str | None,
@@ -1046,7 +1040,7 @@ def _warm_source_targets(julia_project: Path) -> list[Path]:
 
 
 def _ensure_simulator_installed(
-    adapter: SimulatorAdapter, ws: Path, julia_project: Path, sim_name: str | None
+    adapter: Plugin, ws: Path, julia_project: Path, sim_name: str | None
 ) -> None:
     """Install the simulator package if the env declares but never resolved it.
 
@@ -1080,7 +1074,7 @@ def _ensure_simulator_installed(
         _rebuild_managed_env(adapter, ws, sim_name, reason="could not be resolved")
 
 
-def _reconcile_env_template(adapter: SimulatorAdapter, ws: Path, julia_project: Path) -> None:
+def _reconcile_env_template(adapter: Plugin, ws: Path, julia_project: Path) -> None:
     """Record that the managed env now matches the installed template.
 
     By the time this runs, the env has passed the version check (an older simulator

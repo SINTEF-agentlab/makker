@@ -62,7 +62,6 @@ from makker.plugins.base import (
     select_for_surface,
 )
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 from makker.trace import TraceRecorder
 from makker.trace.schema import MODEL, model_payload
 
@@ -488,7 +487,7 @@ def _summarizer(model: Any, backend: Any, budget: ContextBudget) -> Any:
 
 
 def _primary_source_path(
-    adapter: SimulatorAdapter,
+    adapter: Plugin,
     package_sources: Sequence[PackageSource] | None,
 ) -> Path | None:
     """The simulator's primary-package source dir from the resolved sources, if any.
@@ -630,9 +629,7 @@ def build_agent(
         if isinstance(approval_mode, ApprovalPolicy)
         else ApprovalPolicy(approval_mode)
     )
-    subagents = [
-        factory(session) for factory in session.simulator.subagent_factories
-    ] + collect_subagents(active, session)
+    subagents = collect_subagents(active, session)
     skills = skill_sources(
         session.simulator, plugins=collect_skill_dirs(active), user_skills=session.user_skills
     )

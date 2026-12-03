@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
-JUTULDARCY = SimulatorAdapter(
+JUTULDARCY = Plugin(
     name="jutuldarcy",
     display_name="JutulDarcy",
     module_dir=Path(__file__).resolve().parent,

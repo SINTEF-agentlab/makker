@@ -34,7 +34,7 @@ from pathlib import Path
 import yaml
 
 from makker.paths import SHARED_SKILLS_DIR, state_home, workspace_root
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 from makker.user_config import load_user_config, write_user_config
 
 AGENTS_SKILLS = Path(".agents", "skills")
@@ -67,7 +67,7 @@ def project_skills_dir(workspace: Path | None = None) -> Path:
 
 
 def skill_sources(
-    adapter: SimulatorAdapter | None,
+    adapter: Plugin | None,
     *,
     plugins: Iterable[Source] = (),
     workspace: Path | None = None,
@@ -195,7 +195,7 @@ def winning_skills(skills: Iterable[Skill]) -> list[Skill]:
 
 
 def skill_index(
-    adapter: SimulatorAdapter | None,
+    adapter: Plugin | None,
     *,
     workspace: Path | None = None,
     user_skills: bool = True,

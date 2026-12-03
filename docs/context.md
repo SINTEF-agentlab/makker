@@ -108,7 +108,7 @@ model (a `model` event). The window comes from:
 Subagents are the structural answer for context-heavy sub-tasks: a subagent runs
 in its own context window and returns a result, so the parent's context pays for
 the conclusion, not the exploration. The seam exists per simulator
-(`subagent_factories`); a general source-exploration subagent (so that browsing
+(`subagents`); a general source-exploration subagent (so that browsing
 installed package source never enters the main context at all) is the planned
 next step.
 

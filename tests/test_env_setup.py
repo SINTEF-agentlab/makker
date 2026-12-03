@@ -14,13 +14,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from makker.plugins.base import Plugin
 from makker.simulators import env_setup
-from makker.simulators.base import SimulatorAdapter
 from makker.workspace import WARM_SOURCE_MARKER, workspace_julia_env
 
 
-def _adapter(module_dir: Path) -> SimulatorAdapter:
-    return SimulatorAdapter(
+def _adapter(module_dir: Path) -> Plugin:
+    return Plugin(
         name="test",
         display_name="Test",
         module_dir=module_dir,

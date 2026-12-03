@@ -36,7 +36,7 @@ from langgraph.types import Command
 from makker.julia.session import EvalResult
 from makker.juliakernel.kernel import KernelRestart, RestartCallback
 from makker.juliakernel.result import OutputChunk
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 from makker.trace import Event
 
 
@@ -715,10 +715,10 @@ def make_fake_adapter(
     display_name: str = "FakeSim",
     package: str = "FakePkg",
     warm_package: str = "",
-) -> SimulatorAdapter:
+) -> Plugin:
     module_dir = tmp_path / "sim"
     (module_dir / "skills").mkdir(parents=True, exist_ok=True)
-    return SimulatorAdapter(
+    return Plugin(
         name=name,
         display_name=display_name,
         module_dir=module_dir,

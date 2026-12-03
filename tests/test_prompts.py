@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from makker.agent.prompts import assemble_session_prompt
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins.base import Plugin
 
 
-def _adapter(tmp_path: Path) -> SimulatorAdapter:
-    return SimulatorAdapter(
+def _adapter(tmp_path: Path) -> Plugin:
+    return Plugin(
         name="test",
         display_name="Test",
         module_dir=tmp_path,

@@ -10,7 +10,7 @@ to verify the change did anything, is most of the work.
 | A rule that must always hold | System prompt ground rules (`agent/prompts.py`) |
 | Domain knowledge for a kind of task | A skill (`simulators/*/skills/`, `shared_skills/`) |
 | Behavior that must be guaranteed, not requested | A tool that does the right thing (`agent/tools.py`) |
-| A separate context for a sub-task | A subagent (adapter `subagent_factories`) |
+| A separate context for a sub-task | A subagent (adapter `subagents`) |
 | Facts about one user's setup or preferences | Workspace memory (the agent maintains it) |
 | The simulator's own ergonomics | Upstream change to the package |
 
@@ -40,7 +40,7 @@ discipline is the weakest version of every one of these.
 
 ## Subagents
 
-An adapter can contribute subagents via `subagent_factories`: each factory
+An adapter can contribute subagents via `subagents`: each factory
 takes the session and returns a deepagents subagent spec. Use one when a
 sub-task benefits from its own context window and toolset (a long literature
 lookup, a parameter sweep with noisy output). None of the bundled simulators

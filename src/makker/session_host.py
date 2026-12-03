@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
     from makker.plugins.base import Plugin
     from makker.session import Session
-    from makker.simulators.base import SimulatorAdapter
 
 
 # Sizing a local model is worth a note once it has taken this long: a model
@@ -547,7 +546,7 @@ class SessionHost:
     async def start(
         cls,
         *,
-        simulator: SimulatorAdapter,
+        simulator: Plugin,
         surface: str,
         model: str | None = None,
         session_id: str | None = None,
@@ -634,7 +633,9 @@ class SessionHost:
         # offering tools from: the env is per workspace, not per surface, and it
         # would otherwise be re-resolved each time the workspace is opened
         # differently.
-        all_plugins = [*discover_plugins(), *plugins] if discover else list(plugins)
+        # The simulator leads the list, so what it adds as a plugin (tools,
+        # subagents, Julia dependencies) is read like any other's.
+        all_plugins = [simulator, *(discover_plugins() if discover else ()), *plugins]
         dependency_paths = collect_dependency_paths(all_plugins)
         workspace_config = load_workspace_config(ws)
         # The project's plugin folders. Each is a layer of the agent, and one

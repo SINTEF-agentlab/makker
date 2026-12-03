@@ -115,7 +115,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
   tasks, and runs with a skill and without (`makker skills test`,
   `makker eval --skill/--without-skill/--compare-skill`).
-- `src/makker/simulators/`: adapter dataclass, registry, env bootstrap +
+- `src/makker/simulators/`: the simulator registry, env bootstrap +
   launch-time preparation (`env_setup.prepare_workspace_env`), shared skills,
   and one folder per simulator (see below).
 - `src/makker/julia/`: the `JuliaSession` Protocol (`session.py`), the
@@ -132,7 +132,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   ended under `.makker/jobs/<n>/`; `manager.py` starts, queues by cores, waits
   and stops, and turns a long REPL call into a job. The tools are in
   `agent/job_tools.py`, the overview in `makker jobs`. Behind `MAKKER_JOBS`.
-- `src/makker/plugins/`: plugins as folders (`folder.py`): a
+- `src/makker/plugins/`: the `Plugin` class (`base.py`), one layer of a
+  session: tools, skills, subagents, prompt text, and for a simulator its Julia
+  packages and folder. Plugins as folders (`folder.py`): a
   `plugin.toml`, or an agent plugin's layout as it is; what each needs, its
   skills and its MCP servers. `bundled/` holds the ones Makker ships (OPM
   Flow); `examples/plugins/` two to copy (PyBaMM, a Python library; JUDI, a
@@ -173,7 +175,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
 Each simulator lives under `src/makker/simulators/<name>/` and owns
 exactly three things:
 
-- `adapter.py`: constructs the `SimulatorAdapter`. Set
+- `adapter.py`: constructs the `Plugin`. Set
   `module_dir = Path(__file__).resolve().parent` so the base class can
   derive `julia_env_template_path` and `skills_dir`.
 - `julia_env/`: `Project.toml` declaring the deps the agent can `using`, plus a
@@ -193,7 +195,7 @@ exactly three things:
 
 Add a simulator by creating that folder and one entry in
 `simulators/registry.py`. Custom subagent factories, when they land, go on
-the adapter's `subagent_factories` tuple.
+the adapter's `subagents` tuple.
 
 ## deepagents / langgraph private-surface contacts
 

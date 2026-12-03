@@ -16,8 +16,8 @@ from dotenv import load_dotenv
 from makker.julia.requirements import check_julia as _check_julia
 from makker.lab.fakes import FakeJulia, make_fake_adapter
 from makker.paths import set_state_home, set_workspace_root
+from makker.plugins.base import Plugin
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 
 load_dotenv()
 
@@ -95,12 +95,12 @@ def fake_julia() -> FakeJulia:
 
 
 @pytest.fixture
-def fake_adapter(tmp_path: Path) -> SimulatorAdapter:
+def fake_adapter(tmp_path: Path) -> Plugin:
     return make_fake_adapter(tmp_path)
 
 
 @pytest.fixture
-def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: SimulatorAdapter) -> Session:
+def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: Plugin) -> Session:
     return Session.create(julia=fake_julia, state_root=tmp_path, simulator=fake_adapter)
 
 

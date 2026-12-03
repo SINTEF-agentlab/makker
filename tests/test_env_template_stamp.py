@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from makker.plugins.base import Plugin
 from makker.simulators import env_setup
-from makker.simulators.base import SimulatorAdapter
 from makker.workspace import (
     TEMPLATE_STAMP_FILENAME,
     bootstrap_julia_env,
@@ -21,8 +21,8 @@ from makker.workspace import (
 _TEMPLATE_PROJECT = '[deps]\nFoo = "uuid"\nMakker = "ja-uuid"\n'
 
 
-def _adapter(module_dir: Path) -> SimulatorAdapter:
-    return SimulatorAdapter(
+def _adapter(module_dir: Path) -> Plugin:
+    return Plugin(
         name="test",
         display_name="Test",
         module_dir=module_dir,

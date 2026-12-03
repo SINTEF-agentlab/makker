@@ -41,8 +41,8 @@ from makker.simulators import registry
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
 
+    from makker.plugins.base import Plugin
     from makker.session_host import SessionHost
-    from makker.simulators.base import SimulatorAdapter
 
 SURFACE = "mcp"
 
@@ -162,7 +162,7 @@ class McpRuntime:
         self._unrecorded: list[tuple[datetime, str, dict[str, Any], Outcome]] = []
         self._pages = Pages(lambda: self.host)
 
-    def simulator(self) -> SimulatorAdapter | None:
+    def simulator(self) -> Plugin | None:
         """The folder's simulator, asked afresh: the user may set it while connected."""
         name = folder_simulator(self.launch.simulator, self.launch.workspace)
         return registry.get(name) if name in registry.names() else None
