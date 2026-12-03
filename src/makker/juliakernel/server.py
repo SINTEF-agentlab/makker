@@ -65,6 +65,13 @@ PAYLOAD_CAP = 65536
 # `!pip install x` (also `uv pip`). It becomes a call, so the rest of the code
 # stays plain Python.
 PIP_LINE = re.compile(r"^([ \t]*)[%!][ \t]*(?:uv[ \t]+)?pip3?[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+# And one that runs a script in the session, as a notebook's `%run file.py` does.
+RUN_LINE = re.compile(r"^([ \t]*)%run[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+# Said with a syntax error on any other such line, which is not Python.
+MAGIC_HINT = (
+    "\nThis REPL runs plain Python. Of the notebook lines that start with % or !, "
+    "only `%pip ...` and `%run file.py` work here; use `subprocess` for a shell command."
+)
 
 COMPILE_FLAGS = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
 
@@ -135,7 +142,10 @@ def format_error(exc):
     while tb is not None and not tb.tb_frame.f_code.co_filename.startswith("<python-input-"):
         tb = tb.tb_next
     try:
-        return "".join(traceback.format_exception(type(exc), exc, tb)).rstrip("\n")
+        text = "".join(traceback.format_exception(type(exc), exc, tb)).rstrip("\n")
+        if isinstance(exc, SyntaxError) and (exc.text or "").lstrip()[:1] in ("%", "!"):
+            text += MAGIC_HINT
+        return text
     except BaseException:
         # Error formatting must never break the eval loop.
         try:
@@ -185,6 +195,7 @@ class Session:
         # file (an entry with no mtime is left alone by `linecache.checkcache`).
         linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
         source = PIP_LINE.sub(lambda m: f"{m.group(1)}__pip__({m.group(2)!r})", code)
+        source = RUN_LINE.sub(lambda m: f"{m.group(1)}__run__({m.group(2)!r})", source)
         tree = ast.parse(source, filename, "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -197,6 +208,18 @@ class Session:
         if value is not None:
             self.namespace["_"] = value
         return value_repr(value)
+
+    def run_file(self, args):
+        """Run a script as `__main__` and keep its names, as `%run` does."""
+        import runpy
+
+        argv = shlex.split(args, posix=os.name != "nt")
+        saved, sys.argv = sys.argv, argv
+        try:
+            names = runpy.run_path(argv[0], run_name="__main__")
+        finally:
+            sys.argv = saved
+        self.namespace.update((k, v) for k, v in names.items() if not k.startswith("__"))
 
     def _exec(self, code):
         result = eval(code, self.namespace)
@@ -378,6 +401,7 @@ def main():
         threading.Thread(target=target, args=args, daemon=True).start()
 
     session = Session()
+    builtins.__run__ = session.run_file
     sendframe("RDY", (token,), b"")
 
     while True:

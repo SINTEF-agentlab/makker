@@ -345,3 +345,24 @@ def test_python_stops_when_its_parent_dies_mid_eval(tmp_path: Path) -> None:
         assert beat.stat().st_mtime_ns == last, "Python ran on after its parent died"
     finally:
         parent.kill()
+
+
+async def test_a_run_line_runs_a_script_and_keeps_its_names(tmp_path: Path) -> None:
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import sys\nanswer = 6 * 7\nif __name__ == '__main__':\n    print('args', sys.argv[1:])\n",
+        encoding="utf-8",
+    )
+    async with PythonKernel(PythonKernelConfig(cwd=tmp_path)) as k:
+        r = await k.eval("%run script.py --fast 3\nanswer")
+        assert r.error is None and r.stdout == "args ['--fast', '3']" and r.value_repr == "42"
+        assert (await k.eval("import sys\nsys.argv")).value_repr == "['']"
+
+
+async def test_another_magic_line_says_what_works_here() -> None:
+    async with PythonKernel() as k:
+        r = await k.eval("%timeit sum(range(10))")
+        assert r.error is not None and "SyntaxError" in r.error
+        assert "plain Python" in r.error and "%run" in r.error
+        # An ordinary syntax error is left as it is.
+        assert "plain Python" not in ((await k.eval("1 +")).error or "")

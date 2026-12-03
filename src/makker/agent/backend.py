@@ -124,8 +124,8 @@ class WorkspaceShellBackend(LocalShellBackend):
     ) -> None:
         super().__init__(*args, **kwargs)
         self._readonly_roots = tuple(Path(root).resolve() for root in readonly_roots)
-        # Off unless asked for: whether a session with a Python REPL should keep
-        # Python out of the shell, as it does Julia, is still being tested.
+        # For a session with a Python REPL: the shell's `python` is not the
+        # project's interpreter, so a script run there sees other packages.
         self._refuse_python = refuse_python
 
     def _readonly_reason(self, file_path: str) -> str | None:

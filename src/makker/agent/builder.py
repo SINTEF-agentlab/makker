@@ -606,10 +606,11 @@ def build_agent(
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
-        # An experiment switch, to be replaced by a decision: whether a session
-        # with a Python REPL keeps Python out of the shell.
+        # A session with a Python REPL keeps Python out of the shell, where
+        # `python` is some other interpreter than the project's. The variable is
+        # there to test the other way, until the rule is settled.
         refuse_python=session.python is not None
-        and os.environ.get("MAKKER_SHELL_PYTHON") == "refuse",
+        and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
     )
 
     # Compose the agent from layers: base tools/skills, the simulator, and any
