@@ -122,8 +122,21 @@ and check on staged `.py` files. To verify the whole tree like CI:
   Julia toolchain checks (`requirements.py`), and `run.py`, through which every
   one-shot `julia` runs (version probe, `Pkg` steps, image build).
 - `src/makker/juliakernel/`: the backend, a self-contained, supervised
-  Julia runtime (`kernel.py` + stdlib-only `server.jl`) with live output and
+  runtime for a persistent code session (`kernel.py`, with a stdlib-only server
+  per language: `server.jl` and `server.py`, same frames) with live output and
   SIGINT interrupt. Splittable into a standalone package.
+- `src/makker/python/`: the Python REPL beside the Julia one: the project's
+  `.makker/python-env` (`env.py`) and the session on it (`session.py`).
+- `src/makker/jobs/`: work that outlives one tool call. `runner.py` (stdlib
+  only) supervises one command in a process of its own and records how it
+  ended under `.makker/jobs/<n>/`; `manager.py` starts, queues by cores, waits
+  and stops, and turns a long REPL call into a job. The tools are in
+  `agent/job_tools.py`, the overview in `makker jobs`. Behind `MAKKER_JOBS`.
+- `src/makker/plugins/`: plugins as folders (`folder.py`): a
+  `plugin.toml`, or an agent plugin's layout as it is; what each needs, its
+  skills and its MCP servers. `bundled/` holds the ones Makker ships (OPM
+  Flow); `examples/plugins/` one to copy. The project's list is the
+  `plugins` key of the workspace config (`makker plugins`).
 - `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware.
 - `src/makker/transcript/`: renderers that consume a trace
   (HTML transcript, markdown transcript, investigation report).

@@ -11,16 +11,24 @@ TUI when you save a choice:
 
 ```toml
 model = "<provider:model>"         # optional, overrides the user default
-
-[workspace]
-simulator = "jutuldarcy"           # active simulator for this workspace
+plugins = ["jutuldarcy", "opm"] # what this project uses; the first simulator leads
 
 [simulator.jutuldarcy]
 source_path = "/path/to/JutulDarcy.jl"  # dev-link, set by init --source-path
 
 [julia]
 sysimage = true                    # start sessions from this folder's system image
+
+[python]
+enabled = true                     # a Python REPL beside the Julia one
+
+[executables]
+flow = "/opt/opm/bin/flow"         # where a program a plugin needs is installed
 ```
+
+`plugins` lists the project's simulators and [plugins](plugins.md), by
+name or by the path of a folder. A config an older version wrote, with
+`[workspace] simulator`, is still read.
 
 The `[julia] sysimage` key is written by `makker sysimage build` and
 `clear` (and by `init --sysimage`), so it is not normally edited by hand. When
@@ -99,6 +107,9 @@ so a stale shell variable can't silently override a key you just changed.
 | `MAKKER_HYPRE_THREADS` | OpenMP threads for HYPRE's BoomerAMG (JutulDarcy's CPR pressure preconditioner). Defaults to physical cores minus one, capped at 8 (HYPRE's solver performance degrades with many threads). Independent of the Julia compute-thread count. |
 | `MAKKER_NO_XVFB` | Opt out of starting a virtual display on headless Linux (plotting then errors at use) |
 | `MAKKER_SYSIMAGE` | Start from the folder's [system image](sysimage.md) when the workspace config says nothing (`1`/`true` to enable). The `--sysimage` / `--no-sysimage` flags override it |
+| `MAKKER_JOBS` | Set to `1` to turn on [jobs](jobs.md), which are off by default for now |
+| `MAKKER_EVAL_WAIT` | With jobs on: seconds a REPL call waits before it answers that the code is still running (default 120) |
+| `MAKKER_SHELL_PYTHON` | Set to `allow` to let the shell run `python` and `pip` in a session that has a Python REPL |
 | `MAKKER_NO_OPEN` | Never open the web UI in a browser or artifacts in the OS default application (CI, tests) |
 | `MAKKER_NO_UPDATE_CHECK` | Skip the once-a-day release check at launch |
 | `MAKKER_REVIEW` | Developer tool: set to `1` to auto-review every finished turn (see [session review](review.md)) |

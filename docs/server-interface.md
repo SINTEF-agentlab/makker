@@ -50,7 +50,7 @@ interactive 3D reservoir pinned in the side canvas on the right.](images/web-jut
 
 The server is bound to **one folder and one simulator**, the same way the
 command line is: the folder is its launch directory (or `--workspace`), and the
-simulator comes from `--sim`, the folder's saved `[workspace] simulator`, or
+simulator comes from `--sim`, the folder's saved `plugins`, or
 auto-detection, and is then remembered for next time. Every session in that
 folder shares one simulator and one Julia environment; the UI does not switch
 simulators in place. To work with a different simulator, run `makker`
