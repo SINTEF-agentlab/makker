@@ -137,10 +137,11 @@ jobs:
         run: uv run pytest tests/test_simulators_smoke.py -k ${{ matrix.simulator }} -ra
 
       # Reuse the same JutulDarcy installation and precompile cache for real
-      # GLMakie capture/view and native plotter coverage.
-      - name: Test plot integration
+      # GLMakie capture/view and native plotter coverage, and for the ensemble
+      # workers of the shared Makker package.
+      - name: Test plot and ensemble integration
         if: matrix.simulator == 'jutuldarcy'
-        run: uv run pytest tests/integration/test_julia_plot_integration.py -v
+        run: uv run pytest tests/integration/test_julia_plot_integration.py tests/integration/test_ensemble_workers.py -v
 
       # An eval sample plotting on each surface, on a scripted model.
       - name: Test eval plotting

@@ -27,6 +27,10 @@ Each job says how many cores it uses. Jobs start while their cores fit the
 machine and wait in a queue when they do not, so an ensemble of runs can be
 started in one go without overloading the machine.
 
+A Julia ensemble (`run_ensemble`) is one REPL call, so it is one job: waiting
+for it returns every result, and stopping it, or ending the session, ends its
+worker processes too.
+
 ## When the session ends
 
 A job ends with the session that started it, however the session ends. A job

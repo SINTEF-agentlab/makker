@@ -201,6 +201,25 @@ async def test_cancelling_the_caller_stops_the_eval() -> None:
     assert cancelled.is_set() and jobs.eval_jobs() == []
 
 
+async def test_a_closing_session_lets_an_interrupted_eval_clean_up() -> None:
+    jobs = Jobs(Path.cwd(), session_id="s", eval_wait=0.1)
+    cleaned = asyncio.Event()
+
+    async def evaluate(sink) -> str:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.2)  # the interrupt landing, the code's `finally`
+            cleaned.set()
+            raise
+        return "never"
+
+    with pytest.raises(StillRunning):
+        await jobs.run_eval("run_julia", evaluate)
+    await jobs.aclose()
+    assert cleaned.is_set()
+
+
 # ---- the tools ---------------------------------------------------------------
 
 

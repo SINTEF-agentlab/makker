@@ -509,12 +509,17 @@ class Jobs:
                 {"state": "stopped", "code": None, "started": None, "ended": time.time()},
             )
         self._queued.clear()
-        for job in self._evals.values():
-            job.task.cancel()
+        evals = [job.task for job in self._evals.values()]
+        for task in evals:
+            task.cancel()
         tied = [proc for proc in self._procs.values() if proc.stdin is not None]
         for proc in tied:
             with contextlib.suppress(OSError):
                 proc.stdin.close()
+        if evals:
+            # The interrupt gets to land before the kernel goes, so the code's own
+            # cleanup runs (an ensemble removes its workers).
+            await asyncio.wait(evals, timeout=runner.STOP_GRACE)
         for proc in tied:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(proc.wait, 3 * runner.STOP_GRACE)
