@@ -129,6 +129,7 @@ class WorkspaceShellBackend(LocalShellBackend):
         *args,
         readonly_roots: tuple[Path, ...] = (),
         refuse_python: bool = False,
+        refuse_julia: bool = True,
         jobs: bool = False,
         **kwargs,
     ) -> None:
@@ -137,6 +138,8 @@ class WorkspaceShellBackend(LocalShellBackend):
         # For a session with a Python REPL: the shell's `python` is not the
         # project's interpreter, so a script run there sees other packages.
         self._refuse_python = refuse_python
+        # Off in a session without a Julia REPL, where the shell is the only way.
+        self._refuse_julia = refuse_julia
         self._jobs = jobs
 
     def _readonly_reason(self, file_path: str) -> str | None:
@@ -189,7 +192,10 @@ class WorkspaceShellBackend(LocalShellBackend):
     # command's process group when ``execute`` is not overridden, and a stopped
     # turn must not leave its shell command running.
     def _execute(self, command: str, **kwargs: Any) -> ExecuteResponse:
-        if interpreter_invocation(command, _BLOCKED_INTERPRETERS) is not None:
+        if (
+            self._refuse_julia
+            and interpreter_invocation(command, _BLOCKED_INTERPRETERS) is not None
+        ):
             return ExecuteResponse(output=_NO_JULIA_SHELL_MSG, exit_code=2)
         if self._refuse_python:
             name = interpreter_invocation(command, PYTHON_INTERPRETERS)

@@ -870,7 +870,7 @@ def _render_body(
 
         if kind == schema.SESSION_START:
             session_id = payload.get("session_id") or session_id
-            simulator = payload.get("simulator") or "(none)"
+            simulator = payload.get("simulator") or ""
             started = ts
             continue
 

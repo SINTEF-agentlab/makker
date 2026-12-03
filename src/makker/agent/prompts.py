@@ -17,7 +17,7 @@ from makker.plugins.base import Plugin
 
 
 def assemble_session_prompt(
-    adapter: Plugin,
+    adapter: Plugin | None,
     *,
     open_windows: bool = True,
     resumed: bool = False,
@@ -25,7 +25,20 @@ def assemble_session_prompt(
     primary_source: str | Path | None = None,
     surface: str = "tui",
     extra_fragments: Sequence[str] = (),
+    python: bool = False,
 ) -> str:
+    """The session's system prompt. ``adapter`` is the simulator that leads it;
+    without one the session has no Julia, and ``python`` says whether it has a
+    Python REPL. With a simulator the Python REPL is an extra fragment
+    (``python_note``)."""
+    if adapter is None:
+        return _prompt_without_simulator(
+            python=python,
+            resumed=resumed,
+            workspace=workspace,
+            surface=surface,
+            extra_fragments=extra_fragments,
+        )
     sections = [
         f"Active simulator: {adapter.display_name} ({adapter.name}).",
         "Primary Julia packages: " + ", ".join(adapter.package_imports) + ".",
@@ -56,7 +69,7 @@ def assemble_session_prompt(
     else:
         sections.append(_display_note(open_windows))
     if resumed:
-        sections.append(_resume_note())
+        sections.append(_resume_note("Julia"))
     hints = adapter.domain_hints.strip()
     if hints:
         sections.append("Simulator hints:\n" + hints)
@@ -64,8 +77,116 @@ def assemble_session_prompt(
     return "\n\n".join(sections) + "\n"
 
 
+def _prompt_without_simulator(
+    *,
+    python: bool,
+    resumed: bool,
+    workspace: Path | None,
+    surface: str,
+    extra_fragments: Sequence[str],
+) -> str:
+    """The prompt of a project with no simulator: the Python REPL when there is
+    one, the file and shell tools, and what its plugins add."""
+    sections = []
+    if workspace is not None:
+        tools = (
+            "the file tools, `execute`, and the Python REPL"
+            if python
+            else "the file tools and `execute`"
+        )
+        sections.append(
+            f"Working directory: {workspace}\nThis is the user's workspace and the "
+            f"working directory for {tools}."
+        )
+    sections.append(_general_tool_guide(python))
+    sections.append(_general_ground_rules(python))
+    sections.append(_figures_note(surface))
+    if resumed and python:
+        sections.append(_resume_note("Python"))
+    sections += [fragment.strip() for fragment in extra_fragments if fragment.strip()]
+    return "\n\n".join(sections) + "\n"
+
+
+def _general_tool_guide(python: bool) -> str:
+    files = (
+        "The stock file/shell tools (`read_file`, `write_file`, `edit_file`, `glob`, "
+        "`grep`, `execute`) work on the real filesystem from the workspace. Use them "
+        "to create real files the user can inspect and edit, to read the "
+        "documentation and source of what is installed, and to run programs."
+    )
+    if not python:
+        return "You operate in the user's *workspace* (their current working directory). " + files
+    return (
+        "You operate in the user's *workspace* (their current working "
+        "directory). Two tool families:\n"
+        "  - `run_python` runs code in a persistent Python REPL with an environment "
+        "of its own for this project. State persists across calls. Use it to "
+        "compute, to read and analyse results, and to try an API before relying on "
+        "it (`help`, `dir`, `inspect.signature`). Add a package with a "
+        "`%pip install <name>` line.\n"
+        f"  - {files}\n"
+        "Two ways to run Python, one shared REPL:\n"
+        '    1. Direct: `run_python("<code>")` for probes and quick computations.\n'
+        "    2. From a file: for a real implementation the user can keep, "
+        "`write_file` a `.py` file in the workspace, then run it in the same REPL "
+        "with a `%run candidate.py` line. Edit the file with `edit_file` and "
+        "`%run` it again. The REPL keeps state, so imports and earlier results "
+        "survive across calls.\n"
+        "Decision rule: real implementations → write a `.py` file and `%run` it; "
+        "quick probes → `run_python` directly."
+    )
+
+
+def _general_ground_rules(python: bool) -> str:
+    """The house rules of ``_ground_rules``, for a session without Julia."""
+    tools = (
+        "the file tools, `execute`, and `run_python`" if python else "the file tools and `execute`"
+    )
+    return (
+        "Ground rules:\n"
+        f"  - Paths are real and shared: {tools} all use the working directory above. "
+        "Name a workspace file by a relative path (`model.py`, "
+        "`experiments/foo.csv`) or its absolute path under the working directory; "
+        "both mean the same file in every tool. A bare leading slash is the machine "
+        "root, not the workspace: `/model.py` and `/workspace/...` do not exist, so "
+        "don't invent them. Everything you touch (your files, installed package "
+        "source, memory, added folders) is a real path that opens the same in every "
+        "tool.\n"
+        "  - When a tool call fails, read the full error output, diagnose the root "
+        "cause (wrong path, missing package or program, API mismatch, stale REPL "
+        "state), and retry with a concrete fix rather than repeating the same "
+        "failing call.\n"
+        "  - Prefer evidence over memory: read the documentation or installed source "
+        "of what you use, try it out, or consult the skills before guessing an API "
+        "or a file format, and take every value you report or save from tool "
+        "output, re-running or re-reading what is no longer in view rather than "
+        "recalling it.\n"
+        "  - Folders the user adds to the session are available at their real "
+        f"absolute path in every tool: {tools}."
+    )
+
+
+def _figures_note(surface: str) -> str:
+    """How a figure reaches the user in a session with no plot tool."""
+    if surface == "web":
+        return (
+            "Interface: you are driving a web application, not a terminal. Your "
+            "replies and reports appear in that app, and the user reads them there; "
+            "there is no desktop window.\n"
+            "Figures: save a figure as an image file in the workspace. "
+            "`write_report` opens a written report with its figures in a side "
+            "panel; use it when the user wants to see figures or a written summary.\n"
+            "Some tools may update the application's interface directly; use them "
+            "when the task calls for it."
+        )
+    return (
+        "Figures: save a figure as an image file in the workspace and say where it "
+        "is. `write_report` puts text and figures in a report the user can open."
+    )
+
+
 def python_note() -> str:
-    """What a session with a Python REPL is told about it."""
+    """What a session with a Python REPL beside the Julia one is told about it."""
     return (
         "Python: this session also has a persistent Python REPL, `run_python`, with "
         "an environment of its own for this project. It shares the working "
@@ -153,8 +274,8 @@ def _surface_note(surface: str) -> str | None:
     return None
 
 
-def _resume_note() -> str:
-    """Tell the agent the conversation outlived the Julia process.
+def _resume_note(repl: str) -> str:
+    """Tell the agent the conversation outlived the REPL's process.
 
     Without it the agent assumes variables and loaded packages from earlier
     turns still exist and walks into UndefVarErrors instead of re-running
@@ -163,7 +284,7 @@ def _resume_note() -> str:
 
     return (
         "Session continuity: this conversation was resumed from an earlier "
-        "session. The chat history is restored, but the Julia REPL restarted "
+        f"session. The chat history is restored, but the {repl} REPL restarted "
         "with the process: no variables, loaded packages, or in-memory results "
         "from earlier turns exist now. Re-run the necessary setup before "
         "building on earlier results. Files written to the workspace and "

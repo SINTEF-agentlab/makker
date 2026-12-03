@@ -294,7 +294,8 @@ class Session:
     event are guaranteed.
     """
 
-    julia: JuliaSession
+    # The Julia REPL, or ``None`` in a project without a simulator.
+    julia: JuliaSession | None
     # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
     # has one; it starts on its first call. Set after construction.
     python: Any | None = field(default=None, kw_only=True)
@@ -303,7 +304,8 @@ class Session:
     state_dir: Path
     output_dir: Path
     trace: TraceLog
-    simulator: Plugin
+    # The simulator that leads the session, or ``None`` when the project has none.
+    simulator: Plugin | None
     session_id: str
     ephemeral_memory: bool = False
     # Whether the agent gets the user's own skills (their folders under the home
@@ -315,6 +317,9 @@ class Session:
     open_windows: bool = False
     # Human-readable title derived from the first prompt (see ``adopt_title``).
     title: str | None = None
+    # The titles of the project's plugin folders ("OPM Flow"): what a session
+    # with no simulator is called.
+    label: str = ""
     # The host application's current selection, when the agent is embedded in one
     # (see ``adopt_host_context``): an opaque JSON object naming the app's own
     # objects. Plugin tools read it to default their arguments; the agent is
@@ -365,19 +370,30 @@ class Session:
     _warm: WarmPackage | None = field(default=None, repr=False)
 
     @property
+    def display_name(self) -> str:
+        """What the session works with, by name: its simulator, else the project's
+        plugins, else its one REPL."""
+        if self.simulator is not None:
+            return self.simulator.display_name
+        return self.label or ("Python" if self.python is not None else "Makker")
+
+    @property
     def warm(self) -> WarmPackage:
         """The session's use of its simulator's warm package, shared by the
         background warm-up and the plot tool so neither repeats a failed load."""
         if self._warm is None:
-            self._warm = WarmPackage(self.simulator.warm_package, self.simulator.primary_package)
+            sim = self.simulator
+            self._warm = WarmPackage(
+                sim.warm_package if sim else "", sim.primary_package if sim else ""
+            )
         return self._warm
 
     @classmethod
     def create(
         cls,
         *,
-        julia: JuliaSession,
-        simulator: Plugin,
+        julia: JuliaSession | None,
+        simulator: Plugin | None,
         session_id: str | None = None,
         state_root: Path | None = None,
         ephemeral_memory: bool = False,
@@ -396,7 +412,7 @@ class Session:
         trace = TraceLog(dir_ / "trace.sqlite")
         trace.append(
             SESSION_START,
-            {"session_id": sid, "simulator": simulator.name},
+            {"session_id": sid, "simulator": simulator.name if simulator else None},
         )
         # The agent builder seeds the memory index when it mounts the dir.
         ephemeral_dir = (
@@ -419,8 +435,8 @@ class Session:
     def resume(
         cls,
         *,
-        julia: JuliaSession,
-        simulator: Plugin,
+        julia: JuliaSession | None,
+        simulator: Plugin | None,
         session_id: str,
         state_root: Path | None = None,
         ephemeral_memory: bool = False,
@@ -448,7 +464,7 @@ class Session:
         trace = TraceLog(dir_ / "trace.sqlite")
         trace.append(
             SESSION_RESUME,
-            {"session_id": session_id, "simulator": simulator.name},
+            {"session_id": session_id, "simulator": simulator.name if simulator else None},
         )
         ephemeral_dir = (
             Path(tempfile.mkdtemp(prefix="makker-ephemeral-")) if ephemeral_memory else None

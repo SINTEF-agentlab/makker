@@ -546,7 +546,7 @@ class SessionHost:
     async def start(
         cls,
         *,
-        simulator: Plugin,
+        simulator: Plugin | None,
         surface: str,
         model: str | None = None,
         session_id: str | None = None,
@@ -592,6 +592,10 @@ class SessionHost:
         the same for the Python REPL (``[python] enabled``). ``mcp=False`` starts
         none of the user's MCP servers; ``mcp_config`` adds config files for this
         launch. Neither applies without an agent or with ``discover=False``.
+
+        ``simulator=None`` is a project without one: no Julia is checked for,
+        prepared or started, and the session has a Python REPL unless the
+        workspace turns it off.
         """
 
         from contextlib import AsyncExitStack
@@ -623,10 +627,12 @@ class SessionHost:
 
         # Asked afresh for each session: a long-running server can outlive a Julia update.
         # Blocking work here runs off the event loop, which serves every session.
-        check_julia.cache_clear()
-        await asyncio.to_thread(require_julia)
         ws = workspace or workspace_root()
-        project = julia_project or resolve_julia_project(ws)
+        project = None
+        if simulator is not None:
+            check_julia.cache_clear()
+            await asyncio.to_thread(require_julia)
+            project = julia_project or resolve_julia_project(ws)
         # Plugins are composed before the env is prepared, because their Julia
         # dependencies have to be in the project the kernel starts against. Every
         # plugin contributes them, not just the ones this surface ends up
@@ -635,7 +641,11 @@ class SessionHost:
         # differently.
         # The simulator leads the list, so what it adds as a plugin (tools,
         # subagents, Julia dependencies) is read like any other's.
-        all_plugins = [simulator, *(discover_plugins() if discover else ()), *plugins]
+        all_plugins = [
+            *([simulator] if simulator is not None else ()),
+            *(discover_plugins() if discover else ()),
+            *plugins,
+        ]
         dependency_paths = collect_dependency_paths(all_plugins)
         workspace_config = load_workspace_config(ws)
         # The project's plugin folders. Each is a layer of the agent, and one
@@ -649,7 +659,9 @@ class SessionHost:
             found = plugin_folder.load(workspace_config.plugins, ws, skip=registry.names())
             plugin_problems = list(found.problems)
             for item in found.folders:
-                needs = plugin_folder.requirements(item, ws, workspace_config.executables)
+                needs = plugin_folder.requirements(
+                    item, ws, workspace_config.executables, julia=simulator is not None
+                )
                 plugin_folders.append((item, needs))
                 all_plugins.append(plugin_folder.plugin(item, needs))
             if python is None and any(item.python_packages for item, _ in plugin_folders):
@@ -678,13 +690,13 @@ class SessionHost:
         # The project's other simulators share the primary's Julia environment
         # when their packages fit in it. One that does not is left out and said so.
         others = []
-        if discover:
+        if discover and simulator is not None:
             others = [
                 registry.get(name)
                 for name in workspace_config.plugins
                 if name in registry.names() and name != simulator.name
             ]
-        if prepare_env:
+        if prepare_env and simulator is not None:
             left_out = await asyncio.to_thread(
                 prepare_workspace_env,
                 simulator,
@@ -707,21 +719,24 @@ class SessionHost:
         # in-env Makker runtime after an upgrade and installs anything a
         # plugin added, so asking earlier would compare the image against an
         # environment that is about to change.
-        sysimage_decision = await asyncio.to_thread(
-            sysimage_mod.decide,
-            ws,
-            project,
-            enabled=sysimage_mod.resolve_enabled(
-                sysimage, workspace_enabled=workspace_config.sysimage
-            ),
-        )
-        if sysimage_decision.blocks:
-            raise sysimage_mod.SysimageUnavailable(
-                sysimage_decision,
-                command=sysimage_mod.SURFACE_COMMANDS.get(surface, "makker"),
+        sysimage_path = None
+        if simulator is not None:
+            sysimage_decision = await asyncio.to_thread(
+                sysimage_mod.decide,
+                ws,
+                project,
+                enabled=sysimage_mod.resolve_enabled(
+                    sysimage, workspace_enabled=workspace_config.sysimage
+                ),
             )
-        for note in sysimage_decision.notes:
-            print(f"note: {note}", file=sys.stderr)
+            if sysimage_decision.blocks:
+                raise sysimage_mod.SysimageUnavailable(
+                    sysimage_decision,
+                    command=sysimage_mod.SURFACE_COMMANDS.get(surface, "makker"),
+                )
+            for note in sysimage_decision.notes:
+                print(f"note: {note}", file=sys.stderr)
+            sysimage_path = sysimage_decision.path
 
         sid, sdir = open_session_dir(session_id, state_root=state_root)
 
@@ -744,28 +759,35 @@ class SessionHost:
             # session still runs and plotting errors at first use. WGLMakie and
             # Bonito need nothing further here; they are ordinary deps of the
             # workspace env, resolved together with the simulator's own.
-            if virtual_display:
-                await asyncio.to_thread(_add_headless_display, stack, env)
+            kernel = julia = None
+            if simulator is not None:
+                if virtual_display:
+                    await asyncio.to_thread(_add_headless_display, stack, env)
 
-            kernel_config = KernelConfig(
-                julia_project=project,
-                sysimage=sysimage_decision.path,
-                stderr_file=sdir / "julia-startup.log",
-                cwd=ws,
-                env=env,
-                env_remove=withheld_env_vars(),
-                threads=str(compute_threads),
-            )
-            kernel = await stack.enter_async_context(JuliaKernel(kernel_config))
-            # The session's tools go through the wrapper, the warm-up gets the kernel
-            # itself. That is what tells the two apart: an eval arriving at the wrapper
-            # is real work, and drops whatever is left of the warm-up before taking the
-            # kernel, so a user who acts early never waits behind it.
-            from makker.simulators.warmup import YieldsToWork
+                kernel_config = KernelConfig(
+                    julia_project=project,
+                    sysimage=sysimage_path,
+                    stderr_file=sdir / "julia-startup.log",
+                    cwd=ws,
+                    env=env,
+                    env_remove=withheld_env_vars(),
+                    threads=str(compute_threads),
+                )
+                kernel = await stack.enter_async_context(JuliaKernel(kernel_config))
+                # The session's tools go through the wrapper, the warm-up gets the
+                # kernel itself. That is what tells the two apart: an eval arriving at
+                # the wrapper is real work, and drops whatever is left of the warm-up
+                # before taking the kernel, so a user who acts early never waits
+                # behind it.
+                from makker.simulators.warmup import YieldsToWork
 
-            julia = YieldsToWork(kernel)
+                julia = YieldsToWork(kernel)
             python_repl = None
-            if python if python is not None else bool(workspace_config.python):
+            if python is None:
+                # A session has a REPL: without Julia it is the Python one.
+                python = workspace_config.python
+                python = simulator is None if python is None else python
+            if python:
                 # Nothing starts here: the REPL makes its environment and its
                 # process on the first call, so a session that never runs Python
                 # pays nothing.
@@ -814,13 +836,15 @@ class SessionHost:
                     surface=surface,
                 )
             session.user_skills = user_skills
+            session.label = ", ".join(item.label for item, _ in plugin_folders)
             session.python = python_repl
             session.jobs = jobs
             # An env that has it on record that the warm package does not build
             # starts the session without it. With no record the session tries, and
             # a failed build it finds is recorded for the next one.
-            session.warm.available = not warm_failure_is_current(project)
-            session.warm.on_unavailable = partial(note_warm_load_failure, project)
+            if project is not None:
+                session.warm.available = not warm_failure_is_current(project)
+                session.warm.on_unavailable = partial(note_warm_load_failure, project)
             ckpt_path = session.state_dir / "checkpoints.sqlite"
             checkpointer = await stack.enter_async_context(
                 AsyncSqliteSaver.from_conn_string(str(ckpt_path))
@@ -830,7 +854,9 @@ class SessionHost:
             # `using <Sim>; pkgdir(<Sim>)` to find it, and guards the read-only depot.
             from makker.agent.builder import resolve_package_sources
 
-            package_sources = await asyncio.to_thread(resolve_package_sources, project)
+            package_sources = []
+            if project is not None:
+                package_sources = await asyncio.to_thread(resolve_package_sources, project)
             # One policy for the graph and the host, so the front end's changes reach
             # the graph (an unknown mode fails here, before anything starts).
             if mcp_hub is not None:
@@ -897,7 +923,7 @@ class SessionHost:
         host._mcp_hub = mcp_hub
         if mcp and with_agent and discover:
             host._mcp_launch = tuple(mcp_config)
-        if warmup:
+        if warmup and kernel is not None:
             # Load the warm packages and prepare the surface's plot backend.
             # Only native capture needs an offscreen GL context.
             #

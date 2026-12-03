@@ -60,7 +60,9 @@ def _list(workspace: Path) -> int:
             print(f"{entry}  {registry.get(entry).display_name}  [simulator]")
     for folder in loaded.folders:
         print(f"{folder.name}  {folder.description or folder.label}  [{folder.origin}]")
-        for need in plugin_folder.requirements(folder, workspace, config.executables):
+        for need in plugin_folder.requirements(
+            folder, workspace, config.executables, julia=config.simulator is not None
+        ):
             print(f"    {need.line()}")
         for name in folder.servers:
             print(f"    MCP server {name}")
@@ -135,6 +137,8 @@ def run(args: argparse.Namespace) -> int:
         if not server.trusted:
             trust_server(workspace, server)
     print(f"Added {folder.name}" + (f": {folder.description}" if folder.description else "."))
-    for need in plugin_folder.requirements(folder, workspace, config.executables):
+    for need in plugin_folder.requirements(
+        folder, workspace, config.executables, julia=config.simulator is not None
+    ):
         print(f"    {need.line()}")
     return 0

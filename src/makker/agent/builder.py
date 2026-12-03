@@ -487,7 +487,7 @@ def _summarizer(model: Any, backend: Any, budget: ContextBudget) -> Any:
 
 
 def _primary_source_path(
-    adapter: Plugin,
+    adapter: Plugin | None,
     package_sources: Sequence[PackageSource] | None,
 ) -> Path | None:
     """The simulator's primary-package source dir from the resolved sources, if any.
@@ -496,6 +496,8 @@ def _primary_source_path(
     ``using <Sim>; pkgdir(<Sim>)`` (loading the package just to find a known path).
     ``None`` when sources weren't resolved, so the prompt falls back to ``pkgdir``.
     """
+    if adapter is None:
+        return None
     name = adapter.primary_package
     return next((src.path for src in package_sources or () if src.name == name), None)
 
@@ -529,6 +531,7 @@ def build_backend(
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
     refuse_python: bool = False,
+    refuse_julia: bool = True,
     jobs: bool = False,
 ) -> CompositeBackend:
     """The agent's filesystem: one real-path backend over the workspace.
@@ -555,6 +558,7 @@ def build_backend(
             env={k: v for k, v in os.environ.items() if not is_secret_env_var(k)},
             readonly_roots=_depot_readonly_roots(package_sources),
             refuse_python=refuse_python,
+            refuse_julia=refuse_julia,
             jobs=jobs,
         ),
         routes={},
@@ -612,6 +616,9 @@ def build_agent(
         # there to test the other way, until the rule is settled.
         refuse_python=session.python is not None
         and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
+        # Julia is kept out of the shell for the same reason, when there is a
+        # Julia REPL to use instead.
+        refuse_julia=session.julia is not None,
         jobs=getattr(session, "jobs", None) is not None,
     )
 
@@ -665,8 +672,9 @@ def build_agent(
             surface=surface,
             extra_fragments=[
                 *collect_prompt_fragments(active),
-                *([python_note()] if session.python is not None else []),
+                *([python_note()] if session.python is not None and session.julia else []),
             ],
+            python=session.python is not None,
         ),
         skills=skills,
         subagents=subagents,

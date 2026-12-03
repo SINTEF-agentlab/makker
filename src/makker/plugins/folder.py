@@ -338,9 +338,14 @@ def _julia_deps(workspace: Path) -> set[str]:
 
 
 def requirements(
-    folder: PluginFolder, workspace: Path, executables: Mapping[str, str] | None = None
+    folder: PluginFolder,
+    workspace: Path,
+    executables: Mapping[str, str] | None = None,
+    *,
+    julia: bool = True,
 ) -> list[Requirement]:
-    """Each thing the folder needs, and whether this machine and project have it."""
+    """Each thing the folder needs, and whether this machine and project have it.
+    ``julia=False`` is a project without a simulator, which has no Julia REPL."""
     found: list[Requirement] = []
     for executable in folder.executables:
         path = find_executable(executable, executables or {})
@@ -355,10 +360,12 @@ def requirements(
         there = _python_package_installed(package, workspace)
         detail = "" if there else f"`%pip install {package}` in the Python REPL installs it"
         found.append(Requirement(f"Python package {package}", there, detail))
-    deps = _julia_deps(workspace) if folder.julia_packages else set()
+    deps = _julia_deps(workspace) if folder.julia_packages and julia else set()
     for package in folder.julia_packages:
         there = package in deps
         detail = "" if there else f'`Pkg.add("{package}")` in the Julia REPL installs it'
+        if not julia:
+            detail = "the project has no Julia REPL; a simulator in the project gives it one"
         found.append(Requirement(f"Julia package {package}", there, detail))
     return found
 

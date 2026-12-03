@@ -76,7 +76,8 @@ def tool_specs() -> tuple[dict[str, Any], ...]:
     from makker.agent.tools import session_tools
     from makker.tool_labels import tool_label
 
-    stand_in = SimpleNamespace(output_dir=Path("."), simulator=None, surface="mcp")
+    # With a Julia REPL, which is what the server serves.
+    stand_in = SimpleNamespace(output_dir=Path("."), simulator=None, julia=object(), surface="mcp")
     specs = []
     for tool in session_tools(stand_in):  # type: ignore[arg-type]
         function = convert_to_openai_tool(tool)["function"]

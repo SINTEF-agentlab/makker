@@ -15,7 +15,9 @@ from makker.interfaces.cli._helpers import (
     add_workspace_flags,
     env_versions_ok,
     folder_simulator,
+    not_set_up,
     resolve_add_dirs,
+    works_without_simulator,
 )
 from makker.paths import workspace_root
 from makker.session import (
@@ -96,19 +98,18 @@ def dispatch(args: argparse.Namespace) -> int:
     ws = workspace_root()
     config = load_workspace_config(ws)
     sim_name = folder_simulator(args.sim, ws)
-    if sim_name is None:
-        print(
-            "error: --sim is required (or set [workspace].simulator in "
-            ".makker/config.toml). Known: " + ", ".join(registry.names()) + ".",
-            file=sys.stderr,
-        )
+    if sim_name is None and not works_without_simulator(ws):
+        print(f"error: {not_set_up()}", file=sys.stderr)
         return 2
 
-    try:
-        adapter = registry.get(sim_name)
-    except KeyError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+    # No simulator: a project of plugins, with no Julia.
+    adapter = None
+    if sim_name is not None:
+        try:
+            adapter = registry.get(sim_name)
+        except KeyError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     try:
         resume_id = _resolve_resume_id(args)
@@ -228,31 +229,33 @@ async def _run_session(
     from makker.sysimage import SysimageUnavailable
     from makker.user_config import load_user_config
 
-    try:
-        require_julia()
-    except JuliaRequirementError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
     ws = workspace_root()
-    julia_project = args.julia_project or resolve_julia_project(ws)
-    if args.julia_project is not None and not (julia_project / "Project.toml").exists():
-        # An explicit project override is used as-is; the user owns it.
-        print(f"error: --julia-project {julia_project} has no Project.toml.", file=sys.stderr)
-        return 2
+    if adapter is not None:
+        try:
+            require_julia()
+        except JuliaRequirementError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
-    if not env_versions_ok(adapter, ws, args.julia_project, adapter.name):
-        return 1
+        julia_project = args.julia_project or resolve_julia_project(ws)
+        if args.julia_project is not None and not (julia_project / "Project.toml").exists():
+            # An explicit project override is used as-is; the user owns it.
+            print(f"error: --julia-project {julia_project} has no Project.toml.", file=sys.stderr)
+            return 2
+
+        if not env_versions_ok(adapter, ws, args.julia_project, adapter.name):
+            return 1
 
     print(f"Workspace:     {ws}", file=sys.stderr)
     if resume_id:
         print(f"Resuming:      {resume_id}", file=sys.stderr)
-    print(f"Julia project: {julia_project}", file=sys.stderr)
-    print(
-        f"Julia threads: {resolve_compute_threads(args.threads)} compute + 1 interactive",
-        file=sys.stderr,
-    )
-    _warn_if_plotting_unavailable()
+    if adapter is not None:
+        print(f"Julia project: {julia_project}", file=sys.stderr)
+        print(
+            f"Julia threads: {resolve_compute_threads(args.threads)} compute + 1 interactive",
+            file=sys.stderr,
+        )
+        _warn_if_plotting_unavailable()
 
     headless = bool(args.prompt)
     model_label = resolve_model(

@@ -10,6 +10,7 @@ from pathlib import Path
 from makker.interfaces.cli._helpers import (
     add_workspace_flags,
     folder_simulator,
+    not_set_up,
 )
 from makker.paths import workspace_root
 from makker.simulators import registry
@@ -30,7 +31,10 @@ def build_parser(prog: str = "makker init") -> argparse.ArgumentParser:
         "--sim",
         choices=registry.names(),
         required=False,
-        help="Simulator to bootstrap. If omitted, auto-detect from Project.toml.",
+        help=(
+            "Simulator to bootstrap. If omitted, auto-detect from Project.toml. A "
+            "folder with plugins, or --python, needs none."
+        ),
     )
     parser.add_argument(
         "--source-path",
@@ -85,8 +89,9 @@ def build_parser(prog: str = "makker init") -> argparse.ArgumentParser:
         "--python",
         action="store_true",
         help=(
-            "Give sessions in this folder a Python REPL beside the Julia one, with "
-            "a Python environment of the folder's own (made on first use)."
+            "Give sessions in this folder a Python REPL, with a Python environment "
+            "of the folder's own (made on first use). With a simulator it runs beside "
+            "the Julia REPL; without one it makes the folder a project of its own."
         ),
     )
     add_workspace_flags(parser)
@@ -97,24 +102,19 @@ def run(args: argparse.Namespace) -> int:
     from makker.julia.requirements import JuliaRequirementError, require_julia
     from makker.simulators.env_setup import EnvSetupError, bootstrap_workspace
 
+    ws = workspace_root()
+    config = load_workspace_config(ws)
+
+    sim_name = folder_simulator(args.sim, ws)
+    if sim_name is None:
+        return _init_without_simulator(args, ws, config)
+
     # Fail early with clear remediation if Julia is missing or too old.
     try:
         require_julia()
     except JuliaRequirementError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-
-    ws = workspace_root()
-    config = load_workspace_config(ws)
-
-    sim_name = folder_simulator(args.sim, ws)
-    if sim_name is None:
-        print(
-            "error: no simulator specified. Use --sim <name> or add a Project.toml "
-            "with a known simulator package. Known: " + ", ".join(registry.names()) + ".",
-            file=sys.stderr,
-        )
-        return 2
 
     try:
         adapter = registry.get(sim_name)
@@ -176,6 +176,25 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
     _maybe_prompt_for_provider_key(new_config)
+    return 0
+
+
+def _init_without_simulator(args: argparse.Namespace, ws: Path, config: WorkspaceConfig) -> int:
+    """Set up a project that names no simulator: its plugins, or Python alone.
+    Nothing of Julia is checked or installed."""
+    if not (config.plugins or args.python or config.python):
+        print(f"error: {not_set_up()}", file=sys.stderr)
+        return 2
+    if args.python:
+        config = dc_replace(config, python=True)
+    write_workspace_config(config, workspace=ws)
+    print(f"Workspace ready at {ws}")
+    print(f"  config:        {workspace_config_path(ws)}")
+    if config.plugins:
+        print(f"  plugins:    {', '.join(config.plugins)}")
+    if config.python is not False:
+        print("  python:        its environment is made on the first `run_python`")
+    _maybe_prompt_for_provider_key(config)
     return 0
 
 

@@ -185,6 +185,24 @@ def folder_simulator(name: str | None, ws: Path) -> str | None:
     )
 
 
+def works_without_simulator(ws: Path) -> bool:
+    """Whether folder ``ws`` gives a session something to work with when it names
+    no simulator: a plugin, or the Python REPL turned on."""
+    from makker.workspace import load_workspace_config
+
+    config = load_workspace_config(ws)
+    return bool(config.plugins) or config.python is True
+
+
+def not_set_up() -> str:
+    """What a folder with neither a simulator nor anything else is told."""
+    return (
+        "this folder is not set up. Run `makker init --sim <name>` for a simulator "
+        f"(known: {', '.join(registry.names())}), `makker plugins add <name>` for "
+        "another tool, or `makker init --python` for Python alone."
+    )
+
+
 def remember_simulator(name: str, ws: Path) -> None:
     """Save ``name`` as folder ``ws``'s simulator, so a later launch there needs no flag."""
     import contextlib

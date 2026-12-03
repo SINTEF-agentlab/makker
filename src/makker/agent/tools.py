@@ -481,7 +481,7 @@ def make_write_report_tool(session: Session, *, surface: str | None = None):
             narrative_markdown=narrative,
             title=title,
             session_id=session.session_id,
-            simulator=session.simulator.display_name,
+            simulator=session.display_name,
             artifact_dirs=artifact_dirs,
             blocks=blocks,
             custom_css=custom_css,
@@ -496,7 +496,7 @@ def make_write_report_tool(session: Session, *, surface: str | None = None):
                 artifact_payload(
                     path=rel,
                     mime="text/html",
-                    caption=title or f"{session.simulator.display_name} report",
+                    caption=title or f"{session.display_name} report",
                     format="html",
                     kind="report",
                     slot="report",
@@ -529,8 +529,8 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
 
     ``build_agent`` gives them to the agent, and a front end that exposes the
     session to someone else's agent (the MCP server) serves the same list, so the
-    two cannot drift. ``surface`` defaults to ``session.surface``. The Python
-    tools are there when the session has a Python REPL.
+    two cannot drift. ``surface`` defaults to ``session.surface``. Each REPL's
+    tools are there when the session has that REPL.
     """
     surface = surface or session.surface
     python = [make_run_python_tool(session), make_reset_python_tool(session)]
@@ -539,13 +539,19 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
         from makker.agent.job_tools import make_job_tools
 
         jobs = make_job_tools(session)
+    julia = session.julia is not None
     return [
-        make_run_julia_tool(session),
-        make_reset_julia_tool(session),
+        *([make_run_julia_tool(session), make_reset_julia_tool(session)] if julia else []),
         *(python if getattr(session, "python", None) is not None else []),
-        make_plot_julia_tool(session, surface=surface),
-        make_recapture_tool(session, surface=surface),
-        make_close_plots_tool(session, surface=surface),
+        *(
+            [
+                make_plot_julia_tool(session, surface=surface),
+                make_recapture_tool(session, surface=surface),
+                make_close_plots_tool(session, surface=surface),
+            ]
+            if julia
+            else []
+        ),
         make_record_attempt_tool(session),
         make_write_report_tool(session, surface=surface),
         *jobs,

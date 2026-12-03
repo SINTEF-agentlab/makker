@@ -59,7 +59,7 @@ def test_default_invocation_without_sim_errors(
     code = main(["tui", "--workspace", str(ws), "--state-home", str(state)])
     captured = capsys.readouterr()
     assert code == 2
-    assert "--sim is required" in captured.err
+    assert "not set up" in captured.err and "makker init --sim" in captured.err
 
 
 @pytest.fixture
