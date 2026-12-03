@@ -57,8 +57,7 @@ def _list(workspace: Path) -> int:
     loaded = plugin_folder.load(config.plugins, workspace, skip=sorted(simulators))
     for entry in config.plugins:
         if entry in simulators:
-            role = "simulator" if entry == config.simulator else "simulator (not loaded yet)"
-            print(f"{entry}  {registry.get(entry).display_name}  [{role}]")
+            print(f"{entry}  {registry.get(entry).display_name}  [simulator]")
     for folder in loaded.folders:
         print(f"{folder.name}  {folder.description or folder.label}  [{folder.origin}]")
         for need in plugin_folder.requirements(folder, workspace, config.executables):

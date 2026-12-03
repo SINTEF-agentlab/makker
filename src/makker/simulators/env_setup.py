@@ -16,6 +16,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -538,8 +539,12 @@ def prepare_workspace_env(
     julia_project: Path,
     sim_name: str | None = None,
     dependencies: Sequence[Path] | None = None,
-) -> None:
+    also: Sequence[SimulatorAdapter] = (),
+) -> dict[str, str]:
     """Make the workspace's Julia env ready for ``adapter`` before launch.
+
+    ``also`` are the project's other simulators, which share the env when they
+    fit in it. Returns why each one that does not fit was left out, by name.
 
     A missing env is bootstrapped from the template (raises ``EnvSetupError``
     on failure). An existing one is reconciled best-effort, printing progress:
@@ -557,7 +562,9 @@ def prepare_workspace_env(
     """
 
     with _workspace_env_lock(workspace):
-        _prepare_workspace_env_unlocked(adapter, workspace, julia_project, sim_name, dependencies)
+        return _prepare_workspace_env_unlocked(
+            adapter, workspace, julia_project, sim_name, dependencies, also
+        )
 
 
 def pending_env_preparation(
@@ -630,7 +637,8 @@ def _prepare_workspace_env_unlocked(
     julia_project: Path,
     sim_name: str | None,
     dependencies: Sequence[Path] | None,
-) -> None:
+    also: Sequence[SimulatorAdapter] = (),
+) -> dict[str, str]:
     if not is_workspace_env_ready(workspace):
         # Implicit auto-bootstrap (without dev or precompile; those are init's job).
         _bootstrap_workspace_unlocked(adapter, workspace=workspace)
@@ -638,7 +646,7 @@ def _prepare_workspace_env_unlocked(
         foreign = _foreign_simulator(julia_project, adapter)
         if foreign is not None:
             _rebuild_managed_env(adapter, workspace, sim_name, reason=f"was built for {foreign}")
-            return
+            return {}
 
         check_env_versions(adapter, workspace, julia_project, sim_name)
         _sync_workspace_env(adapter, workspace, julia_project, sim_name)
@@ -647,8 +655,62 @@ def _prepare_workspace_env_unlocked(
     _sync_project_dependencies(julia_project, dependencies)
 
     _ensure_simulator_installed(adapter, workspace, julia_project, sim_name)
+    left_out = {
+        other.name: reason
+        for other in also
+        if (reason := add_simulator_to_env(other, workspace, julia_project)) is not None
+    }
     _ensure_env_warmed(workspace, julia_project, sim_name, dependencies)
     _reconcile_env_template(adapter, workspace, julia_project)
+    return left_out
+
+
+# ``Pkg.resolve`` holds every version in the manifest fixed, so what it is asked to
+# add either fits beside what is installed or fails at once, with the reason.
+_RESOLVE_AS_INSTALLED = (
+    "try Pkg.resolve() catch e; print(stderr, sprint(showerror, e)); exit(1) end"
+)
+
+
+def add_simulator_to_env(other: SimulatorAdapter, ws: Path, julia_project: Path) -> str | None:
+    """Bring another simulator's packages into a working env; why not, or ``None``.
+
+    Nothing the env already has changes version: the other simulator fits beside
+    it or is left out, and then the ``Project.toml`` is put back as it was.
+    """
+
+    project_toml = julia_project / "Project.toml"
+    try:
+        before = project_toml.read_text(encoding="utf-8")
+        added = sync_julia_env_with_template(
+            other.julia_env_template_path, workspace=ws, compat=True
+        )
+    except Exception as exc:
+        return str(exc)
+    if not added:
+        return None
+    _info(f"Adding {other.display_name} to the workspace env ({', '.join(added)})...")
+    try:
+        _run_pkg(julia_project, ["using Pkg", _RESOLVE_AS_INSTALLED, _INSTANTIATE], capture=True)
+    except EnvSetupError as exc:
+        project_toml.write_text(before, encoding="utf-8")
+        return why_unsatisfiable(str(exc))
+    return None
+
+
+def why_unsatisfiable(error: str) -> str:
+    """Pkg's reason for a failed resolve in one line: the package, and what rules it out."""
+
+    package = re.search(r"Unsatisfiable requirements detected for package (\S+)", error)
+    cause = re.search(
+        r"restricted by compatibility requirements with (\S+)[^\n]*no versions left", error
+    )
+    if package and cause:
+        return (
+            f"no version of {package.group(1)} works with the {cause.group(1)} "
+            "this project has installed"
+        )
+    return error.strip().splitlines()[-1] if error.strip() else "the packages did not resolve"
 
 
 def check_env_versions(

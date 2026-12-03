@@ -674,15 +674,33 @@ class SessionHost:
         # server (it serves every session from one event loop) so even the page
         # would stop loading. Threaded, the server stays responsive while the
         # creating request waits.
+        # The project's other simulators share the primary's Julia environment
+        # when their packages fit in it. One that does not is left out and said so.
+        others = []
+        if discover:
+            others = [
+                registry.get(name)
+                for name in workspace_config.plugins
+                if name in registry.names() and name != simulator.name
+            ]
         if prepare_env:
-            await asyncio.to_thread(
+            left_out = await asyncio.to_thread(
                 prepare_workspace_env,
                 simulator,
                 workspace=ws,
                 julia_project=project,
                 sim_name=simulator.name,
                 dependencies=dependency_paths,
+                also=others,
             )
+            for name, reason in (left_out or {}).items():
+                problem = f"{registry.get(name).display_name} is left out: {reason}"
+                plugin_problems.append(problem)
+                print(f"note: {problem}", file=sys.stderr)
+            others = [other for other in others if other.name not in (left_out or {})]
+        from makker.plugins.base import simulator_layer
+
+        all_plugins += [simulator_layer(other) for other in others]
 
         # After the env is prepared, never before: preparation is what re-copies the
         # in-env Makker runtime after an upgrade and installs anything a

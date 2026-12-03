@@ -258,3 +258,106 @@ def test_makker_plugins_adds_lists_and_removes(tmp_path: Path, capsys) -> None:
     assert makker("remove", "opm") == (0, "Removed opm.\n")
     assert makker("remove", str(plugin)) == (0, "Removed " + str(plugin) + ".\n")
     assert load_workspace_config(tmp_path).plugins == ("jutuldarcy",)
+
+
+# ---- several simulators in one Julia environment ------------------------------
+
+
+def _env_with(ws: Path, project: str) -> Path:
+    from makker.workspace import workspace_julia_env
+
+    env = workspace_julia_env(ws)
+    env.mkdir(parents=True)
+    (env / "Project.toml").write_text(project, encoding="utf-8")
+    return env
+
+
+def _second_simulator(tmp_path: Path):
+    from makker.simulators.base import SimulatorAdapter
+
+    module = tmp_path / "second"
+    (module / "julia_env" / "MakkerSecond").mkdir(parents=True)
+    (module / "julia_env" / "Project.toml").write_text(
+        '[deps]\nSecond = "11111111-1111-1111-1111-111111111111"\n'
+        'Jutul = "2b460a1a-8a2b-45b2-b125-b5c536396eb9"\n'
+        'MakkerSecond = "22222222-2222-2222-2222-222222222222"\n\n'
+        '[compat]\nSecond = "0.5"\nJutul = "0.4"\n\n'
+        '[sources]\nMakkerSecond = {path = "MakkerSecond"}\n',
+        encoding="utf-8",
+    )
+    return SimulatorAdapter(
+        name="second",
+        display_name="Second",
+        module_dir=module,
+        package_imports=("Second",),
+        primary_package="Second",
+        domain_hints="Second solves the other half.",
+        warm_package="MakkerSecond",
+    )
+
+
+def test_a_second_simulator_joins_the_environment_when_it_fits(tmp_path: Path, monkeypatch) -> None:
+    import tomllib
+
+    from makker.plugins.base import simulator_layer
+    from makker.simulators import env_setup
+
+    ws = tmp_path / "ws"
+    first = '[deps]\nJutul = "2b460a1a-8a2b-45b2-b125-b5c536396eb9"\n\n[compat]\nJutul = "0.5.9"\n'
+    env = _env_with(ws, first)
+    other = _second_simulator(tmp_path)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(env_setup, "_run_pkg", lambda project, cmds, **kw: ran.append(cmds))
+
+    assert env_setup.add_simulator_to_env(other, ws, env) is None
+    project = tomllib.loads((env / "Project.toml").read_text(encoding="utf-8"))
+    assert set(project["deps"]) == {"Jutul", "Second", "MakkerSecond"}
+    # Its own floor comes along; a bound the project already had is kept.
+    assert project["compat"] == {"Jutul": "0.5.9", "Second": "0.5"}
+    assert project["sources"] == {"MakkerSecond": {"path": "MakkerSecond"}}
+    assert (env / "MakkerSecond").is_dir()
+    # Resolved with what is installed held where it is, never updated.
+    [cmds] = ran
+    assert any("Pkg.resolve()" in cmd for cmd in cmds) and not any("update" in c for c in cmds)
+
+    # Once in, the next launch has nothing to do.
+    assert env_setup.add_simulator_to_env(other, ws, env) is None and len(ran) == 1
+
+    layer = simulator_layer(other)
+    assert layer.warm_packages == ("MakkerSecond",)
+    assert layer.skill_dirs == ((str(other.skills_dir), "Second"),)
+    assert layer.prompt_fragment.startswith("## Second\n\nSecond (Second) is installed in the same")
+    assert layer.prompt_fragment.endswith("Second solves the other half.")
+
+
+def test_a_second_simulator_that_does_not_fit_leaves_the_environment_as_it_was(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from makker.simulators import env_setup
+
+    ws = tmp_path / "ws"
+    first = '[deps]\nJutul = "2b460a1a-8a2b-45b2-b125-b5c536396eb9"\n'
+    env = _env_with(ws, first)
+    pkg_error = (
+        "Julia failed (exit code 1):\n"
+        "Unsatisfiable requirements detected for package Second [11111111]:\n"
+        " Second [11111111] log:\n"
+        " ├─possible versions are: 0.1.0 - 0.2.9 or uninstalled\n"
+        " └─restricted by compatibility requirements with Jutul [2b460a1a] to versions: "
+        "uninstalled — no versions left\n"
+    )
+
+    def refuse(project, cmds, **kw):
+        raise env_setup.EnvSetupError(pkg_error)
+
+    monkeypatch.setattr(env_setup, "_run_pkg", refuse)
+    reason = env_setup.add_simulator_to_env(_second_simulator(tmp_path), ws, env)
+    assert reason == "no version of Second works with the Jutul this project has installed"
+    assert (env / "Project.toml").read_text(encoding="utf-8") == first
+
+
+def test_the_example_plugin_in_the_repository_loads() -> None:
+    example = Path(__file__).resolve().parents[1] / "examples" / "plugins" / "pybamm"
+    folder = plugin_folder.read_folder(example)
+    assert (folder.name, folder.python_packages, folder.problems) == ("pybamm", ("pybamm",), ())
+    assert folder.skill_dirs == (example / "skills",)

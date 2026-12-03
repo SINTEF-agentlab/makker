@@ -1,0 +1,16 @@
+# An example plugin: a Python simulator, with nothing but this file and a skill.
+# Use it in a project with `makker plugins add <path to this folder>`.
+name = "pybamm"
+title = "PyBaMM"
+description = "Simulate lithium-ion cells with PyBaMM in the Python REPL."
+hints = """
+PyBaMM is a Python library: build a model, pick a parameter set, solve, and read
+variables from the solution by their names with units (`"Voltage [V]"`). The
+skill `pybamm-basics` has the pattern.
+"""
+example_prompts = [
+    "Simulate a 1C discharge of the Chen2020 cell with the SPM and the DFN and compare the voltage curves.",
+]
+
+[python]
+packages = ["pybamm"]

@@ -96,6 +96,23 @@ class Plugin:
     branding: Branding | None = None
 
 
+def simulator_layer(adapter: Any) -> Plugin:
+    """A simulator beside the session's first, as a layer: its skills, its hints and
+    its warm package."""
+    hints = str(adapter.domain_hints or "").strip()
+    packages = ", ".join(adapter.package_imports)
+    fragment = (
+        f"## {adapter.display_name}\n\n{adapter.display_name} ({packages}) is installed in "
+        "the same Julia session."
+    )
+    return Plugin(
+        name=f"simulator:{adapter.name}",
+        skill_dirs=((str(adapter.skills_dir), adapter.display_name),),
+        warm_packages=(adapter.warm_package,) if adapter.warm_package else (),
+        prompt_fragment=f"{fragment}\n\n{hints}" if hints else fragment,
+    )
+
+
 def select_for_surface(plugins: Sequence[Plugin], surface: str) -> list[Plugin]:
     """The plugins that apply to ``surface``: unrestricted ones plus those that name it."""
     return [plugin for plugin in plugins if not plugin.surfaces or surface in plugin.surfaces]

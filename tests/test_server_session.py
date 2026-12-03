@@ -635,7 +635,7 @@ async def test_start_wires_surface_and_plugin_dependencies(
 
     prepare_calls: dict[str, Any] = {}
 
-    def _fake_prepare(simulator, *, workspace, julia_project, sim_name, dependencies):
+    def _fake_prepare(simulator, *, workspace, julia_project, sim_name, dependencies, also=()):
         prepare_calls["dependencies"] = dependencies
 
     monkeypatch.setattr(env_setup_mod, "prepare_workspace_env", _fake_prepare)

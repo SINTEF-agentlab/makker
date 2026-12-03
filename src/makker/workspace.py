@@ -791,8 +791,13 @@ def sync_julia_env_with_template(
     template_path: Path,
     *,
     workspace: Path | None = None,
+    compat: bool = False,
 ) -> list[str]:
     """Add any deps the template declares that the workspace env is missing.
+
+    ``compat=True`` also brings the template's version bounds for packages the
+    env has no bound for (a second simulator's own floor); a bound the env
+    already has is kept.
 
     Returns the list of newly added dep names (empty if nothing changed).
     The workspace's ``Manifest.toml`` is left alone; the caller should
@@ -838,6 +843,15 @@ def sync_julia_env_with_template(
     new_text = _append_deps(target_text, missing)
     if missing_sources:
         new_text = _append_sources(new_text, missing_sources)
+    if compat:
+        have = target.get("compat", {})
+        bounds = [
+            f"{name} = {toml_basic_string(str(bound))}"
+            for name, bound in template.get("compat", {}).items()
+            if name not in have
+        ]
+        if bounds:
+            new_text = _append_table_entries(new_text, "compat", bounds)
     target_proj.write_text(new_text, encoding="utf-8")
     _copy_source_packages(template_path, env_dir, missing_sources)
     return sorted(missing)
