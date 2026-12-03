@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import shutil
 import sys
 from collections.abc import Awaitable, Callable, Sequence
@@ -734,6 +735,21 @@ class SessionHost:
                     stderr_file=sdir / "python-startup.log",
                 )
                 stack.push_async_callback(python_repl.aclose)
+            jobs = None
+            if os.environ.get("MAKKER_JOBS"):
+                # Behind a switch until a benchmark run has shown how models take
+                # to a REPL call that answers "still running".
+                from makker.credentials import is_secret_env_var
+                from makker.jobs.manager import Jobs
+
+                jobs = Jobs(
+                    ws,
+                    session_id=sid,
+                    env={k: v for k, v in os.environ.items() if not is_secret_env_var(k)},
+                    eval_wait=float(os.environ.get("MAKKER_EVAL_WAIT", "120")),
+                )
+                # Pushed last, so closed first: its evals end before their REPLs do.
+                stack.push_async_callback(jobs.aclose)
             if resume:
                 session = Session.resume(
                     julia=julia,
@@ -756,6 +772,7 @@ class SessionHost:
                 )
             session.user_skills = user_skills
             session.python = python_repl
+            session.jobs = jobs
             # An env that has it on record that the warm package does not build
             # starts the session without it. With no record the session tries, and
             # a failed build it finds is recorded for the next one.

@@ -51,6 +51,10 @@ const DID: Record<string, [one: string, many: string]> = {
   reset_julia: ["Restarted Julia", "Restarted Julia {n} times"],
   reset_python: ["Restarted Python", "Restarted Python {n} times"],
   remember: ["Saved a note", "Saved {n} notes"],
+  start_job: ["Started a job", "Started {n} jobs"],
+  list_jobs: ["Checked the jobs", "Checked the jobs {n} times"],
+  wait_job: ["Waited for a job", "Waited for jobs {n} times"],
+  stop_job: ["Stopped a job", "Stopped {n} jobs"],
 };
 
 /** The MCP server a tool belongs to: `mcp__<server>__<tool>` (see `mcp_servers.py`). */

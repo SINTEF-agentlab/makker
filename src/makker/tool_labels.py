@@ -32,6 +32,10 @@ _TOOL_LABELS: dict[str, str] = {
     "reset_julia": "Reset Julia",
     "reset_python": "Reset Python",
     "remember": "Remember",
+    "start_job": "Start job",
+    "list_jobs": "Jobs",
+    "wait_job": "Wait for job",
+    "stop_job": "Stop job",
 }
 
 
@@ -69,6 +73,10 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "reset_julia": ("Restarted Julia", "Restarted Julia {n} times"),
     "reset_python": ("Restarted Python", "Restarted Python {n} times"),
     "remember": ("Saved a note", "Saved {n} notes"),
+    "start_job": ("Started a job", "Started {n} jobs"),
+    "list_jobs": ("Checked the jobs", "Checked the jobs {n} times"),
+    "wait_job": ("Waited for a job", "Waited for jobs {n} times"),
+    "stop_job": ("Stopped a job", "Stopped {n} jobs"),
 }
 
 

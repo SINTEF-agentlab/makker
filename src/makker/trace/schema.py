@@ -124,6 +124,10 @@ _ERROR_REPLY_TOOLS = frozenset(
         "close_plots",
         "run_python",
         "reset_python",
+        "start_job",
+        "list_jobs",
+        "wait_job",
+        "stop_job",
     }
 )
 

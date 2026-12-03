@@ -1,0 +1,468 @@
+"""The session's jobs: external commands and REPL calls that outlive a tool call.
+
+Process jobs live on disk under the workspace (``.makker/jobs/<n>/``, see
+:mod:`.runner`), so any session of the workspace, and the command line, can list
+and stop them. Eval jobs live in the session: they are calls into a REPL, which
+ends with it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from makker.jobs import runner
+from makker.juliakernel.text import render_terminal_output
+
+JOBS_DIRNAME = "jobs"
+_RUNNER = Path(runner.__file__).resolve()
+# How much of an eval job's live output is kept, and how much a reply shows.
+_OUTPUT_KEPT = 16_000
+OUTPUT_SHOWN = 2_000
+# How long a stop waits for an eval to unwind. The kernel's own recovery is
+# bounded (it restarts the process when an interrupt is ignored).
+_STOP_GRACE = 60.0
+
+RUNNING_STATES = frozenset({"queued", "running"})
+
+
+@dataclass
+class Job:
+    """One job, as anyone looking at it sees it."""
+
+    id: str
+    kind: str  # "process" | "eval"
+    title: str
+    state: str  # queued | running | done | failed | stopped | timed_out | lost
+    command: str | None = None
+    created: float = 0.0
+    started: float | None = None
+    ended: float | None = None
+    code: int | None = None
+    log: Path | None = None  # a process job's output, growing as it runs
+    cores: int = 1
+    keep: bool = False
+    session: str | None = None  # the session that started it
+
+    @property
+    def running(self) -> bool:
+        return self.state in RUNNING_STATES
+
+    def seconds(self) -> int:
+        """How long it has run (or ran)."""
+        if self.started is None:
+            return 0
+        return round((self.ended or time.time()) - self.started)
+
+
+def jobs_dir(workspace: Path) -> Path:
+    return workspace / ".makker" / JOBS_DIRNAME
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_job(job_dir: Path, *, queued: bool = False) -> Job | None:
+    """The job recorded in ``job_dir``; ``queued`` says it has not been started yet."""
+    meta = _read_json(job_dir / "meta.json")
+    if meta is None:
+        return None
+    job = Job(
+        id=f"job-{job_dir.name}",
+        kind="process",
+        title=meta.get("title") or "",
+        state="queued",
+        command=meta.get("command"),
+        created=meta.get("created", 0.0),
+        log=job_dir / "output.log",
+        cores=meta.get("cores", 1),
+        keep=bool(meta.get("keep")),
+        session=meta.get("session"),
+    )
+    ended = _read_json(job_dir / "exit.json")
+    if ended is not None:
+        job.state, job.code = ended.get("state", "done"), ended.get("code")
+        job.started, job.ended = ended.get("started"), ended.get("ended")
+        return job
+    if queued:
+        return job
+    # Whoever launches the runner touches `alive` first, and the runner keeps
+    # touching it: one that has gone quiet died without leaving a record.
+    try:
+        beat = (job_dir / "alive").stat().st_mtime
+    except OSError:
+        beat = job.created
+    try:
+        job.started = (job_dir / "pid").stat().st_mtime
+    except OSError:
+        job.started = beat
+    job.state = "running" if time.time() - beat < runner.HEARTBEAT_STALE else "lost"
+    return job
+
+
+def read_jobs(workspace: Path) -> list[Job]:
+    """Every process job recorded in the workspace, oldest first."""
+    root = jobs_dir(workspace)
+    if not root.is_dir():
+        return []
+    numbered = sorted((int(p.name), p) for p in root.iterdir() if p.name.isdigit())
+    return [job for _, path in numbered if (job := read_job(path)) is not None]
+
+
+def request_stop(workspace: Path, job_id: str) -> bool:
+    """Ask a process job's runner to stop it; whether there was such a job."""
+    job_dir = jobs_dir(workspace) / job_id.removeprefix("job-")
+    if not (job_dir / "meta.json").exists():
+        return False
+    (job_dir / "stop").touch()
+    return True
+
+
+def tail(job: Job, chars: int = OUTPUT_SHOWN) -> str:
+    """The end of a process job's output, as a terminal would show it."""
+    if job.log is None:
+        return ""
+    try:
+        with open(job.log, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 4 * chars))
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return render_terminal_output(text).strip()[-chars:]
+
+
+@dataclass
+class EvalJob:
+    """A REPL call, from when it is made until its result is collected."""
+
+    id: str
+    title: str  # the tool that made the call
+    task: asyncio.Task[str]
+    started: float = field(default_factory=time.time)
+    listeners: list[Callable[[str], None]] = field(default_factory=list)
+    _output: str = ""
+
+    def write(self, text: str) -> None:
+        """Take a fragment of live output: keep its tail, pass it to whoever waits."""
+        self._output = (self._output + text)[-_OUTPUT_KEPT:]
+        for listener in list(self.listeners):
+            listener(text)
+
+    def output(self) -> str:
+        return render_terminal_output(self._output).strip()[-OUTPUT_SHOWN:]
+
+    def seconds(self) -> int:
+        return round(time.time() - self.started)
+
+    def as_job(self) -> Job:
+        return Job(
+            id=self.id,
+            kind="eval",
+            title=self.title,
+            state="done" if self.task.done() else "running",
+            created=self.started,
+            started=self.started,
+        )
+
+
+class StillRunning(Exception):
+    """A wait ended before the job did. Carries the job, to say how far it is."""
+
+    def __init__(self, job: EvalJob) -> None:
+        super().__init__(job.id)
+        self.job = job
+
+
+class Jobs:
+    """The jobs of one session in one workspace."""
+
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        session_id: str,
+        env: Mapping[str, str] | None = None,
+        cores: int | None = None,
+        eval_wait: float | None = None,
+    ) -> None:
+        self.workspace = workspace
+        self.session_id = session_id
+        self._env = dict(env) if env is not None else None
+        # How many cores the process jobs of this session may use together.
+        self.cores = cores or os.cpu_count() or 1
+        # How long a REPL call holds its caller before it becomes a job.
+        self.eval_wait = eval_wait
+        self._procs: dict[str, subprocess.Popen] = {}  # job id -> its runner
+        self._queued: list[str] = []
+        self._evals: dict[str, EvalJob] = {}
+        self._eval_count = 0
+        self._reported: set[str] = set()
+        self._closed = False
+        self._ticker: asyncio.Task[None] | None = None
+
+    # ---- process jobs --------------------------------------------------------
+
+    def start(
+        self,
+        command: str,
+        *,
+        title: str = "",
+        cores: int = 1,
+        keep: bool = False,
+        limit: float | None = None,
+    ) -> Job:
+        """Record a command as a job and run it as soon as there are cores for it."""
+        job_dir = self._new_dir()
+        meta = {
+            "command": command,
+            "title": title,
+            "cwd": str(self.workspace),
+            "cores": max(1, int(cores)),
+            "keep": keep,
+            "limit": limit,
+            "created": time.time(),
+            "session": self.session_id,
+        }
+        runner.write_json(job_dir / "meta.json", meta)
+        job_id = f"job-{job_dir.name}"
+        self._queued.append(job_id)
+        self._pump()
+        if self._queued and (self._ticker is None or self._ticker.done()):
+            # Someone has to start the queued ones as cores come free, whether or
+            # not anybody asks about the jobs meanwhile.
+            self._ticker = asyncio.get_running_loop().create_task(self._tick())
+        return self.get(job_id)
+
+    async def _tick(self) -> None:
+        while self._queued and not self._closed:
+            await asyncio.sleep(0.5)
+            self._pump()
+
+    def _new_dir(self) -> Path:
+        root = jobs_dir(self.workspace)
+        root.mkdir(parents=True, exist_ok=True)
+        number = max((int(p.name) for p in root.iterdir() if p.name.isdigit()), default=0)
+        while True:
+            number += 1
+            try:
+                (root / str(number)).mkdir()
+            except FileExistsError:
+                continue  # another session of this workspace took the number
+            return root / str(number)
+
+    def _dir(self, job_id: str) -> Path:
+        return jobs_dir(self.workspace) / job_id.removeprefix("job-")
+
+    def _pump(self) -> None:
+        """Start queued jobs, oldest first, while their cores fit.
+
+        A job that asks for more cores than there are runs alone, so it is not
+        left waiting for ever.
+        """
+        self._reap()
+        while self._queued and not self._closed:
+            job_id = self._queued[0]
+            wanted = (_read_json(self._dir(job_id) / "meta.json") or {}).get("cores", 1)
+            used = sum(
+                (_read_json(self._dir(running) / "meta.json") or {}).get("cores", 1)
+                for running in self._procs
+            )
+            if self._procs and used + wanted > self.cores:
+                return
+            self._queued.pop(0)
+            self._launch(job_id)
+
+    def _launch(self, job_id: str) -> None:
+        job_dir = self._dir(job_id)
+        keep = bool((_read_json(job_dir / "meta.json") or {}).get("keep"))
+        (job_dir / "alive").touch()
+        # A group of its own either way: an interrupt of the front end (Ctrl-C in a
+        # terminal) must not reach the job. One that is not kept is tied to this
+        # session through its stdin instead (see the runner).
+        group: dict = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+            if os.name == "nt"
+            else {"start_new_session": True}
+        )
+        self._procs[job_id] = subprocess.Popen(
+            [sys.executable, str(_RUNNER), str(job_dir)],
+            stdin=subprocess.DEVNULL if keep else subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self._env,
+            cwd=str(self.workspace),
+            **group,
+        )
+
+    def _reap(self) -> None:
+        for job_id, proc in list(self._procs.items()):
+            if proc.poll() is not None:
+                del self._procs[job_id]
+
+    def get(self, job_id: str) -> Job | None:
+        if job_id in self._evals:
+            return self._evals[job_id].as_job()
+        if not job_id.startswith("job-"):
+            return None
+        return read_job(self._dir(job_id), queued=job_id in self._queued)
+
+    def list(self) -> list[Job]:
+        """Every job of the workspace that is of interest now: the ones still going
+        (whoever started them), and the ones this session started."""
+        self._pump()
+        jobs = []
+        for job in read_jobs(self.workspace):
+            if job.id in self._queued:
+                job.state = "queued"
+            if job.running or job.session == self.session_id:
+                jobs.append(job)
+        return [*jobs, *(job.as_job() for job in self._evals.values())]
+
+    def stop(self, job_id: str) -> Job | None:
+        """Stop a process job: unqueue it, or ask its runner to end it."""
+        job = self.get(job_id)
+        if job is None or job.kind != "process" or not job.running:
+            return job
+        if job_id in self._queued:
+            self._queued.remove(job_id)
+            now = time.time()
+            runner.write_json(
+                self._dir(job_id) / "exit.json",
+                {"state": "stopped", "code": None, "started": None, "ended": now},
+            )
+        else:
+            request_stop(self.workspace, job_id)
+        return self.get(job_id)
+
+    async def wait(self, job_ids: Sequence[str], timeout: float) -> list[Job]:
+        """Wait until the named process jobs have all ended, or ``timeout`` passes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            self._pump()
+            jobs = [job for job_id in job_ids if (job := self.get(job_id)) is not None]
+            if not any(job.running for job in jobs) or time.monotonic() >= deadline:
+                return jobs
+            await asyncio.sleep(0.2)
+
+    def news(self) -> list[Job]:
+        """Jobs of this session that ended since they were last reported on."""
+        ended = [
+            job
+            for job in read_jobs(self.workspace)
+            if job.session == self.session_id and not job.running and job.id not in self._reported
+        ]
+        self._reported.update(job.id for job in ended)
+        return ended
+
+    def seen(self, job: Job) -> None:
+        """The agent has been told how ``job`` ended; ``news`` leaves it out."""
+        if not job.running:
+            self._reported.add(job.id)
+
+    # ---- eval jobs -----------------------------------------------------------
+
+    async def run_eval(
+        self,
+        title: str,
+        evaluate: Callable[[Callable[[str], None]], Awaitable[str]],
+        *,
+        on_output: Callable[[str], None] | None = None,
+    ) -> str:
+        """Run a REPL call, holding the caller for at most ``eval_wait`` seconds.
+
+        ``evaluate`` is given a sink for live output and returns the call's reply
+        (or raises its error). Past the wait the call goes on as a job and this
+        raises :class:`StillRunning`; ``attend`` collects it later.
+        """
+        self._eval_count += 1
+        job_id = f"eval-{self._eval_count}"
+
+        async def run() -> str:
+            return await evaluate(self._evals[job_id].write)
+
+        # Made before its task starts, which is no sooner than the next await.
+        self._evals[job_id] = EvalJob(job_id, title, asyncio.ensure_future(run()))
+        return await self.attend(job_id, on_output=on_output)
+
+    async def attend(
+        self,
+        job_id: str,
+        *,
+        on_output: Callable[[str], None] | None = None,
+        timeout: float | None = None,
+    ) -> str:
+        """Wait on an eval job; its reply, or :class:`StillRunning`.
+
+        A caller that is itself cancelled (the user stopped the turn) stops the
+        eval too: nobody is left to collect it.
+        """
+        job = self._evals[job_id]
+        if on_output is not None:
+            job.listeners.append(on_output)
+        try:
+            done, _ = await asyncio.wait({job.task}, timeout=timeout or self.eval_wait)
+        except asyncio.CancelledError:
+            job.task.cancel()
+            with contextlib.suppress(BaseException):
+                await job.task
+            self._evals.pop(job_id, None)
+            raise
+        finally:
+            if on_output is not None:
+                job.listeners.remove(on_output)
+        if not done:
+            raise StillRunning(job)
+        self._evals.pop(job_id, None)
+        return job.task.result()
+
+    async def stop_eval(self, job_id: str) -> tuple[bool, str]:
+        """Interrupt an eval job; whether it stopped in time, and its last output."""
+        job = self._evals[job_id]
+        output = job.output()
+        job.task.cancel()
+        done, _ = await asyncio.wait({job.task}, timeout=_STOP_GRACE)
+        if done:
+            self._evals.pop(job_id, None)
+        return bool(done), output
+
+    def eval_jobs(self) -> list[EvalJob]:
+        return list(self._evals.values())
+
+    # ---- the end of the session ----------------------------------------------
+
+    async def aclose(self) -> None:
+        """End what belongs to the session: its evals, and the jobs it did not keep.
+
+        Closing a runner's stdin is what stops its command, which also covers a
+        session that dies without getting here.
+        """
+        self._closed = True
+        for job_id in self._queued:
+            runner.write_json(
+                self._dir(job_id) / "exit.json",
+                {"state": "stopped", "code": None, "started": None, "ended": time.time()},
+            )
+        self._queued.clear()
+        for job in self._evals.values():
+            job.task.cancel()
+        tied = [proc for proc in self._procs.values() if proc.stdin is not None]
+        for proc in tied:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+        for proc in tied:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(proc.wait, 3 * runner.STOP_GRACE)
+        self._procs.clear()

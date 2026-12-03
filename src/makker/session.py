@@ -298,6 +298,8 @@ class Session:
     # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
     # has one; it starts on its first call. Set after construction.
     python: Any | None = field(default=None, kw_only=True)
+    # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
+    jobs: Any | None = field(default=None, kw_only=True)
     state_dir: Path
     output_dir: Path
     trace: TraceLog

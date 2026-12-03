@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,7 @@ def live_output_writer() -> Callable[[str], None] | None:
     return writer
 
 
-def _capture_delta_writer() -> OnChunk | None:
+def _capture_live_output_writer() -> OnChunk | None:
     """Return an ``on_chunk`` that streams kernel output as tool-output deltas.
 
     The writer is captured here, in the tool's context, so it stays valid when the
@@ -123,42 +124,67 @@ def make_run_julia_tool(session: Session):
             REPL-style output: printed output plus the return value, or an
             error description if the evaluation failed.
         """
-        try:
-            result = await session.julia.eval(code, on_chunk=_capture_delta_writer())
-        except Exception as exc:
-            # A transport-level failure (not a Julia error): the session died,
-            # e.g. the process was killed or crashed. Surface it as a recoverable
-            # error rather than a raw traceback, and point at the way out. The
-            # kernel explains what it can about the death; keep that intact, since
-            # a crash and an out-of-memory kill call for different next steps.
-            return (
-                f"ERROR: the Julia session is unavailable: {exc or type(exc).__name__}\n"
-                "Call `reset_julia` to start a fresh session. A session that dies "
-                "repeatedly on the same step is running out of memory or hitting a "
-                "crash, so retrying it unchanged will not help."
-            )
-        if result.error:
-            # Keep anything the code printed before it threw, then the error.
-            text = f"ERROR: {result.error}"
-            if result.output.strip():
-                text = f"{result.output}\n{text}"
-        else:
-            text = result.output
-        # No model-facing truncation here: an oversized result is offloaded
-        # recoverably by the context-editing middleware (the agent can re-read
-        # it selectively), which beats destroying the middle of the output.
-        # The kernel's own buffers bound what can arrive (see juliakernel).
-        if _STALE_LOAD_RE.search(text):
-            text += _STALE_LOAD_HINT
-        if _PRECOMPILE_FAIL_RE.search(text):
-            text += _PRECOMPILE_FAIL_HINT
-        if _MODULE_DESYNC_RE.search(text):
-            text += _MODULE_DESYNC_HINT
-        if result.error:
-            raise ToolException(text)
-        return text
+        return await _repl_call(session, "run_julia", partial(_julia_reply, session, code))
 
     return run_julia
+
+
+async def _repl_call(
+    session: Session, tool: str, reply: Callable[[OnChunk | None], Awaitable[str]]
+) -> str:
+    """Make a REPL call. Where the session keeps jobs with a bounded wait, a call
+    still running after it becomes a job, and the reply says so."""
+    jobs = getattr(session, "jobs", None)
+    if jobs is None or jobs.eval_wait is None:
+        return await reply(_capture_live_output_writer())
+    from makker.agent.job_tools import still_running
+    from makker.jobs.manager import StillRunning
+
+    def evaluate(sink: Callable[[str], None]) -> Awaitable[str]:
+        return reply(lambda chunk: sink(chunk.text) if chunk.text else None)
+
+    try:
+        return await jobs.run_eval(tool, evaluate, on_output=live_output_writer())
+    except StillRunning as still:
+        return still_running(still.job)
+
+
+async def _julia_reply(session: Session, code: str, on_chunk: OnChunk | None) -> str:
+    """Evaluate ``code`` in the Julia REPL; its reply, raised if it is an error."""
+    try:
+        result = await session.julia.eval(code, on_chunk=on_chunk)
+    except Exception as exc:
+        # A transport-level failure (not a Julia error): the session died,
+        # e.g. the process was killed or crashed. Surface it as a recoverable
+        # error rather than a raw traceback, and point at the way out. The
+        # kernel explains what it can about the death; keep that intact, since
+        # a crash and an out-of-memory kill call for different next steps.
+        return (
+            f"ERROR: the Julia session is unavailable: {exc or type(exc).__name__}\n"
+            "Call `reset_julia` to start a fresh session. A session that dies "
+            "repeatedly on the same step is running out of memory or hitting a "
+            "crash, so retrying it unchanged will not help."
+        )
+    if result.error:
+        # Keep anything the code printed before it threw, then the error.
+        text = f"ERROR: {result.error}"
+        if result.output.strip():
+            text = f"{result.output}\n{text}"
+    else:
+        text = result.output
+    # No model-facing truncation here: an oversized result is offloaded
+    # recoverably by the context-editing middleware (the agent can re-read
+    # it selectively), which beats destroying the middle of the output.
+    # The kernel's own buffers bound what can arrive (see juliakernel).
+    if _STALE_LOAD_RE.search(text):
+        text += _STALE_LOAD_HINT
+    if _PRECOMPILE_FAIL_RE.search(text):
+        text += _PRECOMPILE_FAIL_HINT
+    if _MODULE_DESYNC_RE.search(text):
+        text += _MODULE_DESYNC_HINT
+    if result.error:
+        raise ToolException(text)
+    return text
 
 
 def make_reset_julia_tool(session: Session):
@@ -222,32 +248,37 @@ def make_run_python_tool(session: Session):
             REPL-style output: printed output plus the value of the last
             expression, or the traceback if the evaluation failed.
         """
-        repl = session.python
-        try:
-            result = await repl.eval(code, on_chunk=_capture_delta_writer())
-        except Exception as exc:
-            # The environment could not be made, or the process died: say which,
-            # and the way out, rather than a raw traceback.
-            return (
-                f"ERROR: the Python session is unavailable: {exc or type(exc).__name__}\n"
-                "Call `reset_python` to start a fresh session. A session that dies "
-                "repeatedly on the same step is running out of memory or hitting a "
-                "crash, so retrying it unchanged will not help."
-            )
-        text = result.output
-        if result.error:
-            text = f"ERROR: {result.error}"
-            if result.output.strip():
-                text = f"{result.output}\n{text}"
-        if repl.created_env is not None:
-            # Said once, by the call that made it: where the packages it installs go.
-            text += f"\n\n[harness] Made this project's Python environment at {repl.created_env}."
-            repl.created_env = None
-        if result.error:
-            raise ToolException(text)
-        return text
+        return await _repl_call(session, "run_python", partial(_python_reply, session, code))
 
     return run_python
+
+
+async def _python_reply(session: Session, code: str, on_chunk: OnChunk | None) -> str:
+    """Evaluate ``code`` in the Python REPL; its reply, raised if it is an error."""
+    repl = session.python
+    try:
+        result = await repl.eval(code, on_chunk=on_chunk)
+    except Exception as exc:
+        # The environment could not be made, or the process died: say which,
+        # and the way out, rather than a raw traceback.
+        return (
+            f"ERROR: the Python session is unavailable: {exc or type(exc).__name__}\n"
+            "Call `reset_python` to start a fresh session. A session that dies "
+            "repeatedly on the same step is running out of memory or hitting a "
+            "crash, so retrying it unchanged will not help."
+        )
+    text = result.output
+    if result.error:
+        text = f"ERROR: {result.error}"
+        if result.output.strip():
+            text = f"{result.output}\n{text}"
+    if repl.created_env is not None:
+        # Said once, by the call that made it: where the packages it installs go.
+        text += f"\n\n[harness] Made this project's Python environment at {repl.created_env}."
+        repl.created_env = None
+    if result.error:
+        raise ToolException(text)
+    return text
 
 
 def make_reset_python_tool(session: Session):
@@ -503,6 +534,11 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
     """
     surface = surface or session.surface
     python = [make_run_python_tool(session), make_reset_python_tool(session)]
+    jobs: list[BaseTool] = []
+    if getattr(session, "jobs", None) is not None:
+        from makker.agent.job_tools import make_job_tools
+
+        jobs = make_job_tools(session)
     return [
         make_run_julia_tool(session),
         make_reset_julia_tool(session),
@@ -512,4 +548,5 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
         make_close_plots_tool(session, surface=surface),
         make_record_attempt_tool(session),
         make_write_report_tool(session, surface=surface),
+        *jobs,
     ]
