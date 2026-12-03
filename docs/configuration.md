@@ -20,7 +20,7 @@ source_path = "/path/to/JutulDarcy.jl"  # dev-link, set by init --source-path
 sysimage = true                    # start sessions from this folder's system image
 
 [python]
-enabled = true                     # a Python REPL beside the Julia one
+enabled = true                     # a Python REPL (on by itself in a folder without a simulator)
 
 [executables]
 flow = "/opt/opm/bin/flow"         # where a program a plugin needs is installed
@@ -28,7 +28,9 @@ flow = "/opt/opm/bin/flow"         # where a program a plugin needs is installed
 
 `plugins` lists the project's simulators and [plugins](plugins.md), by
 name or by the path of a folder. A config an older version wrote, with
-`[workspace] simulator`, is still read.
+`[workspace] simulator`, is still read. A folder whose list names no simulator
+has no Julia: its sessions have the Python REPL, unless `[python] enabled` is
+`false`.
 
 The `[julia] sysimage` key is written by `makker sysimage build` and
 `clear` (and by `init --sysimage`), so it is not normally edited by hand. When

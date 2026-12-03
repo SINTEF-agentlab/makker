@@ -57,6 +57,17 @@ makker init --sim jutuldarcy --source-path /path/to/JutulDarcy.jl
 makker init --sim jutuldarcy --force                              # rebuild env from the template
 ```
 
+A folder does not need a simulator. One that lists only other
+[plugins](plugins.md), or only turns Python on, starts a session with no
+Julia in it: nothing of Julia is checked or installed, and the agent works in a
+Python REPL, the shell and the tools its plugins bring.
+
+```sh
+makker plugins add opm      # a project of OPM Flow alone
+makker init --python           # or Python alone
+makker
+```
+
 `--no-precompile` skips the bake for a fast bootstrap — the first session then
 builds what's missing (the ~minutes wait moves to first use). `--source-path`
 dev-links the simulator to a local checkout the agent can read and edit at its

@@ -5,6 +5,10 @@ side runs the agent loop, the tools, and all bookkeeping, while the Julia
 side runs the simulator. One session means one workspace, one Julia process,
 one trace.
 
+A project without a simulator has no Julia process: its session is the same
+harness around a Python REPL, the shell and the tools its
+[plugins](plugins.md) bring.
+
 ![Makker architecture](assets/architecture-light.svg#only-light)
 ![Makker architecture](assets/architecture-dark.svg#only-dark)
 
@@ -90,7 +94,8 @@ The agent for a session is *composed from layers* rather than hard-coded, so a
 simulator, a front end, or a host application can add to it without editing the
 core. `build_agent` assembles:
 
-1. **Base** — the always-present tools (`run_julia`, `plot_julia`, memory, …) and
+1. **Base** — the tools of the session's REPLs (`run_julia`, `plot_julia`,
+   `run_python`), memory and reports, and
    the shared + active-simulator skill directories.
 2. **Simulator** — the active `Plugin`'s skills, subagents, and domain
    prompt (see "Simulators are data").

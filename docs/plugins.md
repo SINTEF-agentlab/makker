@@ -18,6 +18,11 @@ plugins too. The first simulator in the list leads the session; the others
 are installed into the same Julia environment when their versions fit it, and
 are left out with a note when they do not.
 
+A project needs no simulator. With only other plugins in the list, a session
+has no Julia: the agent works in a Python REPL, the shell and what the
+plugins bring. A plugin's Julia packages need a simulator in the
+project, which is what gives it a Julia REPL.
+
 ## A plugin is a folder
 
 ```

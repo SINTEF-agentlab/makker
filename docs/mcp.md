@@ -15,6 +15,9 @@ the work. Set the folder's simulator once:
 makker init --sim jutuldarcy
 ```
 
+The server serves a simulator's Julia session, so the folder needs a simulator.
+A project of other plugins alone is worked with in Makker itself.
+
 Then add Makker to your agent as a local (stdio) MCP server with the command
 `makker mcp serve`. Each agent has its own way to do that; for example:
 
