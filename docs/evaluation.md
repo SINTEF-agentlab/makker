@@ -23,6 +23,7 @@ uv run makker eval --list
 uv run makker eval canary
 uv run makker eval --all --model <provider/model>
 uv run makker eval canary guardrails --model <provider/model>,<provider/model>
+uv run makker eval filesystem@filesystem_nested
 uv run makker eval canary --epochs 5 --epochs-reducer mean,pass_at_2
 uv run makker eval plotting --surface tui
 ```
@@ -32,6 +33,10 @@ uv run makker eval plotting --surface tui
 runs samples one at a time. Logs land in the Makker home under
 `eval-logs/`. A run ends with the command that opens them in Inspect's viewer
 (in a checkout, `uv run inspect view --log-dir <dir>` does too).
+
+A suite can hold several tasks. `<suite>@<task>` runs one of them, and
+`tasks.py@<task>` one task of a task file. An unknown task name lists the
+suite's tasks.
 
 `--model` takes a model id as the app writes it (`openrouter:qwen/qwen3.8-27b`)
 or as Inspect does (`openrouter/qwen/qwen3.8-27b`), and defaults to the agent's

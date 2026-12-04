@@ -272,7 +272,11 @@ Run bench suites through Inspect AI. See
 ```sh
 makker eval --list
 makker eval <suite> [<suite>...] --model <provider/model>[,<provider/model>...]
+makker eval <suite>@<task>
 ```
+
+`<suite>@<task>` runs one task of a suite, and `tasks.py@<task>` one task of a
+task file. An unknown task name lists the suite's tasks.
 
 | Option | Meaning |
 |---|---|
