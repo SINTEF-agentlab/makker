@@ -458,8 +458,10 @@ class _ResultStatus:
             await asyncio.sleep(0.005)
 
 
-# How long a finished call's event waits for its result on the trace.
-RESULT_WAIT = 0.25
+# How long a finished call's event waits for its result on the trace. The result
+# lands in milliseconds unless the machine is busy (a simulation on every core),
+# and a call the trace recorded always gets one, so this only bounds the wait.
+RESULT_WAIT = 5.0
 
 
 async def _collect_interrupts(run: Any, trace: TraceLog | None) -> list[TurnInterrupt]:

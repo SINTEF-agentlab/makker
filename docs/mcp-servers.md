@@ -13,7 +13,7 @@ makker mcp add viewer -- /path/to/server
 makker mcp add --transport http docs https://example.com/mcp
 makker mcp add -e API_KEY='${API_KEY}' search -- npx -y some-mcp-server
 makker mcp add-json db '{"command": "/path/to/db-server", "args": ["--read-only"]}'
-makker mcp                        # each server, started to check it, with its tool count
+makker mcp list                   # each server, started to check it, with its tool count
 ```
 
 In the web UI, **MCP servers** in the sidebar (or `/mcp`) does the same: add a

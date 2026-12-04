@@ -8,6 +8,7 @@ list, calls that outlast the wait limit, cancels, and the figure links.
 from __future__ import annotations
 
 import asyncio
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -224,7 +225,7 @@ async def test_an_interrupt_passes_over_a_finished_call_nobody_collected(tmp_pat
     assert "Interrupted job-2 (run_julia)" in _text(stopped)
 
 
-def test_serving_is_makker_mcp_serve(capsys) -> None:
+def test_serving_is_makker_mcp_serve(capsys, monkeypatch) -> None:
     # `makker mcp` itself manages the servers Makker uses, as other agents' CLIs do.
     from makker.__main__ import main
 
@@ -232,9 +233,12 @@ def test_serving_is_makker_mcp_serve(capsys) -> None:
         main(["mcp", "serve", "--help"])
     assert "usage: makker mcp serve" in capsys.readouterr().out
     # An agent set up before 0.6.0 still starts `makker mcp`: told where serving went.
-    for old in (["mcp"], ["mcp", "--sim", "jutuldarcy"], ["mcp", "--max-wait", "60"]):
-        assert main(old) == 2
-        assert "`makker mcp serve`" in capsys.readouterr().err
+    # It gives the program a pipe, or nothing, where a person has a terminal.
+    for stdin in (io.StringIO(), None):
+        monkeypatch.setattr(sys, "stdin", stdin)
+        for old in (["mcp"], ["mcp", "--sim", "jutuldarcy"], ["mcp", "--max-wait", "60"]):
+            assert main(old) == 2
+            assert "`makker mcp serve`" in capsys.readouterr().err
     assert main(["mcp", "--workspace", ".", "serve"]) == 2
     assert "go after it" in capsys.readouterr().err
 

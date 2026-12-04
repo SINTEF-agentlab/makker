@@ -188,7 +188,7 @@ The MCP servers Makker's agent uses: other programs whose tools join every
 session. Changes count from the next session. See [Add MCP servers](mcp-servers.md).
 
 ```sh
-makker mcp                                  # each server, started to check it
+makker mcp list                             # each server, started to check it
 makker mcp add viewer -- /path/to/server    # a program; --scope project for this folder
 makker mcp add -t http docs https://example.com/mcp   # a URL (-H 'K: V' for headers)
 makker mcp add-json db '{"command": "/path/to/db-server", "args": ["--read-only"]}'
