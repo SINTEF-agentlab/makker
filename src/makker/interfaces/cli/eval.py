@@ -133,7 +133,7 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
         "--list",
         action="store_true",
         dest="list_suites",
-        help="List available suites and exit.",
+        help="List available suites, with the tasks of those that hold several, and exit.",
     )
     parser.add_argument(
         "--all",
@@ -148,6 +148,9 @@ def run(args: argparse.Namespace) -> int:
     if args.list_suites:
         for name, title in _available_suites().items():
             print(f"{name:12} {title}")
+            tasks = [factory.__name__ for factory in _suite_factories(name)]
+            if len(tasks) > 1:
+                print(f"{'':12} tasks: {', '.join(tasks)}")
         return 0
 
     if args.all_suites and args.tasks:

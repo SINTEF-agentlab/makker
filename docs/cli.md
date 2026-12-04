@@ -276,7 +276,7 @@ makker eval <suite>@<task>
 ```
 
 `<suite>@<task>` runs one task of a suite, and `tasks.py@<task>` one task of a
-task file. An unknown task name lists the suite's tasks.
+task file.
 
 | Option | Meaning |
 |---|---|
@@ -288,6 +288,6 @@ task file. An unknown task name lists the suite's tasks.
 | `--skill <folder>` | Add a skill folder to every sample (repeatable) |
 | `--without-skill <name>` | Turn a skill off in every sample (repeatable) |
 | `--compare-skill <folder or name>` | Run with the skill and without it, and compare |
-| `--list` | List available suites |
+| `--list` | List available suites and their tasks |
 
 Exit code 1 when any task errored.
