@@ -56,7 +56,8 @@ def build_parser(prog: str = "makker eval") -> argparse.ArgumentParser:
     parser.add_argument(
         "tasks",
         nargs="*",
-        help="Suite names (see --list) or paths to Inspect task files.",
+        help="Suite names (see --list) or paths to Inspect task files. Add @task to "
+        "run a single task, e.g. jutuldarcy@<task> or tasks.py@<task>.",
     )
     parser.add_argument(
         "--model",
@@ -163,9 +164,8 @@ def run(args: argparse.Namespace) -> int:
         names = [_skill_name(folder) for folder in arms[0].skills]
         if twice := sorted({name for name in names if names.count(name) > 1}):
             raise ValueError(f"more than one skill to add is named {', '.join(twice)}.")
-        unknown = [n for n in task_args if not Path(n).exists() and n not in _available_suites()]
-        if unknown:
-            raise ValueError(f"unknown suite or path: {unknown[0]} (see --list).")
+        for name in task_args:
+            _check_target(name)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -300,20 +300,52 @@ def _suite_tasks(names: list[str]) -> tuple[list[Any], list[str]]:
 
     Instantiated again for each arm of a comparison: a task runs once.
     """
-    import importlib
-
     resolved: list[Any] = []
     paths: list[str] = []
     for name in names:
-        if Path(name).exists():
+        base, task = _split_target(name)
+        if Path(base).exists():
+            # Inspect takes ``file.py@task`` itself.
             paths.append(name)
         else:
-            module = importlib.import_module(f"makker.eval.tasks.{name}")
-            # A suite module exposes one task named like the module, or
-            # several through a TASKS list of task factories.
-            factories = getattr(module, "TASKS", None) or [getattr(module, name)]
-            resolved.extend(factory() for factory in factories)
+            resolved.extend(factory() for factory in _suite_factories(base, task))
     return resolved, paths
+
+
+def _split_target(name: str) -> tuple[str, str | None]:
+    """``suite@task`` or ``file.py@task`` -> (suite or file, task); otherwise (name, None)."""
+    base, sep, task = name.rpartition("@")
+    if sep and base and task and not Path(name).exists():
+        return base, task
+    return name, None
+
+
+def _suite_factories(suite: str, task: str | None = None) -> list[Any]:
+    """The task factories of a built-in suite, or only the one named ``task``."""
+    import importlib
+
+    module = importlib.import_module(f"makker.eval.tasks.{suite}")
+    # A suite module exposes one task named like the module, or
+    # several through a TASKS list of task factories.
+    factories = list(getattr(module, "TASKS", None) or [getattr(module, suite)])
+    if task is None:
+        return factories
+    chosen = [f for f in factories if getattr(f, "__name__", None) == task]
+    if not chosen:
+        known = ", ".join(getattr(f, "__name__", "?") for f in factories)
+        raise ValueError(f"suite {suite} has no task {task} (its tasks: {known}).")
+    return chosen
+
+
+def _check_target(name: str) -> None:
+    """Raise ValueError unless ``name`` is a suite or a task file, with or without ``@task``."""
+    base, task = _split_target(name)
+    if Path(base).exists():
+        return
+    if base not in _available_suites():
+        raise ValueError(f"unknown suite or path: {name} (see --list).")
+    if task is not None:
+        _suite_factories(base, task)
 
 
 def _skill_folders(folders: list[str]) -> list[str]:
