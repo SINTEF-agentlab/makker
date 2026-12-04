@@ -220,6 +220,9 @@ def test_eval_cli_lists_suites_and_rejects_unknown(capsys) -> None:
     )
     for suite in suites:
         assert suite in out
+    # A suite that holds several tasks names them, for `suite@task`.
+    assert "tasks: jutuldarcy, jutuldarcy_rate_change, jutuldarcy_unit_conversion" in out
+    assert "tasks: canary" not in out
 
     args = eval_cmd.build_parser().parse_args(["nonexistent", "--model", "anthropic:claude-test"])
     assert eval_cmd.run(args) == 2
