@@ -8,9 +8,9 @@ to verify the change did anything, is most of the work.
 | You want to change | Lever |
 |---|---|
 | A rule that must always hold | System prompt ground rules (`agent/prompts.py`) |
-| Domain knowledge for a kind of task | A skill (`simulators/*/skills/`, `shared_skills/`) |
+| Domain knowledge for a kind of task | A skill (`plugins/bundled/*/skills/`, `skills/`) |
 | Behavior that must be guaranteed, not requested | A tool that does the right thing (`agent/tools.py`) |
-| A separate context for a sub-task | A subagent (adapter `subagent_factories`) |
+| A separate context for a sub-task | A subagent (a `Plugin`'s `subagents`) |
 | Facts about one user's setup or preferences | Workspace memory (the agent maintains it) |
 | The simulator's own ergonomics | Upstream change to the package |
 
@@ -34,17 +34,17 @@ and prefer one worked example over prose. Keep frontmatter valid YAML.
 If a behavior matters, encode it in a tool instead of asking the model
 nicely. `plot_julia` rejects empty figures rather than instructing the model
 to check. `record_attempt` makes investigation structure a tool contract
-rather than a convention. Include rewriting in the kernel makes relative
-paths just work instead of documenting a workaround. Prompt text asking for
-discipline is the weakest version of every one of these.
+rather than a convention. Running code without a source path in the kernel
+makes relative paths just work instead of documenting a workaround. Prompt
+text asking for discipline is the weakest version of every one of these.
 
 ## Subagents
 
-An adapter can contribute subagents via `subagent_factories`: each factory
+A `Plugin` made in Python can contribute subagents via `subagents`: each factory
 takes the session and returns a deepagents subagent spec. Use one when a
 sub-task benefits from its own context window and toolset (a long literature
-lookup, a parameter sweep with noisy output). None of the bundled simulators
-ship one yet, but the seam exists.
+lookup, a parameter sweep with noisy output). None of the shipped plugins
+has one yet, but the seam exists.
 
 ## Memory
 

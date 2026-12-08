@@ -59,6 +59,8 @@ nav:
   - Usage:
       - Installation and usage: usage.md
       - Add MCP servers: mcp-servers.md
+      - Plugins: plugins.md
+      - Jobs: jobs.md
       - Use from another agent: mcp.md
       - CLI reference: cli.md
       - Configuration: configuration.md
@@ -70,6 +72,7 @@ nav:
       - The server interface: server-interface.md
       - The web UI: web-ui.md
       - Turns: turns.md
+      - Pictures and views: pictures.md
       - The Julia kernel: julia-kernel.md
       - The Julia system image: sysimage.md
       - Filesystem: filesystem.md

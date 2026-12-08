@@ -108,9 +108,9 @@ jobs:
         run: >
           uv run python -c "from pathlib import Path; from makker.workspace import
           sync_shared_julia_package as s;
-          s(Path('src/makker/simulators/${{ matrix.simulator }}/julia_env'))" &&
+          s(Path('src/makker/plugins/bundled/${{ matrix.simulator }}/julia_env'))" &&
           xvfb-run -a julia
-          --project=src/makker/simulators/${{ matrix.simulator }}/julia_env
+          --project=src/makker/plugins/bundled/${{ matrix.simulator }}/julia_env
           --startup-file=no
           -e 'using Pkg; Pkg.Registry.update();
           withenv("JULIA_PKG_PRECOMPILE_AUTO" => "0") do; Pkg.instantiate(); end;
@@ -119,7 +119,7 @@ jobs:
       - name: Identify the compiled environment
         id: resolved
         env:
-          CACHE_KEY: ${{ steps.depot.outputs.cache-primary-key }}${{ hashFiles(format('src/makker/simulators/{0}/julia_env/**', matrix.simulator), 'src/makker/julia_runtime/**') }}
+          CACHE_KEY: ${{ steps.depot.outputs.cache-primary-key }}${{ hashFiles(format('src/makker/plugins/bundled/{0}/julia_env/**', matrix.simulator), 'src/makker/julia_runtime/**') }}
         run: echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
       # A Python/docs change resolves the same environment and saves nothing.
@@ -137,15 +137,73 @@ jobs:
         run: uv run pytest tests/test_simulators_smoke.py -k ${{ matrix.simulator }} -ra
 
       # Reuse the same JutulDarcy installation and precompile cache for real
-      # GLMakie capture/view and native plotter coverage.
-      - name: Test plot integration
+      # GLMakie capture/view and native plotter coverage, and for the ensemble
+      # workers of the shared Makker package.
+      - name: Test plot and ensemble integration
         if: matrix.simulator == 'jutuldarcy'
-        run: uv run pytest tests/integration/test_julia_plot_integration.py -v
+        run: uv run pytest tests/integration/test_julia_plot_integration.py tests/integration/test_ensemble_workers.py -v
 
       # An eval sample plotting on each surface, on a scripted model.
       - name: Test eval plotting
         if: matrix.simulator == 'jutuldarcy'
         run: uv run --locked pytest tests/integration/test_eval_end_to_end.py -k surface -v
+
+  # The Julia packages a project without a simulator starts with: prepared
+  # once on the machine, copied into a project, and what the project adds stays
+  # its own. A job of its own, so no simulator job waits for it.
+  julia-base:
+    name: julia-base (Julia 1.13)
+    runs-on: ubuntu-latest
+    env:
+      JULIA_CPU_TARGET: generic
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Set up Julia
+        id: julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+
+      # The most recently compiled depot for these packages. The test resolves
+      # current upstream itself, so only what changed is compiled again.
+      - name: Restore Julia depot
+        id: depot
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.julia
+          key: julia-depot-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-base-
+
+      # GLMakie needs an OpenGL context even to precompile.
+      - name: Install headless OpenGL (xvfb + Mesa)
+        run: sudo apt-get update && sudo apt-get install -y xvfb xorg-dev mesa-utils libgl1 libgl1-mesa-dri
+
+      - name: Test the prepared base and a project's copy of it
+        run: xvfb-run -a uv run pytest tests/integration/test_julia_base.py -v
+
+      - name: Identify the compiled environment
+        id: resolved
+        if: always()
+        env:
+          CACHE_KEY: ${{ steps.depot.outputs.cache-primary-key }}${{ hashFiles('src/makker/julia/base_env/**', 'src/makker/julia_runtime/**') }}
+        run: echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+
+      # Saved after a failed test too: what was compiled is still good.
+      - name: Save Julia depot
+        if: always() && steps.depot.outputs.cache-matched-key != steps.resolved.outputs.key
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.julia
+          key: ${{ steps.resolved.outputs.key }}
 
   # One real system image, end to end. Weekly and on demand only: the build is
   # over an hour of runner time, and what it guards against is upstream drift
@@ -182,12 +240,14 @@ jobs:
       - name: Install headless OpenGL (xvfb + Mesa)
         run: sudo apt-get update && sudo apt-get install -y xvfb xorg-dev mesa-utils libgl1 libgl1-mesa-dri
 
-      # A workspace bootstrapped exactly as a user would, since the image is a
-      # snapshot of a prepared environment and inherits anything wrong with it.
-      # Under xvfb, like the lane above: the env's GLMakie wants a display to
-      # precompile, bake and verify.
-      - name: Bootstrap a workspace
-        run: xvfb-run -a uv run makker init --sim jutuldarcy --workspace "$RUNNER_TEMP/ws"
+      # A project set up as a user would. The build makes its environment the
+      # way a session does, since the image is a snapshot of it and inherits
+      # anything wrong with it. Under xvfb, like the lane above: the env's
+      # GLMakie wants a display to precompile, bake and verify.
+      - name: Set up a project
+        run: |
+          mkdir -p "$RUNNER_TEMP/ws"
+          uv run makker plugins add jutuldarcy --workspace "$RUNNER_TEMP/ws"
 
       # PackageCompiler links a multi-GB image in one process, and 16 GB is not
       # reliably enough: out of memory, the runner dies rather than the step, and

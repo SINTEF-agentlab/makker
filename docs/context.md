@@ -7,9 +7,10 @@ is managed.
 
 Every turn, the model receives:
 
-- The system prompt, assembled per session (`agent/prompts.py`): the
-  harness ground rules, the active simulator's description and domain
-  hints, and runtime context (paths, plotting availability).
+- The system prompt, assembled per session (`agent/prompts.py`): the REPLs
+  the session has, the harness ground rules, a section for each of the
+  session's plugins (its description, where its Julia packages are, its
+  hints and needs), and runtime context (paths, plotting availability).
 - The skills index: every skill's name and description. Skill bodies are
   not in the context until the agent reads one. That is the
   progressive-disclosure contract, and it is why always-on rules live in
@@ -107,8 +108,8 @@ model (a `model` event). The window comes from:
 
 Subagents are the structural answer for context-heavy sub-tasks: a subagent runs
 in its own context window and returns a result, so the parent's context pays for
-the conclusion, not the exploration. The seam exists per simulator
-(`subagent_factories`); a general source-exploration subagent (so that browsing
+the conclusion, not the exploration. The seam exists per plugin
+(`subagents`); a general source-exploration subagent (so that browsing
 installed package source never enters the main context at all) is the planned
 next step.
 

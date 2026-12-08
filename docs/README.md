@@ -18,12 +18,11 @@ on its own or work through it with you.</p>
 <div class="ja-terminal">
 <div class="ja-terminal-bar"><span></span><span></span><span></span>
 <div class="ja-terminal-title">Makker · my-battery-run</div></div>
-<pre><code><span class="ja-t-dim">$</span> uv tool install makker
-<span class="ja-t-dim">$</span> makker key openai
+<pre><code><span class="ja-t-dim">$</span> curl -LsSf https://sintef-agentlab.github.io/makker/install.sh | sh
 <span class="ja-t-dim">$</span> mkdir my-battery-run &amp;&amp; cd my-battery-run
-<span class="ja-t-dim">$</span> makker init --sim battmo
+<span class="ja-t-dim">$</span> makker plugins add battmo
 <span class="ja-t-dim">$</span> makker
-Makker server on http://127.0.0.1:8742 (simulator: battmo)
+Makker server on http://127.0.0.1:8742 (plugins: battmo)
 Open <span class="ja-t-ok">http://127.0.0.1:8742/?token=…</span></code></pre>
 </div>
 </div>
@@ -42,7 +41,7 @@ reports pinned in a canvas on the right.</small></p>
 
     ---
 
-    Install, initialise a workspace, start the web UI, pick models.
+    Install, give a folder its plugins, start the web UI, pick models.
 
     [:octicons-arrow-right-24: Installation and usage](usage.md) ·
     [CLI](cli.md) ·
@@ -98,7 +97,7 @@ reports pinned in a canvas on the right.</small></p>
   <a href="https://github.com/sintefmath/Mocca.jl"><img src="https://raw.githubusercontent.com/sintefmath/Mocca.jl/main/docs/src/assets/mocca_small_transparent.png" alt="Mocca" style="height:2.4rem"></a>
 </p>
 
-| Simulator | Package | Domain |
+| Plugin | Package | Domain |
 |---|---|---|
 | `jutuldarcy` | [JutulDarcy.jl](https://github.com/sintefmath/JutulDarcy.jl) | Reservoir / multi-phase flow |
 | `battmo` | [BattMo.jl](https://github.com/BattMoTeam/BattMo.jl) | Lithium-ion (and other) battery cells |

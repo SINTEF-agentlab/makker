@@ -2,7 +2,8 @@
 
 With a tool install (`uv tool install`), every command is just `makker
 …`. From a dev checkout, run them through `uv run makker …` instead. Two
-flags are accepted by every command:
+flags are accepted by every command that works in a folder (`makker setup`,
+which prepares the machine, takes only `--state-home`):
 
 | Flag | Meaning |
 |---|---|
@@ -26,7 +27,7 @@ never starts a server.
 ### Makker (web UI)
 
 ```sh
-makker [--sim <name>] [--approval-mode <mode>] [--model <m>] [--host <addr>] [--port <n>]
+makker [--plugin <name>] [--approval-mode <mode>] [--model <m>] [--host <addr>] [--port <n>]
 ```
 
 Serves the web UI (default <http://127.0.0.1:8742>) and opens it in your
@@ -34,18 +35,23 @@ browser once it is up. It also prints the link, which carries the server's
 [token](server-interface.md#who-may-use-it). The browser opens only for a
 launch from a terminal on this computer: not over SSH, not on a machine without
 a desktop, and not when another program starts Makker.
-`makker web` is the same command with the same options. One folder is bound to
-one simulator — from `--sim`, the workspace config, or auto-detection — and the
-choice is remembered. Runs locally for a single trusted user; the protocol and
-embedding are covered in [the server interface](server-interface.md).
+`makker web` is the same command with the same options. A session starts with
+the folder's list of [plugins](plugins.md), and `--plugin` adds to that list
+as `makker plugins add` does, so the choice is remembered. The window can open
+other folders too, each a project with its own plugins (see
+[the web UI](web-ui.md)); started in your home folder, it opens the project
+you used last, or asks for a folder. Runs locally
+for a single trusted user; the protocol and embedding are covered in
+[the server interface](server-interface.md).
 
-The session knobs below set the default for every session this server creates
-(one folder, one Julia environment); the model and approval policy can still be
-changed per session in the UI.
+The session knobs below set the default for every session this server creates;
+the model and approval policy can still be changed per session in the UI.
+`--julia-project` and `--add-dir` are for the folder the server starts in, not
+for another project opened in the window.
 
 | Option | Meaning |
 |---|---|
-| `--sim <name>` | Simulator for this folder's sessions (persisted to the workspace config) |
+| `--plugin <name>` | Put a plugin on this folder's list, as `makker plugins add` does (repeatable) |
 | `--approval-mode ask\|workspace\|auto` | Default human-in-the-loop policy for new sessions (change per session in the UI with `/approval-mode`) |
 | `--model <provider:model>` | Default model for new sessions (override per session with the UI model picker) |
 | `--julia-project <path>` | Use a prepared Julia project at this path; skip workspace env setup |
@@ -60,6 +66,9 @@ changed per session in the UI.
 | `--no-browser` | Don't open the browser; only print the link |
 | `--allowed-origin <origin>` | Let pages from another origin use the server (repeatable). Only its own pages may by default; see [who may use it](server-interface.md#who-may-use-it) |
 
+`--sim <name>`, the earlier name of `--plugin`, still works on every command
+that takes `--plugin`.
+
 ### makker tui
 
 ```sh
@@ -70,7 +79,7 @@ Launches the interactive terminal UI.
 
 | Option | Meaning |
 |---|---|
-| `--sim <name>` | Active simulator. Required only if not in workspace config and not auto-detectable from a `Project.toml` |
+| `--plugin <name>` | Put a plugin on the folder's list, as `makker plugins add` does (repeatable). Without it the session has the folder's list, or, where it has none, the plugin whose package the folder's own `Project.toml` uses |
 | `--model <provider:model>` | Model for this session. Precedence: this flag, workspace config, user config, `$MAKKER_MODEL`, default |
 | `--julia-project <path>` | Use a prepared Julia project at this path; skip workspace env setup |
 | `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one) |
@@ -99,25 +108,92 @@ Serves the folder's session to another agent over the Model Context Protocol,
 on stdin and stdout. That agent's MCP settings start it; it is not run by hand. See
 [Use Makker from another agent](mcp.md) for setup and options.
 
-## makker init (alias: setup)
+## makker init
 
-Bootstrap the workspace: write `.makker/config.toml`, copy the simulator's
-Julia env template, and (by default) precompile the env, plotting backends
-included, so the first session in any interface is fast.
+Gone: a folder needs no step before a session. The command says what to use
+instead, and ends with an error so that a script which still calls it stops.
+`makker setup --sim <name>`, its other old form, does the same.
+
+| It did | Now |
+|---|---|
+| `--sim <name>` | `makker plugins add <name>` in the folder, or ask for the plugin in a session |
+| compile the packages | `makker setup --with <name>`, once per machine; else behind the first session that uses them |
+| `--source-path <path>` | `source_path = "<path>"` under `[plugin.<name>]` in the folder's `.makker/config.toml`. Once `makker plugins trust <name>` agrees to it, the next session develops the checkout into the folder's environment, and the checkout's own `[compat]` replaces the prepared bounds for the package and what it depends on |
+| `--python` | Nothing: every session has a Python REPL |
+| `--force` | Delete the folder's `.makker/julia-env`; the next session makes it anew |
+| `--sysimage` | `makker sysimage build` |
+
+## makker plugins
+
+List the [plugins](plugins.md) this project uses, and change the list. A new
+session starts with the plugins it names.
+
+```sh
+makker plugins                         # each plugin, where it is from and what it needs
+makker plugins add jutuldarcy          # one by name, or a plugin folder by its path
+makker plugins remove jutuldarcy
+makker plugins trust my-plugin         # agree to what a plugin that came with the project brings
+makker plugins set flow /opt/opm/bin/flow   # where a program a plugin needs is on this machine
+```
+
+The list says what each plugin needs and whether it is there. For one with a
+Julia environment that is a line `Julia packages: ready` or `missing`.
+
+A plugin folder that came with the project (in `.makker/plugins/`, or named by
+its path in the config) is used without its Julia environment and its MCP
+servers until you agree: making the environment compiles its packages, which
+runs their code. `add` is that yes, and `trust` gives it for one already
+listed. A checkout the project's config names for a plugin's package
+(`source_path`) waits for `trust <name>` alone, which agrees to it where it is:
+adding the plugin does not.
+
+## makker setup
+
+Make the machine ready, once. The [install line](usage.md#installation) ends
+with it, and it is the same for someone who installed Makker by hand. It does
+these things:
+
+- *Julia.* A `julia` on PATH that is 1.10 or newer is used as it is. Where
+  there is none (or only an older one), the setup downloads the official build
+  of the Julia version this release was tested with, checks it against the
+  SHA-256 that ships in Makker, and unpacks it into Makker's data folder
+  (`julia/dist/`, a download of 220 to 320 MB). It is for Makker's own use:
+  nothing is added to PATH or to a shell profile, and Julia installed later is
+  used instead. Only the setup downloads Julia; a session never does. Its
+  packages are kept where Julia keeps them (`~/.julia`).
+- *Packages.* It resolves and compiles the base: the Julia packages every
+  project's environment starts with. They are kept in Makker's data folder,
+  and a project's own environment starts as a copy of them, so its first
+  Julia call compiles nothing. This part is optional: where it was not run,
+  the first Julia call of a session does the same.
+- *Plugins,* with `--with`. It resolves and compiles a plugin's Julia packages
+  together with those above, so that adding the plugin to a session or a
+  project takes seconds. Optional too: adding a plugin that is not prepared
+  does it then.
+
+From a terminal it first asks which plugins' packages to prepare, when `--with`
+names none, and for the key of the model's provider, when that has none.
+Both come before anything is built, so the minutes after need no one. It ends
+with what is left to do. Without a terminal, or with `--yes`, it asks nothing.
 
 | Option | Meaning |
 |---|---|
-| `--sim <name>` | Simulator to bootstrap (omit to auto-detect) |
-| `--source-path <path>` | `Pkg.develop` a local checkout of the simulator package (persisted to the workspace config); the checkout's own `[compat]` replaces the template's bounds for the simulator and what it depends on |
-| `--no-precompile` | Skip the bake — bootstrap config + env only; the first session builds the rest |
-| `--force` | Replace an existing workspace env with a fresh template copy, discarding packages added to it (to update it in place instead, use `makker upgrade`) |
-| `--sysimage` | Also build a [system image](sysimage.md) for this folder, and start from it from now on. Adds tens of minutes to `init` |
+| `--with <name>` | Prepare this plugin's Julia packages too; can be given more than once. Without it, the ones prepared before are looked at and renewed with the rest |
+| `--yes`, `-y` | Ask nothing: prepare the base and what `--with` names |
+| `--no-julia` | Leave Julia out: nothing is fetched or compiled. Sessions work in Python, and a later `makker setup` brings Julia |
+| `--check` | Say which Julia is used and whether the packages are prepared, and change nothing; exit code 1 when Julia is missing or they are not |
+| `--force` | Prepare again, with the newest versions that fit together |
+| `--state-home <path>` | Makker's data folder, where what is prepared is kept |
+
+It is about the machine, not the folder it is run in. A folder's environment
+is made by its first session, as a copy of what is prepared here.
 
 ## makker sysimage
 
 Manage this folder's Julia [system image](sysimage.md): every package the
-environment uses, compiled into one file the session starts from, which takes
-most of the package loading out of every launch.
+project's environment uses, whatever its plugins, compiled into one file the
+session starts from, which takes most of the package loading out of every
+launch.
 
 ```sh
 makker sysimage           # status: what it contains, and whether it still fits (default)
@@ -132,21 +208,26 @@ temporary name and only then moved in.
 
 | Option | Meaning |
 |---|---|
-| `--sim <name>` | Simulator to build for (default: workspace config / auto-detect) |
+| `--plugin <name>` | Put a plugin on the folder's list before the build, as `makker plugins add` does (repeatable) |
 | `--cpu-target <target>` | CPU the image is compiled for. The default, `native`, is fastest here and will not run on other hardware; pass `generic` for a portable image |
 
 ## makker doctor
 
-Diagnose the setup: Julia version, provider key (or Ollama reachability),
-which Julia project the workspace resolves to, whether the simulator package
-is actually in the manifest, whether the env was built from the current
-simulator template, whether a system image still matches the environment,
-display/xvfb for plotting, and a boot check of the env. Each finding comes
-with a fix.
+Diagnose the setup, in one flow for every folder: the model and its provider
+key (or Ollama reachability); Julia, which one is used (the one on PATH, or
+the one `makker setup` fetched) and what is not prepared on this machine yet;
+a row for each plugin on the folder's list, with what it needs and where its
+Julia packages are when they have an environment of their own; then the
+project's Julia environment: which one the workspace resolves to, each
+plugin's package resolved in its manifest, whether it is current for this
+Makker, whether a system image still matches it, display/xvfb for plotting,
+and a boot check. Last come the Python REPL and the MCP servers. Julia is a
+failure only where a listed plugin brings Julia packages; elsewhere sessions
+work in Python. Each finding comes with a fix.
 
 | Option | Meaning |
 |---|---|
-| `--sim <name>` | Simulator to check against (default: workspace config / auto-detect) |
+| `--plugin <name>` | Check the project as if this plugin were on its list too; the list is left as it is (repeatable) |
 
 ## makker key
 
@@ -205,39 +286,43 @@ makker mcp login docs                       # sign in, in a browser (logout forg
 
 ## makker upgrade
 
-Bring everything up to date, in two steps:
+Bring everything up to date, in three steps:
 
 1. **Makker itself.** If a newer release exists, upgrade it the right way
    for how it was installed: a tool install runs `uv tool upgrade makker`;
    a dev checkout is pointed at `git pull && uv sync`.
-2. **This folder's Julia environment.** A workspace env keeps the simulator
-   versions it resolved, so after an upgrade it can be older than the bundled
-   skills expect. If it is, update it in place to what the (new) version
-   supports, keeping packages added to it, and rebuild the folder's system
-   image if it uses one (from a terminal, you choose between rebuilding it and
-   no longer using one).
+2. **The Julia packages prepared on this machine.** What `makker setup` or a
+   first session prepared is prepared again when the new version ships other
+   packages, here rather than behind the next session. Nothing is prepared
+   that was not before. Each folder's environment follows at its next session,
+   in seconds.
+3. **This folder's Julia environment**, when it is behind: made by an earlier
+   version, or a copy of packages the machine has prepared again since. A
+   copy the project added nothing to is copied again; one it added to keeps
+   what it added, and Makker's own packages in it are brought up to date. A
+   checkout the config names is developed in, and the folder's system image is rebuilt if it uses one (from a terminal, you choose
+   between rebuilding it and no longer using one).
 
 ```sh
-makker upgrade             # both steps
-makker upgrade --check     # report both, change nothing
-makker upgrade --env-only  # only this folder's Julia environment
+makker upgrade             # all steps
+makker upgrade --check     # report them, change nothing
+makker upgrade --env-only  # only the Julia packages and environment
 ```
 
 | Option | Meaning |
 |---|---|
-| `--check` | Report the installed and latest versions and this folder's environment; change nothing |
-| `--env-only` | Only update this folder's Julia environment |
+| `--check` | Report the installed and latest versions, what the machine has prepared and this folder's environment; change nothing |
+| `--env-only` | Only steps 2 and 3 |
 | `--sysimage rebuild\|off` | If the folder uses a system image: rebuild it after the update, or stop using one (asked when run from a terminal) |
 
-Use `makker init --force` instead to rebuild a workspace's environment
-from scratch. A launch in a workspace whose simulator is older than the
-installed version supports refuses to start, names both versions, and from a
-terminal offers to run the update.
+Delete the folder's `.makker/julia-env` instead for an environment made
+anew. A launch does not wait for this step: a session makes the folder's
+environment current itself.
 
 Makker also checks for updates when the web UI and the terminal UI start,
 and prints a one-line notice when a newer version exists (cached for a day;
-runs in the background so it never delays startup). The web UI shows the
-Makker and simulator versions at the foot of the sidebar, with a quiet
+runs in the background so it never delays startup). The web UI shows
+Makker's version at the foot of the sidebar, with a quiet
 "available" note when a newer release exists; clicking it runs the same update
 from the browser (see [Upgrading](usage.md#upgrading)). Disable the check with
 `MAKKER_NO_UPDATE_CHECK=1`.

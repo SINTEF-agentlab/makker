@@ -33,25 +33,35 @@ to use, and you can
 
 ## Quickstart
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Julia
-(via [juliaup](https://github.com/JuliaLang/juliaup)). Then:
+Install Makker and make the machine ready, on macOS or Linux (the
+[installation guide](https://sintef-agentlab.github.io/makker/usage/) has the
+line for Windows):
 
 ```sh
-uv tool install makker
-makker key openai            # save a key (Anthropic, Google, and OpenRouter work too)
+curl -LsSf https://sintef-agentlab.github.io/makker/install.sh | sh
+```
 
+It installs [uv](https://docs.astral.sh/uv/) when there is none, installs
+Makker with it, and runs `makker setup`: Julia 1.10 or newer is used when it
+is on PATH and fetched for Makker's own use when it is not, the Julia and
+plotting stacks are compiled once (a few minutes), and it asks which
+simulators to have ready (jutuldarcy, battmo, fimbul, mocca) and for the key
+of a model provider. By hand, the same is `uv tool install makker` and
+`makker setup`. Then, in any folder:
+
+```sh
 mkdir my-study && cd my-study
-makker init --sim battmo     # jutuldarcy | battmo | fimbul | mocca
+makker plugins add battmo    # what the folder works with
 makker                       # start the web UI (or: makker tui)
 ```
 
-Local models through [Ollama](https://ollama.com) need no key. `init`
-precompiles the Julia and plotting stacks once (a few minutes), so sessions
-then start in seconds, and `makker doctor` checks the setup if anything
-looks wrong. Keep it current with `makker upgrade`.
+Local models through [Ollama](https://ollama.com) need no key, and `makker key
+<provider>` saves one later. A simulator that was not prepared is compiled
+behind the first session that uses it. `makker doctor` checks the setup if
+anything looks wrong. Keep it current with `makker upgrade`.
 
-One folder is bound to one simulator and its Julia environment, so use a
-separate folder for each. `makker` with no command serves the web UI at
+A folder needs no plugin: `makker` in any folder starts a session, and the
+agent can be asked to add one there. `makker` with no command serves the web UI at
 <http://127.0.0.1:8742> and opens it in your browser; `makker tui`
 is the terminal alternative. To work from an agent you already use, through
 the Model Context Protocol and with no API key for Makker, see
@@ -63,17 +73,23 @@ interfaces, and models; to work on Makker itself, clone the repo (see
 
 ## Supported simulators
 
-| `--sim` | Package | Domain |
+| Plugin | Package | Domain |
 |---|---|---|
 | `jutuldarcy` | [JutulDarcy.jl](https://github.com/sintefmath/JutulDarcy.jl) | Reservoir / multi-phase flow |
 | `battmo` | [BattMo.jl](https://github.com/BattMoTeam/BattMo.jl) | Lithium-ion (and other) battery cells |
 | `fimbul` | [Fimbul.jl](https://github.com/sintefmath/Fimbul.jl) | Geothermal (ATES, BTES, doublet, EGS) |
 | `mocca` | [Mocca.jl](https://github.com/sintefmath/Mocca.jl) | Adsorption-based CO₂ capture (PSA / VSA / TSA) |
 
+Each is a [plugin](https://sintef-agentlab.github.io/makker/plugins/): a folder
+with guides and what it needs. Two more come with Makker: `opm`, for the
+[OPM Flow](https://opm-project.org) reservoir simulator on your machine, and
+`reservoir`, which brings JutulDarcy and OPM Flow together with guides for the
+field.
+
 ## What makes it work for scientific computing
 
-- A persistent Julia REPL per session. State, loaded packages, and compiled
-  methods carry across turns, and a first solve is fast because each
+- Persistent Julia and Python REPLs per session. State, loaded packages, and
+  compiled methods carry across turns, and a first solve is fast because each
   simulator ships a precompiled warm package.
 - The agent reads real source. Every package in the environment is on disk at
   its real `pkgdir` path (read-only in the shared depot), so answers come from
@@ -83,11 +99,11 @@ interfaces, and models; to work on Makker itself, clone the repo (see
 - Models are interchangeable: OpenAI, Anthropic, Google, OpenRouter, or local models via
   Ollama, switchable mid-session.
 - Where the packages are fixed, such as a demo or a shared machine,
-  `init --sysimage` bakes the whole Julia environment into a [system
+  `makker sysimage build` bakes the whole Julia environment into a [system
   image](https://sintef-agentlab.github.io/makker/sysimage/) and sessions
   start with it already loaded. It is checked against the environment before
-  every session, so an image that has fallen behind refuses to run instead of
-  quietly using the old code.
+  every session, so an image that has fallen behind is not used, and the
+  session says why, instead of quietly running the old code.
 
 ## Documentation
 

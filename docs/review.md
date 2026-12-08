@@ -83,7 +83,7 @@ backlog too.
 
 Eval runs are worth reviewing: the expected answer is known, so a plausible-but-wrong
 result is easy to spot. The eval harness persists each sample's session under
-`workspaces/eval-<sim>/`, so they appear in `review pending` and `mine` like any other
+`workspaces/eval-<plugins>/`, so they appear in `review pending` and `mine` like any other
 session. A task's expected answer is recorded in the trace, and after scoring the
 run's pass/fail verdict is linked back onto the session. A review is then given both,
 so it judges the result against ground truth, and the dashboard badges each eval
@@ -100,7 +100,7 @@ makker review dashboard --port N --no-open
 ![The review dashboard](images/review-dashboard.png)
 
 The dashboard is a local server (stdlib only, bound to 127.0.0.1). It shows coverage,
-breakdowns by fix target, severity, category, and simulator, and the issues ranked by
+breakdowns by fix target, severity, category, and plugin, and the issues ranked by
 priority and filterable, including a "possibly fixed only" filter. One click opens the
 exact session transcript behind any issue or finding.
 
@@ -165,7 +165,7 @@ Each review returns a short summary plus zero or more findings. A finding has a
 category, a severity, evidence quoted from the session, a concrete suggestion, an
 optional free-form detail, and a fix target that says where the fix belongs:
 
-- `case-validation`: extend the active simulator's input/case validation to catch the input next time.
+- `case-validation`: extend the software's input/case validation to catch the input next time.
 - `skill`: clarify or extend a skill so the agent avoids the mistake.
 - `prompt`: adjust the system prompt.
 - `eval`: add the session as a regression case to the eval suite.
@@ -192,6 +192,6 @@ finding naming the numbers (`review/grounding.py`). The eval suite `small_window
 grades the same check.
 
 The reviewer is general: it reasons from the actual session, not a hard-coded
-checklist, so it works across simulators and surfaces more than unit errors (agent
+checklist, so it works across fields and surfaces more than unit errors (agent
 mistakes, unverified claims, missing checks). It is best-effort, so a missing key or a
 model error simply skips the review without disturbing the run.

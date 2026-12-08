@@ -18,12 +18,12 @@ lives in `tests/live/`.
 ## Gating: tests skip themselves
 
 Integration tests check their own prerequisites and skip with a reason
-rather than fail: Julia on PATH, an env template with a generated
+rather than fail: Julia on PATH, a plugin's `julia_env/` with a generated
 `Manifest.toml`, a display or Xvfb for GL tests. This is what makes one
 test suite serve three environments: a laptop without Julia, a dev box
 with everything, and CI lanes that instantiate exactly what their job
 needs. The simulator smoke tests are the pattern: parametrized over every
-registered adapter, each instance skipping unless that simulator's env is
+plugin that has a Julia environment, each instance skipping unless that env is
 instantiated.
 
 The live smoke test gates on a provider key, runs one real turn (read a
@@ -34,8 +34,8 @@ test suite.
 
 ## Fakes, not mocks
 
-`makker.lab.fakes` provides hand-written fakes (a fake simulator
-adapter, a fake Julia session that returns scripted results, scripted
+`makker.lab.fakes` provides hand-written fakes (a fake plugin with Julia
+packages, a fake Julia session that returns scripted results, scripted
 agents) instead of patch-based mocks. Tests build real objects (`Session`,
 backends, tools) around a fake edge, so they exercise real wiring and
 survive refactors that would break patch paths. They live in the package
@@ -93,6 +93,8 @@ calls never run under pytest. They are bench runs
   precompile. The instantiate step uses explicit `Pkg.precompile()` because
   best-effort auto-precompile can exit 0 on failure (see
   [development](development.md)).
+- `install.yml`: the install scripts on Linux, macOS and Windows, when they or
+  `makker setup` change, and weekly.
 
 ## Conventions for new tests
 

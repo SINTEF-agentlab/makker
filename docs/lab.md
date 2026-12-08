@@ -8,8 +8,8 @@ look at it, change something, and re-render, and can profile cold start, all wit
 a live session.
 
 It is built on the shared doubles in `makker.lab.fakes`: a scripted model
-and agent, a fake Julia session, and a fake simulator adapter. The test suite uses
-the same doubles.
+and agent, a fake Julia session, and a fake plugin with Julia packages. The test
+suite uses the same doubles.
 
 ## The TUI lab
 
@@ -66,7 +66,9 @@ python -m makker.lab.live "compute the mean of [1.0, 2.0, 3.0] in Julia" \
     --workspace testbed/jutuldarcy --model openai:gpt-5.4 --png
 ```
 
-It costs API and needs a workspace with an instantiated Julia env. A cold first turn
+The session starts as `makker` does in the folder; `--plugin <name>`
+(repeatable) puts a plugin on the folder's list before it starts. It costs API
+and needs a workspace with an instantiated Julia env. A cold first turn
 pays Julia compilation, so it can be slow; raise `--timeout` (and the settle window)
 for heavier prompts, or warm the env first. Everything is wrapped in an overall
 timeout so a hung kernel cannot stall a run.

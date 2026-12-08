@@ -22,20 +22,23 @@ tags change; fetching a new release tag does not require a manual reinstall.
 ```
 src/makker/
   paths.py         install / workspace / state-home anchors, path-resolution policy
-  workspace.py     config loader, simulator auto-detect, env bootstrap helpers
+  workspace.py     config loader, the plugin a folder's own Project.toml uses, env paths
   session.py       Session: the unit of one invocation
   models.py        provider metadata, model catalog
   credentials.py   user-global API-key storage
   display.py       display detection, managed Xvfb for headless plotting
   agent/           deepagents wiring: builder, prompts, tools, turns, memory
-  simulators/      adapter base + registry, one data folder per simulator
-  julia/           JuliaSession protocol, Julia toolchain checks
-  juliakernel/     the supervised Julia runtime (kernel.py + server.jl)
-  julia_runtime/   the shared Makker Julia package, synced into envs
+  plugins/         the Plugin class, plugins as folders, the ones Makker ships (bundled/)
+  skills/          the skills every session has
+  julia/           JuliaSession protocol, Julia toolchain checks, the environments
+                   prepared on the machine and a project's copy, the Julia REPL
+  python/          the Python REPL and the project's Python environment
+  kernel/          the supervised REPL runtime (kernel.py + server.jl, server.py)
+  julia_runtime/   the shared Makker Julia package, held once per machine
   trace/           append-only SQLite event log + recorder middleware
   transcript/      HTML / markdown / report renderers
   eval/            makker-bench: solver, scorers, runconfig, task suites
-  interfaces/      cli/ and tui/
+  interfaces/      cli/, tui/, server/ (web UI) and mcp/ (makker mcp serve)
 tests/             unit suite (integration/ and live/ are opt-in)
 docs/              this documentation
 ```
@@ -54,7 +57,7 @@ is its own page: [testing](testing.md).
 
 ## CI
 
-Two test workflows:
+Three test workflows:
 
 - `ci.yml`, on every PR and push to main: lint (ruff check + format) and
   the full non-integration suite on Linux/macOS/Windows. Two pytest workers
@@ -69,6 +72,10 @@ Two test workflows:
   jobs and the oldest supported 1.10 to the kernel. Every run resolves from
   `Project.toml` and `[sources]`, just like a new user workspace; no CI
   lockfiles are maintained or cached.
+- `install.yml`, when an install script or `makker setup` changes, and weekly:
+  runs `docs/install.sh` and `docs/install.ps1` on Linux, macOS and Windows
+  machines without uv, with Makker from the checkout (`MAKKER_PACKAGE`) and
+  Julia left out.
 
 Each simulator job runs an explicit `Pkg.precompile()`, which throws if
 a direct dependency fails to precompile. A bare `Pkg.instantiate()` only

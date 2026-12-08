@@ -1,11 +1,11 @@
 # The Julia kernel
 
-`src/makker/juliakernel/` supervises one Julia process per session and
+`src/makker/kernel/` supervises one Julia process per session and
 gives the agent a persistent REPL: state, loaded packages, and compiled
 methods survive across turns. It is a standalone package: the Python side
 imports nothing from the rest of Makker, and the Julia server
-(`server.jl`) uses only the standard library, so the simulator envs need no
-agent-specific dependency.
+(`server.jl`) uses only the standard library, so a project's Julia
+environment needs no agent-specific dependency.
 
 ## Why a custom kernel
 
@@ -14,7 +14,7 @@ solve runs, cooperative interrupts that do not kill the session, a
 structured result per evaluation (ok, error, or interrupted, separate from
 whatever was printed), and a process the supervisor can cheaply restart.
 General-purpose kernels (Jupyter/IJulia) bring a protocol and dependency
-footprint into every simulator env, while subprocess-per-eval loses all
+footprint into every environment, while subprocess-per-eval loses all
 state and pays a full compile each time. The kernel is the small middle:
 one process, one socket, one protocol.
 
@@ -48,6 +48,21 @@ parent therefore never stitches streams back together: by the time it sees
 a result, all of that eval's output has already arrived. The Python side
 stays small: one reader task and one pending future per eval
 (`connection.py`).
+
+## What a session starts with, and hooks
+
+`KernelConfig.load` names Julia files the server includes before the handshake,
+and again in the fresh process after a reset. One that fails is left out, and
+the startup log says why.
+
+Code in the session can ask to be called after each eval: `push!(AFTER_EVAL, f)`,
+and `f` is given the eval's value (`nothing` for one that threw). The hooks run
+before the eval's output is closed, so what one prints belongs to that eval, and
+an interrupt reaches them as it reaches the eval. The Python server has the same
+list as `__after_eval__`. It is how Makker shows the
+[figures a call made](pictures.md).
+
+`display(x)` of something that is text prints into the eval's output.
 
 ## Interrupts and threading
 
@@ -112,14 +127,23 @@ already queued when the restart came, so none runs on a half-ready process.
 ## Lifecycle and limits
 
 - Reset is restart by design: Julia cannot unload code, so `reset_julia`
-  always starts a fresh process. The precompile caches and warm packages
+  always starts a fresh process, on the same environment or, with
+  `environment=`, on another. The precompile caches and warm packages
   make that cheap (see [adding a simulator](adding-a-simulator.md)). The
   session warms the fresh process as it did the first (through
-  `on_restart`), so the simulator's packages, HYPRE's thread count and the
+  `on_restart`), so the plugins' packages, HYPRE's thread count and the
   plotting names come back with it, before any other call runs.
-- A user's `include("file.jl")` is rewritten to resolve from the workspace
-  (the process working directory) rather than from the server script's own
-  directory, which is where Julia would otherwise look.
+- Ending a kernel (a reset, a restart, the session's close) also ends the
+  programs its code started and left running, such as a simulator run as a
+  child process. On POSIX the kernel's process group is killed, so a program
+  started in a session of its own is not touched. On Windows the process tree
+  is ended when the kernel had to be forced (a restart, an exit that did not
+  come); after a kernel that left by itself, its children run on.
+- Code runs with no source path, as at the Julia prompt, so a user's
+  `include("file.jl")` resolves from the workspace (the process working
+  directory), also from code the eval parses itself (`plot_julia`'s), rather
+  than from the server script's own directory, which is where Julia would
+  otherwise look.
 - Result payloads are capped (64 KiB) so a pathological error message
   cannot balloon a frame. Streamed output flows uncapped to live sinks, but
   the buffered copy that becomes the result keeps a bounded head and tail

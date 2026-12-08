@@ -7,15 +7,17 @@ against.
 
 ## What is gated
 
-Four tools require approval (`agent/approval.py`), and so does every tool of an
+Six tools require approval (`agent/approval.py`), and so does every tool of an
 [MCP server](mcp-servers.md) you add:
 
 | Tool | Action |
 |---|---|
 | `execute` | run a shell command |
+| `start_job` | start a shell command as a background [job](jobs.md) |
 | `write_file` | write a file |
 | `edit_file` | edit a file |
 | `delete` | delete a file or directory (directories recursively) |
+| `add_plugin` | add a [plugin](plugins.md) to the session and the project; the card says what it is, which MCP servers it starts, and when Julia starts again for it |
 | `mcp__<server>__<tool>` | call a tool of another program |
 
 The gate is implemented as a langgraph interrupt: when the agent calls a
@@ -47,10 +49,13 @@ another folder is another program.
 | `auto` | allow all |
 
 Set it at launch (`--approval-mode`), with `/approval-mode` in the TUI and
-web UI, or cycle with `Shift+Tab` in the TUI. A folder never sets it, so a
+web UI, or cycle with `Shift+Tab` in the TUI. The web UI names the mode under
+the message box, beside the model, and a click there changes it. A session
+starts in the mode Makker was launched with. A folder never sets it, so a
 folder from someone else can't turn approval off.
 A change applies from the agent's next tool call, mid-turn included, and
-`/approval-mode` resumes a pending approval the new mode allows at once.
+`/approval-mode` or the web UI's menu resumes a pending approval the new mode
+allows at once.
 `Shift+Tab` leaves the card on screen for you to answer, since cycling from
 "accept edits" back to "default" passes through `auto`. Headless runs cannot
 prompt, so a gated call under `ask` ends the turn with an error; scripts and

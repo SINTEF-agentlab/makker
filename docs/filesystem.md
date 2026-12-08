@@ -26,9 +26,9 @@ model across the file tools, the shell, and the REPL means a path the agent
 reads or writes is the same path it can hand to `run_julia`. The `filesystem`
 eval suite checks this.
 
-`include("file.jl")` inside `run_julia` resolves from the workspace because the
-kernel rewrites top-level relative includes against its working directory (see
-[the Julia kernel](julia-kernel.md)).
+`include("file.jl")` inside `run_julia` and `plot_julia` resolves from the
+workspace because the kernel runs code with no source path, as at the Julia
+prompt (see [the Julia kernel](julia-kernel.md)).
 
 ## Package source is read-only
 

@@ -28,8 +28,8 @@ than restating the strings, and the table below is the payload contract.
 
 | Kind | Written by | Payload |
 |---|---|---|
-| `session_start` | `Session.create` | `session_id`, `simulator` |
-| `session_resume` | `Session.resume` | `session_id`, `simulator` |
+| `session_start` | `Session.create` | `session_id`, `plugins` (the plugins it starts with; a trace from before plugins has `simulator`) |
+| `session_resume` | `Session.resume` | `session_id`, `plugins` |
 | `session_title` | `Session.adopt_title` | `session_id`, `title` (from the first prompt) |
 | `session_end` | `Session.finalize` | none |
 | `message_user` | `TurnRunner` | `content` |
@@ -44,13 +44,15 @@ than restating the strings, and the table below is the payload contract.
 | `tool_result` | recorder middleware | `tool_call_id`, `name`, `content`, `status` |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |
 | `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload |
-| `artifact` | `plot_julia` / `recapture_plot` / `write_report` / an MCP tool that returns a picture or file | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `format`, `kind` (`plot`/`report`, routes the browser viz; `snapshot` shows inline), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url` |
+| `artifact` | `plot_julia` / `recapture_plot` / `write_report` / `show` / a figure in `run_python` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `format`, `kind` (`plot`/`report`, routes the browser viz; `snapshot` shows inline; `linked` is the copy of a picture a reply links), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a linked picture was copied from) |
 | `attempt` | `record_attempt` | `id`, `parent_id`, `rationale`, `parameters_changed`, `metrics`, `candidate_path`, `plot_artifact_path`, `notes` |
 | `upload` | web server | `path` of a file the user uploaded into the workspace |
-| `ui` | a capability's user-interface tool | `action` and `payload`, forwarded to the front end as a `ui` message |
+| `ui` | a plugin's user-interface tool | `action` and `payload`, forwarded to the front end as a `ui` message |
 | `ui_event` | web server | `payload` of an interaction the front end reported (recorded for later analysis) |
 | `host_context` | web server | `session_id` and the `context` object the embedding application had selected, recorded each time it is adopted or changes (the system prompt only ever states the current one, so this is where the earlier selections survive) |
 | `mcp_servers` | session start | `servers`: one per configured MCP server, with `name`, `origin` (`user`, `project`, `launch`), `transport`, `state` (`connected`, `failed`, `not configured`, `off`, `not trusted`), `detail` (why it did not start), `tools` (their names as the server gives them), `server` (the name and version it reported), `tokens` (about how much of the context their descriptions take) and `digest` (a hash of its entry); `window`, the model's context window when they take some |
+| `plugins` | `SessionHost.change_plugins` | `plugins` (the session's list after the change), `added`, `removed`, `by` (`user` or `agent`) |
+| `job` | `jobs.manager.Jobs` | `event` (`started`, or `ended` once the session sees that it has), `id`, `title`, `command`, `state`, `cores`, `keep`, and for one that ended `code` and `seconds`. Commands only: a REPL call that became a job is in its tool call |
 | `eval_target` | bench solver | `expected` golden answer for an eval session |
 | `eval_result` | `makker review eval-link` | `passed`, `task`, `scores` (written onto the session after scoring) |
 

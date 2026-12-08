@@ -35,10 +35,10 @@ flowchart LR
 `makker`, run with no command, starts the server with a built-in web app:
 the chat interface Makker is normally used through (`makker web` is the
 same command). The web stack ships in the core install, so nothing extra is
-needed. Point it at a simulator and open the browser:
+needed. Name a plugin and open the browser:
 
 ```
-makker --sim jutuldarcy
+makker --plugin jutuldarcy
 ```
 
 Open <http://127.0.0.1:8742>. Type a task and watch the agent stream its reply,
@@ -48,19 +48,25 @@ front end.
 ![The bundled web UI running JutulDarcy: the conversation on the left, an
 interactive 3D reservoir pinned in the side canvas on the right.](images/web-jutuldarcy.png)
 
-The server is bound to **one folder and one simulator**, the same way the
-command line is: the folder is its launch directory (or `--workspace`), and the
-simulator comes from `--sim`, the folder's saved `[workspace] simulator`, or
-auto-detection, and is then remembered for next time. Every session in that
-folder shares one simulator and one Julia environment; the UI does not switch
-simulators in place. To work with a different simulator, run `makker`
-from a different folder. (A future central launcher that opens sessions across folders is a
-deliberate later step; the create/resume API already accepts a folder and a
-simulator per request, so it can grow into that without a protocol change.)
+The server starts in **one folder**, the same way the command line does: its
+launch directory (or `--workspace`). A new session there starts with the
+folder's list of plugins, which `--plugin` adds to; the list is read at each new
+session, and a session keeps its own list after that. Every session in that
+folder shares the folder's Julia environment.
+
+A session can also run in **another folder**: a project. `POST /sessions` takes
+a `workspace`, and the session then has that folder's own plugins,
+Julia environment, files and memory. The folders with sessions are listed by
+`GET /projects`. A stored session is found by its id in whichever project has
+it, so resuming, renaming or deleting one needs no folder. The requests that
+describe a folder (`/start`, `/models`, `/sessions/history`)
+take `?workspace=` for a project other than the server's own. A server started
+in the home folder has no folder of its own: `needs_folder` is true in
+`GET /projects`, and a session needs a `workspace`.
 
 The bundled UI is a React and TypeScript application built with Vite. It ships
 prebuilt inside the Python package, so the server serves it directly and users
-never need Node. It is the default interface and the surface most extensions build
+never need Node. It is the default interface and the surface most plugins build
 on: see [the web UI](web-ui.md) for how it is built and how to add a canvas panel.
 The protocol below stays the stable contract, so an application that needs its own
 front-end stack can still code against it directly.
@@ -68,8 +74,9 @@ front-end stack can still code against it directly.
 ## Running a session
 
 A front end starts by creating a session over REST. Creating a session chooses
-the model and the approval policy (see [approval and safety](approval.md)), uses
-the server's bound simulator, and returns a session id. The create request can
+the model and the approval policy (see [approval and safety](approval.md)), starts
+with the folder's list of plugins (after adding those the request's `plugins`
+names to it), and returns a session id. The create request can
 also carry declarative tool specs, so an application in any language gives the
 agent its own operations without a Python plug-in (see
 [building your application](extending-for-your-application.md)). An earlier
@@ -103,22 +110,36 @@ second is refused while the first is open.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/sessions` | Create a session and return its id (optionally with the host app's `tools` and `host_context`) |
+| `POST` | `/sessions` | Create a session and return its id (optionally with the host app's `tools` and `host_context`). `workspace` names the project it runs in; the server's own folder when left out. `plugins` names plugins to put on that project's list before the session starts, as `makker plugins add` does (400 for a name that is nothing) |
 | `GET` | `/sessions` | List live session ids |
-| `GET` | `/sessions/history` | List resumable sessions on disk (title, time, simulator) |
+| `GET` | `/sessions/history` | List resumable sessions on disk (title, time, the `plugins` each started with): the server's own folder's, or with `?workspace=` a project's |
+| `GET` | `/projects` | The folders with sessions: the server's own first (`launch`), then the others, the one used last first. Each has `path` and `name` |
+| `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists. The home folder is refused |
+| `DELETE` | `/projects?path=` | Take a folder off the list. Its sessions and files stay |
+| `GET` | `/folders?prefix=` | The folders a path typed so far can go on to, for a path field: `/data/re` gives the folders of `/data` whose names start with `re` |
 | `POST` | `/sessions/{id}/resume` | Reopen an earlier session (reattaches if still live, else restarts its kernel; `kernel_restarted` says which) |
-| `DELETE` | `/sessions/{id}` | Close a session |
+| `DELETE` | `/sessions/{id}` | Close a live session; its record stays and can be resumed. Answers 409 while a connection holds it, a turn runs or its jobs still run. `?force=true` is the user stopping it: a running turn is cancelled first, its jobs end with it, and only a connection that still holds it gives the 409 |
+| `PATCH` | `/sessions/history/{id}` | Rename a session, live or not: `{"title"}` |
+| `DELETE` | `/sessions/history/{id}` | Delete a session's record, closing it first if it is live. What it wrote under the project's output folder stays |
 | `GET` | `/sessions/{id}/messages` | The full conversation (text, reasoning, tool calls and results, views), replayed as a connection's `snapshot` gives it |
 | `GET` | `/sessions/{id}/artifacts/{path}` | Fetch a file the session produced |
+| `GET` | `/sessions/{id}/picture?path=` | A picture a reply links to (`![…](out/plot.png)`), by the path the agent wrote: under the workspace, or a full path. Pictures only |
+| `GET` | `/sessions/{id}/file?path=` | A file a reply links to (`[the script](src/fit.py)`), by the path the agent wrote, as plain text of up to 2 MB. A page the agent wrote is read, not run |
+| `GET` | `/sessions/{id}/files?dir=` | One folder of the project for the file tree, by its path under the project folder (none for the folder itself): `entries` of `name`, `dir` and `changed` (written since the session started), folders first, up to 500, and `more` for how many were left out. Hidden entries are not listed, and nothing outside the project folder but what a link in it leads to |
 | `GET` | `/sessions/{id}/transcript` | The transcript (`?format=html` or `md`) |
 | `GET` | `/sessions/{id}/memory` | The session's workspace memory, as a page |
 | `POST` | `/sessions/{id}/upload` | Add a file to the session workspace (`uploads/<name>`) |
-| `GET` | `/sessions/{id}/skills` | The skills for the session's folder and simulator: `folders` (each `label`, `path`, `scope`) and `skills` (each `name`, `description`, `source`, `scope`, `path`, `enabled`, `error`, `problems`, `replaced_by`, `replaces`, `model_invocable`). Every change below answers with this list |
+| `GET` | `/sessions/{id}/skills` | The skills for the session's folder and plugins: `folders` (each `label`, `path`, `scope`) and `skills` (each `name`, `description`, `source`, `scope`, `path`, `enabled`, `error`, `problems`, `replaced_by`, `replaces`, `model_invocable`). Every change below answers with this list |
 | `GET` | `/sessions/{id}/skills/{name}/page` | A skill's `SKILL.md` as a page; `?source=` picks one of several of that name |
 | `POST` | `/sessions/{id}/skills` | Write a new skill: `{"name", "description", "body", "scope"}`, `scope` `user` or `project` |
 | `POST` | `/sessions/{id}/skills/upload` | Install the skill(s) in an uploaded `.zip`, or a `SKILL.md` (multipart `file`, form field `scope`) |
 | `PATCH` | `/sessions/{id}/skills/{name}` | Turn a skill on or off, `{"enabled"}`, in every folder |
 | `DELETE` | `/sessions/{id}/skills/{name}` | Delete one of the user's own skills (project, then user folder) |
+| `GET` | `/sessions/{id}/plugins` | The [plugins](plugins.md) the session can work with: `plugins` (each `name`, `label`, `description`, `origin`, `on`, a `note` when another plugin brings it or its switch counts from another session, and for one that is on its `needs` (`what`, `ready`, `optional`, `detail`) and `servers`), `problems` (entries that name nothing), `repls` (each of the session's REPLs, its `name`, the `environment` the agent started it on, `null` for the project's, and whether it is `running`), and `changing`, the change under way (`null` when none is): the `name` it was asked with, and `on`, whether it turns the plugin on |
+| `POST` | `/sessions/{id}/plugins` | Turn one on or off: `{"name", "on"}`, `name` a plugin's name or a folder's path. Answers with the list. It rebuilds the agent, so it answers 409 while a turn runs or waits on an approval, and 400 for a name that is nothing |
+| `GET` | `/sessions/{id}/jobs` | The session's [jobs](jobs.md), newest first: `enabled` (false where the session keeps none) and `jobs` (each `id`, `kind` (`process` or `eval`), `title`, `command`, `state`, `elapsed` as text, `cores`) |
+| `GET` | `/sessions/{id}/jobs/{job}` | One job, with the end of its `output` |
+| `POST` | `/sessions/{id}/jobs/{job}/stop` | Stop a command that runs or waits its turn. Answers with the job; 409 for a call in the session, which its chat stops |
 | `GET` | `/sessions/{id}/mcp` | The [MCP servers](mcp-servers.md) for the session's folder: `servers` (each `name`, `origin`, `transport`, `target`, `config` (the entry), `digest`, `enabled`, `trusted`, `allowed`, and how it fared in this session: `state`, `detail`, `tools`, empty when its entry changed since), `off` (the session started without them), `problem` (a file that could not be read) and `files`. Every change below answers with this list |
 | `POST` | `/sessions/{id}/mcp` | Add a server: `{"name", "config", "scope"}`, `config` an `mcpServers` entry, `scope` `user` or `project` |
 | `PATCH` | `/sessions/{id}/mcp/{name}` | Change a server: any of `{"enabled", "allowed", "trusted"}`. Trusting needs the `digest` of the entry shown (409 when it changed since); allowing a folder's server lasts for the session only |
@@ -137,10 +158,10 @@ second is refused while the first is open.
 | `GET` | `/models/window` | A model's context window: `window`, `window_source` (`provider`, `ollama` or `assumed`) and `compact_at` |
 | `GET` | `/credentials` | Which providers have keys, and whether a shell variable shadows a saved one |
 | `POST` | `/credentials` | Save a provider API key (used by the missing-key prompt) |
-| `GET` | `/simulators` | List installed simulators (the server is bound to one, returned as `default`), each with its display name and starter prompts, plus the `branding` an installed capability puts in their place |
-| `GET` | `/version` | The Makker version, a newer release if the update check knows of one, the simulator version the folder's Julia environment resolved (each `null` when unknown), whether that environment needs updating (`env_update`), and a `boot` id that changes when the server restarts |
-| `GET` | `/update` | What an update would do here (newer release, whether this install can upgrade itself and how to otherwise, whether it does so in a separate window, outdated simulator packages), and the output of a running update (`?since=` skips lines already read). A server restarted by an update reports that update's output and outcome as its `job` |
-| `POST` | `/update` | Start an update: `{"install": bool, "sysimage": "rebuild" \| "off" \| null}`. Accepted only from this computer's own page; refused (409) while a session is starting or working. With `install`, the server restarts into the new version when done. On Windows it exits instead, and a helper in a new console window runs the update and starts the server again there |
+| `GET` | `/start` | What a project's welcome screen says: `welcome`, the `display_name` and `examples` (starter prompts) of the plugins the project's list names, or general starter prompts when it names none; and `branding`, the name, tagline and examples an installed application puts in their place (`null` without one) |
+| `GET` | `/version` | The Makker version and a newer release if the update check knows of one (each `null` when unknown), whether that environment needs updating (`env_update`), and a `boot` id that changes when the server restarts |
+| `GET` | `/update` | What an update would do here (newer release, whether this install can upgrade itself and how to otherwise, whether it does so in a separate window, whether this folder's Julia environment is behind), and the output of a running update (`?since=` skips lines already read). A server restarted by an update reports that update's output and outcome as its `job` |
+| `POST` | `/update` | Start an update: `{"install": bool, "sysimage": "rebuild" \| "off" \| null}`. Accepted only from this computer's own page; refused (409) while a session is starting, working or has jobs that still run. With `install`, the server restarts into the new version when done. On Windows it exits instead, and a helper in a new console window runs the update and starts the server again there |
 
 ## The wire protocol
 
@@ -152,21 +173,23 @@ Messages from the server to the front end:
 
 | Message | Carries |
 | --- | --- |
-| `snapshot` | The first message on every connection: `messages`, the conversation replayed as `/sessions/{id}/messages` gives it; `busy`, whether a turn is running; `turn`, the messages that turn has sent so far, to apply as if they had arrived live; `model`, the model the session runs (`null` for the server's default); `context`, its context meter (`null` before an agent was built); and while busy `started_at` and `now`, when the turn began and when the snapshot was sent (epoch ms on the server's clock, as a `tool` message's `at` is); and `warming`, whether Julia is still warming up |
+| `snapshot` | The first message on every connection: `messages`, the conversation replayed as `/sessions/{id}/messages` gives it; `busy`, whether a turn is running; `turn`, the messages that turn has sent so far, to apply as if they had arrived live; `model`, the model the session runs (`null` for the server's default); `approval_mode`, its approval mode (`ask`, `workspace` or `auto`); `context`, its context meter (`null` before an agent was built); and while busy `started_at` and `now`, when the turn began and when the snapshot was sent (epoch ms on the server's clock, as a `tool` message's `at` is); and `warming`, whether Julia is still warming up |
 | `warm` | The warm-up a `snapshot` reported has ended |
 | `text` | A piece of the assistant's reply |
 | `reasoning` | A piece of the assistant's reasoning |
 | `tool` | A step in a tool call: composing (the model has begun writing it), requested (with its arguments), started, finished, or failed. One replayed, or kept for a page that attaches mid-turn, carries `at`, when it happened (epoch ms) |
 | `interrupt` | A request for approval: the actions, the decisions allowed, and per action a markdown `body` with the same detail the terminal shows (the command, a content preview, or the on-disk diff) |
 | `interrupt_resolved` | The pending approval was resolved without a decision from this client (a change of mode now allows it): drop its card, the turn is running again |
-| `artifact` | A file the session produced, given as a URL |
-| `viz` | An interactive view to pin in the side panel: a plot or a report, given as a URL |
+| `artifact` | A file the session produced, given as a URL, with the `tool_call_id` of the call that made it. `kind` `step` is a picture that stays beside that call; `source` is the file a shown picture is a copy of |
+| `viz` | An interactive view to pin in the side panel: a plot or a report, given as a URL, with a `poster` (its still picture) and the `tool_call_id` of its call |
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |
 | `turn_end` | The turn has finished |
+| `plugins_changed` | A change of the session's plugins that waited for a turn was applied, at the turn's end or once a stopped turn has ended: read its plugins, skills and MCP servers again |
 | `ui` | A command for the front end to apply to its interface |
 | `notice` | A system note from a command's result (e.g. `/compact`, `/add-dir`) |
 | `model` | A `set_model` command took effect: the model the session now runs |
+| `approval_mode` | A `set_approval` command took effect: the `mode` the session now runs in |
 | `compaction` | The conversation was compacted to free context: the note to show (`text`) and the trace event's fields. It can arrive mid-turn and does not end the turn |
 | `credential_required` | A model switch needs a provider key; the front end collects it, POSTs `/credentials`, and retries |
 | `error` | Something went wrong (a bad command, a failed turn, an unknown session) |
@@ -179,9 +202,10 @@ or run a session action (`set_model`, `set_approval`, `add_dir`, `compact`), a
 plot replay (`replot`, below), a popout-window close (`popout_closed`), a change
 to the host application's selection (`host_context`, see
 [embedding](#embedding-the-host-applications-selection)), and a user-interface
-event, described next. A setting command rebuilds the agent in place, so the
-model or approval policy can change mid-session without losing the conversation
-or the live Julia state.
+event, described next. A model switch rebuilds the agent in place, so it
+changes mid-session without losing the conversation or the live Julia state,
+and waits for a running turn to end. The approval mode is read at each tool
+call, so `set_approval` is taken during a turn too.
 
 The bundled UI exposes these as slash commands in the composer (`/model`,
 `/approval-mode`, `/add-dir`, `/compact`, plus client-side `/transcript`,
@@ -201,12 +225,12 @@ This two-way link is the `ui` message and the user-interface event. A tool can
 emit a `ui` message, which names an action and carries a payload, and the front
 end applies it. When the user changes something in the interface, the front end
 sends a `ui_event` back, which the server records on the session's trace; feeding
-it into the agent's next turn is the seam the first canvas extension wires up.
+it into the agent's next turn is the seam the first canvas plugin wires up.
 The server fixes only the shape of these messages. Which actions exist, and what
 they mean, belong to the application, because they describe that application's
 own interface.
 
-## Capabilities
+## Plugins
 
 How a simulator is used depends on the front end, not only on the simulator. In a
 webapp the agent might operate a battery model's configuration controls, drive a
@@ -220,9 +244,9 @@ skills, subagents, and additions to the system prompt.
 ```mermaid
 flowchart LR
     BASE["Base tools and skills"]
-    SIM["Simulator"]
+    SIM["The project's plugins"]
     SURF["Surface: terminal or web"]
-    APP["Host-app extensions"]
+    APP["Host-app plugins"]
     AGENT["The session's agent"]
     BASE --> AGENT
     SIM --> AGENT
@@ -230,15 +254,15 @@ flowchart LR
     APP --> AGENT
 ```
 
-The base layer provides the tools and skills every session has. The simulator
-layer adds what is specific to the active simulator. The surface layer adds what
+The base layer provides the tools and skills every session has. The project's
+[plugins](plugins.md) add what is specific to its simulators. The surface layer adds what
 is specific to the front end, such as the controls a webapp exposes. Host-app
-extensions add what a particular application needs. A `Capability` is the unit
+plugins add what a particular application needs. A `Plugin` is the unit
 that carries each layer's tools, skills, subagents, and prompt text, optionally
 scoped to a surface.
 
 This is where an application adds the behavior a given simulator and front end
-need, without touching the core or the simulator registry. How to package and
+need, without touching the core. How to package and
 register one (a Python entry point, or operations described over HTTP when the
 backend is in another language) is covered in
 [building your application](extending-for-your-application.md).
@@ -249,7 +273,7 @@ An application that embeds this UI in a frame usually opens it *on something*:
 the datasets, models, or other objects the user has selected in its own
 interface. That selection reaches the agent as **host context**: an opaque JSON
 object of the application's own identifiers, which becomes a `host-context`
-capability layer in the system prompt. The agent is told these are the host's identifiers and to pass
+plugin layer in the system prompt. The agent is told these are the host's identifiers and to pass
 them to the host's tools rather than invent them or ask the user to read them out.
 
 There are three ways in, and a front end embedded in a host app uses all three:
@@ -262,7 +286,7 @@ There are three ways in, and a front end embedded in a host app uses all three:
 
 A host application that also exposes an HTTP API of its own passes its base URL
 the same way: `?apiurl=` (base64 of the URL) becomes `host_api` on create and
-resume, and lands on the session as `session.host_api` for a capability's tools
+resume, and lands on the session as `session.host_api` for a plugin's tools
 to call. Unlike the selection it is **never stored**, because it describes the
 application as it is running now, not the session: a remembered address could
 point a later session somewhere that has since moved or closed. Every resume
@@ -270,7 +294,7 @@ therefore carries it afresh, and its absence means "the application is not there
 
 Only a plain http(s) address is accepted: no credentials, no query, no fragment,
 and none of the characters that would let it escape a string literal. A
-capability may interpolate the address into code it evaluates, so anything else
+plugin may interpolate the address into code it evaluates, so anything else
 is refused with a 400 rather than stored. Any real URL passes, so a rejection
 means the caller sent something that was never an address.
 
@@ -406,12 +430,14 @@ context uses Xvfb on a headless box or the workstation's display. Web startup
 selects WGLMakie without creating a native GL window. Camera control (rotate,
 zoom, pan) runs in the browser, and the in-figure widgets (a timestep slider,
 a field selector) drive Julia callbacks over the live server's WebSocket; on the
-static fallback the camera still works but those widgets are inert.
+static fallback the camera still works but those widgets are inert. The agent
+sets the same widgets and the camera from Julia (`figure_controls`,
+`set_figure_control!`, `set_figure_view!`), and a live view follows.
 
 The image form is kept as well. It is the record written to the session's history
 and report, the fallback when an interactive view is not available, and what
 headless and evaluation runs use. An application that owns its own visualization,
-such as a map, instead receives the underlying results through the extension
+such as a map, instead receives the underlying results through the plugin
 mechanism and draws them in its own stack.
 
 ## Running it, and hosting it later
@@ -491,8 +517,8 @@ it refuses, with the flag to allow it.
 The repository includes a small, runnable example under `examples/` that
 exercises the whole interface and serves as a starting point to copy. It runs on a
 tiny test library rather than a full simulator, so it stays fast and keeps the
-focus on the wiring. Its simulator and its web capability are added through the
-extension mechanism rather than the built-in registry, which also shows how to
+focus on the wiring. Its simulator and its web plugin are `Plugin` objects made
+in Python and handed to each session, which also shows how to
 bring a new simulator and front end of your own. The example covers creating a
 session, streaming a reply, a tool call, an embedded interactive plot next to the
 saved image, the user-interface round trip, and an approval round trip. Its
