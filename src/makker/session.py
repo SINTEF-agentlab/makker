@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -15,9 +16,8 @@ from typing import Any
 
 from makker.context_budget import ContextBudget
 from makker.julia.session import JuliaSession
+from makker.julia.warmup import WarmPackage
 from makker.paths import session_output_dir, workspace_state_dir
-from makker.simulators.base import SimulatorAdapter
-from makker.simulators.warmup import WarmPackage
 from makker.trace import TraceLog
 from makker.trace.schema import (
     HOST_CONTEXT,
@@ -233,7 +233,39 @@ def write_last_session(session_id: str, *, state_root: Path | None = None) -> No
     p.write_text(session_id, encoding="utf-8")
 
 
-def existing_output_dir(session_id: str) -> Path | None:
+def clean_title(text: str) -> str:
+    """A title someone typed, as a listing keeps one: one line, cut to its length."""
+    return truncate_title(re.sub(r"\s+", " ", text).strip())
+
+
+def retitle_stored_session(state_dir: Path, title: str) -> None:
+    """Rename a session that is not open, by its state folder.
+
+    Writes what ``Session.retitle`` writes for an open one: the title file that
+    listings and a later resume read, and the trace event a transcript reads.
+    """
+    (state_dir / TITLE_FILENAME).write_text(title + "\n", encoding="utf-8")
+    with TraceLog(state_dir / "trace.sqlite") as log:
+        log.append(SESSION_TITLE, {"session_id": state_dir.name, "title": title})
+
+
+def delete_session_record(state_dir: Path) -> None:
+    """Remove a closed session's record: its conversation, its trace and what
+    else it kept in its state folder.
+
+    The output folder under the workspace (figures, reports, files the session
+    wrote) is the user's and stays. Raises ``OSError`` when a file is still held
+    open, which leaves the record in place.
+    """
+    shutil.rmtree(state_dir)
+    # ``sessions/<id>`` sits beside the pointer to the session last used.
+    pointer = state_dir.parent.parent / "last-session"
+    with contextlib.suppress(OSError):
+        if pointer.read_text(encoding="utf-8").strip() == state_dir.name:
+            pointer.unlink()
+
+
+def existing_output_dir(session_id: str, workspace: Path | None = None) -> Path | None:
     """The session's existing output dir, accounting for an adopted title slug.
 
     ``adopt_title`` renames ``sessions/<sid>/`` to ``sessions/<sid>-<slug>/``, so a
@@ -244,7 +276,7 @@ def existing_output_dir(session_id: str) -> Path | None:
     not under ``artifacts/``) — so a resumed plot or report still resolves rather
     than the empty stray dir winning just because it sorts first.
     """
-    base = session_output_dir(session_id)
+    base = session_output_dir(session_id, workspace)
     candidates: list[Path] = []
     if base.is_dir():
         candidates.append(base)
@@ -294,11 +326,24 @@ class Session:
     event are guaranteed.
     """
 
-    julia: JuliaSession
+    # The Julia REPL, or ``None`` in a session without one.
+    julia: JuliaSession | None
+    # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
+    # has one; it starts on its first call. Set after construction.
+    python: Any | None = field(default=None, kw_only=True)
+    # Where the Julia REPL saves what its code displays (``julia_runtime/figures.jl``).
+    julia_figures: Path | None = field(default=None, kw_only=True)
+    # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
+    jobs: Any | None = field(default=None, kw_only=True)
+    # What the agent changes the session's plugin list through
+    # (``makker.plugins.listing.PluginControl``), when the list can change.
+    plugin_control: Any | None = field(default=None, kw_only=True)
     state_dir: Path
     output_dir: Path
     trace: TraceLog
-    simulator: SimulatorAdapter
+    # The folder the session works in. ``None`` means the process-wide one
+    # (``paths.workspace_root()``), which is what a path helper falls back to.
+    workspace: Path | None = field(default=None, kw_only=True)
     session_id: str
     ephemeral_memory: bool = False
     # Whether the agent gets the user's own skills (their folders under the home
@@ -310,25 +355,31 @@ class Session:
     open_windows: bool = False
     # Human-readable title derived from the first prompt (see ``adopt_title``).
     title: str | None = None
+    # The titles of the session's plugins ("JutulDarcy, OPM Flow"): what the
+    # session is called.
+    label: str = ""
     # The host application's current selection, when the agent is embedded in one
     # (see ``adopt_host_context``): an opaque JSON object naming the app's own
-    # objects. Capability tools read it to default their arguments; the agent is
-    # told about it through the ``host-context`` capability's prompt fragment.
+    # objects. Plugin tools read it to default their arguments; the agent is
+    # told about it through the ``host-context`` plugin's prompt fragment.
     host_context: dict[str, Any] | None = None
     # Where the host application's own HTTP API listens, for this launch only.
     # Never persisted: it describes the application as it is running now, so a
     # remembered address could point a later session somewhere that has moved.
-    # A capability's tools read it to reach the application (``None`` when the
+    # A plugin's tools read it to reach the application (``None`` when the
     # session was not launched from one, which means those tools cannot work).
     host_api: str | None = None
     # The running agent's context budget (window, its source, compaction point),
     # set each time an agent is built for this session.
     context_budget: ContextBudget | None = None
+    # The model record this session last wrote to its trace, so an agent built
+    # again on the same model (when Julia comes up, say) writes none.
+    model_recorded: dict[str, Any] | None = field(default=None, repr=False)
     # Whether this session continues an earlier conversation. The thread state
     # is restored from the checkpointer; the Julia REPL is not.
     resumed: bool = False
     # The front end driving this session ("tui" or "web"); tools that only receive
-    # the session (e.g. a capability's ToolFactory) read this to match the surface
+    # the session (e.g. a plugin's ToolFactory) read this to match the surface
     # ``build_agent`` was composed for.
     surface: str = "tui"
     # The bound port of this session's Bonito live-plot server (web surface only),
@@ -357,67 +408,57 @@ class Session:
     # them, and the transcript beside each is refreshed at turn end (see
     # ``refresh_report_transcripts``).
     reports: set[Path] = field(default_factory=set, repr=False)
-    _warm: WarmPackage | None = field(default=None, repr=False)
+    # The session's use of the first warm-up package of its plugins, shared by
+    # the background warm-up and the plot tool so neither repeats a failed load.
+    warm: WarmPackage = field(default_factory=lambda: WarmPackage(""), repr=False)
 
     @property
-    def warm(self) -> WarmPackage:
-        """The session's use of its simulator's warm package, shared by the
-        background warm-up and the plot tool so neither repeats a failed load."""
-        if self._warm is None:
-            self._warm = WarmPackage(self.simulator.warm_package, self.simulator.primary_package)
-        return self._warm
+    def display_name(self) -> str:
+        """What the session works with, by name: its plugins, else its one REPL."""
+        one_repl = self.python is not None and self.julia is None
+        return self.label or ("Python" if one_repl else "Makker")
 
     @classmethod
     def create(
         cls,
         *,
-        julia: JuliaSession,
-        simulator: SimulatorAdapter,
+        julia: JuliaSession | None,
+        plugins: Sequence[str] = (),
         session_id: str | None = None,
         state_root: Path | None = None,
+        workspace: Path | None = None,
         ephemeral_memory: bool = False,
         open_windows: bool = False,
         surface: str = "tui",
     ) -> Session:
+        """A new session in ``workspace`` (default: the process's folder): its
+        output goes under that folder, and its record under the folder's state
+        dir unless ``state_root`` names another."""
+        if state_root is None:
+            state_root = workspace_state_dir(workspace)
         sid, dir_ = open_session_dir(session_id, state_root=state_root)
-
-        out_dir = session_output_dir(sid)
-        try:
-            (out_dir / "artifacts").mkdir(parents=True, exist_ok=True)
-            _ensure_makker_gitignore(out_dir)
-        except OSError:
-            out_dir = dir_  # fall back to state_dir if workspace is not writable
-
-        trace = TraceLog(dir_ / "trace.sqlite")
-        trace.append(
+        return cls._open(
             SESSION_START,
-            {"session_id": sid, "simulator": simulator.name},
-        )
-        # The agent builder seeds the memory index when it mounts the dir.
-        ephemeral_dir = (
-            Path(tempfile.mkdtemp(prefix="makker-ephemeral-")) if ephemeral_memory else None
-        )
-        return cls(
+            dir_,
+            session_output_dir(sid, workspace),
+            plugins,
             julia=julia,
-            state_dir=dir_,
-            output_dir=out_dir,
-            trace=trace,
-            simulator=simulator,
             session_id=sid,
+            workspace=workspace,
             ephemeral_memory=ephemeral_memory,
             open_windows=open_windows,
             surface=surface,
-            _ephemeral_memory_dir=ephemeral_dir,
         )
 
     @classmethod
     def resume(
         cls,
         *,
-        julia: JuliaSession,
-        simulator: SimulatorAdapter,
+        julia: JuliaSession | None,
+        plugins: Sequence[str] = (),
         session_id: str,
         state_root: Path | None = None,
+        workspace: Path | None = None,
         ephemeral_memory: bool = False,
         open_windows: bool = False,
         surface: str = "tui",
@@ -429,40 +470,76 @@ class Session:
         on-disk identity around it. The Julia kernel is the caller's fresh
         instance; REPL state does not survive across processes.
         """
+        if state_root is None:
+            state_root = workspace_state_dir(workspace)
         dir_ = session_dir(session_id, state_root=state_root)
         if not (dir_ / "trace.sqlite").exists():
             raise FileNotFoundError(f"no session trace at {dir_}")
-
-        out_dir = existing_output_dir(session_id) or session_output_dir(session_id)
-        try:
-            (out_dir / "artifacts").mkdir(parents=True, exist_ok=True)
-            _ensure_makker_gitignore(out_dir)
-        except OSError:
-            out_dir = dir_
-
-        trace = TraceLog(dir_ / "trace.sqlite")
-        trace.append(
+        return cls._open(
             SESSION_RESUME,
-            {"session_id": session_id, "simulator": simulator.name},
-        )
-        ephemeral_dir = (
-            Path(tempfile.mkdtemp(prefix="makker-ephemeral-")) if ephemeral_memory else None
-        )
-        return cls(
+            dir_,
+            existing_output_dir(session_id, workspace) or session_output_dir(session_id, workspace),
+            plugins,
             julia=julia,
-            state_dir=dir_,
-            output_dir=out_dir,
-            trace=trace,
-            simulator=simulator,
             session_id=session_id,
+            workspace=workspace,
             ephemeral_memory=ephemeral_memory,
             open_windows=open_windows,
             surface=surface,
             title=read_session_title(dir_),
             host_context=read_host_context(dir_),
             resumed=True,
-            _ephemeral_memory_dir=ephemeral_dir,
         )
+
+    @classmethod
+    def _open(
+        cls, event: str, state_dir: Path, output_dir: Path, plugins: Sequence[str], **fields: Any
+    ) -> Session:
+        """The session recorded in ``state_dir``, its trace opened with ``event``.
+        Its output goes to ``output_dir``, or to ``state_dir`` where the
+        workspace is not writable."""
+        try:
+            (output_dir / "artifacts").mkdir(parents=True, exist_ok=True)
+            _ensure_makker_gitignore(output_dir)
+        except OSError:
+            output_dir = state_dir
+        trace = TraceLog(state_dir / "trace.sqlite")
+        trace.append(event, {"session_id": fields["session_id"], "plugins": list(plugins)})
+        # The agent builder seeds the memory index when it mounts the dir.
+        ephemeral_dir = (
+            Path(tempfile.mkdtemp(prefix="makker-ephemeral-"))
+            if fields.get("ephemeral_memory")
+            else None
+        )
+        return cls(
+            state_dir=state_dir,
+            output_dir=output_dir,
+            trace=trace,
+            _ephemeral_memory_dir=ephemeral_dir,
+            **fields,
+        )
+
+    def forget_live_plots(self) -> None:
+        """Forget the live plot server and its figures: they went with the
+        REPL's old state, and the next plot starts a new one."""
+        self.web_plot_port = self.web_plot_secret = None
+        self.live_routes = set()
+
+    def drop_empty_output(self) -> None:
+        """Remove this session's output folder when nothing was written to it, and
+        ``makker-output/`` with it when that then holds nothing else. A session
+        that made no file leaves none in the folder it ran in."""
+        out = self.output_dir
+        if out == self.state_dir:
+            return
+        with contextlib.suppress(OSError):
+            if any(path.is_file() for path in out.rglob("*")):
+                return
+            shutil.rmtree(out)
+            out.parent.rmdir()  # ``sessions/``, when this was its last one
+            root = out.parent.parent
+            if [path.name for path in root.iterdir()] == [".gitignore"]:
+                shutil.rmtree(root)
 
     def memory_dir(self, *, workspace_memory: Path) -> Path:
         """Resolved memory directory for this session."""

@@ -160,8 +160,8 @@ def resolve_model(
 
     ``--model`` (``explicit``) > workspace config > user-global config >
     ``$MAKKER_MODEL`` (a dev/CI override) > ``DEFAULT_MODEL``. Lives here
-    (not in the agent builder) so lightweight commands like ``doctor`` and
-    ``init`` can resolve a model without importing the agent stack.
+    (not in the agent builder) so lightweight commands like ``doctor`` can
+    resolve a model without importing the agent stack.
     """
     import os
 

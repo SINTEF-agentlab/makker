@@ -79,7 +79,7 @@ def measure_phases(repeat: int = 3) -> dict[str, float]:
     from makker.lab.fakes import (
         FakeJulia,
         ScriptedChatModel,
-        make_fake_adapter,
+        make_fake_plugin,
     )
     from makker.paths import set_workspace_root
     from makker.session import Session
@@ -93,14 +93,14 @@ def measure_phases(repeat: int = 3) -> dict[str, float]:
         tmp = Path(tempfile.mkdtemp(prefix="makker-profile-"))
         set_workspace_root(tmp)
         t0 = time.perf_counter()
-        session = Session.create(
-            julia=FakeJulia(), state_root=tmp, simulator=make_fake_adapter(tmp)
-        )
+        fake = make_fake_plugin(tmp)
+        session = Session.create(julia=FakeJulia(), state_root=tmp, plugins=[fake.name])
         t1 = time.perf_counter()
         build_agent(
             session,
             model=ScriptedChatModel(responses=[AIMessage(content="")]),
             approval_mode="auto",
+            plugins=[fake],
         )
         t2 = time.perf_counter()
         create_times.append(t1 - t0)

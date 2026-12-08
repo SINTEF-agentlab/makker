@@ -10,7 +10,7 @@ end user.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,7 +28,7 @@ CATEGORIES = (
 )
 SEVERITIES = ("low", "medium", "high")
 FIX_TARGETS = (
-    "case-validation",  # extend the active simulator's input/case validation
+    "case-validation",  # extend the software's input/case validation
     "skill",  # clarify/extend a skill
     "prompt",  # adjust the system prompt
     "eval",  # add a regression case to the eval suite
@@ -90,9 +90,10 @@ class Finding:
 class ReviewReport:
     """One critic pass over one session.
 
-    ``simulator`` and ``app_version`` (the Makker version present when the
-    review ran) are recorded so findings can be aged out: an issue last seen on an
-    old version, with no recurrence since, is probably already fixed.
+    ``plugins`` (those the session started with) and ``app_version`` (the Makker
+    version present when the review ran) are recorded so findings can be aged
+    out: an issue last seen on an old version, with no recurrence since, is
+    probably already fixed.
     """
 
     session_id: str
@@ -101,7 +102,7 @@ class ReviewReport:
     created_at: str
     summary: str
     findings: list[Finding]
-    simulator: str = ""
+    plugins: list[str] = field(default_factory=list)
     app_version: str = ""
 
     @property
@@ -116,7 +117,7 @@ class ReviewReport:
             "model": self.model,
             "created_at": self.created_at,
             "summary": self.summary,
-            "simulator": self.simulator,
+            "plugins": list(self.plugins),
             "app_version": self.app_version,
             "findings": [f.to_dict() for f in self.findings],
         }
@@ -132,9 +133,17 @@ class ReviewReport:
             created_at=str(data.get("created_at", "")),
             summary=str(data.get("summary", "")),
             findings=findings,
-            simulator=str(data.get("simulator", "")),
+            plugins=_plugins_of(data),
             app_version=str(data.get("app_version", "")),
         )
+
+
+def _plugins_of(data: dict) -> list[str]:
+    """A stored report's plugins, or the simulator of one stored before plugins."""
+    plugins = data.get("plugins")
+    if isinstance(plugins, list):
+        return [str(name) for name in plugins]
+    return [str(data["simulator"])] if data.get("simulator") else []
 
 
 def now_iso() -> str:

@@ -113,7 +113,6 @@ async def test_an_agent_offloads_mid_turn(tmp_path: Path) -> None:
     from makker.agent.turns import TurnRunner
     from makker.lab.fakes import (
         FakeJulia,
-        make_fake_adapter,
         make_scripted_model,
         scripted_final,
         scripted_tool_call,
@@ -122,9 +121,7 @@ async def test_an_agent_offloads_mid_turn(tmp_path: Path) -> None:
 
     big = tmp_path / "big.txt"
     big.write_text("\n".join(f"row {n}: " + "v" * 60 for n in range(300)))
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     reads = [
         scripted_tool_call(tool_name="read_file", args={"file_path": str(big)}) for _ in range(14)
     ]
@@ -153,7 +150,7 @@ async def test_the_budget_sized_summarizer_replaces_the_default(
 
     from makker.agent.builder import build_agent
     from makker.agent.turns import TurnRunner
-    from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+    from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
     from makker.session import Session
 
     calls: list[object] = []
@@ -164,9 +161,7 @@ async def test_the_budget_sized_summarizer_replaces_the_default(
         return await original(self, request, handler)
 
     monkeypatch.setattr(SummarizationMiddleware, "awrap_model_call", counting)
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(session, model=make_scripted_model([scripted_final("hi")]))
     await TurnRunner(agent, thread_id=session.session_id).run_prompt("hello")
 

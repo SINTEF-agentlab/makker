@@ -135,7 +135,7 @@ async def test_turn_runner_adds_user_action_to_checkpoint_and_trace(tmp_path: Pa
         assert update["messages"][0].content == "I replayed the plot."
         [event] = list(log.iter_events())
         assert event.kind == "message_user"
-        assert event.payload == {"content": "I replayed the plot."}
+        assert event.payload == {"content": "I replayed the plot.", "note": True}
     finally:
         log.close()
 
@@ -400,11 +400,7 @@ async def test_a_tool_that_fails_without_raising_reaches_the_stream_as_an_error(
         calls(("plot", "plot_julia", {"code": "lines(1:3)", "size": [1]})),
         fakes.scripted_final("done"),
     ]
-    session = Session.create(
-        julia=fakes.FakeJulia(eval_handler=julia),
-        state_root=tmp_path,
-        simulator=fakes.make_fake_adapter(tmp_path),
-    )
+    session = Session.create(julia=fakes.FakeJulia(eval_handler=julia), state_root=tmp_path)
     seen: list[TurnToolEvent] = []
     try:
         agent, _ = build_agent(session, model=fakes.make_scripted_model(script))

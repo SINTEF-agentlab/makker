@@ -9,7 +9,7 @@ constructors below cover the two shapes built in several places.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 SESSION_START = "session_start"
@@ -51,6 +51,12 @@ HOST_CONTEXT = "host_context"
 # The MCP servers a session started with and how each fared, so a transcript
 # says which outside tools were there.
 MCP_SERVERS = "mcp_servers"
+# The session's plugin list after a change, with what was added or removed and
+# by whom (the user or the agent).
+PLUGINS = "plugins"
+# A command the session ran as a job: one event when it starts and one when it
+# is seen to have ended, with how (``jobs.manager.trace_payload``).
+JOB = "job"
 
 EVAL_TARGET = "eval_target"
 EVAL_RESULT = "eval_result"
@@ -80,10 +86,53 @@ ALL_KINDS: frozenset[str] = frozenset(
         UI_EVENT,
         HOST_CONTEXT,
         MCP_SERVERS,
+        PLUGINS,
+        JOB,
         EVAL_TARGET,
         EVAL_RESULT,
     }
 )
+
+
+def plugins_at_start(payload: Any) -> list[str]:
+    """The plugins a session's ``session_start`` event says it works with, or
+    the simulator a trace from before plugins names."""
+    if not isinstance(payload, dict):
+        return []
+    plugins = payload.get("plugins")
+    if isinstance(plugins, list) and plugins:
+        return [str(name) for name in plugins]
+    return [str(payload["simulator"])] if payload.get("simulator") else []
+
+
+def plugins_in_session(start: Any, changes: Iterable[Any] = ()) -> list[str]:
+    """Every plugin a session worked with: those it started with (``start`` is
+    its ``session_start`` payload), then those its ``plugins`` events added."""
+    names = dict.fromkeys(plugins_at_start(start))
+    for payload in changes:
+        if isinstance(payload, dict):
+            names.update(dict.fromkeys(str(name) for name in payload.get("plugins") or []))
+    return list(names)
+
+
+def started_with(payload: Any) -> str:
+    """What a session's ``session_start`` event says it works with, as a line."""
+    return ", ".join(plugins_at_start(payload))
+
+
+def plugins_after(payload: Any) -> str:
+    """What a session works with after a ``plugins`` event, as a line."""
+    plugins = payload.get("plugins") if isinstance(payload, dict) else None
+    return ", ".join(str(name) for name in plugins or [])
+
+
+def plugins_changed(payload: Any) -> str:
+    """A ``plugins`` event as a line: what changed, by whom, and the list after."""
+    if not isinstance(payload, dict):
+        return ""
+    added, removed, by = payload.get("added"), payload.get("removed"), payload.get("by")
+    what = f"added {added}" if added else f"removed {removed}" if removed else "changed"
+    return what + (f" by the {by}" if by else "") + f"; now {plugins_after(payload) or 'none'}"
 
 
 def model_payload(
@@ -116,7 +165,19 @@ def model_payload(
 # The tools that say they failed with an "ERROR: …" reply. Sessions recorded
 # before that reply also set the result's error status have it as a success.
 _ERROR_REPLY_TOOLS = frozenset(
-    {"run_julia", "reset_julia", "plot_julia", "recapture_plot", "close_plots"}
+    {
+        "run_julia",
+        "reset_julia",
+        "plot_julia",
+        "recapture_plot",
+        "close_plots",
+        "run_python",
+        "reset_python",
+        "start_job",
+        "list_jobs",
+        "wait_job",
+        "stop_job",
+    }
 )
 
 
@@ -193,13 +254,17 @@ def artifact_payload(
     source_code: str | None = None,
     poster: str | None = None,
     live_url: str | None = None,
+    linked_from: str | None = None,
 ) -> dict[str, Any]:
     """Payload for an ``ARTIFACT`` event: one field set for every writer.
 
     ``path`` is relative to the session output dir. ``kind`` routes the
-    browser viz ("plot", "report"), while anything else ("snapshot", for a
-    recapture) shows inline; ``poster`` and ``live_url`` carry the
-    interactive plot's thumbnail and live view when they exist.
+    browser viz ("plot", "report"), while anything else ("snapshot", for
+    what the agent shows) shows inline; ``poster`` and ``live_url`` carry the
+    interactive plot's thumbnail and live view when they exist. Kind "step"
+    is a picture a call made on the way, which stays beside that call. Kind
+    "linked" is the copy of a picture a reply links, which the reply itself
+    shows; ``linked_from`` is the file a copy was made from.
     """
     return {
         "path": path,
@@ -218,4 +283,5 @@ def artifact_payload(
         "source_code": source_code,
         "poster": poster,
         "live_url": live_url,
+        "linked_from": linked_from,
     }

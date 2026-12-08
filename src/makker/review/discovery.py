@@ -40,24 +40,31 @@ def workspaces_root() -> Path:
     return state_home() / "workspaces"
 
 
-def _first_event_payload(trace_path: Path, kind: str) -> dict | None:
-    """The payload of the earliest event of ``kind`` in a trace, read without touching it."""
+def _payloads(trace_path: Path, kind: str) -> list[dict]:
+    """The payloads of the events of ``kind`` in a trace, read without touching it."""
     import sqlite3
 
     from makker.trace import TraceLog
 
     try:
         with TraceLog.open_readonly(trace_path) as log:
-            payload = log.first_payload(kind)
+            events = log.events_of(kind)
     except sqlite3.Error:
-        return None
-    return payload if isinstance(payload, dict) else None
+        return []
+    return [event.payload for event in events if isinstance(event.payload, dict)]
 
 
-def session_simulator(trace_path: Path) -> str | None:
-    """The simulator a session ran, read from its ``session_start`` event."""
-    payload = _first_event_payload(trace_path, schema.SESSION_START)
-    return (payload or {}).get("simulator") or None
+def _first_event_payload(trace_path: Path, kind: str) -> dict | None:
+    """The payload of the earliest event of ``kind`` in a trace."""
+    return next(iter(_payloads(trace_path, kind)), None)
+
+
+def session_plugins(trace_path: Path) -> list[str]:
+    """The plugins a session worked with: those it started with, and those added later."""
+    return schema.plugins_in_session(
+        _first_event_payload(trace_path, schema.SESSION_START),
+        _payloads(trace_path, schema.PLUGINS),
+    )
 
 
 def session_ground_truth(trace_path: Path) -> str | None:

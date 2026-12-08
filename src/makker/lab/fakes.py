@@ -1,4 +1,4 @@
-"""Shared test fakes: chat model, Julia session, simulator adapter, v3 stream.
+"""Shared test fakes: chat model, Julia session, plugin, v3 stream.
 
 These let the test suite drive the real agent runtime (LangGraph + deepagents
 + middleware + tools) end-to-end without external dependencies on a provider
@@ -34,9 +34,9 @@ from langchain_core.messages import (
 from langgraph.types import Command
 
 from makker.julia.session import EvalResult
-from makker.juliakernel.kernel import KernelRestart, RestartCallback
-from makker.juliakernel.result import OutputChunk
-from makker.simulators.base import SimulatorAdapter
+from makker.kernel.kernel import KernelRestart, RestartCallback
+from makker.kernel.result import OutputChunk
+from makker.plugins.base import JuliaPackages, Plugin
 from makker.trace import Event
 
 
@@ -662,6 +662,13 @@ class FakeJulia:
         # The setups restart callbacks returned; evals here are instant, so none wait.
         self.setups: list[asyncio.Future[object]] = []
 
+    @property
+    def generation(self) -> int:
+        """As ``JuliaKernel.generation``: how many processes there have been."""
+        return 1 + self.reset_count + self.restart_count
+
+    running = True  # as ``Kernel.running``: its process has not ended
+
     async def __aenter__(self) -> FakeJulia:
         return self
 
@@ -708,22 +715,24 @@ class FakeJulia:
         self._restarted(reason)
 
 
-def make_fake_adapter(
+def make_fake_plugin(
     tmp_path: Path,
     *,
     name: str = "fakesim",
     display_name: str = "FakeSim",
     package: str = "FakePkg",
     warm_package: str = "",
-) -> SimulatorAdapter:
+) -> Plugin:
     module_dir = tmp_path / "sim"
     (module_dir / "skills").mkdir(parents=True, exist_ok=True)
-    return SimulatorAdapter(
+    return Plugin(
         name=name,
-        display_name=display_name,
-        module_dir=module_dir,
-        package_imports=(package,),
-        primary_package=package,
-        domain_hints="",
-        warm_package=warm_package,
+        title=display_name,
+        skill_dirs=((str(module_dir / "skills"), display_name),),
+        julia=JuliaPackages(
+            env=module_dir / "julia_env",
+            imports=(package,),
+            package=package,
+            warm_package=warm_package,
+        ),
     )

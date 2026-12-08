@@ -176,3 +176,10 @@ def test_apply_edit_preview_reports_ambiguous_match() -> None:
     assert occurrences == 2
     assert error is not None
     assert "ambiguous" in error
+
+
+def test_the_docs_name_every_tool_that_asks() -> None:
+    from makker.agent.approval import _APPROVAL_TOOLS
+
+    page = (Path(__file__).parent.parent / "docs" / "approval.md").read_text(encoding="utf-8")
+    assert [tool for tool in _APPROVAL_TOOLS if f"| `{tool}` |" not in page] == []

@@ -137,10 +137,14 @@ class TurnRunner:
         *,
         thread_id: str,
         trace: TraceLog | None = None,
+        news: Callable[[], str | None] | None = None,
     ) -> None:
         self._agent = agent
         self._config = {"configurable": {"thread_id": thread_id}}
         self._trace = trace
+        # What happened in the session since the last turn that the agent has not
+        # been told (a job ended); asked for at the start of each turn.
+        self._news = news
 
     async def run_prompt(
         self,
@@ -148,6 +152,8 @@ class TurnRunner:
         *,
         on_message: MessageCallback | None = None,
     ) -> TurnRunResult:
+        if self._news is not None and (news := self._news()):
+            await self.add_user_action(news)
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": prompt})
         # ``skills_metadata: None`` has the skills middleware list the skill
@@ -210,14 +216,16 @@ class TurnRunner:
         Some UI actions change the shared runtime outside a normal agent turn
         (for example, replaying a plot's recorded Julia code). Recording the
         action as a human message lets the next turn reason from what actually
-        happened without asking the model to answer the action itself.
+        happened without asking the model to answer the action itself. The
+        trace marks it a ``note``: the user did not write it, so a reopened
+        chat does not show it as theirs.
         """
         update_state = getattr(self._agent, "aupdate_state", None)
         if update_state is None:
             raise RuntimeError("the agent does not support checkpoint updates")
         await update_state(self._config, {"messages": [HumanMessage(content=content)]})
         if self._trace is not None:
-            self._trace.append(MESSAGE_USER, {"content": content})
+            self._trace.append(MESSAGE_USER, {"content": content, "note": True})
 
     async def _run(
         self,

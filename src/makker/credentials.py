@@ -3,7 +3,7 @@
 Keys live in a global ``.env`` file at ``state_home()/.env``, loaded on startup
 after the provider keys in the workspace's ``.env``. Shell environment and the
 workspace ``.env`` take precedence; this file is the fallback filled in when the
-user enters a key interactively (at ``init``, in the model selector, via the
+user enters a key interactively (in the model selector, via the
 ``makker key`` command, or in the web UI). Keys are kept out of
 ``config.toml`` so that file stays safe to share.
 """
@@ -55,6 +55,12 @@ def is_secret_env_var(name: str) -> bool:
     would copy it into the trace and every transcript made from it.
     """
     return name in provider_key_vars() or name.upper().endswith(_SECRET_SUFFIXES)
+
+
+def safe_environ() -> dict[str, str]:
+    """This process's environment without its credentials: what a command the
+    model writes starts with."""
+    return {k: v for k, v in os.environ.items() if not is_secret_env_var(k)}
 
 
 def withheld_env_vars() -> tuple[str, ...]:

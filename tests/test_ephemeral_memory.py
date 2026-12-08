@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from makker.agent.memory import MEMORY_INDEX_FILENAME, ensure_memory_dir
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.paths import workspace_memory_dir
 from makker.session import Session
 
@@ -17,10 +17,8 @@ def test_ephemeral_memory_uses_temp_dir(tmp_path: Path, monkeypatch) -> None:
     set_state_home(tmp_path / "state")
     (tmp_path / "workspace").mkdir()
 
-    adapter = make_fake_adapter(tmp_path)
     session = Session.create(
         julia=FakeJulia(),  # type: ignore[arg-type]
-        simulator=adapter,
         state_root=tmp_path / "state" / "workspaces" / "x",
         ephemeral_memory=True,
     )
@@ -42,10 +40,8 @@ def test_persistent_memory_uses_workspace_dir(tmp_path: Path, monkeypatch) -> No
     set_state_home(tmp_path / "state")
     (tmp_path / "workspace").mkdir()
 
-    adapter = make_fake_adapter(tmp_path)
     session = Session.create(
         julia=FakeJulia(),  # type: ignore[arg-type]
-        simulator=adapter,
         state_root=tmp_path / "state" / "workspaces" / "x",
         ephemeral_memory=False,
     )

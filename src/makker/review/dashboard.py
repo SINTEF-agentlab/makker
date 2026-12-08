@@ -15,7 +15,7 @@ from pathlib import Path
 from makker.review.discovery import (
     discover_sessions,
     session_eval_result,
-    session_simulator,
+    session_plugins,
 )
 from makker.review.findings import load_reports
 from makker.review.issues import is_stale, load_issues
@@ -67,11 +67,11 @@ def build_data() -> dict:
     reports = load_reports()
     by_id = {s.session_id: s for s in discover_sessions()}
 
-    def report_simulator(r) -> str:
-        if r.simulator:
-            return r.simulator
+    def report_plugins(r) -> list[str]:
+        if r.plugins:
+            return r.plugins
         s = by_id.get(r.session_id)
-        return (s and session_simulator(s.trace_path)) or ""
+        return session_plugins(s.trace_path) if s else []
 
     def report_eval(r) -> str:
         # PASS / FAIL if this session was an eval run whose verdict was linked back.
@@ -138,7 +138,7 @@ def build_data() -> dict:
             "title": r.title,
             "model": r.model,
             "created_at": r.created_at,
-            "simulator": report_simulator(r),
+            "plugins": report_plugins(r),
             "eval": report_eval(r),
             "app_version": r.app_version,
             "summary": r.summary,
@@ -147,10 +147,10 @@ def build_data() -> dict:
         for r in reversed(reports)  # newest first
     ]
 
-    by_sim: dict[str, int] = {}
+    by_plugin: dict[str, int] = {}
     for r in review_rows:
-        if r["simulator"]:
-            by_sim[r["simulator"]] = by_sim.get(r["simulator"], 0) + len(r["findings"])
+        for name in r["plugins"]:
+            by_plugin[name] = by_plugin.get(name, 0) + len(r["findings"])
 
     open_issues = [r for r in issue_rows if r["status"] == "open"]
     reviewed = {r.session_id for r in reports if r.session_id}
@@ -181,8 +181,8 @@ def build_data() -> dict:
                 "other",
             ),
         ),
-        "by_simulator": [
-            {"name": k, "count": v} for k, v in sorted(by_sim.items(), key=lambda kv: -kv[1])
+        "by_plugin": [
+            {"name": k, "count": v} for k, v in sorted(by_plugin.items(), key=lambda kv: -kv[1])
         ],
     }
     return {"stats": stats, "issues": issue_rows, "reviews": review_rows}

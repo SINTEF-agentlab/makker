@@ -355,15 +355,12 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
     from makker.agent.builder import build_agent
     from makker.lab.fakes import (
         FakeJulia,
-        make_fake_adapter,
         make_scripted_model,
         scripted_final,
     )
     from makker.session import Session
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(session, model=make_scripted_model([scripted_final("done")]))
     names = set(agent.nodes["tools"].bound.tools_by_name)
 
@@ -374,6 +371,7 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         "plot_julia",
         "recapture_plot",
         "close_plots",
+        "show",
         "record_attempt",
         "write_report",
         "remember",
@@ -391,8 +389,12 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         # stock general-purpose subagent survives; see the test below.
         "task",
     }
-    # Everything that mutates the filesystem or spawns a process asks first.
-    assert {"write_file", "edit_file", "delete", "execute"} == set(interrupt_on_config())
+    # Everything that mutates the filesystem or spawns a process asks first
+    # (`start_job` is there when the session keeps jobs, `add_plugin` when its
+    # plugin list can change).
+    assert {"write_file", "edit_file", "delete", "execute", "start_job", "add_plugin"} == set(
+        interrupt_on_config()
+    )
     # No tool reaches a person as its raw agent-facing id.
     from makker.tool_labels import tool_label
 
@@ -410,13 +412,11 @@ def test_agent_drops_delegation_without_a_subagent(
     profiled model rather than a scripted one.
     """
     from makker.agent.builder import _resolve_model_for_agent, build_agent
-    from makker.lab.fakes import FakeJulia, make_fake_adapter
+    from makker.lab.fakes import FakeJulia
     from makker.session import Session
 
     register_provider_profiles()
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(session, model=_resolve_model_for_agent("openai:reasoning-test-model"))
     assert "task" not in set(agent.nodes["tools"].bound.tools_by_name)

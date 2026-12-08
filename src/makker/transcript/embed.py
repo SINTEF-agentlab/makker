@@ -30,7 +30,9 @@ def resolve_artifact_file(path: str, artifact_dirs: Sequence[Path]) -> Path | No
         candidate = (base / raw).resolve()
         if candidate.is_file() and candidate.is_relative_to(base):
             return candidate
-        if path.startswith("artifacts/"):  # the document may sit inside artifacts/
+        # A path through an `artifacts/` folder: the document may sit inside it,
+        # or the path is the workspace's (`makker-output/sessions/<id>/artifacts/…`).
+        if "artifacts" in raw.parts[:-1]:
             tail = (base / raw.name).resolve()
             if tail.is_file() and tail.is_relative_to(base):
                 return tail

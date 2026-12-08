@@ -3,9 +3,8 @@
 Skills come from these folders, lowest precedence first; on a name clash the later
 folder's skill wins, as in deepagents' ``SkillsMiddleware``:
 
-- Built-in: the package's simulator-agnostic skills.
-- <Simulator>: the active simulator's own.
-- Extensions: folders a ``Capability`` adds (the agent builder appends them).
+- Built-in: the skills every session has.
+- Plugins: each plugin's own, under its title (the agent builder appends them).
 - Agents: ``~/.agents/skills``, the folder other agents and ``npx skills add -g``
   share.
 - User: ``state_home()/skills``, the user's own Makker skills.
@@ -34,7 +33,6 @@ from pathlib import Path
 import yaml
 
 from makker.paths import SHARED_SKILLS_DIR, state_home, workspace_root
-from makker.simulators.base import SimulatorAdapter
 from makker.user_config import load_user_config, write_user_config
 
 AGENTS_SKILLS = Path(".agents", "skills")
@@ -67,9 +65,8 @@ def project_skills_dir(workspace: Path | None = None) -> Path:
 
 
 def skill_sources(
-    adapter: SimulatorAdapter | None,
     *,
-    extensions: Iterable[Source] = (),
+    plugins: Iterable[Source] = (),
     workspace: Path | None = None,
     user_skills: bool = True,
 ) -> list[Source]:
@@ -81,9 +78,7 @@ def skill_sources(
     skills don't change what is measured).
     """
     sources: list[Source] = [(str(SHARED_SKILLS_DIR), "Built-in")]
-    if adapter is not None:
-        sources.append((str(adapter.skills_dir), adapter.display_name))
-    sources += extensions
+    sources += [source for source in plugins if source not in sources]
     if user_skills:
         shared, project = agents_skills_home(), project_skills_dir(workspace)
         sources += [(str(shared), "Agents"), (str(user_skills_dir()), "User")]
@@ -195,13 +190,15 @@ def winning_skills(skills: Iterable[Skill]) -> list[Skill]:
 
 
 def skill_index(
-    adapter: SimulatorAdapter | None,
     *,
+    plugins: Iterable[Source] = (),
     workspace: Path | None = None,
     user_skills: bool = True,
 ) -> list[Skill]:
     """The skills the agent gets, by the name and description they declare."""
-    return skills_in_use(skill_sources(adapter, workspace=workspace, user_skills=user_skills))
+    return skills_in_use(
+        skill_sources(plugins=plugins, workspace=workspace, user_skills=user_skills)
+    )
 
 
 def skills_in_use(sources: Iterable[Source]) -> list[Skill]:

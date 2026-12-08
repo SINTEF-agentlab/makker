@@ -2,23 +2,25 @@
 
 Deliberately general: a domain-agnostic rubric for the universal failure modes
 (silent errors, unconverted units, ignored validation, implausible results,
-unverified claims, substituting a default for what was asked), plus the active
-simulator's own ``review_hints`` injected from its adapter. Simulator-specific
-checks (reservoir permeability ranges, battery voltage windows, …) live with that
-simulator, not in this shared prompt.
+unverified claims, substituting a default for what was asked), plus the
+``review_hints`` of each plugin the session had. Field-specific checks (reservoir
+permeability ranges, battery voltage windows, …) live with their plugin, not in
+this shared prompt.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 SYSTEM = """\
-You are a meticulous reviewer auditing one session of Makker — an AI agent \
-that drives Julia scientific simulators on a user's behalf from a persistent Julia \
-REPL. You work for the agent's *developer*, not the user. Your job is to find what \
-went wrong or was missed in this session, and turn it into concrete improvements. \
-The active simulator and any domain-specific things to weigh for it are given with \
-the transcript; reason from those rather than assuming a particular domain.
+You are a meticulous reviewer auditing one session of Makker — an AI agent for \
+computational science that works on a user's behalf from persistent Julia and \
+Python REPLs and a shell. You work for the agent's *developer*, not the user. Your \
+job is to find what went wrong or was missed in this session, and turn it into \
+concrete improvements. The session's plugins and any domain-specific things to \
+weigh for them are given with the transcript; reason from those rather than \
+assuming a particular domain.
 
 The failure that matters most is the SILENT one: the run completes, nothing throws, \
 the answer looks plausible — yet an input was nonsense (a unit left unconverted, a \
@@ -26,11 +28,11 @@ sign error, an out-of-range value) or a result is physically impossible. These n
 surface as errors, so only careful reading catches them.
 
 What to look for (examples, not an exhaustive list — reason from the actual session \
-and from any simulator-specific notes given with the transcript):
+and from any plugin-specific notes given with the transcript):
 - Physically suspect inputs: a value orders of magnitude outside a sensible range \
 usually means a unit was left unconverted; a fraction outside 0..1; a time that looks \
 like days/years where seconds are expected; a quantity negative that can't be.
-- Validation: if the simulator offers input/case validation, did the agent run it and \
+- Validation: if the software offers input/case validation, did the agent run it and \
 act on it? Running anyway after a warning, or skipping available validation, is a \
 finding; validation passing while the case is still wrong is a *validation gap*.
 - Results that ran but are implausible: off by orders of magnitude, a conserved \
@@ -59,7 +61,7 @@ tooling-gap, or other
 - severity: low, medium, or high (high = wrong scientific result or a crash the agent \
 papered over)
 - fix_target (guide): where a fix would most naturally go — case-validation (extend the \
-active simulator's input/case validation, if it has one), skill (clarify agent guidance), \
+software's input/case validation, if it has one), skill (clarify agent guidance), \
 prompt (system prompt), eval (add a regression case), code (Makker change), or other
 - detail: optional free-form context that doesn't fit evidence/suggestion
 
@@ -82,32 +84,29 @@ If nothing is wrong, return an empty "findings" list.
 """
 
 
-def _simulator_review_hints(simulator: str | None) -> str:
-    """The active simulator's reviewer hints, or ``''`` (unknown sim, or none declared).
+def _review_hints(plugin: str) -> str:
+    """A plugin's reviewer hints, or ``''`` (unknown, or none declared).
 
-    Discovered from the simulator's own adapter, so simulator-specific guidance stays
-    with that simulator instead of leaking into the general rubric.
+    Read from the plugin's own folder, so guidance for one field stays with
+    that plugin instead of leaking into the general rubric.
     """
-    if not simulator:
-        return ""
-    try:
-        from makker.simulators.registry import get
+    from makker.plugins.folder import PluginError, find
 
-        return get(simulator).review_hints
-    except (KeyError, ImportError):
+    try:
+        return find(plugin).review_hints
+    except PluginError:
         return ""
 
 
 def build_user_message(
-    transcript: str, *, simulator: str | None, ground_truth: str | None = None
+    transcript: str, *, plugins: Sequence[str] = (), ground_truth: str | None = None
 ) -> str:
-    sim = f" The active simulator was {simulator}." if simulator else ""
-    hints = _simulator_review_hints(simulator)
-    sim_block = (
-        f"\n\nDomain-specific things to weigh for {simulator} (in addition to the "
-        f"general rubric above):\n{hints}"
-        if hints
-        else ""
+    named = f" The session's plugins were {', '.join(plugins)}." if plugins else ""
+    hints = "".join(
+        f"\n\nDomain-specific things to weigh for {plugin} (in addition to the "
+        f"general rubric above):\n{text}"
+        for plugin in plugins
+        if (text := _review_hints(plugin))
     )
     truth = ""
     if ground_truth:
@@ -118,22 +117,24 @@ def build_user_message(
             "high-severity finding."
         )
     return (
-        f"Review the following Makker session and report findings as JSON.{sim}{truth}"
-        f"{sim_block}\n\n"
+        f"Review the following Makker session and report findings as JSON.{named}{truth}"
+        f"{hints}\n\n"
         "=== SESSION TRANSCRIPT ===\n"
         f"{transcript}\n"
         "=== END SESSION TRANSCRIPT ==="
     )
 
 
-def full_prompt(transcript: str, *, simulator: str | None, ground_truth: str | None = None) -> str:
+def full_prompt(
+    transcript: str, *, plugins: Sequence[str] = (), ground_truth: str | None = None
+) -> str:
     """The whole critic prompt as one document, for a coding agent to act on.
 
     ``makker review prompt <session>`` emits this; a tool like Claude Code
     reads it, produces the JSON, and feeds it back via ``review ingest`` — no API
     call for the expensive read.
     """
-    user = build_user_message(transcript, simulator=simulator, ground_truth=ground_truth)
+    user = build_user_message(transcript, plugins=plugins, ground_truth=ground_truth)
     return f"{SYSTEM}\n\n{user}"
 
 
@@ -141,12 +142,12 @@ def full_prompt(transcript: str, *, simulator: str | None, ground_truth: str | N
 # part of the repo. A hint, not a rule — the agent confirms against the actual code.
 _FIX_TARGET_HINTS = {
     "case-validation": (
-        "Extend the active simulator's input/case validation (e.g. JutulDarcy's "
+        "Extend the software's input/case validation (e.g. JutulDarcy's "
         "`CaseValidation`); if it has none to extend, a skill or code check may fit better."
     ),
     "skill": (
-        "Clarify or extend a skill under `src/makker/simulators/*/skills/` or "
-        "`src/makker/simulators/shared_skills/`. Keep the change general (see the "
+        "Clarify or extend a skill under `src/makker/plugins/bundled/*/skills/` or "
+        "`src/makker/skills/`. Keep the change general (see the "
         "project rule that skills stay general; task-specific recipes go in demo/eval files)."
     ),
     "prompt": "Adjust the system prompt in `src/makker/agent/` (the prompt builder).",

@@ -22,8 +22,8 @@ def test_help_exits_zero_subprocess() -> None:
     )
     assert result.returncode == 0
     assert "makker" in result.stdout.lower()
-    assert "--sim" in result.stdout
-    assert "init" in result.stdout
+    assert "--plugin" in result.stdout
+    assert "setup" in result.stdout
     assert "transcript" in result.stdout
 
 
@@ -39,27 +39,21 @@ def test_version_exits_zero(capsys) -> None:
     assert f"makker {__version__}" in out
 
 
-def test_default_invocation_without_sim_errors(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_the_home_folder_is_not_used_as_a_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An interface invoked without ``--sim`` must fail fast when no simulator is
-    configured.
-
-    Pass an isolated ``--workspace``: the repo checkout has
-    ``.makker/config.toml`` with ``simulator = "battmo"``, and ``main``
-    resets workspace overrides via ``_apply_workspace_flags`` (``None`` → cwd).
-    Without isolation the CLI would launch Julia and hang or crash
-    under pytest capture (stderr has no fileno).
-    """
-    ws = tmp_path / "workspace"
-    ws.mkdir()
+    """Any folder starts a session, but not the one a terminal opens in: there a
+    session would have every file of the user as its workspace."""
+    home = tmp_path / "home"
+    home.mkdir()
     state = tmp_path / "state"
     state.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
 
-    code = main(["tui", "--workspace", str(ws), "--state-home", str(state)])
+    code = main(["tui", "--workspace", str(home), "--state-home", str(state)])
     captured = capsys.readouterr()
     assert code == 2
-    assert "--sim is required" in captured.err
+    assert "your home folder is not used as one" in captured.err
 
 
 @pytest.fixture
@@ -73,18 +67,19 @@ def web_runs(monkeypatch: pytest.MonkeyPatch) -> list:
 
 
 @pytest.mark.parametrize(
-    ("argv", "port", "sim"),
+    ("argv", "port", "plugins"),
     [
         ([], 8742, None),
         (["web"], 8742, None),
-        # The web UI's options work without the command too.
-        (["--port", "8800", "--sim", "battmo"], 8800, "battmo"),
-        (["web", "--port", "8800", "--sim", "battmo"], 8800, "battmo"),
+        # The web UI's options work without the command too, and so does the
+        # earlier name of --plugin.
+        (["--port", "8800", "--plugin", "battmo"], 8800, ["battmo"]),
+        (["web", "--port", "8800", "--sim", "battmo", "--plugin", "opm"], 8800, ["battmo", "opm"]),
     ],
 )
-def test_no_command_starts_the_web_ui(web_runs: list, argv: list[str], port, sim) -> None:
+def test_no_command_starts_the_web_ui(web_runs: list, argv: list[str], port, plugins) -> None:
     assert main(argv) == 0
-    assert [(args.port, args.sim) for args in web_runs] == [(port, sim)]
+    assert [(args.port, args.plugins) for args in web_runs] == [(port, plugins)]
 
 
 def test_help_says_no_command_starts_the_web_ui(capsys: pytest.CaptureFixture[str]) -> None:

@@ -54,3 +54,20 @@ def test_build_attempt_tree_orphan_parent_becomes_root() -> None:
     assert len(roots) == 1
     assert isinstance(roots[0], Attempt)
     assert roots[0].id == "a1"
+
+
+async def test_attempts_are_numbered_on_through_a_rebuild_of_the_agent(tmp_path) -> None:
+    """The agent gets new tools when Julia starts or a plugin is added: the
+    numbers are the session's, and a parent recorded by the earlier tool is known."""
+    from makker.agent.tools import make_record_attempt_tool
+    from makker.session import Session
+
+    session = Session.create(julia=None, state_root=tmp_path)
+    first = await make_record_attempt_tool(session).ainvoke({"rationale": "baseline"})
+    assert first.startswith("attempt #1 · no metrics · id=")
+
+    rebuilt = make_record_attempt_tool(session)
+    second = await rebuilt.ainvoke(
+        {"rationale": "refine", "parent_attempt_id": first.rsplit("id=", 1)[1]}
+    )
+    assert second.startswith("attempt #2 (parent #1) · no metrics · id=")

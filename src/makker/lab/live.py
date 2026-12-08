@@ -3,11 +3,12 @@
 The scripted scenarios in :mod:`makker.lab.scenarios` are fast and
 deterministic, but they cannot surface what a live model and a live solve actually
 render: real streaming, real tool output, real errors. This runs one prompt through
-the full stack (Julia kernel, ``build_agent`` with a metered model, the Textual app)
-and captures the screen, so an agent can see how the UI behaves on a real turn.
+the full stack (the session a ``makker`` run in the workspace starts, with its
+plugins and REPLs, and the Textual app) and captures the screen, so an agent can
+see how the UI behaves on a real turn.
 
-It costs API and needs a workspace with an instantiated Julia env. Everything is
-wrapped in an overall timeout so a hung kernel or a slow turn cannot stall a run.
+It costs API, and the first run in a workspace makes its environments. Everything
+is wrapped in an overall timeout so a hung kernel or a slow turn cannot stall a run.
 
     python -m makker.lab.live "compute mean([1.0, 2.0, 3.0]) in Julia" \
         --workspace testbed/jutuldarcy --model openai:gpt-5.4 --png
@@ -19,6 +20,7 @@ import argparse
 import asyncio
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -68,48 +70,41 @@ async def _live_render(
     prompt: str,
     *,
     workspace: Path,
-    simulator: str,
+    plugins: Sequence[str],
     model: str,
     size: tuple[int, int],
     settle_timeout: float,
     interval: float,
     max_frames: int,
 ) -> tuple[list[str], str]:
-    from makker.agent.builder import build_agent, resolve_package_sources
-    from makker.credentials import withheld_env_vars
     from makker.interfaces.tui import TUIApp
-    from makker.juliakernel import JuliaKernel, KernelConfig
     from makker.paths import set_workspace_root
-    from makker.session import Session
-    from makker.simulators import registry
+    from makker.plugins import listing
+    from makker.session_host import SessionHost
     from makker.transcript import render_markdown
-    from makker.workspace import resolve_julia_project
 
-    adapter = registry.get(simulator)
     set_workspace_root(workspace)
-    julia_project = resolve_julia_project(workspace)
-    scratch = Path(tempfile.mkdtemp(prefix="makker-live-"))
-
-    config = KernelConfig(
-        julia_project=julia_project,
-        cwd=workspace,
-        env_remove=withheld_env_vars(),
+    if plugins:
+        listing.put_on(workspace, plugins)
+    host = await SessionHost.start(
+        surface="tui",
+        model=model,
+        approval_mode="auto",
+        workspace=workspace,
+        state_root=Path(tempfile.mkdtemp(prefix="makker-live-")),
+        ephemeral_memory=True,
+        user_skills=False,
+        mcp=False,
     )
-    async with JuliaKernel(config) as julia:
-        session = Session.create(
-            julia=julia, simulator=adapter, state_root=scratch, ephemeral_memory=True
-        )
-        session.user_skills = False
-        package_sources = await asyncio.to_thread(resolve_package_sources, julia_project)
-        agent, backend = build_agent(
-            session, model=model, approval_mode="auto", package_sources=package_sources
-        )
+    try:
         app = TUIApp(
-            agent=agent,
-            session=session,
-            backend=backend,
+            agent=host.agent,
+            session=host.session,
+            backend=host.backend,
             model_label=model,
             approval_mode="auto",
+            warmup_task=host.warmup_task,
+            host=host,
         )
         async with app.run_test(size=size) as pilot:
             await _settle(app, timeout=30)
@@ -121,7 +116,9 @@ async def _live_render(
                 interval=interval,
                 max_frames=max_frames,
             )
-        transcript = render_markdown(session.trace.iter_events())
+        transcript = render_markdown(host.session.trace.iter_events())
+    finally:
+        await host.aclose()
     return frames, transcript
 
 
@@ -130,7 +127,7 @@ def capture_live(
     out_dir: Path,
     *,
     workspace: Path,
-    simulator: str = "jutuldarcy",
+    plugins: Sequence[str] = (),
     model: str = "openai:gpt-5.4",
     size: tuple[int, int] = (110, 32),
     settle_timeout: float = 240.0,
@@ -141,6 +138,9 @@ def capture_live(
 ) -> dict[str, Path]:
     """Run one live prompt and write its artifacts; safe to call unattended.
 
+    The session is the one ``makker`` starts in ``workspace``, with ``plugins``
+    put on the folder's list first.
+
     With ``max_frames > 1`` it writes a filmstrip (``frame_00`` ...) sampled every
     ``interval`` seconds; the last frame is the settled end state.
     """
@@ -150,7 +150,7 @@ def capture_live(
             _live_render(
                 prompt,
                 workspace=workspace,
-                simulator=simulator,
+                plugins=plugins,
                 model=model,
                 size=size,
                 settle_timeout=settle_timeout,
@@ -186,7 +186,9 @@ def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m makker.lab.live")
     parser.add_argument("prompt")
     parser.add_argument("--workspace", required=True, type=Path)
-    parser.add_argument("--simulator", default="jutuldarcy")
+    parser.add_argument(
+        "--plugin", action="append", default=[], help="Put a plugin on the folder's list first."
+    )
     parser.add_argument("--model", default="openai:gpt-5.4")
     parser.add_argument("-o", "--out", default=None)
     parser.add_argument("--png", action="store_true")
@@ -209,7 +211,7 @@ def _cli(argv: list[str] | None = None) -> int:
             args.prompt,
             out,
             workspace=args.workspace.resolve(),
-            simulator=args.simulator,
+            plugins=args.plugin,
             model=args.model,
             size=(w, h),
             settle_timeout=args.settle,

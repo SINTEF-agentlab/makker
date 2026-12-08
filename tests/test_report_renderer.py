@@ -46,7 +46,7 @@ def test_render_report_minimal_shell() -> None:
             out,
             narrative_markdown="## Summary\n\nDone.",
             session_id="abc",
-            simulator="BattMo",
+            works_with="BattMo",
         )
         assert doc.startswith("<!doctype html>")
         # Title defaults to a generic investigation-report heading; explicit
@@ -73,7 +73,7 @@ def test_report_sidecar_transcript_refreshed_after_turn(session, tmp_path) -> No
         out,
         narrative_markdown="## Summary",
         session_id=session.session_id,
-        simulator="BattMo",
+        works_with="BattMo",
     )
     session.note_report(out)
     snapshot = (out.parent / "transcript.html").read_text()
@@ -119,7 +119,7 @@ def test_render_report_writes_transcript_beside_report(tmp_path) -> None:
         make_event(2, "message_user", {"content": "run it"}),
     ]
     out = tmp_path / "experiments" / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo")
+    doc = render_report(events, out, session_id="abc", works_with="BattMo")
 
     transcript = out.parent / "transcript.html"
     assert transcript.exists()  # generated so the footer link resolves
@@ -151,7 +151,7 @@ def test_render_report_hero_stat_and_tones(tmp_path) -> None:
         ),
     ]
     out = tmp_path / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo")
+    doc = render_report(events, out, session_id="abc", works_with="BattMo")
 
     # Hero stat: best value, baseline reference, percent change.
     assert "(best)" in doc
@@ -185,7 +185,7 @@ def test_render_report_uses_supplied_title(tmp_path) -> None:
         narrative_markdown="## Summary",
         title="Coating sensitivity study",
         session_id="abc",
-        simulator="BattMo",
+        works_with="BattMo",
     )
     assert "Coating sensitivity study" in doc
     # The default heading must not also leak in.
@@ -214,7 +214,7 @@ def test_render_report_lists_attempts_with_metrics(tmp_path) -> None:
         ),
     ]
     out = tmp_path / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo")
+    doc = render_report(events, out, session_id="abc", works_with="BattMo")
     # Raw scalar formatting; the caller controls units via metric key naming.
     assert "rmse=0.01706" in doc
     assert "rmse=0.01041" in doc
@@ -246,7 +246,9 @@ def test_render_report_embeds_plot_from_artifact_dir(tmp_path) -> None:
         ),
     ]
     out = tmp_path / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo", artifact_dirs=[plot_dir])
+    doc = render_report(
+        events, out, session_id="abc", works_with="BattMo", artifact_dirs=[plot_dir]
+    )
     assert "data:image/png;base64," in doc
 
 
@@ -324,7 +326,7 @@ def test_render_report_embeds_narrative_figure(tmp_path) -> None:
         out,
         narrative_markdown="## Findings\n\n![fit](fit.png)\n",
         session_id="abc",
-        simulator="BattMo",
+        works_with="BattMo",
         artifact_dirs=[plot_dir],
     )
     assert "data:image/png;base64," in doc
@@ -341,7 +343,7 @@ def test_render_report_inlines_images_only(tmp_path) -> None:
         tmp_path / "report.html",
         narrative_markdown="![fig](secrets.env)\n",
         session_id="abc",
-        simulator="BattMo",
+        works_with="BattMo",
         artifact_dirs=[tmp_path],
     )
     assert "base64," not in doc
@@ -367,7 +369,7 @@ def test_render_report_single_attempt_omits_best_suffix_and_exploration(tmp_path
         ),
     ]
     out = tmp_path / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo")
+    doc = render_report(events, out, session_id="abc", works_with="BattMo")
 
     # No comparison possible with a single attempt, so no Results section.
     assert "(best)" not in doc
@@ -398,7 +400,7 @@ def test_render_report_param_strings_are_not_json_quoted(tmp_path) -> None:
         ),
     ]
     out = tmp_path / "report.html"
-    doc = render_report(events, out, session_id="abc", simulator="BattMo")
+    doc = render_report(events, out, session_id="abc", works_with="BattMo")
     assert "5.86e-6 → 6.3288e-6 m" in doc
     assert '"5.86e-6' not in doc
 
@@ -438,7 +440,7 @@ def test_render_report_writes_file(tmp_path, snapshot) -> None:
         out,
         narrative_markdown="## Summary\n\nConverged after two branches.",
         session_id="abc",
-        simulator="BattMo",
+        works_with="BattMo",
     )
     assert out.exists()
     assert doc == snapshot
@@ -448,7 +450,7 @@ def test_render_report_blank_notes_fall_back_to_rationale(tmp_path) -> None:
     events = [
         make_event(1, "attempt", _attempt(1, "a1", rationale="baseline", metrics={}, notes=" \n ")),
     ]
-    doc = render_report(events, tmp_path / "report.html", session_id="abc", simulator="BattMo")
+    doc = render_report(events, tmp_path / "report.html", session_id="abc", works_with="BattMo")
     assert '<span class="idx">#1</span>baseline' in doc
 
 
@@ -463,7 +465,7 @@ def test_render_report_names_no_best_when_direction_unknown(tmp_path) -> None:
             _attempt(2, "a2", parent_id="a1", rationale="refine", metrics={"r2": 0.9}),
         ),
     ]
-    doc = render_report(events, tmp_path / "report.html", session_id="abc", simulator="BattMo")
+    doc = render_report(events, tmp_path / "report.html", session_id="abc", works_with="BattMo")
     assert "r2 by attempt" in doc  # the values are still charted
     assert "best" not in doc.split("</style>", 1)[1].lower()
     assert "box improved" not in doc and "box regressed" not in doc
@@ -480,7 +482,7 @@ def test_render_report_embeds_narrative_figure_with_encoded_name(tmp_path) -> No
         # An encoded NUL names no file; it must not crash the resolver either.
         narrative_markdown="![a](små.png) ![b](<my plot.png>) ![c](a&b.png) ![d](a%00b.png)\n",
         session_id="abc",
-        simulator="BattMo",
+        works_with="BattMo",
         artifact_dirs=[tmp_path],
     )
     assert doc.count("data:image/png;base64,") == 3

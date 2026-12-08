@@ -12,7 +12,7 @@ drive it headlessly instead, so an agent or a test can:
   (:mod:`makker.lab.profile_startup`, :mod:`makker.lab.profile_turn`).
 
 The :mod:`makker.lab.fakes` module holds the shared doubles (a scripted
-model and agent, a fake Julia session, a fake simulator adapter) used by both the
+model and agent, a fake Julia session, a fake plugin) used by both the
 test suite and the lab.
 """
 

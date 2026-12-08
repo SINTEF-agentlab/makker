@@ -38,6 +38,18 @@ def test_render_html_inlines_images_with_artifact_dirs(tmp_path) -> None:
     assert 'src="artifacts/plot.png"' in render_html(events)  # fallback keeps the path
 
 
+def test_a_picture_a_reply_links_by_its_workspace_path_is_inlined(tmp_path) -> None:
+    # The tool tells the agent to link a figure as
+    # `makker-output/sessions/<id>/artifacts/<name>`, relative to the workspace.
+    run = tmp_path / "makker-output" / "sessions" / "s1"
+    (run / "artifacts").mkdir(parents=True)
+    (run / "artifacts" / "figure-1.png").write_bytes(b"\x89PNG\r\n\x1a\n fake png")
+    reply = "Here it is:\n\n![sin(x)](makker-output/sessions/s1/artifacts/figure-1.png)"
+    events = [make_event(1, "message_assistant", {"content": reply})]
+    html = render_html(events, artifact_dirs=[run / "artifacts", run])
+    assert "data:image/png;base64," in html and "makker-output/sessions" not in html
+
+
 def test_render_html_does_not_inline_files_outside_the_artifact_dirs(tmp_path) -> None:
     # A recorded artifact path that escapes the run dirs (a traversal or absolute path)
     # must not be read and base64-embedded: the transcript only inlines files contained
@@ -392,7 +404,7 @@ def test_report_does_not_inline_files_outside_the_artifact_dirs(tmp_path) -> Non
         narrative_markdown=f"![leak]({secret})\n\n![leak2](artifacts/../../secret.txt)",
         title="t",
         session_id="s",
-        simulator="sim",
+        works_with="sim",
         artifact_dirs=[run / "artifacts", run],
     )
     html = out.read_text(encoding="utf-8")
@@ -438,7 +450,7 @@ def test_steps_between_two_messages_fold_into_one_line() -> None:
     # run by what it says it does.
     assert '<span class="event-kind thought">Thought</span>' in group
     assert '<span class="tool-peek">Check the example first.</span>' in group
-    assert '<span class="tool-peek">c/wells.jl</span>' in group
+    assert '<span class="tool-peek">…/c/wells.jl</span>' in group
     assert '<span class="tool-peek">Run it</span><span class="step-failed">failed</span>' in group
     # A lone step after what the agent said is its own row, not a group.
     assert "steps-what" not in rest and '<span class="tool-peek">/w</span>' in rest

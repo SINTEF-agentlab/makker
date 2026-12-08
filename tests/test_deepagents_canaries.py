@@ -127,7 +127,6 @@ async def test_v3_projections_have_the_shape_turns_reads_and_the_fakes_copy(tmp_
     session = Session.create(
         julia=fakes.FakeJulia(answers={"2 + 2": "4"}, stream_chunks=["progress\n"]),
         state_root=tmp_path,
-        simulator=fakes.make_fake_adapter(tmp_path),
     )
     try:
         real, _ = build_agent(session, model=fakes.make_scripted_model([ask, done]))
