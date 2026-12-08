@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "jutuldarcy",
+  "description": "Simulate flow in porous media with JutulDarcy: build or load a reservoir model, run it and show the results in 3D.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "reservoir",
+    "porous-media",
+    "julia"
+  ]
+}

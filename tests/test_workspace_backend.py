@@ -90,22 +90,28 @@ def test_developed_source_outside_the_depot_is_writable(tmp_path: Path, source_d
     assert (source_dir / "examples" / "x.jl").read_text(encoding="utf-8") == "y = 1"
 
 
-def test_depot_readonly_roots_guard_the_packages_dir(tmp_path: Path) -> None:
+def test_depot_readonly_roots_guard_the_packages_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from makker.agent.builder import _depot_readonly_roots
 
+    # The depots Julia is set to use are guarded before it has said where its
+    # packages are.
+    shared = tmp_path / "shared" / "packages"
+    monkeypatch.setenv("JULIA_DEPOT_PATH", str(shared.parent))
+    assert _depot_readonly_roots(None) == (shared,)
     depot = tmp_path / ".julia" / "packages"
     registry = depot / "JutulDarcy" / "abc123"
     dev = tmp_path / "dev" / "MyPkg"
     # A registry source guards the whole depot `packages` dir (so a mid-session
-    # Pkg.add is covered); a dev checkout is excluded; no sources -> nothing.
+    # Pkg.add is covered); a dev checkout is excluded.
     roots = _depot_readonly_roots(
         [
             PackageSource(name="JutulDarcy", path=registry, writable=False),
             PackageSource(name="MyPkg", path=dev, writable=True),
         ]
     )
-    assert roots == (depot,)
-    assert _depot_readonly_roots(None) == ()
+    assert roots == (depot, shared)
 
 
 def test_the_depot_guard_holds_for_another_spelling_of_the_same_folder(tmp_path: Path) -> None:
@@ -119,6 +125,17 @@ def test_the_depot_guard_holds_for_another_spelling_of_the_same_folder(tmp_path:
     other_case = tmp_path / "depot" / "Packages" / "Jutul" / "src.jl"
     assert backend.write(str(other_case), "x = 1").error
     assert not (depot / "Jutul" / "src.jl").exists()
+
+
+def test_a_depot_julia_has_not_made_yet_leaves_writes_alone(tmp_path: Path) -> None:
+    # A machine without Julia: the depot it would use has no packages folder.
+    depot = tmp_path / "depot" / "packages"
+    backend = WorkspaceShellBackend(
+        root_dir=tmp_path, virtual_mode=False, inherit_env=True, readonly_roots=(depot,)
+    )
+    assert backend.write(str(tmp_path / "model.jl"), "x = 1").error is None
+    (depot / "Jutul").mkdir(parents=True)
+    assert backend.write(str(depot / "Jutul" / "src.jl"), "x = 1").error
 
 
 def test_grep_with_extension_filter_recurses_into_subdirs(tmp_path: Path, source_dir: Path) -> None:
@@ -197,6 +214,52 @@ def test_execute_refuses_shell_julia_only(tmp_path) -> None:
     # Only the head token of a shell segment counts as an invocation.
     for command in ("python3 -c 'print(1)'", "grep -r julia . || true"):
         assert backend.execute(command).exit_code != 2, command
+
+
+def test_a_call_that_names_its_environment_is_not_plain() -> None:
+    from makker.agent.backend import plain_invocations
+
+    assert plain_invocations("julia run.jl") == ["julia"]
+    assert plain_invocations("/opt/julia/bin/julia -e 1") == ["julia"]
+    assert plain_invocations("julia --project=.makker/julia-envs/battmo run.jl") == []
+    assert plain_invocations("cd x && julia --project run.jl") == []
+    assert plain_invocations("pip install x") == ["pip"]
+    assert plain_invocations(".venv/bin/python run.py") == []
+    assert plain_invocations("./python run.py") == []
+    # As Windows names them, in either case and with either slash.
+    assert plain_invocations(r"C:\Julia\bin\julia.exe run.jl") == ["julia"]
+    assert plain_invocations("Python.EXE run.py; PIP3 install x") == ["python", "pip3"]
+    assert plain_invocations(r".makker\python-env\Scripts\python.exe run.py") == []
+    assert plain_invocations("python3.12 run.py") == []
+
+
+def test_execute_refuses_an_interpreter_wherever_it_is_in_the_command(tmp_path) -> None:
+    """One the session does not keep out of the shell hides none that it does."""
+    julia_kept_out = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)
+    for command in ("python prep.py && julia run.jl", "julia.exe run.jl"):
+        result = julia_kept_out.execute(command)
+        assert result.exit_code == 2 and "run_julia" in result.output, command
+
+    python_kept_out = WorkspaceShellBackend(
+        root_dir=tmp_path, virtual_mode=False, refuse_julia=False, refuse_python=True
+    )
+    for command in ("julia --version; python run.py", "python.exe run.py"):
+        result = python_kept_out.execute(command)
+        assert result.exit_code == 2 and "run_python" in result.output, command
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's first-line limit")
+def test_execute_refuses_a_command_on_several_lines_on_windows(tmp_path) -> None:
+    from makker.jobs.runner import WINDOWS_LINE_BREAK
+
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)
+    result = backend.execute("type nul > ran\necho second")
+    assert (result.exit_code, result.output) == (2, WINDOWS_LINE_BREAK)
+    assert not (tmp_path / "ran").exists()
+    # Blank lines around one line are trimmed: a leading one would leave cmd.exe
+    # nothing to run.
+    result = backend.execute("\r\necho hi\r\n")
+    assert result.exit_code == 0 and "hi" in result.output
 
 
 async def test_async_execute_refuses_shell_julia(tmp_path) -> None:

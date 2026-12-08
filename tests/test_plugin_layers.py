@@ -1,0 +1,296 @@
+"""Tests for composing plugins into a session, and for finding installed ones."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from langchain_core.tools import tool
+
+from makker.agent import builder
+from makker.agent.prompts import assemble_session_prompt, plugin_sections
+from makker.plugins.base import (
+    Branding,
+    HttpToolSpec,
+    Plugin,
+    collect_branding,
+    collect_skill_dirs,
+    collect_subagents,
+    collect_tools,
+    discover_plugins,
+    http_tool_plugin,
+    select_for_surface,
+)
+from makker.session import Session
+
+
+@tool
+def _demo_tool(x: str) -> str:
+    """A demo tool."""
+    return x
+
+
+def _cap(**kwargs) -> Plugin:
+    return Plugin(name="ext", **kwargs)
+
+
+# --- surface selection and collection -------------------------------------
+
+
+def test_select_for_surface() -> None:
+    everywhere = _cap()
+    web_only = Plugin(name="web", surfaces=("web",))
+    tui_only = Plugin(name="tui", surfaces=("tui",))
+    selected = select_for_surface([everywhere, web_only, tui_only], "web")
+    assert selected == [everywhere, web_only]
+
+
+def test_collect_helpers(session: Session) -> None:
+    cap = _cap(
+        tools=(lambda _s: _demo_tool,),
+        skill_dirs=(("/skills/demo", "Demo"),),
+        subagents=(lambda _s: {"name": "sub"},),
+        hints="  FRAGMENT  ",
+    )
+    assert [t.name for t in collect_tools([cap], session)] == ["_demo_tool"]
+    assert collect_skill_dirs([cap]) == [("/skills/demo", "Demo")]
+    assert collect_subagents([cap], session) == [{"name": "sub"}]
+    assert plugin_sections([cap]) == ["  FRAGMENT  "]
+    assert plugin_sections([_cap(hints="   ")]) == []
+
+
+# --- welcome-screen branding ----------------------------------------------
+
+
+def test_collect_branding_is_none_without_a_declaration() -> None:
+    assert collect_branding([_cap(), _cap()]) is None
+
+
+def test_collect_branding_merges_field_by_field_with_the_last_layer_winning() -> None:
+    # A later layer renames the session without having to restate the prompts
+    # the earlier one declared.
+    first = Plugin(
+        name="ext",
+        branding=Branding(display_name="Demo", tagline="Old", example_prompts=("Do a thing.",)),
+    )
+    second = Plugin(name="host", branding=Branding(display_name="Host", tagline="New"))
+    merged = collect_branding([first, second])
+    assert merged == Branding(display_name="Host", tagline="New", example_prompts=("Do a thing.",))
+
+
+# --- entry-point discovery ------------------------------------------------
+
+
+def test_discover_plugins_returns_list() -> None:
+    assert isinstance(discover_plugins(), list)
+
+
+def test_discover_plugins_loads_plugin(monkeypatch) -> None:
+    import importlib.metadata as importlib_metadata
+
+    cap = Plugin(name="discovered")
+
+    class _EntryPoint:
+        name = "ext"
+
+        def load(self):
+            return cap
+
+    monkeypatch.setattr(importlib_metadata, "entry_points", lambda group: [_EntryPoint()])
+    assert discover_plugins() == [cap]
+
+
+def test_discover_plugins_skips_broken_but_says_why(monkeypatch, capsys) -> None:
+    """A plugin that fails to load is otherwise indistinguishable from one
+    that is not installed, and the cause is usually a fixable setup step."""
+    import importlib.metadata as importlib_metadata
+
+    class _Broken:
+        name = "brokenext"
+
+        def load(self):
+            raise RuntimeError("DATA_DIR is not set")
+
+    class _NotAPlugin:
+        name = "wrongext"
+
+        def load(self):
+            return lambda: "not a plugin"
+
+    monkeypatch.setattr(
+        importlib_metadata, "entry_points", lambda group: [_Broken(), _NotAPlugin()]
+    )
+    assert discover_plugins() == []
+    warned = capsys.readouterr().err
+    assert "brokenext" in warned and "DATA_DIR is not set" in warned
+    assert "wrongext" in warned and "not a Plugin" in warned
+
+
+# --- declarative HTTP tools -----------------------------------------------
+
+
+class _FakeResponse:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+class _FakeClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    async def post(self, url: str, json: dict) -> _FakeResponse:
+        self.calls.append((url, json))
+        return _FakeResponse("result-text")
+
+
+def test_http_tool_plugin_builds_and_calls() -> None:
+    client = _FakeClient()
+    cap = http_tool_plugin(
+        "host-app",
+        [
+            HttpToolSpec(
+                name="run_sim",
+                description="Run the host app simulation.",
+                endpoint="http://host/run",
+                parameters={"p": {"type": "number", "description": "a parameter"}},
+            )
+        ],
+        client=client,
+    )
+    built = cap.tools[0](None)  # factory ignores the session
+    assert built.name == "run_sim"
+    assert "host app" in built.description
+
+    result = asyncio.run(built.ainvoke({"p": 2}))
+    assert result == "result-text"
+    assert client.calls == [("http://host/run", {"p": 2.0})]
+
+
+def _http_tool(client: Any) -> Any:
+    cap = http_tool_plugin(
+        "host-app",
+        [HttpToolSpec(name="run_sim", description="Run it.", endpoint="http://host/run")],
+        client=client,
+    )
+    return cap.tools[0](None)
+
+
+def test_http_tool_returns_a_status_error_as_text() -> None:
+    # A failing host endpoint must come back as a tool-result string the model can
+    # act on, not raise out and abort the whole turn.
+    import httpx
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            request = httpx.Request("POST", "http://host/run")
+            response = httpx.Response(500, text="boom", request=request)
+            raise httpx.HTTPStatusError("server error", request=request, response=response)
+
+    class _Client:
+        async def post(self, url: str, json: dict) -> _Resp:
+            return _Resp()
+
+    result = asyncio.run(_http_tool(_Client()).ainvoke({}))
+    assert "HTTP 500" in result and "boom" in result
+
+
+def test_a_host_call_that_times_out_says_it_may_still_be_running() -> None:
+    import httpx
+
+    class _Client:
+        async def post(self, url: str, json: dict) -> Any:
+            raise httpx.ReadTimeout("timed out")
+
+    result = asyncio.run(_http_tool(_Client()).ainvoke({}))
+    assert "may still be running" in result and "could not be reached" not in result
+
+
+def test_http_tool_returns_a_transport_error_as_text() -> None:
+    import httpx
+
+    class _Client:
+        async def post(self, url: str, json: dict) -> Any:
+            raise httpx.ConnectError("connection refused")
+
+    result = asyncio.run(_http_tool(_Client()).ainvoke({}))
+    assert "could not be reached" in result
+
+
+# --- prompt composition ----------------------------------------------------
+
+
+def test_prompt_surface_note(fake_adapter) -> None:
+    web = assemble_session_prompt([fake_adapter], julia=True, surface="web")
+    assert "web application" in web
+    tui = assemble_session_prompt([fake_adapter], julia=True, surface="tui")
+    assert "web application" not in tui
+
+
+def test_a_plugins_hints_are_its_section(fake_adapter) -> None:
+    hinted = Plugin(name="hinted", title="Hinted", hints="MARKER FRAGMENT")
+    prompt = assemble_session_prompt([fake_adapter, hinted, _cap(hints="  ")], julia=True)
+    assert "## Hinted\n\nMARKER FRAGMENT" in prompt
+
+
+# --- build_agent composition ----------------------------------------------
+
+
+def _capture_create_deep_agent(monkeypatch) -> dict:
+    captured: dict = {}
+
+    def fake(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(builder, "create_deep_agent", fake)
+    return captured
+
+
+def test_build_agent_composes_matching_surface(session: Session, monkeypatch) -> None:
+    captured = _capture_create_deep_agent(monkeypatch)
+    cap = Plugin(
+        name="ext",
+        tools=(lambda _s: _demo_tool,),
+        hints="PLUGIN FRAGMENT",
+        surfaces=("web",),
+    )
+    builder.build_agent(session, surface="web", plugins=[cap])
+    assert "_demo_tool" in [t.name for t in captured["tools"]]
+    assert "PLUGIN FRAGMENT" in captured["system_prompt"]
+
+
+def test_build_agent_skips_other_surface(session: Session, monkeypatch) -> None:
+    captured = _capture_create_deep_agent(monkeypatch)
+    cap = Plugin(
+        name="ext",
+        tools=(lambda _s: _demo_tool,),
+        hints="PLUGIN FRAGMENT",
+        surfaces=("web",),
+    )
+    builder.build_agent(session, surface="tui", plugins=[cap])
+    assert "_demo_tool" not in [t.name for t in captured["tools"]]
+
+
+def test_build_agent_defaults_surface_to_the_session(session: Session, monkeypatch) -> None:
+    """No explicit ``surface=`` falls back to what the session was created for."""
+    captured = _capture_create_deep_agent(monkeypatch)
+    session.surface = "web"
+    cap = Plugin(
+        name="ext",
+        tools=(lambda _s: _demo_tool,),
+        surfaces=("web",),
+    )
+    builder.build_agent(session, plugins=[cap])
+    assert "_demo_tool" in [t.name for t in captured["tools"]]
+    assert "PLUGIN FRAGMENT" not in captured["system_prompt"]
+
+
+def test_build_agent_default_has_base_tools(session: Session, monkeypatch, tmp_path: Path) -> None:
+    captured = _capture_create_deep_agent(monkeypatch)
+    builder.build_agent(session)
+    names = [t.name for t in captured["tools"]]
+    assert "run_julia" in names and "plot_julia" in names

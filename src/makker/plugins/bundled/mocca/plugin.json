@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mocca",
+  "description": "Simulate adsorption-based CO2 capture with Mocca: breakthrough columns and swing-adsorption cycles.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "carbon-capture",
+    "adsorption",
+    "julia"
+  ]
+}

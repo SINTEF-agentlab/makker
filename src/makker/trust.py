@@ -1,10 +1,10 @@
 """What the user has agreed a folder may bring: programs to run, packages to install.
 
 A folder can carry things that run on the user's machine (a ``.mcp.json`` that
-starts servers, and later an extension folder). Nothing it brings starts until
+starts servers, and later a plugin folder). Nothing it brings starts until
 the user agrees, and the answer is kept per folder, per item, with a hash of the
-item: a changed command asks again. One store for every kind of item, so an
-extension's servers and a project's ``.mcp.json`` are answered the same way.
+item: a changed command asks again. One store for every kind of item, so a
+plugin's servers and a project's ``.mcp.json`` are answered the same way.
 
 Stored in ``state_home()/trust.json``, never in the folder: a folder cannot vouch
 for itself.
@@ -13,10 +13,9 @@ for itself.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
-from makker.paths import state_home
+from makker.paths import state_home, write_json
 
 TRUST_FILE = "trust.json"
 
@@ -59,7 +58,4 @@ def set_trusted(folder: Path, item: str, digest: str | None) -> None:
         items[item] = digest
     if not items:
         folders.pop(_key(folder), None)
-    path = _path()
-    partial = path.with_name(path.name + ".tmp")
-    partial.write_text(json.dumps({"folders": folders}, indent=2) + "\n", encoding="utf-8")
-    os.replace(partial, path)
+    write_json(_path(), {"folders": folders}, indent=2)

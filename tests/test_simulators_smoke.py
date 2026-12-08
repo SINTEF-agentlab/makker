@@ -18,17 +18,17 @@ import shutil
 
 import pytest
 
-from makker.juliakernel import JuliaKernel, KernelConfig
-from makker.simulators import registry
-from makker.simulators.base import SimulatorAdapter
+from makker.kernel import JuliaKernel, KernelConfig
+from makker.plugins import environments
+from makker.plugins.base import Plugin
 
 pytestmark = pytest.mark.integration
 
-_ADAPTERS = [registry.get(name) for name in registry.names()]
+_PLUGINS = [environments.get(name) for name in environments.names()]
 
 
-def _env_ready(adapter: SimulatorAdapter) -> bool:
-    env = adapter.julia_env_template_path
+def _env_ready(plugin: Plugin) -> bool:
+    env = plugin.julia.env
     return (
         shutil.which("julia") is not None
         and (env / "Project.toml").exists()
@@ -36,18 +36,18 @@ def _env_ready(adapter: SimulatorAdapter) -> bool:
     )
 
 
-@pytest.mark.parametrize("adapter", _ADAPTERS, ids=[a.name for a in _ADAPTERS])
-async def test_simulator_env_loads(adapter: SimulatorAdapter) -> None:
-    env = adapter.julia_env_template_path
-    if not _env_ready(adapter):
-        pytest.skip(f"{adapter.name} env not instantiated (run `Pkg.instantiate()` on {env})")
+@pytest.mark.parametrize("plugin", _PLUGINS, ids=[a.name for a in _PLUGINS])
+async def test_simulator_env_loads(plugin: Plugin) -> None:
+    env = plugin.julia.env
+    if not _env_ready(plugin):
+        pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
 
     config = KernelConfig(julia_project=env)
     async with JuliaKernel(config) as julia:
-        result = await julia.eval(f"using {adapter.primary_package}")
-        assert result.error is None, f"{adapter.name}: {result.error}"
-        loaded = await julia.eval(f"@isdefined({adapter.primary_package})")
-        assert "true" in loaded.output, f"{adapter.name}: module not in scope ({loaded.output!r})"
+        result = await julia.eval(f"using {plugin.julia.package}")
+        assert result.error is None, f"{plugin.name}: {result.error}"
+        loaded = await julia.eval(f"@isdefined({plugin.julia.package})")
+        assert "true" in loaded.output, f"{plugin.name}: module not in scope ({loaded.output!r})"
 
 
 @pytest.fixture
@@ -71,36 +71,36 @@ def warm_display():
 
 
 @pytest.mark.parametrize(
-    "adapter",
-    [a for a in _ADAPTERS if a.warm_package],
-    ids=[a.name for a in _ADAPTERS if a.warm_package],
+    "plugin",
+    [a for a in _PLUGINS if a.julia.warm_package],
+    ids=[a.name for a in _PLUGINS if a.julia.warm_package],
 )
-async def test_simulator_warm_package_loads(adapter: SimulatorAdapter, warm_display) -> None:
+async def test_simulator_warm_package_loads(plugin: Plugin, warm_display) -> None:
     """The env's warm package (and so GLMakie) actually loads.
 
     ``using <Sim>`` alone stays green when the GL half of the env failed to
     precompile; loading the warm package is the check that the env works for
     the agent, plotting included.
     """
-    env = adapter.julia_env_template_path
-    if not _env_ready(adapter):
-        pytest.skip(f"{adapter.name} env not instantiated (run `Pkg.instantiate()` on {env})")
+    env = plugin.julia.env
+    if not _env_ready(plugin):
+        pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
 
     kernel_env = {"DISPLAY": warm_display} if warm_display else None
     config = KernelConfig(julia_project=env, env=kernel_env)
     async with JuliaKernel(config) as julia:
-        result = await julia.eval(f"using {adapter.warm_package}")
-        assert result.error is None, f"{adapter.name}: {result.error}"
-        loaded = await julia.eval(f"@isdefined({adapter.warm_package})")
-        assert "true" in loaded.output, f"{adapter.name}: warm package not in scope"
+        result = await julia.eval(f"using {plugin.julia.warm_package}")
+        assert result.error is None, f"{plugin.name}: {result.error}"
+        loaded = await julia.eval(f"@isdefined({plugin.julia.warm_package})")
+        assert "true" in loaded.output, f"{plugin.name}: warm package not in scope"
 
 
 @pytest.mark.parametrize(
-    "adapter",
-    [a for a in _ADAPTERS if a.warm_package],
-    ids=[a.name for a in _ADAPTERS if a.warm_package],
+    "plugin",
+    [a for a in _PLUGINS if a.julia.warm_package],
+    ids=[a.name for a in _PLUGINS if a.julia.warm_package],
 )
-async def test_simulator_warm_workload_runs(adapter: SimulatorAdapter, warm_display) -> None:
+async def test_simulator_warm_workload_runs(plugin: Plugin, warm_display) -> None:
     """The warm package's workload still runs, so its bake is not a silent no-op.
 
     ``@compile_workload`` has to swallow exceptions: a context-less precompile
@@ -113,17 +113,17 @@ async def test_simulator_warm_workload_runs(adapter: SimulatorAdapter, warm_disp
     swallow. Running it is cheap when the bake landed and slow-but-green when it did
     not, so what this catches is the workload erroring out.
     """
-    env = adapter.julia_env_template_path
-    if not _env_ready(adapter):
-        pytest.skip(f"{adapter.name} env not instantiated (run `Pkg.instantiate()` on {env})")
+    env = plugin.julia.env
+    if not _env_ready(plugin):
+        pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
 
     kernel_env = {"DISPLAY": warm_display} if warm_display else None
     config = KernelConfig(julia_project=env, env=kernel_env)
     async with JuliaKernel(config) as julia:
-        result = await julia.eval(f"using {adapter.warm_package}")
-        assert result.error is None, f"{adapter.name}: {result.error}"
-        ran = await julia.eval(f"{adapter.warm_package}._warm()")
-        assert ran.error is None, f"{adapter.name}: warm workload failed: {ran.error}"
+        result = await julia.eval(f"using {plugin.julia.warm_package}")
+        assert result.error is None, f"{plugin.name}: {result.error}"
+        ran = await julia.eval(f"{plugin.julia.warm_package}._warm()")
+        assert ran.error is None, f"{plugin.name}: warm workload failed: {ran.error}"
 
 
 # HYPRE's OpenMP thread count, or 0 where the simulator doesn't load HYPRE.
@@ -134,11 +134,11 @@ end"""
 
 
 @pytest.mark.parametrize(
-    "adapter",
-    [a for a in _ADAPTERS if a.warm_package],
-    ids=[a.name for a in _ADAPTERS if a.warm_package],
+    "plugin",
+    [a for a in _PLUGINS if a.julia.warm_package],
+    ids=[a.name for a in _PLUGINS if a.julia.warm_package],
 )
-async def test_a_reset_comes_back_warm(adapter: SimulatorAdapter, tmp_path, monkeypatch) -> None:
+async def test_a_reset_comes_back_warm(plugin: Plugin, tmp_path, monkeypatch) -> None:
     """A reset returns the session to how it started, not to a bare Julia.
 
     The warm-up binds GLMakie into ``Main``, which plotting code calls ``Figure``
@@ -152,22 +152,22 @@ async def test_a_reset_comes_back_warm(adapter: SimulatorAdapter, tmp_path, monk
     from makker.julia.threads import HYPRE_THREADS_ENV_VAR
     from makker.session_host import SessionHost
 
-    env = adapter.julia_env_template_path
-    if not _env_ready(adapter):
-        pytest.skip(f"{adapter.name} env not instantiated (run `Pkg.instantiate()` on {env})")
+    env = plugin.julia.env
+    if not _env_ready(plugin):
+        pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
     if not (has_display() or xvfb_available()):
         pytest.skip("no display and Xvfb is not available")
     monkeypatch.setenv(HYPRE_THREADS_ENV_VAR, "2")  # not HYPRE's own default of one
     # The kernel and its warm-up are real; the agent on top is not needed.
-    monkeypatch.setattr(builder, "build_agent", lambda session, **kw: (object(), object()))
+    monkeypatch.setattr(builder, "build_agent", lambda session, **kw: (object(), None))
     monkeypatch.setattr(models, "measure_local_context", lambda model_id: None)
     host = await SessionHost.start(
-        simulator=adapter,
         surface="tui",
         workspace=tmp_path,
         state_root=tmp_path,
         julia_project=env,
-        prepare_env=False,
+        plugins=[plugin],
+        julia=True,
         discover=False,
         sysimage=False,
     )
@@ -180,7 +180,7 @@ async def test_a_reset_comes_back_warm(adapter: SimulatorAdapter, tmp_path, monk
 
     try:
         started = await warm_state()
-        assert started[0] == "true", f"{adapter.name}: the warm-up did not bind GLMakie"
+        assert started[0] == "true", f"{plugin.name}: the warm-up did not bind GLMakie"
         await host.session.julia.reset()
         assert await warm_state() == started
     finally:
