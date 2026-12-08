@@ -7,7 +7,7 @@ from typing import Any
 
 from makker.agent.plot_julia import make_plot_julia_tool, make_recapture_tool
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
 from makker.trace import TraceLog
 
@@ -111,12 +111,7 @@ def _make_plot_eval_handler(
 
 
 def _session(tmp_path: Path, julia: FakeJulia, *, open_windows: bool = False) -> Session:
-    return Session.create(
-        julia=julia,
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-        open_windows=open_windows,
-    )
+    return Session.create(julia=julia, state_root=tmp_path, open_windows=open_windows)
 
 
 async def test_a_size_without_two_positive_numbers_is_refused(tmp_path: Path) -> None:
@@ -155,6 +150,21 @@ async def test_plot_julia_records_artifact_and_writes_file(tmp_path: Path) -> No
         assert artifact.payload["format"] == "png"
     finally:
         log.close()
+
+
+async def test_a_plot_lands_where_the_session_folder_is_now(tmp_path: Path) -> None:
+    """The session's output folder is renamed once it has a title."""
+    written: list[str] = []
+    session = _session(tmp_path, FakeJulia(eval_handler=_make_plot_eval_handler(written)))
+    first = tmp_path / "out"
+    session.output_dir = first
+    tool = make_plot_julia_tool(session)
+    first.mkdir()
+    session.output_dir = first.rename(tmp_path / "out-titled")
+
+    await _plot_call(tool, {"code": "lines(1:3)"}, tool_call_id="c")
+    assert Path(written[0]).parent == session.output_dir / "artifacts"
+    assert not first.exists()
 
 
 async def test_plot_julia_slot_overwrites_path(tmp_path: Path) -> None:
@@ -282,8 +292,8 @@ async def test_plot_julia_opens_window_when_session_can(tmp_path: Path) -> None:
 
     assert "opened window" in result
     render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "GLMakie.activate!(visible = true)" in render
-    assert "open_window = true" in render
+    assert "activate_native!(visible = true)" in render
+    assert "open_window = _jap_window" in render
     assert 'window_key = raw"reservoir"' in render
 
 
@@ -299,7 +309,7 @@ async def test_plot_julia_window_false_suppresses(tmp_path: Path) -> None:
     )
     assert "opened window" not in result
     render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "open_window = false" in render
+    assert "activate_native!(visible = false)" in render
 
 
 async def test_plot_julia_no_window_when_headless(tmp_path: Path) -> None:
@@ -313,7 +323,9 @@ async def test_plot_julia_no_window_when_headless(tmp_path: Path) -> None:
     result = await _plot_call(tool, {"code": "plot_reservoir(model)"}, tool_call_id="call_headless")
     assert "opened window" not in result
     render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "GLMakie.activate!(visible = false)" in render
+    assert "activate_native!(visible = false)" in render
+    # The code runs in Main a statement at a time, as at the prompt.
+    assert 'Core.eval(Main, Meta.parseall("plot_reservoir(model)"))' in render
 
 
 async def test_recapture_returns_image_by_default(tmp_path: Path) -> None:
@@ -413,11 +425,10 @@ async def test_recapture_no_window_errors(tmp_path: Path) -> None:
 
 
 def test_all_envs_include_glmakie_and_graphmakie() -> None:
-    from makker.simulators.battmo import BATTMO
-    from makker.simulators.jutuldarcy import JUTULDARCY
+    from makker.plugins import environments
 
-    for adapter in (BATTMO, JUTULDARCY):
-        text = (adapter.julia_env_template_path / "Project.toml").read_text(encoding="utf-8")
+    for plugin in (environments.get("battmo"), environments.get("jutuldarcy")):
+        text = (plugin.julia.env / "Project.toml").read_text(encoding="utf-8")
         assert "GLMakie" in text
         assert "CairoMakie" in text
         assert "GraphMakie" in text

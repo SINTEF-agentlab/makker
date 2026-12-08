@@ -1,16 +1,19 @@
 """Julia toolchain requirement checks, shared across the CLI.
 
-One place that knows "is Julia usable?" so the runtime launch, ``init``,
-and ``doctor`` all agree on the same answer and the same remediation text.
+One place that knows "is Julia usable?" so a session, ``setup`` and
+``doctor`` all agree on the same answer and the same remediation text.
 """
 
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 
+from makker.julia.fetch import own_julia, use_own
 from makker.julia.run import JuliaRunError, run_julia
 
 # Floor set by the simulators, not the kernel (server.jl is stdlib-only): Mocca
@@ -41,17 +44,26 @@ class JuliaCheck:
         return self.found and self.version_ok
 
 
-def _min_version_str() -> str:
+def min_version_str() -> str:
     return ".".join(str(n) for n in MIN_JULIA_VERSION)
 
 
 @functools.cache
 def check_julia() -> JuliaCheck:
-    """Probe for ``julia`` on PATH and parse its version, once per process.
+    """Probe the ``julia`` to use and parse its version, once per process.
 
+    The one on PATH when it is new enough, else Makker's own when ``makker
+    setup`` fetched one, which then leads this process's PATH.
     Never raises — failures are reported in the returned ``JuliaCheck``.
     """
 
+    check = _probe()
+    if not check.ok and use_own() is not None:
+        check = _probe()
+    return check
+
+
+def _probe() -> JuliaCheck:
     path = shutil.which("julia")
     if path is None:
         return JuliaCheck(found=False, error="`julia` is not on PATH")
@@ -74,20 +86,39 @@ def check_julia() -> JuliaCheck:
     return JuliaCheck(found=True, path=path, version=version, version_str=match[1])
 
 
+def depot_paths() -> list[Path]:
+    """The depots Julia loads packages from, in `JULIA_DEPOT_PATH` order."""
+    default = Path.home() / ".julia"
+    raw = os.environ.get("JULIA_DEPOT_PATH", "")
+    if not raw:
+        return [default]
+    # An empty entry in JULIA_DEPOT_PATH stands for the default depot list.
+    return [Path(entry).expanduser() if entry else default for entry in raw.split(os.pathsep)]
+
+
+def julia_on_machine() -> bool:
+    """Whether there is a ``julia`` to start, by looking only: a session that
+    may never run Julia does not start one to ask its version."""
+    return shutil.which("julia") is not None or own_julia() is not None
+
+
 def require_julia() -> JuliaCheck:
     """Like :func:`check_julia` but raises ``JuliaRequirementError`` if unusable."""
 
     check = check_julia()
     if not check.found:
         raise JuliaRequirementError(
-            f"`julia` is not on PATH. Install Julia {_min_version_str()}+ via "
-            "juliaup (https://github.com/JuliaLang/juliaup), then open a new terminal."
+            "`julia` is not on PATH. `makker setup` fetches Julia for Makker's own use."
+        )
+    if check.version is None:
+        raise JuliaRequirementError(
+            f"Julia {min_version_str()}+ is required, but `julia` ({check.path}) "
+            f"did not say its version: {check.error}"
         )
     if not check.version_ok:
         raise JuliaRequirementError(
-            f"Julia {_min_version_str()}+ is required, but `julia` is "
-            f"{check.version_str or 'an unknown version'}. "
-            f"Run `juliaup add {_min_version_str()} && juliaup default {_min_version_str()}`."
+            f"Julia {min_version_str()}+ is required, but `julia` is {check.version_str}. "
+            "`makker setup` fetches a newer one for Makker's own use."
         )
     return check
 

@@ -1,0 +1,62 @@
+"""A kernel that is started on its first call."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from .result import EvalResult, OnChunk
+
+
+class LazyKernel:
+    """A kernel that is made, with what it runs on, on the first call: a
+    session that never runs the language pays nothing for being able to. The
+    interface is the kernel's (``eval``, ``reset``, ``restart``), and ``use``
+    starts it again on another choice (``chosen``)."""
+
+    def __init__(self, workspace: Path) -> None:
+        self._workspace = workspace
+        self._kernel: Any = None
+        self._starting = asyncio.Lock()
+        self.chosen: Any = None  # what to run on; None: the project's
+        # What the call that made the environment has to say, read once by
+        # whoever reports it.
+        self.env_note: str | None = None
+
+    @property
+    def kernel(self) -> Any:
+        """The running kernel, or ``None`` before the first call."""
+        return self._kernel
+
+    async def _started(self, on_chunk: OnChunk | None = None) -> Any:
+        raise NotImplementedError
+
+    def _runs_on(self) -> Path:
+        """What a started kernel runs on, for ``use`` to return."""
+        raise NotImplementedError
+
+    async def use(self, choice: Any) -> Path:
+        """Start again on ``choice`` (``None``: the project's). What the kernel
+        held is lost. Where it cannot be started on it, it is left on the one it
+        was on, for the next call to start. What it runs on."""
+        await self.aclose()
+        before, self.chosen = self.chosen, choice
+        try:
+            await self._started()
+        except BaseException:
+            self.chosen = before
+            raise
+        return self._runs_on()
+
+    async def eval(self, code: str, on_chunk: OnChunk | None = None) -> EvalResult:
+        return await (await self._started(on_chunk)).eval(code, on_chunk)
+
+    async def reset(self) -> EvalResult:
+        return await (await self._started()).reset()
+
+    async def aclose(self) -> None:
+        async with self._starting:
+            kernel, self._kernel = self._kernel, None
+        if kernel is not None:
+            await kernel.__aexit__(None, None, None)

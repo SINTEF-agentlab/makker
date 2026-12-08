@@ -15,17 +15,12 @@ from langgraph.pregel._tools import _tool_call_writer
 
 from makker.agent.tools import make_run_julia_tool
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
 
 
 def _session(julia: FakeJulia, tmp_path: Path) -> Session:
-    return Session.create(
-        julia=julia,
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-        session_id="stream-test",
-    )
+    return Session.create(julia=julia, state_root=tmp_path, session_id="stream-test")
 
 
 async def _call(tool, **args) -> str:

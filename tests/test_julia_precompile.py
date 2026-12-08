@@ -77,8 +77,17 @@ def test_an_operator_who_set_the_variable_keeps_their_value(
     """A default for machines nobody tuned, not a policy over one who did."""
     monkeypatch.setattr(precompile, "_total_memory_bytes", lambda: 8 * 2**30)
     monkeypatch.setenv(precompile.PRECOMPILE_TASKS_ENV_VAR, "1")
+    monkeypatch.setenv(precompile.CACHE_FILES_ENV_VAR, "4")
 
+    assert precompile.julia_defaults() == {}
     assert precompile.julia_environment()[precompile.PRECOMPILE_TASKS_ENV_VAR] == "1"
+
+
+def test_room_for_the_caches_of_many_environments(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Julia keeps 10 of a package's caches; Makker's environments each have theirs."""
+    monkeypatch.delenv(precompile.CACHE_FILES_ENV_VAR, raising=False)
+
+    assert int(precompile.julia_defaults()[precompile.CACHE_FILES_ENV_VAR]) > 10
 
 
 def test_the_real_machine_reports_a_plausible_amount_of_memory() -> None:

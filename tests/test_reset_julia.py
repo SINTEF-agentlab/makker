@@ -6,17 +6,12 @@ from pathlib import Path
 
 from makker.agent.tools import make_reset_julia_tool, make_run_julia_tool
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
 
 
 def _session(julia: FakeJulia, tmp_path: Path, sid: str = "reset-test") -> Session:
-    return Session.create(
-        julia=julia,
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-        session_id=sid,
-    )
+    return Session.create(julia=julia, state_root=tmp_path, session_id=sid)
 
 
 async def _call(tool, name: str, **args) -> str:

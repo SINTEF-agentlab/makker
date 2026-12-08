@@ -12,14 +12,14 @@ from makker.agent.plot_julia import (
     make_recapture_tool,
 )
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.julia.warmup import WarmPackage, load_statement
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
-from makker.simulators.warmup import load_statement
 from makker.trace import TraceLog
 
 
 def _session(tmp_path: Path, julia: FakeJulia) -> Session:
-    return Session.create(julia=julia, state_root=tmp_path, simulator=make_fake_adapter(tmp_path))
+    return Session.create(julia=julia, state_root=tmp_path)
 
 
 async def _call(tool, args: dict) -> str:
@@ -377,10 +377,7 @@ async def test_live_plot_records_its_route_as_most_recent(tmp_path: Path) -> Non
             (session.output_dir / "artifacts" / "pres.png").write_bytes(b"PNG")
         return EvalResult(output="")
 
-    adapter = make_fake_adapter(tmp_path, warm_package="MakkerFakeSim")
-    session = Session.create(
-        julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path, simulator=adapter
-    )
+    session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3, 1:3)", "slot": "pres"})
@@ -492,10 +489,8 @@ async def test_web_surface_loads_the_warm_package_before_it_serves(tmp_path: Pat
             return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
         return EvalResult(output="")
 
-    adapter = make_fake_adapter(tmp_path, warm_package="MakkerFakeSim")
-    session = Session.create(
-        julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path, simulator=adapter
-    )
+    session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
+    session.warm = WarmPackage("MakkerFakeSim", "FakePkg")  # as the start makes it
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3, 1:3)", "slot": "pres"})

@@ -462,26 +462,26 @@ def test_packagecompiler_never_enters_the_workspace_environment(
 def test_a_current_image_is_not_rebuilt_when_the_caller_allows_skipping(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, julia: _FakeJulia
 ) -> None:
-    """``init`` re-runs the build step on every run of an opted-in folder, so an
-    image that still matches the environment must short-circuit there. The
-    explicit ``sysimage build`` never skips: asking for a build gets one."""
+    """An upgrade runs the build step for an opted-in folder, so an image that
+    still matches the environment must short-circuit there. The explicit
+    ``sysimage build`` never skips: asking for a build gets one."""
     from makker.interfaces.cli import sysimage as cmd
     from makker.workspace import WorkspaceConfig
 
     env = write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
-    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: None)
-    config = WorkspaceConfig(simulator="jutuldarcy", sysimage=True)
+    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: env)
+    config = WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True)
 
     def builds() -> int:
         return sum("create_sysimage" in call[-1] for call in julia.calls)
 
-    assert cmd.build_for_workspace(object(), workspace, env, config, skip_current=True)
-    assert builds() == 1  # nothing to skip yet: the first init really builds
+    assert cmd.build_for_workspace(workspace, config.plugins, config, skip_current=True)
+    assert builds() == 1  # nothing to skip yet: the first build really builds
 
-    assert cmd.build_for_workspace(object(), workspace, env, config, skip_current=True)
-    assert builds() == 1  # unchanged env: the re-init skips
+    assert cmd.build_for_workspace(workspace, config.plugins, config, skip_current=True)
+    assert builds() == 1  # unchanged env: the next one skips
 
-    assert cmd.build_for_workspace(object(), workspace, env, config)
+    assert cmd.build_for_workspace(workspace, config.plugins, config)
     assert builds() == 2  # the explicit command rebuilds regardless
 
 
@@ -492,9 +492,9 @@ def test_the_command_turns_the_folder_on_after_a_build(
     from makker.interfaces.cli import sysimage as cmd
     from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
 
-    write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
-    write_workspace_config(WorkspaceConfig(simulator="jutuldarcy"), workspace=workspace)
-    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: None)
+    env = write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
+    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy",)), workspace=workspace)
+    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: env)
     monkeypatch.setattr("makker.julia.requirements.require_julia", lambda *a, **k: None)
 
     args = cmd.build_parser().parse_args(["build"])
@@ -511,7 +511,7 @@ def test_the_command_turns_the_folder_off_when_the_image_goes(
 
     write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
     write_workspace_config(
-        WorkspaceConfig(simulator="jutuldarcy", sysimage=True), workspace=workspace
+        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=workspace
     )
 
     assert cmd.run(cmd.build_parser().parse_args(["clear"])) == 0
@@ -758,20 +758,20 @@ def test_without_a_workload_the_build_asks_for_none(tmp_path: Path, julia: _Fake
     assert "precompile_execution_file" not in script
 
 
-def test_the_command_bakes_capability_warm_code(
+def test_the_command_bakes_plugin_warm_code(
     tmp_path: Path, julia: _FakeJulia, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from makker.agent.capabilities import Capability
     from makker.interfaces.cli import sysimage as cmd
+    from makker.plugins.base import Plugin
     from makker.workspace import WorkspaceConfig
 
     ws = tmp_path / "ws"
     ws.mkdir()
     env = write_project(ws / ".makker" / "julia-env", {"JutulDarcy": "a"})
-    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: None)
+    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: env)
     monkeypatch.setattr(
-        "makker.agent.capabilities.discover_extensions",
-        lambda: [Capability(name="geo", warm_code=("Geo.warm()",))],
+        "makker.plugins.base.discover_plugins",
+        lambda: [Plugin(name="geo", warm_code=("Geo.warm()",))],
     )
     received: dict[str, object] = {}
     real_build = sysimage_build.build
@@ -781,10 +781,35 @@ def test_the_command_bakes_capability_warm_code(
         return real_build(**kwargs)
 
     monkeypatch.setattr(sysimage_build, "build", recording)
-    config = WorkspaceConfig(simulator="jutuldarcy", sysimage=True)
+    config = WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True)
 
-    assert cmd.build_for_workspace(object(), ws, env, config)
+    assert cmd.build_for_workspace(ws, config.plugins, config)
     assert received["warmup_code"] == ["Geo.warm()"]
+
+
+def test_a_build_keeps_what_the_config_was_given_while_it_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.interfaces.cli import sysimage as cmd
+    from makker.plugins import listing
+    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    config = WorkspaceConfig(plugins=("jutuldarcy",))
+    write_workspace_config(config, workspace=ws)
+    monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: ws)
+    monkeypatch.setattr("makker.plugins.base.discover_plugins", lambda: [])
+
+    def build(**kwargs):
+        # A build takes most of an hour: the project's list is changed meanwhile.
+        listing.save_project(ws, ("jutuldarcy", "fimbul"))
+
+    monkeypatch.setattr(sysimage_build, "build", build)
+
+    assert cmd.build_for_workspace(ws, config.plugins, config)
+    after = load_workspace_config(ws)
+    assert after.plugins == ("jutuldarcy", "fimbul") and after.sysimage is True
 
 
 # ---------------------------------------------------------------------------

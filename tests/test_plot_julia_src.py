@@ -68,6 +68,16 @@ def test_a_live_route_carries_the_secret() -> None:
     assert viz_route("pres", "s3cret") == "/s3cret/viz/pres"
 
 
+def test_the_julia_runtime_knows_a_live_plot_by_the_end_of_its_route() -> None:
+    # ``MakkerPlots.shown_figure`` finds a slot's figure among the routes, which
+    # are spelled here. A route that ends otherwise reads there as no plot at all.
+    from makker.workspace import shared_julia_package_path
+
+    plots = (shared_julia_package_path() / "src" / "plots.jl").read_text(encoding="utf-8")
+    assert 'endswith(route, "/viz/" * slot)' in plots
+    assert viz_route("pres", "s3cret").endswith("/viz/pres")
+
+
 def test_web_server_start_sets_a_site_relative_proxy_url() -> None:
     code = web_server_start(12345, "2026-01-01-0000-abcd", secret="s3cret")
     assert 'proxy_url = raw"/live/2026-01-01-0000-abcd/"' in code

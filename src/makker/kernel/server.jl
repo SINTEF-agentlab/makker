@@ -1,5 +1,6 @@
 # Julia kernel server (standard library only). Shipped as a resource and run as
-#   julia [flags] server.jl <control_port>      with env JK_TOKEN set
+#   julia [flags] server.jl <control_port> [file...]      with env JK_TOKEN set
+# Each file is included into the session before the handshake.
 #
 # One loopback TCP connection carries the whole protocol as length-prefixed
 # frames: an ASCII header line "TYPE [args...] NBYTES\n" followed by exactly
@@ -99,6 +100,24 @@ end
 
 Base.exit_on_sigint(false)   # SIGINT -> InterruptException instead of process exit
 
+# What code in the session asks to have called after each eval, before the
+# eval's output is closed: `push!(AFTER_EVAL, f)`, and `f` is given the eval's
+# value (`nothing` for one without a value, and for one that threw). It is how
+# a figure the code ends with is shown, as a notebook does at the end of a cell.
+# A hook that throws says so in the eval's output; an interrupt ends the eval.
+const AFTER_EVAL = Any[]
+
+function after_eval(val)
+    for hook in copy(AFTER_EVAL)
+        try
+            Base.invokelatest(hook, val)
+        catch e
+            e isa InterruptException && rethrow()
+            println(stderr, "After the evaluation: ", sprint(showerror, e))
+        end
+    end
+end
+
 # Whether `task` is parked in a wait queue for something to wake it (`true`), as
 # opposed to queued to run or being woken right now (`false`). Only a parked
 # task may be woken with an exception by another: one queued to run would be
@@ -188,19 +207,15 @@ function value_repr(val)
     end
 end
 
-# Julia binds a script's top-level `include` to that script's directory, so a
-# user's `include("foo.jl")` would look next to this server file rather than the
-# working directory (the workspace, where files are written). Rewrite top-level
-# `include(x)` to `include(abspath(x))` — the cwd is the workspace — so relative
-# paths resolve there. Absolute paths and nested includes are unaffected.
-function rewrite_includes!(ex)
+# Code runs as it does at the Julia prompt, where a loop at top level assigns to
+# the session's variables. This is `REPL.softscope`, without loading REPL.
+function softscope(ex)
     ex isa Expr || return ex
-    if ex.head === :call && length(ex.args) == 2 && ex.args[1] === :include
-        ex.args[2] = Expr(:call, :abspath, ex.args[2])
-    else
-        foreach(rewrite_includes!, ex.args)
-    end
-    return ex
+    h = ex.head
+    h === :toplevel && return Expr(h, map(softscope, ex.args)...)
+    h in (:meta, :import, :using, :export, :module, :error, :incomplete, :thunk) && return ex
+    h === :global && all(x -> x isa Symbol, ex.args) && return ex
+    return Expr(:block, Expr(:softscope, true), ex)
 end
 
 function main()
@@ -354,12 +369,26 @@ function main()
     precompile(pump, (Pipe, String))
     precompile(drain, ())
 
+    # What the parent wants in the session from its start: the files it named
+    # after the port. One that fails says so in the startup log and is left out.
+    for file in ARGS[2:end]
+        try
+            Base.include(Main, file)
+        catch e
+            println(stderr, "Could not load ", file, ": ", sprint(showerror, e))
+        end
+    end
+
     sendframe("RDY", (token,), UInt8[])
 
     # fd-level capture: from here on, everything written to fd 1/2 (by Julia or
     # by C code) lands in these pipes and is forwarded by the pumps.
     pout = Pipe(); perr = Pipe()
     redirect_stdout(pout); redirect_stderr(perr)
+    # `display` writes text to the stream Julia started with, which only the
+    # startup log reads. Make it the eval's output.
+    shows = Base.Multimedia.displays
+    map!(d -> d isa TextDisplay ? TextDisplay(stdout) : d, shows, shows)
 
     # The reader first: the pumps share its thread.
     Threads.@spawn read_control()
@@ -386,11 +415,22 @@ function main()
             cancelled[] == id && throw(InterruptException())
             evaluating[] = id
             computing[] = true
-            val = try
-                Core.eval(Main, rewrite_includes!(Meta.parseall(code)))
+            val = nothing
+            try
+                # Without a source path, as at the prompt: `include("foo.jl")`
+                # looks in the working directory (the workspace), also from code
+                # the eval parses itself, not next to this server's own file.
+                val = task_local_storage(:SOURCE_PATH, nothing) do
+                    Core.eval(Main, softscope(Meta.parseall(code)))
+                end
             finally
-                evaluating[] = ""
-                computing[] = false
+                # The hooks are part of the eval, so an interrupt reaches them.
+                try
+                    after_eval(val)
+                finally
+                    evaluating[] = ""
+                    computing[] = false
+                end
             end
             payload = value_repr(val)
         catch e

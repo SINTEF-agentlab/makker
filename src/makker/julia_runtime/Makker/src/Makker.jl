@@ -1,9 +1,9 @@
 module Makker
 
-# Makker's simulator-agnostic Julia runtime: figure capture (plots.jl),
-# ensemble helpers (ensemble.jl), and a generic-Makie warm-up. The per-simulator
-# solve/plot warm-up lives in the Makker<Sim> packages. See
-# docs/architecture.md ("Simulators are data").
+# Makker's Julia runtime, the same for every plugin: figure capture (plots.jl),
+# a figure's controls (controls.jl), ensemble helpers (ensemble.jl), and a
+# generic-Makie warm-up. A plugin's solve/plot warm-up lives in its own warm
+# package. See docs/architecture.md ("Plugins are data").
 
 using PrecompileTools: @compile_workload, @setup_workload
 
@@ -18,15 +18,18 @@ import GLMakie
 include("ensemble.jl")   # submodule MakkerEnsemble (Distributed addprocs + pmap)
 include("plots.jl")      # submodule MakkerPlots (native and web figure capture)
 include("web_views.jl")  # submodule MakkerWebViews (live browser views)
+include("controls.jl")   # submodule MakkerControls (a figure's sliders, menus, camera)
 
 using .MakkerEnsemble: run_ensemble, warm_addprocs
 export run_ensemble, warm_addprocs
+using .MakkerControls: figure_controls, set_figure_control!, set_figure_view!
+export figure_controls, set_figure_control!, set_figure_view!
 
 # A tiny 2D figure exercising the lines!/scatter! + save path, which warms the Makie
 # core. There is no GLMakie save here: opening a GL screen can take the process down
 # with a signal no `try` catches (GLMakie before 0.13.17 with no monitor attached), and
 # nothing loads in place of this package when it does not build. The warm packages
-# bake GL saves of their simulator's figures; when they fail, sessions load without them.
+# bake GL saves of their plugin's figures; when they fail, sessions load without them.
 function _warm_draw(Backend)
     fig = Backend.Figure(size = (96, 96))
     ax = Backend.Axis(fig[1, 1])

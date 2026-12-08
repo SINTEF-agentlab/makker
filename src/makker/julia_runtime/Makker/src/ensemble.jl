@@ -33,7 +33,27 @@ function warm_addprocs(n::Integer; threads::Union{Nothing,Integer}=nothing)
         push!(flags, "--sysimage=$img")
     end
     threads === nothing || push!(flags, "--threads=$(threads)")
-    return addprocs(Int(n); exeflags=`$flags`)
+    pids = addprocs(Int(n); exeflags=`$flags`)
+    Distributed.remotecall_eval(Main, pids, _exit_with(getpid()))
+    return pids
+end
+
+"""
+    _exit_with(pid) -> Expr
+
+For a worker to evaluate: exit once process `pid` is gone. A worker is started
+detached and stays, idle, when this process is killed (a session that ends during
+an ensemble), so each one watches for that itself. `uv_kill` with signal 0 only
+asks whether the process exists, on every OS.
+"""
+function _exit_with(pid::Integer)
+    return quote
+        Base.errormonitor(@async while true
+            sleep(2)
+            ccall(:uv_kill, Cint, (Cint, Cint), $(Int(pid)), 0) == 0 || exit()
+        end)
+        nothing
+    end
 end
 
 """

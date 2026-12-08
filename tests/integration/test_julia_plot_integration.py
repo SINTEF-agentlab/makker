@@ -17,8 +17,8 @@ To run locally:
 
     uv run python -c "from pathlib import Path; from makker.workspace import \
         sync_shared_julia_package as s; \
-        s(Path('src/makker/simulators/jutuldarcy/julia_env'))"
-    julia --project=src/makker/simulators/jutuldarcy/julia_env \
+        s(Path('src/makker/plugins/bundled/jutuldarcy/julia_env'))"
+    julia --project=src/makker/plugins/bundled/jutuldarcy/julia_env \
         -e 'using Pkg; Pkg.instantiate()'
     uv run pytest tests/integration/test_julia_plot_integration.py
 
@@ -40,15 +40,16 @@ import pytest
 from makker.agent import plot_julia_src as jl
 from makker.agent.plot_julia import make_plot_julia_tool
 from makker.display import has_display, managed_display, xvfb_available
-from makker.juliakernel import JuliaKernel, KernelConfig
+from makker.julia.env_setup import manifest_has_package
+from makker.julia.session import FIGURES_JL
+from makker.kernel import JuliaKernel, KernelConfig
+from makker.plugins import environments
 from makker.session import Session
-from makker.simulators.env_setup import manifest_has_package
-from makker.simulators.jutuldarcy import JUTULDARCY
 from makker.workspace import sync_shared_julia_package
 
-JUTULDARCY_ENV = Path(
-    os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia_env_template_path)
-)
+JUTULDARCY = environments.get("jutuldarcy")
+
+JUTULDARCY_ENV = Path(os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia.env))
 
 
 @pytest.fixture(autouse=True)
@@ -84,9 +85,18 @@ def plot_display():
         yield display
 
 
+@pytest.fixture(autouse=True)
+def stills(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where the kernels here save a still picture of what plain Julia code
+    displays, as a session's Julia does (``julia_runtime/figures.jl``)."""
+    folder = tmp_path / "julia-figures"
+    monkeypatch.setenv("MAKKER_FIGURES", str(folder))
+    return folder
+
+
 def _plot_kernel_config(display: str | None, cwd: Path | None = None) -> KernelConfig:
     env = {"DISPLAY": display} if display else None
-    return KernelConfig(julia_project=JUTULDARCY_ENV, env=env, cwd=cwd)
+    return KernelConfig(julia_project=JUTULDARCY_ENV, env=env, cwd=cwd, load=(FIGURES_JL,))
 
 
 def _julia_available() -> bool:
@@ -112,7 +122,7 @@ def _wgl_ready(env_dir: Path) -> bool:
 
 
 def _session(julia: JuliaKernel, tmp_path: Path, sid: str) -> Session:
-    return Session.create(julia=julia, state_root=tmp_path, simulator=JUTULDARCY, session_id=sid)
+    return Session.create(julia=julia, state_root=tmp_path, session_id=sid)
 
 
 async def _plot(tool, code: str, slot: str):
@@ -135,10 +145,10 @@ pytestmark = pytest.mark.integration
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
 async def test_web_warmup_does_not_open_native_screens(plot_display) -> None:
-    from makker.simulators.warmup import start_warmup
+    from makker.julia.warmup import start_warmup
 
     async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
-        await start_warmup(julia, JUTULDARCY.warm_package, native_plotting=False)
+        await start_warmup(julia, JUTULDARCY.julia.warm_package, native_plotting=False)
         result = await julia.eval(
             "@assert WGLMakie.Makie.current_backend() === WGLMakie; "
             "@assert isempty(Makker.GLMakie.ALL_SCREENS); nothing"
@@ -201,6 +211,19 @@ async def test_web_view_take_over(plot_display) -> None:
 
 
 @pytest.mark.skipif(
+    not _julia_available() or not _gl_ready(JUTULDARCY_ENV),
+    reason="Julia and a GLMakie-instantiated jutuldarcy env are required",
+)
+async def test_a_figures_controls_are_listed_and_set(plot_display) -> None:
+    async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
+        loaded = await julia.eval("using Makker")
+        assert not loaded.error, loaded.error
+        source = Path(__file__).with_name("figure_controls.jl")
+        checked = await julia.eval(f'include(raw"{source.as_posix()}")')
+        assert not checked.error, checked.error
+
+
+@pytest.mark.skipif(
     not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
@@ -239,7 +262,8 @@ async def test_dropped_routes_close_their_pages(plot_display, tmp_path, monkeypa
 )
 async def test_web_plot_code_saves_its_own_file(plot_display, tmp_path) -> None:
     """Plot code that saves its figure writes the file, though WGLMakie is active and
-    no browser is there to draw it; so does a later save from plain Julia."""
+    no browser is there to draw it; so does a later save from plain Julia, and a
+    film recorded there."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
     code = (
@@ -253,11 +277,56 @@ async def test_web_plot_code_saves_its_own_file(plot_display, tmp_path) -> None:
             assert "served a live interactive plot" in await _plot(tool, code, "a")
             later = await julia.eval('WGLMakie.save("later.svg", fig)')
             assert not later.error, later.error
+            film = await julia.eval(
+                'WGLMakie.record(i -> nothing, fig, "film.mp4", 1:3); '
+                "print(WGLMakie.Makie.current_backend())"
+            )
+            assert not film.error and film.stdout == "WGLMakie", film
         finally:
             session.finalize()
     png = (workspace / "saved.png").read_bytes()
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1000
     assert "<svg" in (workspace / "later.svg").read_text(encoding="utf-8")
+    assert (workspace / "film.mp4").stat().st_size > 1000
+
+
+@pytest.mark.skipif(
+    not _julia_available() or not _wgl_ready(JUTULDARCY_ENV) or not _gl_ready(JUTULDARCY_ENV),
+    reason="Julia and a Makie-instantiated jutuldarcy env are required",
+)
+async def test_a_plot_is_not_also_a_still_picture(plot_display, tmp_path, stills: Path) -> None:
+    """The session's Julia saves a still of a figure that plain code displays. A
+    plot tool's code displays its figure too, and that is the plot alone, in the
+    browser and natively."""
+
+    def saved() -> int:
+        return len(list(stills.glob("*.png")))
+
+    web_code = (
+        "fig = WGLMakie.Figure(); WGLMakie.lines!(WGLMakie.Axis(fig[1, 1]), 1:3); display(fig); fig"
+    )
+    native_code = "fig2 = Figure(); lines!(Axis(fig2[1, 1]), 1:3); display(fig2); nothing"
+    async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
+        session = _session(julia, tmp_path, "stills")
+        try:
+            web = make_plot_julia_tool(session, surface="web")
+            assert "served a live interactive plot" in await _plot(web, web_code, "a")
+            assert saved() == 0
+            # The same from plain Julia is a still, and it leaves the live
+            # figure the screens it had.
+            again = await julia.eval(
+                "n = length(fig.scene.current_screens); display(fig); "
+                "print(length(fig.scene.current_screens) - n, WGLMakie.Makie.current_backend())"
+            )
+            assert not again.error and again.stdout == "0WGLMakie", again
+            assert saved() == 1
+
+            native = make_plot_julia_tool(session)
+            assert "saved plot to" in await _plot(native, native_code, "b")
+            # Nor is the figure in GLMakie's window, after the plot or a later call.
+            assert not (await julia.eval("1 + 1")).error and saved() == 1
+        finally:
+            session.finalize()
 
 
 @pytest.mark.skipif(
@@ -323,7 +392,7 @@ async def test_another_agent_drives_julia_through_the_mcp_server(plot_display, t
 
             assert "Still running" in await call(client, "run_julia", code="sleep(600)")
             stopped = await call(client, "julia_interrupt")
-            assert "Interrupted job-" in stopped and "intact" in stopped
+            assert "Interrupted call-" in stopped and "intact" in stopped
             assert "42" in await call(client, "run_julia", code="x + 1")
 
             code = "fig = WGLMakie.Figure(); WGLMakie.lines!(WGLMakie.Axis(fig[1, 1]), 1:3); fig"
@@ -350,6 +419,11 @@ _FIGURE_SHAPES = {
     "returns_figureaxisplot": "lines(1:3)",
     "returns_tuple": "fig = Figure(); ax = Axis(fig[1, 1]); (fig, ax, lines!(ax, 1:3))",
     "draws_then_nothing": "fig = Figure(); lines!(Axis(fig[1, 1]), 1:3); display(fig); nothing",
+    # Run as at the prompt: a macro of a package the code loads itself is there.
+    "loads_its_macro": (
+        "using Printf\n"
+        'fig = Figure(); lines!(Axis(fig[1, 1], title = @sprintf("%.1f", 1)), 1:3); fig'
+    ),
     # A plotter that returns its figure inside a wrapper, the shape JutulDarcy's
     # plot_reservoir has (Jutul's PlotExplorerOutput), mimicked with a NamedTuple so
     # the case needs no simulator package. It leaves an *empty* figure current, so
@@ -493,6 +567,16 @@ async def test_reservoir_phase_selection(tmp_path: Path, plot_display) -> None:
                     check += (
                         "@assert any(x -> x isa Makie.Menu && "
                         'x.selection[] == "Saturations row 2", fig.content)\n'
+                    )
+                    # The viewer's own controls, found by the text beside them and
+                    # by the plot's slot. A canary over the viewer's labels.
+                    check += (
+                        f'set_figure_control!("{slot}", "Dynamic data step", 1)\n'
+                        "@assert slider.value[] == 1\n"
+                        f'set_figure_control!("{slot}", "Dynamic", "Pressure")\n'
+                        "@assert any(x -> x isa Makie.Menu && "
+                        'startswith(x.selection[], "Pressure"), fig.content)\n'
+                        f'set_figure_view!("{slot}"; azimuth = 200, elevation = 60)\n'
                     )
                 route = jl.viz_route(slot, session.web_plot_secret or "")
                 verified = await julia.eval(

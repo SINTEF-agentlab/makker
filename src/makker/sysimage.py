@@ -20,10 +20,11 @@ the check cheap enough to run on every launch.
 Two kinds of mismatch, and only one is dangerous:
 
 - **divergent.** The image holds a package whose version or source has changed.
-  The session would run code that is not what is on disk. The launch is refused.
+  The session would run code that is not what is on disk, so it starts without
+  the image and says why.
 - **incomplete.** The environment has a package the image does not. Installed
   after the build, by the user or by the agent. It loads the ordinary way and
-  nothing is wrong, so this is a note, never a refusal.
+  nothing is wrong, so the image is used and this is a note.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from makker.julia.requirements import check_julia
-from makker.workspace import package_source_digest, workspace_dir
+from makker.workspace import manifest_entries, package_source_digest, read_toml, workspace_dir
 
 # The image and its stamp live under the workspace's own state directory rather
 # than inside the Julia env, because the env may be a user-owned root project
@@ -105,7 +106,7 @@ class EnvState:
 
     ``versions`` are the registry packages and the version the manifest resolved.
     ``path_packages`` are the ones tracked by a path (the shared ``Makker``,
-    each ``Makker<Sim>``, every capability package, and any ``--source-path``
+    each ``Makker<Sim>``, every plugin package, and any ``--source-path``
     checkout), mapped to a hash of their sources. Those need hashing rather than
     versioning because their whole point is that they change without a release.
 
@@ -127,35 +128,24 @@ def read_env_state(julia_project: Path) -> EnvState:
     Deliberately no Julia subprocess: this runs on every launch, and everything
     needed is in the manifest. Path entries are resolved relative to the manifest,
     which is how Julia reads them, so an env-local ``path = "Makker"`` and an
-    absolute capability path both land on the right directory.
+    absolute plugin path both land on the right directory.
 
     An unreadable or unresolved manifest yields a state with no packages in it,
     which reads as "nothing to compare" and leaves the image looking complete.
     That is the right failure direction: a broken env has louder problems than a
-    stale image, and ``prepare_workspace_env`` has already run by the time this is
-    called. Preferences are read either way, being a separate file that does not
+    stale image, and the environment has been made (``julia.prepared``) by the
+    time this is called. Preferences are read either way, being a separate file that does not
     stop making sense when the manifest does.
     """
 
     preferences = _preferences_digest(julia_project)
-    manifest = julia_project / "Manifest.toml"
-    try:
-        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return EnvState(preferences=preferences)
-
-    deps = data.get("deps")
-    if not isinstance(deps, dict):  # manifest format 1.0, or nothing resolved
-        return EnvState(preferences=preferences)
+    if not isinstance(read_toml(julia_project / "Manifest.toml").get("deps"), dict):
+        return EnvState(preferences=preferences)  # unreadable, or nothing resolved
+    entries = manifest_entries(julia_project)
 
     versions: dict[str, str] = {}
     path_packages: dict[str, str] = {}
-    for name, entries in deps.items():
-        if not isinstance(entries, list) or not entries:
-            continue
-        entry = entries[0]
-        if not isinstance(entry, dict):
-            continue
+    for name, entry in entries.items():
         source = entry.get("path")
         if isinstance(source, str) and source:
             root = Path(source)
@@ -173,7 +163,7 @@ def _preferences_digest(julia_project: Path) -> str | None:
     """Hash ``LocalPreferences.toml`` by what it says, not by how it is written.
 
     Parsed and re-serialised in a canonical order first, so reformatting or
-    reordering the file is not mistaken for changing a setting. Capability
+    reordering the file is not mistaken for changing a setting. Plugin
     composition rewrites this file on every launch, and it must land on the same
     digest each time or every launch would look like a change.
     """
@@ -462,48 +452,16 @@ def _format_divergences(divergences: list[tuple[str, list[str]]]) -> str:
     return "\n".join(lines)
 
 
-class SysimageUnavailable(RuntimeError):
-    """A workspace set to run from a system image cannot use the one it has.
-
-    Carries a message already formatted for a terminal, so a front end prints it
-    rather than reformatting a failure it would have to understand first.
+def not_used(decision: Decision) -> str:
+    """What a session says when its folder asks for a system image it cannot use:
+    what changed, and the way back to it (a rebuild, unless the decision has
+    another). The component-level detail is the point. "Your system image is
+    stale" is an obstacle; "PluginPackage was edited" is an instruction.
     """
-
-    def __init__(self, decision: Decision, *, command: str) -> None:
-        super().__init__(refusal(decision, command=command))
-        self.decision = decision
-
-
-# The command a surface tells the user to re-run. A refusal names the way through
-# it, and the way through depends on how they got here.
-SURFACE_COMMANDS = {
-    "web": "makker",
-    "tui": "makker tui",
-    "cli": "makker run",
-    "mcp": "makker mcp serve",
-}
-
-
-def refusal(decision: Decision, *, command: str = "makker") -> str:
-    """The message shown when a workspace wants a system image it cannot use.
-
-    A refusal is a wall, so it carries the way through it: what changed, the one
-    command that fixes it, and the flag that starts without it. The component-level
-    detail is the point. "Your system image is stale" is an obstacle;
-    "CapabilityPackage was edited" is an instruction.
-    """
-
-    parts = [
-        "This workspace is set to run from a Julia system image, but it cannot be used:",
-        "",
-        decision.reason if "\n" in decision.reason else f"  {decision.reason}",
-        "",
-        *(decision.fix or ("Rebuild it with:", "    makker sysimage build")),
-        "",
-        "Or start without it, just for this run:",
-        f"    {command} --no-sysimage",
-    ]
-    return "\n".join(parts)
+    fix = " ".join(line.strip() for line in decision.fix) or (
+        "`makker sysimage build` builds it for the environment as it is now."
+    )
+    return f"The system image is not used: {decision.reason.strip()}. {fix}"
 
 
 # ---------------------------------------------------------------------------

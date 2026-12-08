@@ -32,6 +32,14 @@ GIB_PER_PRECOMPILE_TASK = 4
 # Julia caps its own default here, so neither do we go above it.
 JULIA_MAX_PRECOMPILE_TASKS = 16
 
+# Julia keeps this many caches of a package in a depot (10 unless set) and drops
+# the one used longest ago to make another. Each project's environment and each
+# plugin's own resolves its packages apart, with caches of its own for Makie and
+# the like: with more of them in use than that, a session's start compiled
+# minutes over, unasked, for caches the others had pushed out.
+CACHE_FILES_ENV_VAR = "JULIA_MAX_NUM_PRECOMPILE_FILES"
+CACHE_FILES = 30
+
 
 def precompile_task_limit() -> int | None:
     """The ceiling for this machine, judged by memory rather than by cores.
@@ -48,20 +56,25 @@ def precompile_task_limit() -> int | None:
     return max(1, min(by_memory, julia_default_precompile_tasks()))
 
 
-def julia_environment() -> dict[str, str]:
-    """This process's environment with the ceiling applied, for a Julia subprocess.
+def julia_defaults() -> dict[str, str]:
+    """What every Julia Makker starts is given: the ceiling, and room for the
+    caches of its environments.
 
-    An operator who has set the variable keeps their value: this is a default for
+    An operator who has set a variable keeps their value: these are defaults for
     machines nobody has tuned, not a policy that overrides one who has.
     """
 
-    env = dict(os.environ)
-    if PRECOMPILE_TASKS_ENV_VAR in env:
-        return env
+    defaults = {CACHE_FILES_ENV_VAR: str(CACHE_FILES)}
     limit = precompile_task_limit()
     if limit is not None:
-        env[PRECOMPILE_TASKS_ENV_VAR] = str(limit)
-    return env
+        defaults[PRECOMPILE_TASKS_ENV_VAR] = str(limit)
+    return {name: value for name, value in defaults.items() if name not in os.environ}
+
+
+def julia_environment() -> dict[str, str]:
+    """This process's environment with the defaults applied, for a Julia subprocess."""
+
+    return {**os.environ, **julia_defaults()}
 
 
 def julia_default_precompile_tasks() -> int:
