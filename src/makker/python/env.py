@@ -1,0 +1,110 @@
+"""The project's Python environment: where it lives and how it is made.
+
+A plain virtual environment under ``.makker/``, beside the Julia one, made with
+uv the first time the session runs Python. uv brings a Python of the wanted
+version if the machine has none, so the environment does not depend on the
+Python Makker itself runs on.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from makker.workspace import WORKSPACE_DIRNAME, ensure_workspace_dir
+
+PYTHON_ENV_DIRNAME = "python-env"
+# The version a new environment gets: one the scientific packages all publish
+# wheels for. An existing environment keeps the version it was made with.
+DEFAULT_PYTHON_VERSION = "3.12"
+# What a new environment starts with: what a computation and its figures nearly
+# always need. Anything else is added in the REPL.
+BASE_PACKAGES = ("numpy", "scipy", "matplotlib", "pandas")
+
+
+class PythonEnvError(RuntimeError):
+    """The project's Python environment could not be made."""
+
+
+def python_env_dir(workspace: Path) -> Path:
+    return workspace / WORKSPACE_DIRNAME / PYTHON_ENV_DIRNAME
+
+
+def env_python(env_dir: Path) -> Path:
+    """The interpreter of the virtual environment at ``env_dir``."""
+    if os.name == "nt":
+        return env_dir / "Scripts" / "python.exe"
+    return env_dir / "bin" / "python"
+
+
+def find_uv() -> str | None:
+    return shutil.which("uv")
+
+
+def _uv(uv: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [uv, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def ensure_python_env(
+    workspace: Path,
+    *,
+    packages: tuple[str, ...] = BASE_PACKAGES,
+) -> tuple[Path, str | None]:
+    """The project environment's interpreter, making the environment if needed.
+
+    Returns the interpreter and, when this call made the environment, what to
+    tell the model about it: where it is and which packages it starts with.
+    Seeded with pip, so code that calls ``python -m pip`` itself works too.
+    """
+    from makker.julia.env_setup import file_lock
+
+    python = env_python(python_env_dir(workspace))
+    if python.exists():
+        return python, None
+    uv = find_uv()
+    if uv is None:
+        raise PythonEnvError(
+            "Python support needs uv to make the project's environment, and `uv` is "
+            "not on PATH. Install it from https://docs.astral.sh/uv/ and try again."
+        )
+    # One maker at a time: two sessions of a project can come here together.
+    with file_lock(ensure_workspace_dir(workspace) / "python-env.lock"):
+        if python.exists():
+            return python, None
+        return python, _make(uv, python_env_dir(workspace), packages)
+
+
+def _make(uv: str, env_dir: Path, packages: tuple[str, ...]) -> str:
+    """Make the environment at ``env_dir``; what to tell the model about it."""
+    python = env_python(env_dir)
+    # A folder without its interpreter (copied from another machine, its Python
+    # removed since) is no environment, and uv makes none over it.
+    shutil.rmtree(env_dir, ignore_errors=True)
+    done = _uv(uv, "venv", "--seed", "--python", DEFAULT_PYTHON_VERSION, str(env_dir))
+    if done.returncode != 0 or not python.exists():
+        # uv may have left an interpreter without pip (its seed failed offline):
+        # the next call would take that for an environment, and make none.
+        shutil.rmtree(env_dir, ignore_errors=True)
+        raise PythonEnvError(
+            f"could not make the Python environment at {env_dir}:\n"
+            f"{(done.stderr or done.stdout).strip()[-2000:]}"
+        )
+    note = f"Made this project's Python environment at {env_dir}"
+    if not packages:
+        return note + "."
+    names = ", ".join(packages)
+    done = _uv(uv, "pip", "install", "--python", str(python), *packages)
+    if done.returncode == 0:
+        return f"{note}, with {names}."
+    # The environment is there and works; the session adds what it needs itself.
+    why = (done.stderr or done.stdout).strip()[-600:]
+    return f"{note}. Installing {names} into it failed, so it has none of them:\n{why}"
