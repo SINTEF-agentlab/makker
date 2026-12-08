@@ -9,7 +9,7 @@ import { formatTokens } from "../format";
 import type { ContextMeter as Meter, ContextReport } from "../protocol";
 
 /** A label that wraps after each "/" of a path, not inside a name. */
-function breakAfterSlashes(label: string) {
+export function breakAfterSlashes(label: string) {
   return label.split("/").map((part, i) => (
     <Fragment key={i}>
       {i > 0 ? <>/<wbr /></> : null}
@@ -19,25 +19,25 @@ function breakAfterSlashes(label: string) {
 }
 
 /** Share of the window, 0..1, or null before the first model call. */
-function fraction(meter: Meter | null): number | null {
+export function fraction(meter: Meter | null): number | null {
   if (!meter || meter.used == null || !meter.window) return null;
   return Math.min(1, meter.used / meter.window);
 }
 
 /** How near compaction the context is. */
-function level(meter: Meter): "ok" | "warn" | "high" {
+export function level(meter: Meter): "ok" | "warn" | "high" {
   const limit = meter.compact_at || meter.window;
   if (meter.used == null || !limit) return "ok";
   const share = meter.used / limit;
   return share >= 0.9 ? "high" : share >= 0.75 ? "warn" : "ok";
 }
 
-function pct(share: number): string {
+export function pct(share: number): string {
   return share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
 }
 
 /** "~52k of 200k tokens (26%)": the meter as words, for labels and the view. */
-function describe(meter: Meter): string {
+export function describe(meter: Meter): string {
   const share = fraction(meter);
   if (meter.used == null || share === null) return "No model calls yet";
   const approx = meter.estimated ? "~" : "";
@@ -274,7 +274,7 @@ function CompactAt({ percent }: { percent: number }) {
 
 /** One whole split into its parts: what fills the context, the free space up to
  *  compaction, and the compaction buffer. A mark shows where compaction starts. */
-function Bar({ report, total, compactAt }: { report: ContextReport; total: number; compactAt: number }) {
+export function Bar({ report, total, compactAt }: { report: ContextReport; total: number; compactAt: number }) {
   const used = report.breakdown.reduce((sum, p) => sum + p.tokens, 0);
   const parts = [
     ...report.breakdown,

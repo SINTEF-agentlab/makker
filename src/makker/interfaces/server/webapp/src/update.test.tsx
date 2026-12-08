@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api, type UpdateJob, type UpdateStatus } from "./api";
 import { UpdateDialog, describe as plan } from "./components/UpdateDialog";
+import type { ServerMessage } from "./protocol";
 import { renderWithStore } from "./test/util";
+
+type Rendered = ReturnType<typeof renderWithStore>;
 
 const status = (patch: Partial<UpdateStatus> = {}): UpdateStatus => ({
   current: "0.2.1",
@@ -12,7 +15,7 @@ const status = (patch: Partial<UpdateStatus> = {}): UpdateStatus => ({
   can_install: true,
   install_note: null,
   separate_window: false,
-  env: { outdated: [], sysimage: false },
+  env: { behind: false, sysimage: false },
   job: null,
   ...patch,
 });
@@ -26,7 +29,7 @@ const job = (patch: Partial<UpdateJob>): UpdateJob => ({
   ...patch,
 });
 
-const outdated = { outdated: [{ package: "JutulDarcy", version: "0.3.12", required: "0.4" }] };
+const behind = { behind: true };
 
 describe("what the update dialog offers", () => {
   it("updates Makker, then the environment", () => {
@@ -42,20 +45,20 @@ describe("what the update dialog offers", () => {
     expect(p.note).toBe(note);
     // ...but still brings the environment up to the running version.
     const env = plan(
-      status({ can_install: false, install_note: note, env: { ...outdated, sysimage: false } }),
+      status({ can_install: false, install_note: note, env: { ...behind, sysimage: false } }),
     );
     expect(env.action).toEqual({ install: false, label: "Update environment" });
   });
 
   it("updates only the environment when no release is due", () => {
-    const p = plan(status({ latest: null, env: { ...outdated, sysimage: false } }));
+    const p = plan(status({ latest: null, env: { ...behind, sysimage: false } }));
     expect(p.title).toBe("Update the Julia environment");
-    expect(p.lines[0]).toContain("has JutulDarcy 0.3.12");
+    expect(p.lines[0]).toContain("brought up to date");
     expect(p.action?.install).toBe(false);
   });
 
   it("offers nothing to a page served to the network", () => {
-    const remote = status({ latest: null, local: false, env: { ...outdated, sysimage: false } });
+    const remote = status({ latest: null, local: false, env: { ...behind, sysimage: false } });
     expect(plan(remote).action).toBeNull();
   });
 });
@@ -70,7 +73,7 @@ describe("running an update", () => {
     vi.useFakeTimers();
     const { controller, container } = renderWithStore(<UpdateDialog />);
     vi.spyOn(api, "updateStatus")
-      .mockResolvedValueOnce(status({ latest: null, env: { ...outdated, sysimage: true } }))
+      .mockResolvedValueOnce(status({ latest: null, env: { ...behind, sysimage: true } }))
       .mockResolvedValueOnce(status({ job: job({ install: false, lines: ["one"], next: 1 }) }))
       .mockResolvedValueOnce(
         status({ job: job({ install: false, state: "done", lines: ["two"], next: 2 }) }),
@@ -79,7 +82,6 @@ describe("running an update", () => {
     vi.spyOn(api, "version").mockResolvedValue({
       makker: "0.2.1",
       update: null,
-      simulator: null,
     });
 
     await act(async () => controller.openUpdate());
@@ -95,6 +97,27 @@ describe("running an update", () => {
     expect(container.querySelector(".update-log")?.textContent).toBe("one\ntwo");
     expect(screen.getByText(/Done/)).toBeTruthy();
     expect(screen.getByText("Close")).toBeTruthy();
+  });
+
+  it("rides out a reading that fails while the environment alone is updated", async () => {
+    vi.useFakeTimers();
+    const { controller } = renderWithStore(<UpdateDialog />);
+    vi.spyOn(api, "updateStatus")
+      .mockResolvedValueOnce(status({ latest: null, env: { ...behind, sysimage: false } }))
+      .mockResolvedValueOnce(null) // one request that failed
+      .mockResolvedValueOnce(
+        status({ job: job({ install: false, state: "done", lines: ["ok"], next: 1 }) }),
+      );
+    vi.spyOn(api, "startUpdate").mockResolvedValue(status({ job: job({ install: false }) }));
+    vi.spyOn(api, "version").mockResolvedValue({ makker: "0.2.1", update: null });
+
+    await act(async () => controller.openUpdate());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Update environment"));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByText(/Done/)).toBeTruthy();
+    expect(screen.queryByText(/Restarting/)).toBeNull();
   });
 
   it("keeps the session when the server refuses, and says why", async () => {
@@ -120,7 +143,7 @@ describe("running an update", () => {
     vi.useFakeTimers();
     const { controller, store } = renderWithStore(<UpdateDialog />);
     store.setState({
-      versions: { makker: "0.2.1", update: "0.2.2", simulator: null, boot: "a" },
+      versions: { makker: "0.2.1", update: "0.2.2", boot: "a" },
     });
     const reload = vi.fn();
     vi.spyOn(window, "location", "get").mockReturnValue({ reload } as unknown as Location);
@@ -130,8 +153,8 @@ describe("running an update", () => {
     vi.spyOn(api, "startUpdate").mockResolvedValue(status({ job: job({}) }));
     const version = vi
       .spyOn(api, "version")
-      .mockResolvedValueOnce({ makker: null, update: null, simulator: null })
-      .mockResolvedValue({ makker: "0.2.2", update: null, simulator: null, boot: "b" });
+      .mockResolvedValueOnce({ makker: null, update: null })
+      .mockResolvedValue({ makker: "0.2.2", update: null, boot: "b" });
 
     await act(async () => {
       void controller.startUpdate(true, null);
@@ -148,7 +171,7 @@ describe("running an update", () => {
     vi.useFakeTimers();
     const { controller, store } = renderWithStore(<UpdateDialog />);
     store.setState({
-      versions: { makker: "0.2.1", update: "0.2.2", simulator: null, boot: "a" },
+      versions: { makker: "0.2.1", update: "0.2.2", boot: "a" },
     });
     const separate = (patch: Partial<UpdateStatus> = {}) =>
       status({ separate_window: true, ...patch });
@@ -157,7 +180,7 @@ describe("running an update", () => {
       .mockResolvedValueOnce(separate({ job: job({ state: "restarting", next: 0 }) }))
       .mockResolvedValue(null); // the server exited
     vi.spyOn(api, "startUpdate").mockResolvedValue(separate({ job: job({}) }));
-    vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null, simulator: null });
+    vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null });
 
     await act(async () => controller.openUpdate());
     expect(screen.getByText(/updates in a separate window/)).toBeTruthy();
@@ -178,25 +201,20 @@ describe("after the reload into the restarted server", () => {
     sessionStorage.clear();
   });
 
-  async function reload(outcome: UpdateJob) {
+  async function reload(outcome: UpdateJob, start = async (_: Rendered) => {}) {
     sessionStorage.setItem("ja_updated", "0.2.2");
     const rendered = renderWithStore(<UpdateDialog />);
     const { controller } = rendered;
-    vi.spyOn(api, "simulators").mockResolvedValue({
-      simulators: ["jutuldarcy"],
-      default: "jutuldarcy",
-      details: {},
-    });
+    vi.spyOn(api, "start").mockResolvedValue({});
     vi.spyOn(api, "models").mockResolvedValue({ default: null, providers: [], models: [] });
     vi.spyOn(api, "credentials").mockResolvedValue([]);
     vi.spyOn(api, "liveModels").mockResolvedValue({ models: [] });
     vi.spyOn(api, "version").mockResolvedValue({
       makker: "0.2.2",
       update: null,
-      simulator: null,
     });
     vi.spyOn(api, "updateStatus").mockResolvedValue(status({ latest: null, job: outcome }));
-    vi.spyOn(controller, "startSession").mockResolvedValue();
+    vi.spyOn(controller, "startSession").mockImplementation(() => start(rendered));
     vi.spyOn(controller, "refreshHistory").mockResolvedValue();
     await act(async () => controller.init());
     return rendered;
@@ -205,6 +223,22 @@ describe("after the reload into the restarted server", () => {
   it("says it was updated", async () => {
     const { store } = await reload(job({ state: "done" }));
     expect(store.getState().update.open).toBe(false);
+    expect(store.getState().items.at(-1)).toMatchObject({ text: "Updated to Makker 0.2.2." });
+  });
+
+  it("says so once the chat it comes back to is shown", async () => {
+    const { store, controller } = await reload(job({ state: "done" }), async ({ store }) => {
+      // The session is there; its first message, which lays the chat down, is not yet.
+      store.getState().setSession("s1", "");
+    });
+    vi.spyOn(api, "skills").mockResolvedValue(null);
+    vi.spyOn(api, "jobs").mockResolvedValue(null);
+    vi.spyOn(api, "plugins").mockResolvedValue(null);
+    const snapshot: ServerMessage = { type: "snapshot", messages: [{ type: "user", text: "before" }], turn: [], busy: false, model: null };
+    act(() => {
+      store.getState().handle(snapshot);
+      (controller as unknown as { effects: (m: ServerMessage) => void }).effects(snapshot);
+    });
     expect(store.getState().items.at(-1)).toMatchObject({ text: "Updated to Makker 0.2.2." });
   });
 

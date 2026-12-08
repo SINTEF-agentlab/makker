@@ -7,6 +7,10 @@ import { useEffect, useRef, type ReactNode } from "react";
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// The dialogs that are open, the newest last. One opened from another lies over
+// it, and is the only one the keyboard reaches.
+const stack: HTMLElement[] = [];
+
 export function Dialog({
   className,
   label,
@@ -28,7 +32,9 @@ export function Dialog({
     const before = document.activeElement as HTMLElement | null;
     const focusable = () => [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
     focusable()[0]?.focus();
+    stack.push(dialog);
     const onKey = (e: KeyboardEvent) => {
+      if (stack.at(-1) !== dialog) return;
       if (e.key === "Escape") {
         e.preventDefault();
         close.current();
@@ -48,6 +54,7 @@ export function Dialog({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      stack.splice(stack.indexOf(dialog), 1);
       before?.focus?.();
     };
   }, []);

@@ -28,7 +28,7 @@ export default defineConfig({
     proxy: {
       "/sessions": { target: backend(), changeOrigin: true, ws: true, configure: dropOrigin },
       "/models": { target: backend(), changeOrigin: true, configure: dropOrigin },
-      "/simulators": { target: backend(), changeOrigin: true, configure: dropOrigin },
+      "/start": { target: backend(), changeOrigin: true, configure: dropOrigin },
     },
   },
   test: {

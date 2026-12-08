@@ -168,17 +168,23 @@ export function Canvas() {
             </button>
           ) : null}
           {active && !isImageView(active) && !(active.kind === "plot" && active.live) ? (
-            <button className="icon-btn" title="Back to this view" onClick={reloadActive}>
+            <button
+              className="icon-btn"
+              title={active.kind === "file" || active.kind === "files" ? "Read again" : "Back to this view"}
+              onClick={reloadActive}
+            >
               <BackIcon />
             </button>
           ) : null}
-          <button
-            className="icon-btn"
-            title="Open in its own window"
-            onClick={() => active && controller.popout(active.id)}
-          >
-            <PopoutIcon />
-          </button>
+          {active?.kind !== "files" ? (
+            <button
+              className="icon-btn"
+              title="Open in its own window"
+              onClick={() => active && controller.popout(active.id)}
+            >
+              <PopoutIcon />
+            </button>
+          ) : null}
           <button className="icon-btn" title="Close panel" onClick={closeCanvas}>
             <CloseIcon />
           </button>

@@ -139,19 +139,16 @@ interface Plan {
 
 /** What the dialog offers, given what the server can do. */
 export function describe(status: UpdateStatus): Plan {
-  const outdated = status.env?.outdated ?? [];
-  const found = outdated.map((p) => `${p.package} ${p.version}`).join(", ");
-  const needed = outdated.map((p) => `${p.package} ${p.required}`).join(", ");
-  const envLine = outdated.length
-    ? `This folder's Julia environment has ${found}; this version of Makker needs ${needed}.`
+  const envLine = status.env?.behind
+    ? "This folder's Julia environment is to be brought up to date for this version of Makker."
     : null;
 
   if (status.latest) {
     const lines = [`Makker ${status.latest} is available. This is ${status.current}.`];
     if (status.can_install) {
       lines.push(
-        "Updating installs it, then brings this folder's Julia environment up to what it " +
-          "supports, keeping packages added to it.",
+        "Updating installs it, then makes this folder's Julia environment follow, " +
+          "keeping packages added to it.",
       );
       return {
         title: "Update Makker",

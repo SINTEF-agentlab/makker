@@ -8,8 +8,8 @@ import { terminalSegments } from "../ansi";
 import { useController, useSel } from "../context";
 import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
-import { tokenizeJulia } from "../julia";
-import { Markdown } from "../markdown";
+import { languageOf, type Language } from "../highlight";
+import { Code, Markdown } from "../markdown";
 import { SLASH_COMMANDS, callableSkills, skillCalls } from "../controller";
 import {
   failedCount,
@@ -23,6 +23,7 @@ import {
 } from "../steps";
 import { argPreview, asObject, summarizeArgs } from "../toolPolicy";
 import { KIND_LABEL, type ViewKind } from "../store";
+import { Thumbs } from "./Pictures";
 
 // --- shared building blocks -------------------------------------------------
 
@@ -53,13 +54,11 @@ function CopyablePre({ className, children }: { className: string; children: Rea
   );
 }
 
-function CodeBlock({ text, julia = false }: { text: string; julia?: boolean }) {
+export function CodeBlock({ text, language }: { text: string; language?: Language }) {
   return (
     <CopyablePre className="tool-code">
       <code>
-        {julia
-          ? tokenizeJulia(text).map((t, i) => <span key={i} className={t.cls}>{t.text}</span>)
-          : text}
+        <Code text={text} language={language} />
       </code>
     </CopyablePre>
   );
@@ -115,9 +114,11 @@ export function UserBubble({ text }: { text: string }) {
 
 export const AssistantMessage = memo(function AssistantMessage({ id, text }: { id: string; text: string }) {
   const live = useSel((s) => s.liveAssistantId === id);
+  const sessionId = useSel((s) => s.sessionId);
+  const openFile = useSel((s) => s.openFile);
   return (
     <div className="msg assistant">
-      <Markdown text={text} live={live} />
+      <Markdown text={text} live={live} sessionId={sessionId} onOpenFile={openFile} />
     </div>
   );
 });
@@ -181,7 +182,7 @@ function ToolBody({ name, args }: { name: string | null; args: Record<string, un
     return (
       <>
         {args.file_path ? <div className="tool-path">{String(args.file_path)}</div> : null}
-        <CodeBlock text={String(args.content)} julia={/\.jl$/.test(String(args.file_path || ""))} />
+        <CodeBlock text={String(args.content)} language={languageOf(String(args.file_path || ""))} />
       </>
     );
   }
@@ -197,7 +198,9 @@ function ToolBody({ name, args }: { name: string | null; args: Record<string, un
       </>
     );
   }
-  if (args.code != null) return <CodeBlock text={String(args.code)} julia />;
+  if (args.code != null) {
+    return <CodeBlock text={String(args.code)} language={name === "run_python" ? "python" : "julia"} />;
+  }
   if (args.command != null) return <CodeBlock text={String(args.command)} />;
   if (Object.keys(args).length) return <div className="tool-args">{summarizeArgs(args)}</div>;
   return null;
@@ -283,9 +286,12 @@ const StepRow = memo(function StepRow({ step }: { step: Step }) {
   }
   return (
     <div className="step">
-      <Line className="step-line" open={open} onToggle={toggle}>
-        <ToolSummary step={step} />
-      </Line>
+      <div className="line-row">
+        <Line className="step-line" open={open} onToggle={toggle}>
+          <ToolSummary step={step} />
+        </Line>
+        <Thumbs steps={[step]} />
+      </div>
       {open && <StepDetail step={step} />}
     </div>
   );
@@ -323,18 +329,22 @@ export const StepGroup = memo(
     const tools = steps.filter((step): step is ToolStep => step.kind === "tool");
     return (
       <div className="step-group">
-        <Line className="group-line" open={open} onToggle={() => setOpen((o) => !o)}>
-          {tools.length === 1 ? (
-            // One call and the thinking around it: the call's own line says more.
-            <ToolSummary step={tools[0]} />
-          ) : (
-            <>
-              <span className="group-what">{groupSummary(steps)}</span>
-              {failed > 0 && <span className="step-status error">{failed} failed</span>}
-              {took != null && took >= WORTH_TIMING && <span className="step-note elapsed">{formatElapsed(took)}</span>}
-            </>
-          )}
-        </Line>
+        <div className="line-row">
+          <Line className="group-line" open={open} onToggle={() => setOpen((o) => !o)}>
+            {tools.length === 1 ? (
+              // One call and the thinking around it: the call's own line says more.
+              <ToolSummary step={tools[0]} />
+            ) : (
+              <>
+                <span className="group-what">{groupSummary(steps)}</span>
+                {failed > 0 && <span className="step-status error">{failed} failed</span>}
+                {took != null && took >= WORTH_TIMING && <span className="step-note elapsed">{formatElapsed(took)}</span>}
+              </>
+            )}
+          </Line>
+          {/* Opened, each step's line has its own. */}
+          {open ? null : <Thumbs steps={steps} />}
+        </div>
         {open && <div className="steps">{rows}</div>}
       </div>
     );
@@ -342,19 +352,26 @@ export const StepGroup = memo(
   (a, b) => sameSteps(a.steps, b.steps),
 );
 
-/** The running step on the status line. Opened, it shows what a finished step's
- *  row does; closed, the newest lines of what it prints once it has run a while,
- *  so a simulation's progress shows and a file read never gets far enough to. */
-function RunningStep({ step, clock }: { step: ToolStep; clock: React.ReactNode }) {
+/** How long the line's activity has run, once that is worth saying. */
+function Clock({ ms }: { ms: number | null }) {
+  return ms != null && ms >= WORTH_TIMING ? <span className="step-note elapsed">{formatElapsed(ms)}</span> : null;
+}
+
+/** The running step on the status line, timed as its row will be once it ends.
+ *  Opened, it shows what a finished step's row does; closed, the newest lines of
+ *  what it prints once it has run a while, so a simulation's progress shows and
+ *  a file read never gets far enough to. `since` stands in for a start not yet
+ *  known (a call still being written). */
+function RunningStep({ step, since }: { step: ToolStep; since: number | null }) {
   const [open, setOpen] = useState(false);
-  const ran = useElapsed(step.startedAt, true);
+  const ran = useElapsed(step.startedAt ?? since, true);
   return (
     <>
       <Line className="status-line" open={open} onToggle={() => setOpen((o) => !o)}>
         <span className="spinner" />
         <span className="status-label">{step.label || step.name}</span>
         <span className="step-what">{argPreview(step.args)}</span>
-        {clock}
+        <Clock ms={ran} />
       </Line>
       {open ? (
         <StepDetail step={step} />
@@ -367,32 +384,31 @@ function RunningStep({ step, clock }: { step: ToolStep; clock: React.ReactNode }
   );
 }
 
-/** The status line: what the agent is doing now and how long the turn has run.
- *  It is the last thing in the thread for the whole turn, so a quiet stretch
- *  never reads as a hang. `steps` are the turn's newest group, if it ends in one. */
+/** The status line: what the agent is doing now, and for how long. It follows
+ *  the steps it continues, and stays to the end of the turn, so a quiet stretch
+ *  never reads as a hang. `steps` are the turn's newest group, if it ends in one;
+ *  `since` is when the agent last finished something, which a line that says it
+ *  is working or thinking is timed from. */
 export const Status = memo(
-  function Status({ steps }: { steps: Step[] }) {
-    const since = useSel((s) => s.turnStartedAt);
-    const elapsed = useElapsed(since, true);
+  function Status({ steps, since }: { steps: Step[]; since: number | null }) {
+    const quiet = useElapsed(since, true);
     const { label, what, step } = liveActivity(steps);
-    const clock =
-      elapsed != null ? <span className="step-note elapsed">{formatElapsed(elapsed)}</span> : null;
     return (
       <div className="status">
         {step ? (
-          <RunningStep key={step.id} step={step} clock={clock} />
+          <RunningStep key={step.id} step={step} since={since} />
         ) : (
           <div className="line status-line">
             <span className="spinner" />
             <span className="status-label">{label}</span>
             {what && <span className="step-what prose">{what}</span>}
-            {clock}
+            <Clock ms={quiet} />
           </div>
         )}
       </div>
     );
   },
-  (a, b) => sameSteps(a.steps, b.steps),
+  (a, b) => a.since === b.since && sameSteps(a.steps, b.steps),
 );
 
 /** The agent's plan, shown once while it works and updated in place. */
@@ -427,13 +443,23 @@ export function VizChip({ viewId, title, viewKind }: { viewId: string; title: st
 
 export function ArtifactImageCard({ url, title }: { url: string; title: string }) {
   const openImage = useSel((s) => s.openImage);
+  const view = useSel((s) => s.view);
   return (
     <div className="art-card">
       <div className="head">
         <span className="grow">{title}</span>
         <button className="ghost" onClick={() => openImage(url, title)}>Open</button>
       </div>
-      <img src={url} alt={title} onClick={() => openImage(url, title)} />
+      <img src={url} alt={title} onClick={() => view(url)} />
+    </div>
+  );
+}
+
+export function ArtifactVideoCard({ url, title }: { url: string; title: string }) {
+  return (
+    <div className="art-card">
+      <div className="head">{title}</div>
+      <video src={url} controls preload="metadata" />
     </div>
   );
 }
@@ -449,8 +475,36 @@ export function ArtifactFileCard({ url, caption }: { url: string; caption: strin
   );
 }
 
-export function SysNote({ text, level }: { text: string; level?: "warn" }) {
-  return <div className={`sys-note${level ? " " + level : ""}`}>{text}</div>;
+export function SysNote({ text, level, ask }: { text: string; level?: "warn"; ask?: string }) {
+  if (!ask) return <div className={`sys-note${level ? " " + level : ""}`}>{text}</div>;
+  return (
+    <div className={`sys-note asks${level ? " " + level : ""}`}>
+      <span>{text}</span>
+      <AskAgent text={ask} />
+    </div>
+  );
+}
+
+/** A button that sends `text` to the agent as the user's message, for what the
+ *  agent can do and the user was refused. It waits for a running turn. */
+export function AskAgent({ text, onAsked }: { text: string; onAsked?: () => void }) {
+  const controller = useController();
+  const busy = useSel((s) => s.busy);
+  const [asked, setAsked] = useState(false);
+  return (
+    <button
+      className="btn"
+      disabled={busy || asked}
+      title={asked ? undefined : busy ? "Once this turn ends" : `Sends “${text}”`}
+      onClick={() => {
+        if (!controller.send(text)) return;
+        setAsked(true);
+        onAsked?.();
+      }}
+    >
+      Ask the agent
+    </button>
+  );
 }
 
 export function UiNote({ action, payload }: { action: string; payload: Record<string, unknown> }) {

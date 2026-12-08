@@ -7,8 +7,10 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 
 import { SLASH_COMMANDS, callableSkills, type SlashCommand } from "../controller";
 import { useController, useSel } from "../context";
+import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";
 import { ModelControl } from "./Models";
+import { ProjectChip } from "./Projects";
 import { AttachIcon, ReturnIcon, StopIcon } from "../icons";
 import { replyDecision } from "../store";
 
@@ -215,7 +217,9 @@ export function Composer() {
         ) : null}
       </div>
       <div className="composer-foot">
+        <ProjectChip />
         <ModelControl />
+        <ApprovalModeControl />
         <ContextMeter />
       </div>
     </footer>

@@ -2,7 +2,7 @@
 // typed. Mirrors the FastAPI routes in interfaces/server/routes/.
 
 import type { HostContext } from "./hostContext";
-import type { ContextReport } from "./protocol";
+import type { ContextReport, ReplayMessage } from "./protocol";
 import { withBase } from "./basePath";
 
 export interface ModelInfo {
@@ -44,13 +44,15 @@ export interface ModelSettings {
 
 export type ModelSettingsPatch = Partial<ModelSettings["settings"]>;
 
-export interface SimDetails {
-  display_name?: string;
-  examples?: string[];
+/** What the welcome screen says in a project: the titles of the plugins its
+ *  list names, and their starter prompts. */
+export interface Welcome {
+  display_name: string;
+  examples: string[];
 }
 
-/** What an installed capability calls this UI, when it takes the simulator's place
- *  on the welcome screen. Each field falls back to the simulator's own on its own. */
+/** What an installed application calls this UI, in place of the project's
+ *  plugins on the welcome screen. A field left out falls back to theirs. */
 export interface Branding {
   display_name?: string;
   tagline?: string;
@@ -62,16 +64,37 @@ export interface HistoryEntry {
   title: string;
   started: string;
   last_active: string;
-  sim: string;
+  /** The plugins it started with. */
+  plugins: string[];
   /** The session's host is still in memory, so a resume keeps its Julia REPL state.
    * Optional: an older server does not send it, and absent must not read as live. */
   live?: boolean;
+  /** A turn runs in it, with a page attached or not. */
+  working?: boolean;
+  /** Its turn stopped at an approval nobody has answered yet. */
+  waiting?: boolean;
+  /** The project it belongs to. Set by the page, which asks for each project's chats. */
+  project?: string;
+  /** It finished a turn after this page left it, and has not been opened since. Set
+   *  by the page. */
+  unseen?: boolean;
 }
 
-export interface SimulatorsResponse {
-  simulators: string[];
-  default: string | null;
-  details: Record<string, SimDetails>;
+/** A folder Makker has sessions in, as the sidebar lists it (`GET /projects`). */
+export interface ProjectInfo {
+  path: string;
+  name: string;
+  /** The folder the server was started in. */
+  launch: boolean;
+}
+
+/** `?workspace=` for a request about a project other than the server's own folder. */
+const inProject = (workspace: string | undefined, first = "?") =>
+  workspace ? `${first}workspace=${encodeURIComponent(workspace)}` : "";
+
+/** What a project's welcome screen says, from `GET /start`. */
+export interface StartResponse {
+  welcome?: Welcome | null;
   branding?: Branding | null;
 }
 
@@ -80,18 +103,10 @@ export interface VersionInfo {
   makker: string | null;
   /** A newer Makker release, when the update check knows of one. */
   update: string | null;
-  simulator: { package: string; version: string | null } | null;
-  /** This folder's Julia environment is older than this version supports. */
+  /** This folder's Julia environment is behind this version. */
   env_update?: boolean;
   /** Identifies the server process; it changes when the server restarts. */
   boot?: string | null;
-}
-
-/** A simulator package in the folder's Julia environment that needs updating. */
-export interface OutdatedPackage {
-  package: string;
-  version: string;
-  required: string;
 }
 
 /** An update started from the browser, as it runs. */
@@ -116,7 +131,8 @@ export interface UpdateStatus {
   install_note: string | null;
   /** Upgrading Makker continues in a separate window, which it then runs in. */
   separate_window: boolean;
-  env: { outdated: OutdatedPackage[]; sysimage: boolean } | null;
+  /** This folder's Julia environment, or what it is made from, is behind this version. */
+  env: { behind: boolean; sysimage: boolean } | null;
   job: UpdateJob | null;
 }
 
@@ -169,14 +185,14 @@ export class ApiError extends Error {
 }
 
 /** Where a skill's folder is: this folder's, the user's own, shared with other
- *  agents, or one that ships with Makker or its simulator. */
+ *  agents, or one that ships with Makker or a plugin. */
 export type SkillScope = "project" | "user" | "agents" | "bundled";
 
 /** One skill as the Skills dialog lists it (`GET /sessions/{id}/skills`). */
 export interface SkillInfo {
   name: string;
   description: string;
-  /** The label of its folder ("Project", "User", "Agents", "Built-in", the simulator). */
+  /** The label of its folder ("Project", "User", "Agents", "Built-in", a plugin's). */
   source: string;
   scope: SkillScope;
   path: string;
@@ -219,6 +235,62 @@ export interface McpServerInfo {
   state: string;
   detail: string;
   tools: string[];
+}
+
+/** One plugin as the Plugins dialog lists it (`GET /sessions/{id}/plugins`). */
+export interface PluginInfo {
+  /** What the session's list calls it: a name, or a folder's path. */
+  name: string;
+  label: string;
+  description: string;
+  /** Where its folder is from: "bundled", "installed", "user", "project" or "path". */
+  origin: string;
+  on: boolean;
+  /** When its switch and the running session differ: from when it counts. */
+  note: string;
+  /** What it needs, whether that is here, and where it is or how to get it;
+   *  `kind` is "program", "package", or "" for anything else. */
+  needs: { what: string; ready: boolean; optional: boolean; detail: string; kind?: string }[];
+  /** The MCP servers it starts. */
+  servers: string[];
+}
+
+/** One job as the overview lists it (`GET /sessions/{id}/jobs`). */
+export interface JobInfo {
+  id: string;
+  /** A command on its own ("process"), or a call in the session that outlived its wait ("eval"). */
+  kind: "process" | "eval";
+  title: string;
+  command: string | null;
+  /** queued, running, done, failed, stopped, timed_out or lost. */
+  state: string;
+  /** How long it has run, as text; empty for one that waits. */
+  elapsed: string;
+  cores: number;
+}
+
+export interface JobsListing {
+  /** False where the session keeps no jobs. */
+  enabled: boolean;
+  jobs: JobInfo[];
+}
+
+export interface PluginsListing {
+  plugins: PluginInfo[];
+  /** Entries of the session's list that name nothing. */
+  problems: string[];
+  repls?: ReplInfo[];
+  /** The change under way, the user's or the agent's: the plugin by the name it
+   *  was asked with, and whether it is turned on; null when none is. */
+  changing?: { name: string; on: boolean } | null;
+}
+
+/** One of the session's REPLs, and the environment it is on. */
+export interface ReplInfo {
+  name: string;
+  /** The one the agent chose (a name or a folder); `null` for the project's. */
+  environment: string | null;
+  running: boolean;
 }
 
 export interface McpListing {
@@ -277,15 +349,10 @@ async function parseJSON<T>(resp: Response): Promise<T> {
 }
 
 export const api = {
-  simulators: () =>
-    getJSON<SimulatorsResponse>("/simulators", {
-      simulators: [],
-      default: null,
-      details: {},
-    }),
+  start: (workspace?: string) =>
+    getJSON<StartResponse>(`/start${inProject(workspace)}`, {}),
 
-  version: () =>
-    getJSON<VersionInfo>("/version", { makker: null, update: null, simulator: null }),
+  version: () => getJSON<VersionInfo>("/version", { makker: null, update: null }),
 
   /** `null` when the server can't be reached, as while it restarts. */
   updateStatus: async (since = 0): Promise<UpdateStatus | null> => {
@@ -300,8 +367,12 @@ export const api = {
   startUpdate: (body: { install: boolean; sysimage: SysimageChoice | null }) =>
     postJSON<UpdateStatus>("/update", body),
 
-  models: () =>
-    getJSON<ModelsResponse>("/models", { default: null, providers: [], models: [] }),
+  models: (workspace?: string) =>
+    getJSON<ModelsResponse>(`/models${inProject(workspace)}`, {
+      default: null,
+      providers: [],
+      models: [],
+    }),
 
   liveModels: () => getJSON<{ models: ModelInfo[] }>("/models/live", { models: [] }),
 
@@ -312,7 +383,8 @@ export const api = {
     ),
 
   /** Choose the model new sessions in this folder start on (no session running). */
-  chooseModel: (model: string) => postJSON<{ model: string }>("/models/current", { model }),
+  chooseModel: (model: string, workspace?: string) =>
+    postJSON<{ model: string }>("/models/current", { model, workspace }),
 
   pinModel: (model: string, pinned: boolean) =>
     postJSON<{ pinned: string[] }>("/models/pinned", { model, pinned }),
@@ -364,13 +436,36 @@ export const api = {
   deleteProvider: (name: string) =>
     sendJSON<{ name: string }>("DELETE", `/providers/${encodeURIComponent(name)}`),
 
-  history: async (limit = 40): Promise<HistoryEntry[]> => {
+  history: async (limit = 40, workspace?: string): Promise<HistoryEntry[]> => {
     const data = await getJSON<{ sessions: HistoryEntry[] }>(
-      `/sessions/history?limit=${limit}`,
+      `/sessions/history?limit=${limit}${inProject(workspace, "&")}`,
       { sessions: [] },
     );
     return data.sessions;
   },
+
+  /** `needs_folder`: the server was started outside a project, so a chat
+   *  starts only in one of these, or in a folder that is opened. */
+  projects: () =>
+    getJSON<{ projects: ProjectInfo[]; needs_folder?: boolean }>("/projects", { projects: [] }),
+
+  /** Put a folder on the list of projects. */
+  openProject: (path: string) => postJSON<ProjectInfo>("/projects", { path }),
+
+  /** Take a folder off the list. Its chats stay on disk. */
+  closeProject: (path: string) =>
+    sendJSON<{ ok: boolean }>("DELETE", `/projects?path=${encodeURIComponent(path)}`),
+
+  /** A project's files as one zip. */
+  projectArchiveUrl: (path: string) =>
+    withBase(`/projects/archive?path=${encodeURIComponent(path)}`),
+
+  /** The folders a path typed so far can go on to. */
+  folders: (prefix: string) =>
+    getJSON<{ folders: string[]; more?: number; home: string }>(
+      `/folders?prefix=${encodeURIComponent(prefix)}`,
+      { folders: [], home: "" },
+    ),
 
   // `host_context` is the embedding application's current selection and
   // `host_api` is where its own API listens. Both are sent on resume as well as
@@ -379,23 +474,36 @@ export const api = {
   // stored one alone, while omitting the URL drops the host's tools, which is
   // right, because the port it was on is gone.
   createSession: (body: {
-    sim?: string;
+    /** Plugins to put on the project's list before the session starts. */
+    plugins?: string[];
     model?: string;
+    /** The project it starts in; the server's own folder when left out. */
+    workspace?: string;
     host_context?: HostContext;
     host_api?: string;
   }) => postJSON<{ session_id: string }>("/sessions", body),
 
   resumeSession: (
     id: string,
-    body: { sim?: string; model?: string; host_context?: HostContext; host_api?: string },
+    body: { model?: string; host_context?: HostContext; host_api?: string },
   ) =>
     postJSON<{ session_id: string; kernel_restarted: boolean }>(
       `/sessions/${id}/resume`,
       body,
     ),
 
-  deleteSession: (id: string) =>
-    request(`/sessions/${id}`, { method: "DELETE" }).catch(() => undefined),
+  /** The recorded conversation, as a connection's first message replays it. */
+  sessionMessages: (id: string) =>
+    getJSON<{ messages: ReplayMessage[] }>(`/sessions/${id}/messages`, { messages: [] }),
+
+  renameSession: (id: string, title: string) =>
+    sendJSON<{ title: string }>("PATCH", `/sessions/history/${id}`, { title }),
+
+  /** Close a live session, cancelling a turn it still runs. The chat stays. */
+  stopSession: (id: string) => sendJSON<{ ok: boolean }>("DELETE", `/sessions/${id}?force=true`),
+
+  /** Delete a chat's record, closing its session first. */
+  deleteSession: (id: string) => sendJSON<{ ok: boolean }>("DELETE", `/sessions/history/${id}`),
 
   context: (id: string) => getJSON<ContextReport | null>(`/sessions/${id}/context`, null),
 
@@ -409,6 +517,12 @@ export const api = {
 
   transcriptUrl: (id: string, fmt: "html" | "md") =>
     withBase(`/sessions/${id}/transcript?format=${fmt}`),
+  /** The transcript as a page to read in the canvas, as it stands now. */
+  transcriptViewUrl: (id: string) =>
+    withBase(`/sessions/${id}/transcript?view=1&at=${Date.now()}`),
+
+  /** A chat as one zip: its transcript and what it made. */
+  sessionArchiveUrl: (id: string) => withBase(`/sessions/${id}/archive`),
 
   memoryUrl: (id: string) => withBase(`/sessions/${id}/memory`),
 
@@ -432,6 +546,20 @@ export const api = {
     const resp = await request(`/sessions/${id}/skills/upload`, { method: "POST", body: fd });
     return parseJSON<SkillsListing>(resp);
   },
+
+  plugins: (id: string) => getJSON<PluginsListing | null>(`/sessions/${id}/plugins`, null),
+
+  changePlugin: (id: string, name: string, on: boolean) =>
+    postJSON<PluginsListing>(`/sessions/${id}/plugins`, { name, on }),
+
+  jobs: (id: string) => getJSON<JobsListing | null>(`/sessions/${id}/jobs`, null),
+
+  /** One job with the end of its output. */
+  job: (id: string, jobId: string) =>
+    getJSON<(JobInfo & { output: string }) | null>(`/sessions/${id}/jobs/${jobId}`, null),
+
+  stopJob: (id: string, jobId: string) =>
+    postJSON<JobInfo>(`/sessions/${id}/jobs/${jobId}/stop`, {}),
 
   mcp: (id: string) => getJSON<McpListing | null>(`/sessions/${id}/mcp`, null),
 

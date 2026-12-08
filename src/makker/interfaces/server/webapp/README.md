@@ -27,7 +27,7 @@ npm test             # vitest (unit + component tests)
 npm run typecheck    # tsc --noEmit
 ```
 
-`npm run dev` proxies `/sessions`, `/models`, `/simulators` (and the WebSocket) to a
+`npm run dev` proxies `/sessions`, `/models`, `/start` (and the WebSocket) to a
 backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
 `JA_DEV_BACKEND`) alongside it to drive a real session.
 
@@ -48,7 +48,7 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
   two messages as one group, its summary, and what the status line says.
 - `src/ansi.ts`, `src/julia.ts`, `src/toolPolicy.ts` — terminal-output rendering,
   Julia highlighting, and how one tool call reads on its line (all pure, all tested).
-- `src/components/` — the UI (Thread, Composer, Canvas, Sidebar, Topbar, …).
+- `src/components/` — the UI (Thread, Composer, Canvas, Sidebar, Topbar, SessionPanel, …).
 - `src/canvas/registry.tsx` — **the extension seam.** A pinned view has a `kind`;
   the canvas looks up a panel for it. Built-ins render in an iframe or an image.
   A new surface (e.g. a MapLibre map to place wells) registers a panel:

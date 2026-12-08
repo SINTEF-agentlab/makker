@@ -8,9 +8,11 @@ import type { StoreApi } from "zustand/vanilla";
 import {
   ApiError,
   api,
+  type HistoryEntry,
   type ModelMenu,
   type ModelSettings,
   type ModelSettingsPatch,
+  type PluginsListing,
   type SkillInfo,
   type SkillsListing,
   type McpListing,
@@ -18,11 +20,19 @@ import {
   type UpdateStatus,
 } from "./api";
 import { stageSize } from "./canvas/stageSize";
+import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
 import { HISTORY_CHANGED, type ServerMessage } from "./protocol";
 import { readStored, writeStored } from "./storage";
 import { replyDecision, type CredentialPrompt, type SessionStore } from "./store";
 import { Transport } from "./transport";
+
+/** Why a plugin change was refused; `ask` is what to ask the agent, when it can
+ *  do what the user was refused. */
+export interface Refusal {
+  text: string;
+  ask?: string;
+}
 
 export interface SlashCommand {
   name: string;
@@ -41,6 +51,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "/transcript", hint: "[md]", desc: "download the conversation to share" },
   { name: "/memory", desc: "view the workspace memory" },
   { name: "/skills", desc: "add skills, or turn them on and off" },
+  { name: "/plugins", desc: "choose what this session works with" },
   { name: "/mcp", desc: "add MCP servers, or turn them on and off" },
   { name: "/compact", desc: "summarize older turns to free context" },
   { name: "/add-dir", hint: "<path>", desc: "give the agent another folder" },
@@ -76,15 +87,51 @@ export function skillCalls(text: string, skills: SkillInfo[]): string[] {
 
 const APPROVAL_MODES = ["ask", "workspace", "auto"];
 
-const REATTACHED_NOTE = "Reconnected to this session. Its Julia REPL and live state are intact.";
 const RESTARTED_NOTE =
-  "Resumed this session. The chat is restored, but the Julia REPL restarted. " +
-  "Earlier files and artifacts are intact; re-run setup to rebuild in-memory state.";
+  "Resumed this session. The chat is restored, but variables and loaded packages " +
+  "from earlier turns are gone. Files and artifacts are intact.";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Status readings in a row an update may leave unanswered before the page takes
+// it as restarting.
+const UPDATE_UNANSWERED = 5;
+
+// After this long, a plugin change says what it waits for.
+const SLOW_CHANGE_MS = 5000;
+// How often a plugin change the page has no request for is read again.
+const PLUGINS_POLL_MS = 3000;
+
+// A call that may start a REPL or install a package a plugin needs.
+const SETUP_CALL = /^((run|reset)_(julia|python)|plot_julia|recapture_plot|execute)$/;
+
+// How often the chat list is read again while a chat the page has left works.
+const OTHERS_POLL_MS = 4000;
+
 // Remembers across the reload into an updated server that the page asked for it.
 const UPDATED_KEY = "ja_updated";
+// The project used last, which a server started outside a project opens.
+const PROJECT_KEY = "makker.project";
+// Whether the session panel is shown: "open" or "closed".
+const PANEL_KEY = "makker.panel";
+// What this tab had open (`TabPlace`), so a reload of it comes back to that chat.
+const TAB_KEY = "makker.tab";
+
+/** Where a tab was, and the server folder it was there under. */
+interface TabPlace {
+  launch: string | null;
+  project: string | null;
+  session: string | null;
+}
+
+function readTab(): TabPlace | null {
+  try {
+    const place = JSON.parse(readStored("session", TAB_KEY) ?? "null");
+    return place && typeof place === "object" ? (place as TabPlace) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The credential prompt carried by a `credential_required` API error, or null. */
 function credentialRequiredOf(e: unknown): CredentialPrompt | null {
@@ -101,11 +148,23 @@ function credentialRequiredOf(e: unknown): CredentialPrompt | null {
 /** A useful server-provided refusal when one exists, with a stable fallback for
  * transport errors and non-string structured responses. */
 function failureMessage(e: unknown, fallback: string): string {
-  if (e instanceof ApiError && typeof e.detail === "string" && e.detail.trim()) {
-    return e.detail;
-  }
+  // The server words a refusal to follow on from "could not": shown on its own, a
+  // sentence. A structured refusal carries its sentence as `message`.
+  const detail = e instanceof ApiError ? e.detail : null;
+  const said = typeof detail === "string" ? detail : (detail as { message?: unknown } | null)?.message;
+  if (typeof said === "string" && said.trim()) return capitalize(said);
   if (e instanceof Error && e.message.trim()) return e.message;
   return fallback;
+}
+
+/** Download what an address serves, under `name` or the name the server gives it. */
+function download(href: string, name = ""): void {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /** Fill the synchronous placeholder shown while a live plot is replayed.
@@ -134,6 +193,12 @@ export class Controller {
   private queuedPrompt: string | null = null;
   // Said in the thread once the session's snapshot has replaced it.
   private arrivalNote: string | null = null;
+  // The chats the page has left that were working at the last look, and the
+  // timer for the next look (`followOthers`).
+  private othersWorking = new Set<string>();
+  private othersPoll: ReturnType<typeof setTimeout> | undefined;
+  // Chats that finished a turn after the page left them, until they are opened.
+  private unseen = new Set<string>();
   // True while a reconnect is in flight, so a second trigger does not start another.
   private recovering = false;
   // Bumped per reenter so a superseding one (e.g. a sidebar switch during a reconnect)
@@ -141,8 +206,13 @@ export class Controller {
   private reenterSeq = 0;
   // Session setup may spend minutes reconciling and precompiling its Julia env.
   // A prompt sent during that window is queued for the same request, not allowed
-  // to start a second environment preparation concurrently.
-  private starting = false;
+  // to start a second environment preparation concurrently. The start in flight
+  // is held by its `reenterSeq` and the folder it is for: one for another folder
+  // supersedes it.
+  private starting: { seq: number; workspace: string | undefined } | null = null;
+  // True while a reloaded tab goes back to its chat: a prompt sent meanwhile
+  // waits for that chat rather than start another (`deliver`).
+  private comingBack = false;
   // True from starting an update until it ends or the page reloads into the new
   // server. The server closes every session for it, so nothing reconnects meanwhile.
   private updating = false;
@@ -193,27 +263,79 @@ export class Controller {
   // --- startup --------------------------------------------------------------
 
   async init(): Promise<void> {
-    const [sims, models, credentials, versions] = await Promise.all([
-      api.simulators(),
-      api.models(),
+    const [listing, credentials, versions] = await Promise.all([
+      api.projects(),
       api.credentials(),
       api.version(),
     ]);
-    const names = sims.simulators || [];
+    const projects = listing.projects;
+    const listed = (path: string | null | undefined) =>
+      path ? projects.find((p) => p.path === path) : undefined;
+    const launch = projects.find((p) => p.launch);
+    // A reload goes back to where this tab was, unless the server now runs from
+    // another folder. Otherwise a server started in a project opens that project,
+    // and one started outside a project opens the one used last.
+    const tab = readTab();
+    const back = tab && tab.launch === (launch?.path ?? null) ? tab : null;
+    const open =
+      listed(back?.project) ??
+      launch ??
+      listed(readStored("local", PROJECT_KEY)) ??
+      (listing.needs_folder ? projects[0] : undefined);
+    const needsFolder = Boolean(listing.needs_folder) && !open;
     this.store.setState({
-      sim: sims.default || names[0] || "jutuldarcy",
-      simDetails: sims.details || {},
-      branding: sims.branding || null,
+      // The overview as it was left: off until it is turned on.
+      panelOpen: readStored("local", PANEL_KEY) === "open",
+      projects,
+      project: open?.path ?? null,
+      needsFolder,
       versions,
-      model: models.default ?? null,
-      models: models.models || [],
       credentials,
     });
+    await this.readProject();
     void this.refreshAvailableModels();
     this.refreshHistory();
     this.watchHostContext();
-    await this.startSession();
+    if (back?.session && open && open.path === back.project) {
+      await this.comeBack(back.session, open.path);
+    } else if (!needsFolder) {
+      // Without a folder there is nowhere to start: the sidebar asks for one.
+      await this.startSession();
+    }
     await this.noteFinishedUpdate();
+  }
+
+  /** Reopen the chat this tab showed before a reload, or start one when it is
+   *  gone. Retried briefly: the server may not have let go of the old page's
+   *  socket yet. */
+  private async comeBack(id: string, project: string): Promise<void> {
+    this.comingBack = true;
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.reenter(id, project);
+          return;
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.status !== 409) break;
+          await sleep(500 * 2 ** attempt);
+        }
+      }
+    } finally {
+      this.comingBack = false;
+    }
+    this.store.setState({ meta: "" });
+    await this.startSession();
+  }
+
+  /** Remember where the page is: for a reload of this tab, and the project for a
+   *  server started outside one. */
+  private rememberPlace(session = this.s.sessionId): void {
+    const { project } = this.s;
+    if (session) this.unseen.delete(session); // seen now
+    if (project) writeStored("local", PROJECT_KEY, project);
+    const launch = this.s.projects.find((p) => p.launch)?.path ?? null;
+    const place: TabPlace = { launch, project, session };
+    writeStored("session", TAB_KEY, JSON.stringify(place));
   }
 
   /** Forward later changes to the host application's selection to the session.
@@ -233,6 +355,86 @@ export class Controller {
     });
   }
 
+  /** A project's folder for a request: none for the server's own. */
+  private workspaceOf(path: string | null): string | undefined {
+    const project = this.s.projects.find((p) => p.path === path);
+    return project && !project.launch ? project.path : undefined;
+  }
+
+  /** The folder of the project the open chat is in. */
+  private get workspace(): string | undefined {
+    return this.workspaceOf(this.s.project);
+  }
+
+  /** What a project's welcome says, and the model it is set to. */
+  private async projectStart(path: string | null) {
+    const workspace = this.workspaceOf(path);
+    const [start, models] = await Promise.all([api.start(workspace), api.models(workspace)]);
+    return {
+      welcome: start.welcome || null,
+      branding: start.branding || null,
+      model: models.default ?? null,
+      // The catalog is the same in every project, and may hold more by now.
+      ...(this.s.models.length ? {} : { models: models.models || [] }),
+    };
+  }
+
+  /** Show what the open project's sessions start with, unless the page has
+   *  moved to another project by the time it is read. */
+  private async readProject(): Promise<void> {
+    const path = this.s.project;
+    const start = await this.projectStart(path);
+    if (this.s.project === path) this.store.setState(start);
+  }
+
+  /** The page moves to a project: what its sessions start with, its files. */
+  private async enterProject(path: string): Promise<void> {
+    if (path === this.s.project) return;
+    this.store.setState({ project: path, needsFolder: false });
+    this.rememberPlace(null); // the chat open now is in the project left
+    await this.readProject();
+  }
+
+  /** Start a new chat in one of the listed projects. */
+  async newChatIn(path: string): Promise<void> {
+    await this.enterProject(path);
+    // Another project was chosen meanwhile: its own chat is the one to start.
+    if (this.s.project === path) await this.newChat();
+  }
+
+  /** Put a folder on the list and open it. The server's refusal, or `null`. */
+  async addProject(path: string): Promise<string | null> {
+    try {
+      const added = await api.openProject(path);
+      this.store.setState({ projects: (await api.projects()).projects });
+      // Not waited for: its first session can take minutes, and says in the
+      // thread how it goes.
+      void this.newChatIn(added.path);
+      return null;
+    } catch (e) {
+      return failureMessage(e, "Could not open that folder.");
+    }
+  }
+
+  /** Take a project off the list. The open one gives way to the server's own. */
+  async closeProject(path: string): Promise<void> {
+    try {
+      await api.closeProject(path);
+    } catch (e) {
+      this.s.addSysNote(failureMessage(e, "Could not remove the project."), "warn");
+      return;
+    }
+    const { projects, needs_folder } = await api.projects();
+    this.store.setState({ projects });
+    const open = path === this.s.project;
+    // The server's own folder, or failing that the project used last.
+    const next = projects.find((p) => p.launch) ?? projects[0];
+    if (open && next) return this.newChatIn(next.path);
+    // None is left: a server started outside a project asks for a folder, as at first.
+    if (open) this.store.setState({ project: null, needsFolder: Boolean(needs_folder) });
+    await this.refreshHistory();
+  }
+
   async refreshCredentials(): Promise<void> {
     this.s.setCredentials(await api.credentials());
   }
@@ -243,31 +445,38 @@ export class Controller {
   }
 
   async startSession(): Promise<void> {
-    if (this.starting) return;
-    this.starting = true;
+    const workspace = this.workspace;
+    if (this.starting && this.starting.workspace === workspace) return;
     // Supersede any in-flight reenter: starting fresh (init or /new) must win over a
     // reconnect that is still trying to get back to the old session. A reenter
-    // started after this one supersedes it in turn (a past chat clicked meanwhile).
+    // started after this one supersedes it in turn (a past chat clicked meanwhile),
+    // and so does a start in another project.
     const seq = ++this.reenterSeq;
-    const { sim, branding } = this.s;
-    const label = branding?.display_name || sim;
-    this.store.setState({
-      meta: `starting ${label}… (first run builds its environment, this can take a few minutes)`,
-    });
+    const stale = () => seq !== this.reenterSeq;
+    this.starting = { seq, workspace };
+    const label = this.s.branding?.display_name || "the session";
+    this.store.setState({ meta: `starting ${label}…` });
     try {
       const { session_id } = await api.createSession({
-        sim: sim || undefined,
         // The model the control shows, so a new chat runs what the page says.
         model: this.s.model ?? undefined,
+        workspace,
         host_context: hostContext.current() ?? undefined,
         host_api: hostApiUrl ?? undefined,
       });
-      if (seq !== this.reenterSeq) return;
+      if (stale()) {
+        // Nobody will use it: let go of its kernel.
+        void api.stopSession(session_id).catch(() => undefined);
+        return;
+      }
       this.s.setSession(session_id, "");
       this.store.setState({ meta: "" });
+      this.rememberPlace();
       this.transport.open(session_id);
       this.flushQueuedPrompt();
     } catch (e) {
+      // Superseded: only the start the page waits for says how it went.
+      if (stale()) return;
       const required = credentialRequiredOf(e);
       if (required) {
         // The model has no API key yet: prompt for it, then start the session. Any
@@ -282,8 +491,8 @@ export class Controller {
       this.store.setState({ meta: "could not start a session", busy: false, working: false });
       this.s.addSysNote(message, "warn");
     } finally {
-      this.starting = false;
-      // Starting a session prepares the Julia environment, which can update it.
+      if (this.starting?.seq === seq) this.starting = null;
+      // Starting a session can make the Julia environment, which can update it.
       this.refreshVersions();
     }
   }
@@ -353,9 +562,18 @@ export class Controller {
     const setUpdate = this.s.setUpdate;
     const boot = this.s.versions?.boot ?? null;
     let next = status?.job?.next ?? 0;
+    let unanswered = 0;
     for (;;) {
       await sleep(1000);
       const now = await api.updateStatus(next);
+      // No answer: the server has gone to restart, or one request failed. An
+      // update that does not restart (the environment alone) goes on answering,
+      // so a few in a row are needed before it counts as gone, unless it said
+      // it restarts.
+      if (now === null && this.s.update.phase !== "restarting") {
+        if (++unanswered < UPDATE_UNANSWERED) continue;
+      }
+      unanswered = 0;
       // Gone, or a new server without the job: the restart is under way.
       if (!now?.job) break;
       const job = now.job;
@@ -413,7 +631,13 @@ export class Controller {
       this.s.setUpdate({ open: true, status, phase: "failed", lines: job.lines, error: job.error });
       return;
     }
-    this.s.addSysNote(version ? `Updated to Makker ${version}.` : "Makker was updated.");
+    const note = version ? `Updated to Makker ${version}.` : "Makker was updated.";
+    // The chat the page comes back to replaces the thread when it arrives.
+    if (this.s.sessionId && !this.transport.isOpen()) {
+      this.arrivalNote = this.arrivalNote ? `${this.arrivalNote} ${note}` : note;
+    } else {
+      this.s.addSysNote(note);
+    }
   }
 
   // Deliver a prompt held while no socket was open (see `queuedPrompt`). The socket
@@ -436,14 +660,37 @@ export class Controller {
       if (this.arrivalNote) this.s.addSysNote(this.arrivalNote);
       this.arrivalNote = null;
       void this.refreshSkills();
+      void this.refreshJobs();
+      void this.refreshPlugins();
+      if (this.s.panelOpen) void this.refreshMcp();
+    } else if (msg.type === "warm" || msg.type === "notice") {
+      void this.refreshPlugins(); // Julia runs now, or a REPL was restarted
+    } else if (msg.type === "plugins_changed") {
+      // A change that waited for the turn: the plugins bring skills and servers.
+      void this.refreshPlugins();
+      void this.refreshSkills();
+      if (this.s.mcp) void this.refreshMcp();
     } else if (msg.type === "model" && msg.model) {
       // The model control shows the switch; no note, so a new chat keeps its examples.
       this.s.setModel(msg.model);
     } else if (msg.type === "turn_end") {
       this.refreshHistory();
-      // The agent may have written a skill this turn.
+      // The agent may have written a skill this turn, started a job, or a REPL.
       void this.refreshSkills();
+      void this.refreshJobs();
+      void this.refreshPlugins();
       if (!msg.cancelled) this.notifyDone("The agent finished your turn.");
+    } else if (msg.type === "tool" && (msg.event === "finished" || msg.event === "error")) {
+      void this.refreshJobs(); // the call may have started one
+      // The agent changed its own plugins, and with them the servers they start.
+      if (msg.name === "add_plugin" || msg.name === "remove_plugin") {
+        void this.refreshPlugins();
+        if (this.s.mcp) void this.refreshMcp();
+      }
+      // Or started a REPL, perhaps again on another environment, or installed
+      // a package a plugin needs (in a REPL or the shell): the overview shows
+      // both as they happen.
+      if (msg.name && SETUP_CALL.test(msg.name)) void this.refreshPlugins();
     } else if (msg.type === "ui" && msg.action === HISTORY_CHANGED) {
       this.refreshHistory();
     } else if (msg.type === "popout_ready") {
@@ -629,7 +876,7 @@ export class Controller {
     }
     this.queuedPrompt = msg.text;
     if (this.s.sessionId) void this.reconnect();
-    else if (!this.starting) void this.startSession();
+    else if (!this.starting && !this.comingBack) void this.startSession();
   }
 
   stop(): void {
@@ -653,7 +900,7 @@ export class Controller {
       case "/help":
         return this.s.addHelp();
       case "/clear":
-        return this.store.setState({ items: [] });
+        return this.store.setState({ items: [], pictures: [], viewing: null });
       case "/new":
         void this.newChat();
         return;
@@ -664,13 +911,15 @@ export class Controller {
       case "/model":
         return arg ? this.setModel(arg) : this.openModelMenu();
       case "/approval-mode":
-        return this.setApproval(arg);
+        return this.setApproval(arg, true);
       case "/transcript":
         return this.transcript(arg === "md" || arg === "markdown" ? "md" : "html");
       case "/memory":
         return this.memory();
       case "/skills":
         return this.openSkills();
+      case "/plugins":
+        return this.openPlugins();
       case "/mcp":
         return this.openMcp();
       case "/compact":
@@ -800,7 +1049,7 @@ export class Controller {
       return;
     }
     try {
-      await api.chooseModel(id);
+      await api.chooseModel(id, this.workspace);
     } catch (e) {
       this.s.addSysNote(failureMessage(e, "Could not choose the model."), "warn");
       return;
@@ -869,15 +1118,24 @@ export class Controller {
     if (retry) resume?.();
   }
 
-  setApproval(mode: string): void {
+  /** Change the approval mode. The control under the message box shows it once
+   *  the session has it; `note` says so in the thread as well. It is read at
+   *  each tool call, so a running turn goes on in the new mode. */
+  setApproval(mode: string, note = false): void {
     if (!APPROVAL_MODES.includes(mode)) {
       this.s.addSysNote(`Usage: /approval-mode ${APPROVAL_MODES.join(" | ")}.`);
       return;
     }
-    if (this.sendCommand("set_approval", mode)) this.s.addSysNote(`Approval policy set to ${mode}.`);
+    const sent =
+      this.transport.isOpen() &&
+      this.transport.send({ type: "command", command: "set_approval", arg: mode });
+    if (sent && note) this.s.addSysNote(`Approval policy set to ${mode}.`);
   }
 
-  private sendCommand(command: "set_model" | "set_approval" | "add_dir" | "compact", arg: string): boolean {
+  private sendCommand(
+    command: "set_model" | "add_dir" | "compact" | "restart_repl",
+    arg: string,
+  ): boolean {
     if (!this.transport.isOpen()) return false;
     // The server applies these between turns and rejects them mid-turn, so don't
     // send (or print an optimistic note) while a turn is running.
@@ -901,6 +1159,13 @@ export class Controller {
     }
   }
 
+  /** Start a REPL afresh between turns. The server says how it went, and tells
+   *  the agent at its next turn. Busy until it has: a message sent meanwhile
+   *  would wait behind it, and its answer would end that turn on the page. */
+  restartRepl(name: string): void {
+    if (this.sendCommand("restart_repl", name.toLowerCase())) this.s.beginWorking();
+  }
+
   addDir(path: string): void {
     if (!path) {
       this.s.addSysNote("Usage: /add-dir <path>.");
@@ -912,19 +1177,207 @@ export class Controller {
   transcript(fmt: "html" | "md"): void {
     const { sessionId } = this.s;
     if (!sessionId) return this.s.addSysNote("No active session.");
-    const a = document.createElement("a");
-    a.href = api.transcriptUrl(sessionId, fmt);
-    a.download = `transcript.${fmt}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    download(api.transcriptUrl(sessionId, fmt), `transcript.${fmt}`);
     this.s.addSysNote(`Downloading the transcript (${fmt}) to share.`);
+  }
+
+  /** The open chat as one zip, as the chat's Download in the sidebar gives it:
+   *  its transcript as a page and as Markdown, and what it made. */
+  downloadChat(): void {
+    const { sessionId } = this.s;
+    if (!sessionId) return this.s.addSysNote("No active session.");
+    download(api.sessionArchiveUrl(sessionId));
+  }
+
+  /** The transcript as it stands, to read in the canvas. */
+  openTranscript(): void {
+    const { sessionId } = this.s;
+    if (!sessionId) return this.s.addSysNote("No active session.");
+    this.s.pinDoc(api.transcriptViewUrl(sessionId), "Transcript", "transcript", false);
   }
 
   memory(): void {
     const { sessionId } = this.s;
     if (!sessionId) return this.s.addSysNote("No active session.");
-    this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory");
+    this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory", false);
+  }
+
+  // --- jobs -----------------------------------------------------------------
+
+  private jobsTimer: ReturnType<typeof setTimeout> | undefined;
+  // Readings of the jobs that failed one after the other.
+  private jobsMissed = 0;
+
+  // Whether the chat has room beside the overview, as last measured, and
+  // whether the overview stepped aside for want of it.
+  private panelFits = true;
+  private panelAside = false;
+
+  /** Show or hide the overview, which reads what only it shows. Turned on
+   *  where the chat has no room beside it, it lies over the chat. */
+  setPanel(open: boolean): void {
+    writeStored("local", PANEL_KEY, open ? "open" : "closed");
+    this.panelAside = false;
+    this.showPanel(open, open && !this.panelFits);
+  }
+
+  /** The room beside the chat changed. Where it runs out, the overview steps
+   *  aside rather than lie over the chat, and comes back once there is room. */
+  fitPanel(fits: boolean): void {
+    if (fits === this.panelFits) return;
+    this.panelFits = fits;
+    if (!fits && this.s.panelOpen && !this.s.panelOver) {
+      this.panelAside = true;
+      this.store.setState({ panelOpen: false });
+    } else if (fits && this.panelAside) {
+      this.panelAside = false;
+      this.showPanel(true, false);
+    } else if (fits && this.s.panelOver) {
+      this.store.setState({ panelOver: false });
+    }
+  }
+
+  private showPanel(open: boolean, over: boolean): void {
+    this.store.setState({ panelOpen: open, panelOver: over });
+    if (open) {
+      void this.refreshMcp();
+      void this.refreshJobs();
+    }
+  }
+
+  /** Read the session's jobs, and again in a while as long as one is going:
+   *  the panel and the top bar's count hold without a standing poll. */
+  async refreshJobs(): Promise<void> {
+    const { sessionId } = this.s;
+    if (!sessionId) return;
+    const read = await api.jobs(sessionId);
+    if (this.s.sessionId !== sessionId) return;
+    // A reading that fails leaves the list as it is: a job goes on while the
+    // server is busy. A few in a row, and the session is gone.
+    this.jobsMissed = read ? 0 : this.jobsMissed + 1;
+    const jobs = read ?? (this.jobsMissed <= 3 ? this.s.jobs : null);
+    this.store.setState({ jobs });
+    clearTimeout(this.jobsTimer);
+    const going = jobs?.jobs.some((job) => job.state === "running" || job.state === "queued");
+    if (jobs?.enabled && going) {
+      this.jobsTimer = setTimeout(() => void this.refreshJobs(), this.s.panelOpen ? 2000 : 5000);
+    }
+  }
+
+  /** Stop a job. Resolves to the server's reason when it could not, else null. */
+  async stopJob(jobId: string): Promise<string | null> {
+    const { sessionId } = this.s;
+    if (!sessionId) return null;
+    try {
+      await api.stopJob(sessionId, jobId);
+      return null;
+    } catch (e) {
+      return failureMessage(e, "Could not stop the job.");
+    } finally {
+      void this.refreshJobs();
+    }
+  }
+
+  // --- plugins --------------------------------------------------------------
+
+  // The sessions this page has asked to change the plugins of, until answered.
+  private pluginRequests = new Set<string>();
+  // The next reading of a change under way that no request here waits for.
+  private pluginsPoll: ReturnType<typeof setTimeout> | undefined;
+
+  /** The dialog reads the list as it opens (`refreshPlugins`). */
+  openPlugins(): void {
+    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    this.store.setState({ pluginsOpen: true });
+  }
+
+  closePlugins(): void {
+    this.store.setState({ pluginsOpen: false });
+  }
+
+  /** Read the session's plugins. False when the session did not answer. */
+  async refreshPlugins(): Promise<boolean> {
+    const { sessionId } = this.s;
+    if (!sessionId) return false;
+    const plugins = await api.plugins(sessionId);
+    if (plugins) this.showPlugins(sessionId, plugins);
+    return plugins !== null;
+  }
+
+  /** Show a session's plugins, and the change its server says is under way: one
+   *  this page asked for before a reconnect or a look at another chat, or the
+   *  agent's own. Read again until it ends, unless this page's own request is
+   *  there to say so. */
+  private showPlugins(sessionId: string, plugins: PluginsListing): void {
+    if (this.s.sessionId !== sessionId) return;
+    this.store.setState({ plugins });
+    if (plugins.changing === undefined) return; // an older server does not say
+    const mine = this.pluginRequests.has(sessionId);
+    // This page's own request may be read before the server has taken it up.
+    const changing = plugins.changing?.name ?? (mine ? this.s.pluginChanging : null);
+    const on = plugins.changing?.on ?? this.s.pluginChangeOn;
+    if (changing !== this.s.pluginChanging) {
+      this.store.setState({ pluginChanging: changing, pluginChangeOn: on, pluginChangeSlow: changing !== null });
+    } else if (on !== this.s.pluginChangeOn) {
+      this.store.setState({ pluginChangeOn: on });
+    }
+    clearTimeout(this.pluginsPoll);
+    if (changing && !mine) {
+      this.pluginsPoll = setTimeout(() => void this.refreshPlugins(), PLUGINS_POLL_MS);
+    }
+  }
+
+  /** Turn a plugin on or off for this session. Resolves to the server's reason
+   *  when the change was refused, else null. One at a time: each rebuilds the
+   *  session's agent, and one that brings packages can take minutes, while the
+   *  conversation goes on. A refusal is said in the conversation too, unless
+   *  the Plugins dialog asked (`shown`) and is there to show it; and not at all
+   *  once the page is on another chat. */
+  async changePlugin(name: string, on: boolean, shown = false): Promise<Refusal | null> {
+    const { sessionId } = this.s;
+    if (!sessionId) return this.refuse({ text: "No active session." }, shown);
+    if (this.s.pluginChanging) return this.refuse({ text: "Another plugin change is still under way." }, shown);
+    const label = this.s.plugins?.plugins.find((p) => p.name === name)?.label ?? name;
+    this.store.setState({ pluginChanging: name, pluginChangeOn: on });
+    this.pluginRequests.add(sessionId);
+    // Adding one whose packages are not prepared yet compiles them: minutes.
+    const slow = setTimeout(() => {
+      if (this.s.pluginChanging === name) this.store.setState({ pluginChangeSlow: true });
+    }, SLOW_CHANGE_MS);
+    try {
+      const plugins = await api.changePlugin(sessionId, name, on);
+      this.pluginRequests.delete(sessionId);
+      this.showPlugins(sessionId, plugins);
+      // A plugin brings skills and may start MCP servers: both lists moved.
+      void this.refreshSkills();
+      if (this.s.mcp) void this.refreshMcp();
+      return null;
+    } catch (e) {
+      this.pluginRequests.delete(sessionId);
+      if (this.s.sessionId !== sessionId) return null; // that chat's, not this one's
+      void this.refreshPlugins();
+      // The agent can do what the user was refused, and the page offers to ask it.
+      const agent = e instanceof ApiError && (e.detail as { agent?: unknown } | null)?.agent === true;
+      return this.refuse(
+        { text: failureMessage(e, "Could not change the plugins."), ask: agent ? `Add the ${label} plugin.` : undefined },
+        shown,
+        this.s.pluginChangeSlow,
+      );
+    } finally {
+      clearTimeout(slow);
+      // Another session opened meanwhile has its own.
+      if (this.s.sessionId === sessionId && this.s.pluginChanging === name) {
+        this.store.setState({ pluginChanging: null, pluginChangeSlow: false });
+      }
+    }
+  }
+
+  private refuse(refusal: Refusal, shown = false, late = false): Refusal {
+    if (late || !shown || !this.s.pluginsOpen) {
+      this.s.addSysNote(refusal.text, "warn", refusal.ask);
+      this.s.pinBottom();
+    }
+    return refusal;
   }
 
   // --- MCP servers ----------------------------------------------------------
@@ -1031,13 +1484,14 @@ export class Controller {
   }
 
   /** Load the context report for the open view. A stale answer (another session by
-   *  then) is dropped. */
-  async refreshContext(): Promise<void> {
+   *  then) is dropped. `quiet` for the overview, which reads it at every model
+   *  call without being asked: a failed reading is not said in the chat. */
+  async refreshContext(quiet = false): Promise<void> {
     const { sessionId } = this.s;
     if (!sessionId) return;
     const report = await api.context(sessionId);
     if (this.s.sessionId !== sessionId) return;
-    if (!report) return this.s.addSysNote("Could not read the context usage.", "warn");
+    if (!report) return quiet ? undefined : this.s.addSysNote("Could not read the context usage.", "warn");
     this.s.setContextView({ report });
   }
 
@@ -1075,11 +1529,11 @@ export class Controller {
 
   // --- session lifecycle ----------------------------------------------------
 
-  async resume(id: string, sim?: string): Promise<void> {
+  /** Reopen a chat. One in another project takes the page to that project. */
+  async resume(id: string, project?: string): Promise<void> {
     if (id === this.s.sessionId) return;
-    if (sim) this.store.setState({ sim });
     try {
-      await this.reenter(id);
+      await this.reenter(id, project);
     } catch (e) {
       // The page is still on the session it showed, socket and all.
       this.store.setState({ meta: "" });
@@ -1091,12 +1545,13 @@ export class Controller {
   // survives), otherwise resume it from disk (a fresh kernel). The new socket's
   // first message is the session as the server has it, a turn still running
   // included, and it replaces the page. Until the resume answers, the page stays
-  // on the session it shows, so a refused switch (the session is open in another
-  // tab) leaves that one working. Throws on failure; callers decide how to report it.
-  private async reenter(id: string): Promise<void> {
+  // on the session it shows, in the project it is in, so a refused switch (the
+  // session is open in another tab) leaves that one working, on its own model.
+  // Throws on failure; callers decide how to report it.
+  private async reenter(id: string, project?: string): Promise<void> {
     const seq = ++this.reenterSeq;
     const stale = () => seq !== this.reenterSeq; // a newer reenter superseded this one
-    const resuming = `resuming ${this.s.sim ?? ""}…`;
+    const resuming = "resuming…";
     this.store.setState({ meta: resuming });
     // A reattach answers at once, but a resume from disk prepares the Julia
     // environment first, which can take minutes after an update. Say so rather
@@ -1111,7 +1566,6 @@ export class Controller {
     let body: { session_id: string; kernel_restarted: boolean };
     try {
       body = await api.resumeSession(id, {
-        sim: this.s.sim || undefined,
         // No model: a session resumes on the one it last ran.
         // An older session reopened from the sidebar is brought up to date with
         // what the application has selected now, and pointed at where it listens
@@ -1123,12 +1577,20 @@ export class Controller {
       clearTimeout(slow);
       this.refreshVersions();
     }
+    // A chat in another project takes the page there with it: that project is
+    // read first, so the page moves at once.
+    const there =
+      project && project !== this.s.project ? await this.projectStart(project) : null;
     if (stale()) return;
     void this.refreshHistory(); // liveness is decided by now
     this.transport.close();
+    if (project && there) this.store.setState({ project, needsFolder: false, ...there });
     this.s.setSession(body.session_id, "");
     this.store.setState({ meta: "" });
-    this.arrivalNote = body.kernel_restarted === false ? REATTACHED_NOTE : RESTARTED_NOTE;
+    this.rememberPlace();
+    // A chat that was still live comes back as it was, a running turn included:
+    // nothing to say. One resumed from disk has lost its variables.
+    this.arrivalNote = body.kernel_restarted === false ? null : RESTARTED_NOTE;
     this.transport.open(body.session_id);
     this.flushQueuedPrompt();
   }
@@ -1177,8 +1639,97 @@ export class Controller {
     this.refreshHistory();
   }
 
+  /** Every listed project's chats, each marked with its project. */
   async refreshHistory(): Promise<void> {
-    this.s.setHistory(await api.history());
+    const projects = this.s.projects;
+    let chats: HistoryEntry[];
+    if (!projects.length) {
+      chats = await api.history(40);
+    } else {
+      const lists = await Promise.all(
+        projects.map(async (p) =>
+          (await api.history(40, this.workspaceOf(p.path))).map((h) => ({ ...h, project: p.path })),
+        ),
+      );
+      // The list of projects changed meanwhile: what changed it asks again.
+      if (projects !== this.s.projects) return;
+      chats = lists.flat();
+    }
+    this.followOthers(chats);
+    this.s.setHistory(chats.map((c) => (this.unseen.has(c.id) ? { ...c, unseen: true } : c)));
+  }
+
+  /** Follow the chats the page has left while they work: mark one that finishes
+   *  or stops at an approval, say so when the page is hidden, and look again in a
+   *  while as long as one still works. */
+  private followOthers(chats: HistoryEntry[]): void {
+    const others = chats.filter((c) => c.id !== this.s.sessionId);
+    for (const chat of others) {
+      if (!this.othersWorking.has(chat.id) || chat.working) continue;
+      this.unseen.add(chat.id);
+      this.notifyDone(
+        chat.waiting
+          ? `"${chat.title}" waits for your approval.`
+          : `The agent finished in "${chat.title}".`,
+      );
+    }
+    this.othersWorking = new Set(others.filter((c) => c.working).map((c) => c.id));
+    clearTimeout(this.othersPoll);
+    if (this.othersWorking.size) {
+      this.othersPoll = setTimeout(() => void this.refreshHistory(), OTHERS_POLL_MS);
+    }
+  }
+
+  // --- the chat list's own actions ---------------------------------------------
+
+  async renameSession(id: string, title: string): Promise<void> {
+    // Shown at once, so the row does not fall back to the old title meanwhile.
+    this.s.setHistory(this.s.history.map((h) => (h.id === id ? { ...h, title } : h)));
+    try {
+      await api.renameSession(id, title);
+    } catch (e) {
+      this.s.addSysNote(failureMessage(e, "Could not rename the chat."), "warn");
+    }
+    await this.refreshHistory();
+  }
+
+  /** Close a chat's session on the server. The chat stays: the open one stays on
+   *  the page too, and its next message resumes it. */
+  async stopSession(id: string): Promise<void> {
+    if (!(await this.letGo(id, () => api.stopSession(id), "Could not stop the session."))) return;
+    if (id === this.s.sessionId) {
+      // What the record holds, without a turn that was cut short or a request
+      // that waited for an answer.
+      const { messages } = await api.sessionMessages(id);
+      this.s.handle({ type: "snapshot", messages, turn: [], busy: false, model: this.s.model });
+      this.s.addSysNote("Session stopped. Send a message to resume it.");
+    }
+    await this.refreshHistory();
+  }
+
+  /** Delete a chat for good. The open one gives way to a new chat. */
+  async deleteSession(id: string): Promise<void> {
+    if (!(await this.letGo(id, () => api.deleteSession(id), "Could not delete the chat."))) return;
+    this.s.setHistory(this.s.history.filter((h) => h.id !== id));
+    if (id === this.s.sessionId) await this.newChat();
+    else await this.refreshHistory();
+  }
+
+  // The server only closes a session no connection holds, so the open chat's
+  // socket goes first, and comes back if the server refuses. A session that is
+  // already gone counts as done.
+  private async letGo(id: string, act: () => Promise<unknown>, failed: string): Promise<boolean> {
+    const open = id === this.s.sessionId;
+    if (open) this.transport.close();
+    try {
+      await act();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return true;
+      this.s.addSysNote(failureMessage(e, failed), "warn");
+      if (open) void this.reconnect();
+      return false;
+    }
+    return true;
   }
 
   // --- prompt history (↑/↓) -------------------------------------------------

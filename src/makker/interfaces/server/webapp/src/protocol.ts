@@ -76,9 +76,15 @@ export type ServerMessage =
       type: "artifact";
       url: string;
       mime?: string | null;
+      /** "step": a picture that stays small on the step of its call. */
+      kind?: string | null;
+      /** The file a shown picture is a copy of. */
+      source?: string | null;
       caption?: string | null;
       slot?: string | null;
       format?: string | null;
+      /** The tool call that made it: that call's step shows a picture small. */
+      tool_call_id?: string | null;
     }
   | {
       type: "viz";
@@ -97,6 +103,9 @@ export type ServerMessage =
        *  designed shape (the scale stage) instead of crushing it. */
       width?: number | null;
       height?: number | null;
+      tool_call_id?: string | null;
+      /** The file a page was copied from: a reply that links it opens the view. */
+      file?: string | null;
     }
   | { type: "popout_ready"; record: string; url: string | null; error?: string | null }
   /** A `refit` landed: the figure's real size now (the squash floor may have
@@ -130,6 +139,8 @@ export type ServerMessage =
       busy: boolean;
       /** The model the session runs; null for the server's default. */
       model: string | null;
+      /** Its approval mode: `ask`, `workspace` or `auto`. */
+      approval_mode?: string | null;
       /** Its context meter; null before an agent was built. */
       context?: ContextMeter | null;
       /** While busy: when the turn began, and when this was sent (epoch ms, the
@@ -138,11 +149,17 @@ export type ServerMessage =
       now?: number;
       /** Julia is still warming up; a `warm` message follows once it is done. */
       warming?: boolean;
+      /** The warm-up starts with Julia's packages being compiled (minutes). */
+      building?: boolean;
     }
   /** The warm-up a snapshot reported has ended. */
   | { type: "warm" }
+  /** A plugin change that waited for a turn was applied: read the plugins again. */
+  | { type: "plugins_changed" }
   /** A model switch took effect: the session now runs `model`. */
-  | { type: "model"; model: string | null };
+  | { type: "model"; model: string | null }
+  /** The session's approval mode changed; a turn that runs goes on in it. */
+  | { type: "approval_mode"; mode: string };
 
 export type ServerMessageType = ServerMessage["type"];
 
@@ -151,7 +168,11 @@ export type ClientMessage =
   | { type: "prompt"; text: string }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
-  | { type: "command"; command: "set_model" | "set_approval" | "add_dir" | "compact"; arg: string }
+  | {
+      type: "command";
+      command: "set_model" | "set_approval" | "add_dir" | "compact" | "restart_repl";
+      arg: string;
+    }
   /** Replay a recorded plot: revive its view in place, or serve an independent
    *  figure for a popout window (answered by `popout_ready`). `width`/`height`
    *  are an optional target the client measured (the stage, the popup window):
@@ -202,6 +223,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "ui",
   "popout_ready",
   "refit_done",
+  "approval_mode",
 ]);
 
 /** A `ui` action the client consumes internally (a history-refresh signal) instead

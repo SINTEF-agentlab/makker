@@ -2,6 +2,7 @@
 // things it says or shows (its tool calls and its reasoning) is one group: a single
 // line once it is done, with the steps one click away. Pure functions, unit-tested.
 
+import { decoded } from "./format";
 import type { ThreadItem } from "./store";
 import { argPreview } from "./toolPolicy";
 
@@ -15,12 +16,52 @@ export type Block =
 const isStep = (item: ThreadItem): item is Step => item.kind === "tool" || item.kind === "reasoning";
 const isPlan = (item: ThreadItem): boolean => item.kind === "tool" && item.name === "write_todos";
 
+// A picture in Markdown, as the server reads it: `![caption](file)`, the file
+// perhaps in `<>` or followed by a title.
+const LINKED = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/g;
+
+const asPath = (name: string): string =>
+  decoded(name.replace(/^file:\/\//i, "").replaceAll("\\", "/")).replace(/^\.\//, "");
+
+/** The picture cards whose file a reply of the same turn links. The reply shows
+ *  that picture where it discusses it, so the card steps back: the picture
+ *  stays small on the step of its call, and is large once. */
+function linkedCards(items: ThreadItem[]): Set<string> {
+  const folded = new Set<string>();
+  let cards: { id: string; source: string }[] = [];
+  let said: string[] = [];
+  const settle = () => {
+    // The replies are read only in a turn that has a card to step back.
+    const links = cards.length
+      ? said.flatMap((text) => [...String(text).matchAll(LINKED)].map((match) => asPath(match[1])))
+      : [];
+    for (const card of cards) {
+      if (links.some((link) => card.source === link || card.source.endsWith(`/${link}`))) {
+        folded.add(card.id);
+      }
+    }
+    cards = [];
+    said = [];
+  };
+  for (const item of items) {
+    if (item.kind === "user") settle();
+    else if (item.kind === "assistant") said.push(item.text);
+    else if (item.kind === "artifact-image" && item.source) {
+      cards.push({ id: item.id, source: asPath(item.source) });
+    }
+  }
+  settle();
+  return folded;
+}
+
 /** The thread as blocks: each run of consecutive steps is one group. An update
- *  to the plan is not a step: the plan shows it (see `currentPlan`). */
+ *  to the plan is not a step: the plan shows it (see `currentPlan`). A picture
+ *  card a reply took over is not a block (see `linkedCards`). */
 export function groupSteps(items: ThreadItem[]): Block[] {
   const blocks: Block[] = [];
+  const folded = linkedCards(items);
   for (const item of items) {
-    if (isPlan(item)) continue;
+    if (isPlan(item) || folded.has(item.id)) continue;
     const last = blocks[blocks.length - 1];
     if (!isStep(item)) blocks.push({ kind: "item", item });
     else if (last?.kind === "group") last.steps.push(item);
@@ -29,17 +70,30 @@ export function groupSteps(items: ThreadItem[]): Block[] {
   return blocks;
 }
 
+/** The group a running turn still adds to: the last one, even with notes after
+ *  it (a compaction, a warning), since a note does not end the steps under way. */
+export function openGroup(blocks: Block[]): Extract<Block, { kind: "group" }> | undefined {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    if (block.kind === "group") return block;
+    if (block.item.kind !== "sys-note") return undefined;
+  }
+  return undefined;
+}
+
 // What a tool did, for one call and for several. A tool not listed here reads
-// "Used <label>", so a tool an extension adds needs no entry.
+// "Used <label>", so a tool a plugin adds needs no entry.
 const DID: Record<string, [one: string, many: string]> = {
   read_file: ["Read a file", "Read {n} files"],
   grep: ["Searched", "Searched {n} times"],
   glob: ["Looked for files", "Looked for files {n} times"],
   ls: ["Listed a folder", "Listed {n} folders"],
   run_julia: ["Ran Julia", "Ran Julia {n} times"],
+  run_python: ["Ran Python", "Ran Python {n} times"],
   plot_julia: ["Made a plot", "Made {n} plots"],
   recapture_plot: ["Captured a plot", "Captured {n} plots"],
   close_plots: ["Closed plots", "Closed plots {n} times"],
+  show: ["Showed a file", "Showed {n} files"],
   execute: ["Ran a command", "Ran {n} commands"],
   write_file: ["Wrote a file", "Wrote {n} files"],
   edit_file: ["Edited a file", "Made {n} edits"],
@@ -48,7 +102,14 @@ const DID: Record<string, [one: string, many: string]> = {
   record_attempt: ["Recorded an attempt", "Recorded {n} attempts"],
   write_report: ["Wrote a report", "Wrote {n} reports"],
   reset_julia: ["Restarted Julia", "Restarted Julia {n} times"],
+  reset_python: ["Restarted Python", "Restarted Python {n} times"],
   remember: ["Saved a note", "Saved {n} notes"],
+  start_job: ["Started a job", "Started {n} jobs"],
+  list_jobs: ["Checked the jobs", "Checked the jobs {n} times"],
+  wait_job: ["Waited for a job", "Waited for jobs {n} times"],
+  stop_job: ["Stopped a job", "Stopped {n} jobs"],
+  add_plugin: ["Added a plugin", "Added {n} plugins"],
+  remove_plugin: ["Removed a plugin", "Removed {n} plugins"],
 };
 
 /** The MCP server a tool belongs to: `mcp__<server>__<tool>` (see `mcp_servers.py`). */
@@ -118,6 +179,17 @@ export function liveActivity(steps: Step[]): { label: string; what: string; step
     return { label: "Thinking", what: snippet(lines[lines.length - 1] ?? "") };
   }
   return { label: "Working", what: "" };
+}
+
+/** When the agent last finished a call this turn, or null before its first. */
+export function lastDone(items: ThreadItem[]): number | null {
+  let latest: number | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind === "user") break;
+    if (item.kind === "tool" && item.endedAt != null) latest = Math.max(latest ?? 0, item.endedAt);
+  }
+  return latest;
 }
 
 export interface Todo {

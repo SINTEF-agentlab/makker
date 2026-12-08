@@ -1,8 +1,9 @@
-/* App frame: the three panes (sidebar, conversation column, canvas), the top bar,
-   the sidebar, and the canvas chrome. Structure and positioning only; the content
-   inside the conversation and canvas is styled in chat.css. */
+/* App frame: the panes (sidebar, conversation column, overview, canvas), the top
+   bar, the sidebar, and the canvas chrome. Structure and positioning only; the
+   content inside the conversation and canvas is styled in chat.css. */
 
-/* Two-pane workspace: conversation (left, flexes) + canvas (right, closable). */
+/* The workspace: the conversation and the overview beside it (flexes), then the
+   canvas (right, closable). */
 .workspace {
   position: relative;
   display: flex;
@@ -18,13 +19,46 @@
   left: 0.7rem;
   z-index: 80;
 }
-.sidebar-toggle:hover {
+.sidebar-toggle:hover,
+.panel-toggle:hover {
   background: var(--surface-2);
   color: var(--text);
 }
-.app {
+/* A panel's button is lit while its panel shows. */
+.sidebar-toggle.on,
+.panel-toggle.on {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+/* The overview's button mirrors the sidebar's: at the right end of the chat's
+   top row, left of the canvas, where it stays whether the overview shows or not,
+   so it can be clicked on and off without moving the pointer. Over the overview's
+   head when it shows, and otherwise over room kept free in the top bar. */
+.panel-toggle {
+  position: absolute;
+  top: calc((var(--bar-h) - 30px) / 2);
+  right: 0.7rem;
+  z-index: 80;
+}
+.main:not(:has(> .session-panel)) .topbar {
+  padding-right: calc(0.7rem + 30px + 0.6rem);
+}
+/* The conversation and the overview, which takes its room from the conversation
+   as the canvas does. App.tsx mirrors the widths: where the conversation would
+   be left less than its least, the overview steps aside. */
+.main {
   flex: 1 1 0;
   min-width: 320px; /* never let the canvas squeeze the conversation away */
+  display: flex;
+  position: relative;
+  height: 100vh;
+}
+.main:has(> .session-panel:not(.over)) {
+  min-width: calc(320px + 18rem);
+}
+.app {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -77,16 +111,45 @@
   border-radius: 3px;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 50%, #22d3ee));
 }
-/* This folder's simulator, shown as a static chip (one folder = one simulator). */
-.sim-chip {
-  font-size: 0.76rem;
-  font-weight: 600;
+/* What the session works with: quiet words after the name, set off by a rule.
+   As a button (the session's plugins) it opens their menu, like the model's
+   name under the message box. */
+.brand-rule {
+  flex: none;
+  width: 1px;
+  height: 0.95rem;
+  margin: 0 -0.35rem 0 0;
+  background: var(--border);
+}
+.works-with {
+  min-width: 0;
+  padding: 0.2rem 0.45rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
   color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0.2rem 0.6rem;
+  font-size: 0.82rem;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.works-with:hover,
+button.works-with:focus-visible,
+button.works-with[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.panel-toggle .count {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  line-height: 1.3;
+  padding: 0 0.3rem;
+  font-variant-numeric: tabular-nums;
 }
 .meta {
   flex: 1;
@@ -105,6 +168,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+}
+.views-btn svg {
+  width: 15px;
+  height: 15px;
 }
 .views-btn .count {
   background: var(--accent);
@@ -147,8 +214,10 @@
 
 /* ---- Sidebar: collapsible session history, full height ---- */
 .sidebar {
-  flex: 0 0 256px;
-  width: 256px;
+  /* Gives way, down to its narrowest, before the conversation or the canvas has to. */
+  flex: 0 1 var(--sidebar-w);
+  width: var(--sidebar-w);
+  min-width: 200px;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -162,7 +231,33 @@
 .sidebar.collapsed {
   flex-basis: 0;
   width: 0;
+  min-width: 0;
   border-right: 0;
+}
+/* A column of its own that takes no room, so it sits on the sidebar's real edge
+   also when a narrow window has squeezed the sidebar below the width asked for. */
+.sidebar-grip {
+  position: relative;
+  flex: 0 0 7px;
+  margin: 0 -3px 0 -4px;
+  cursor: col-resize;
+  z-index: 5; /* under a dialog's backdrop, and under the canvas when that overlays */
+}
+.sidebar-grip:hover,
+.sidebar-grip.dragging,
+.sidebar-grip:focus-visible {
+  background: linear-gradient(to left, transparent, var(--accent-soft));
+  outline: none;
+}
+.sidebar-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.sidebar-resizing .sidebar {
+  transition: none;
+}
+.sidebar-resizing iframe {
+  pointer-events: none;
 }
 .sidebar-closed .topbar {
   padding-left: calc(0.7rem + 30px + 0.8rem);
@@ -172,7 +267,7 @@
   height: var(--bar-h);
   border-bottom: 1px solid var(--border);
 }
-/* A row like the chats below it; more of these will join it. */
+/* A row like the chats below it: New chat, and the dialogs after it. */
 .sidebar-new {
   display: flex;
   align-items: center;
@@ -242,22 +337,240 @@
   font-size: 0.82rem;
   padding: 0.5rem 0.6rem;
 }
+/* A chat's row: the chat itself, and a menu button that shows when the row is
+   pointed at, has the keyboard's focus, or has its menu open. */
 .history-item {
-  display: block;
-  width: 100%;
+  position: relative;
+  display: flex;
+  border-radius: 9px;
+  margin-bottom: 0.1rem;
+}
+.history-item:hover,
+.history-item:has(:focus-visible),
+.history-item:has([aria-expanded="true"]),
+.project-row:hover,
+.project-row:has(:focus-visible),
+.project-row:has(.project-act[aria-expanded="true"]) {
+  background: var(--surface-2);
+}
+.history-item.current {
+  background: var(--accent-soft);
+}
+.history-open {
+  flex: 1;
+  min-width: 0;
   text-align: left;
   border: 0;
   background: transparent;
   border-radius: 9px;
   padding: 0.45rem 0.6rem;
-  cursor: pointer;
-  margin-bottom: 0.1rem;
+  /* A button's own, said here for the row that is being renamed (not a button). */
+  font-size: 0.85rem;
+  line-height: normal;
 }
-.history-item:hover {
+.history-more {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+.history-item:hover .history-more,
+.history-more:focus-visible,
+.history-more[aria-expanded="true"],
+.project-row:hover .project-act,
+.project-act:focus-visible,
+.project-act[aria-expanded="true"] {
+  opacity: 1;
+}
+/* The title makes room for the button only while it shows. */
+.history-item:hover .history-open,
+.history-item:has(.history-more:focus-visible) .history-open,
+.history-item:has([aria-expanded="true"]) .history-open {
+  padding-right: 2.1rem;
+}
+/* A project: a folder's name that folds its chats away, and what can be done
+   with it, shown as a chat's menu button is. */
+.project-row {
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+  margin-top: 0.15rem;
+}
+.project-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.3rem 0.4rem 0.45rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+}
+.project-row.current .project-open {
+  color: var(--text);
+}
+.project-open svg {
+  transition: transform 0.12s;
+}
+.project-open[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.project-open svg,
+.project-add svg,
+.open-folder-item svg {
+  flex: none;
+}
+.project-act {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-right: 0.2rem;
+  opacity: 0;
+}
+/* Without a pointer to show them, a chat's and a project's buttons always show. */
+@media (hover: none) {
+  .history-more,
+  .project-act {
+    opacity: 1;
+  }
+  .history-open {
+    padding-right: 2.1rem;
+  }
+}
+/* Quiet rows that do something: show a project's other chats, open a folder. */
+.project-more,
+.project-add {
+  width: 100%;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+}
+.project-more:hover,
+.project-add:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.project-more {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.78rem;
+}
+.project-chats {
+  margin: 0 0 0.35rem 1.05rem;
+  padding-left: 0.3rem;
+  border-left: 1px solid var(--border);
+}
+.project-add {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+/* "Open folder": the path, and the folders it can go on to. */
+.open-folder {
+  width: min(34rem, calc(100vw - 2rem));
+}
+.open-folder-path {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+.open-folder-path:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.open-folder-list {
+  height: 13rem;
+  margin-top: 0.5rem;
+  overflow-y: auto;
+}
+.open-folder-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.open-folder-item:hover,
+.open-folder-item:focus-visible {
   background: var(--surface-2);
 }
-.history-item.current {
-  background: var(--accent-soft);
+.open-folder-error {
+  margin: 0.5rem 0 0;
+  color: var(--danger);
+  font-size: 0.82rem;
+}
+/* The title as a field, laid over the title's line so the row keeps its height. */
+.history-item.renaming .h-title {
+  position: relative;
+}
+.history-item.renaming .h-title-text {
+  visibility: hidden;
+}
+.history-rename {
+  position: absolute;
+  inset: -3px auto -3px -0.35rem;
+  width: calc(100% + 0.7rem);
+  padding: 0 0.3rem;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+/* A menu laid over the page by its button (see Menu.tsx), which places it. */
+.model-menu.menu-over {
+  position: fixed;
+  bottom: auto;
+  right: auto;
+  z-index: 45; /* over the canvas when that overlays, under a dialog */
+  min-width: 9rem;
+}
+.menu-over .model-row {
+  padding-left: 0.8rem;
+}
+.model-row.danger,
+.btn.danger {
+  color: var(--danger);
+}
+.confirm-dialog {
+  width: 400px;
+}
+.confirm-text {
+  margin: 0.6rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
 }
 .h-title {
   display: flex;
@@ -282,6 +595,21 @@
   height: 7px;
   border-radius: 50%;
   background: var(--live);
+}
+/* A chat the page has left: still working, stopped at an approval, finished. */
+.h-live.working {
+  animation: blink 1.4s ease-in-out infinite;
+}
+.h-live.waiting {
+  background: #f59e0b;
+}
+.h-live.unseen {
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .h-live.working {
+    animation: none;
+  }
 }
 .h-meta {
   font-size: 0.72rem;
@@ -428,7 +756,8 @@
 /* Direct children only: a plot's iframe lives inside its stage (below), which
    does its own sizing; these rules are for bare panels (images, custom kinds). */
 .canvas-body > iframe,
-.canvas-body > img {
+.canvas-body > img,
+.canvas-body > video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -437,7 +766,8 @@
   display: none;
   background: #fff;
 }
-.canvas-body > img {
+.canvas-body > img,
+.canvas-body > video {
   object-fit: contain;
   padding: 1rem;
   /* Image views (posters, snapshots) sit on the theme backdrop like staged
@@ -445,7 +775,8 @@
   background: var(--bg);
 }
 .canvas-body > iframe.active,
-.canvas-body > img.active {
+.canvas-body > img.active,
+.canvas-body > video.active {
   display: block;
 }
 /* The stage: where a figure sits in the panel. In "scale" mode the frame is the
@@ -492,6 +823,83 @@
 body.canvas-resizing iframe {
   pointer-events: none;
 }
+/* A file: its text as a reply or a step shows text, filling the panel. */
+.canvas-file {
+  position: absolute;
+  inset: 0;
+  padding: 1rem 1.2rem;
+  overflow: auto;
+}
+.canvas-file .markdown {
+  max-width: var(--maxw);
+}
+.canvas-file .tool-code {
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  tab-size: 4;
+}
+.canvas-file .file-mode {
+  float: right;
+  margin: 0 0 0.4rem 0.8rem;
+}
+/* The project folder's tree: a row per entry, a folder's entries under it. */
+.file-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.file-tree .file-tree {
+  padding-left: 1rem;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 7px;
+  padding: 0.22rem 0.4rem;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+}
+.file-row:hover {
+  background: var(--surface-2);
+}
+.file-twist {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+  transition: transform 0.1s;
+}
+.file-twist.open {
+  transform: rotate(90deg);
+}
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.file-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 0.22rem 0.4rem 0.22rem 1.7rem;
+}
 .canvas-empty {
   position: absolute;
   inset: 0;
@@ -521,15 +929,23 @@ body.canvas-resizing iframe {
 /* On a narrow screen the sidebar overlays the conversation instead of squeezing it. */
 @media (max-width: 760px) {
   .sidebar {
+    --sidebar-w: 256px;
     position: absolute;
     z-index: 70;
     box-shadow: var(--shadow);
+  }
+  .sidebar-grip {
+    display: none;
   }
 }
 /* Medium and narrow screens: three columns get cramped, so the canvas overlays the
    conversation (full width on a phone, a wide panel on a laptop). The grip is hidden
    since there is nothing to resize against. */
 @media (max-width: 1024px) {
+  /* The overview's button is over the canvas's head then. */
+  .canvas-head {
+    padding-right: calc(0.7rem + 30px + 0.6rem);
+  }
   .canvas {
     position: fixed;
     inset: 0 0 0 auto;
@@ -557,8 +973,9 @@ body.canvas-resizing iframe {
   background: #00000055;
   backdrop-filter: blur(2px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a dialog no wider than a narrow window */
   place-items: center;
-  z-index: 50;
+  z-index: 90; /* over everything, the sidebar of a narrow window included */
   padding: 1rem;
 }
 
@@ -752,9 +1169,10 @@ body.canvas-resizing iframe {
   width: 7.5rem;
 }
 
-/* --- Skills dialog -------------------------------------------------------- */
-/* Built like the model list: a search, small group titles, plain rows. The list
-   and the form share one frame size, so switching between them moves nothing. */
+/* --- The list dialogs: Skills, Plugins, MCP servers ------------------------- */
+/* Built like the model list: small group titles and plain rows that open in
+   place (components/Listing.tsx). The list and the form behind Add share one
+   frame size, so switching between them moves nothing. */
 
 .modal.skills-dialog {
   width: 580px;
@@ -780,9 +1198,6 @@ body.canvas-resizing iframe {
   margin-left: -0.4rem;
 }
 
-.skills-add {
-  position: relative;
-}
 .skills-add-btn {
   display: inline-flex;
   align-items: center;
@@ -798,15 +1213,9 @@ body.canvas-resizing iframe {
     background 0.12s,
     color 0.12s;
 }
-.skills-add-btn:hover,
-.skills-add-btn[aria-expanded="true"] {
+.skills-add-btn:hover {
   background: var(--surface-2);
   color: var(--text);
-}
-.model-menu.skills-add-menu {
-  top: calc(100% + 0.3rem);
-  bottom: auto;
-  min-width: 15rem;
 }
 
 .skills-list {
@@ -863,6 +1272,11 @@ body.canvas-resizing iframe {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* An open row shows the whole line. */
+.mcp-server.open .skill-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .skill-row.off .skill-name {
   color: var(--muted);
 }
@@ -871,21 +1285,28 @@ body.canvas-resizing iframe {
   font-size: 0.75rem;
   color: var(--muted);
 }
-.skill-note.warn {
+.skill-note.warn,
+.panel-detail.warn,
+.panel-sub .warn {
   color: #b45309;
 }
-.skill-delete {
+/* A row's icon button that shows when the row is pointed at: a list's delete,
+   the overview's restart or download. */
+.skill-delete,
+.panel-row-action {
   flex: none;
   display: inline-grid;
   place-items: center;
   width: 1.6rem;
   height: 1.6rem;
-  padding: 0;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--muted);
   opacity: 0;
+}
+.skill-delete {
+  padding: 0;
 }
 .skill-row:hover .skill-delete,
 .skill-delete:focus-visible {
@@ -908,7 +1329,7 @@ body.canvas-resizing iframe {
   color: var(--text);
 }
 .skill-text-btn.danger {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .switch {
@@ -941,6 +1362,10 @@ body.canvas-resizing iframe {
 .switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.switch:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .skills-error {
@@ -1035,14 +1460,34 @@ body.canvas-resizing iframe {
   opacity: 0.5;
   cursor: default;
 }
+/* The other ways to add one, ahead of the fields that write it. */
+.add-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 
-/* --- MCP servers dialog ---------------------------------------------------- */
-/* The skills dialog's frame and rows; a row opens in place to show its tools. */
+/* A row's details, and the notes and actions under a list. */
 
 .mcp-note {
   margin: 0.4rem 0 0;
   color: var(--muted);
   font-size: 0.8rem;
+}
+.job-log {
+  /* Reversed, so it opens on its end and stays there as lines arrive. */
+  display: flex;
+  flex-direction: column-reverse;
+  margin: 0.3rem 0 0;
+  max-height: 14rem;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .mcp-foot {
   display: flex;
@@ -1092,6 +1537,26 @@ body.canvas-resizing iframe {
   font-family: var(--mono);
   font-size: 0.74rem;
 }
+.plugin-needs {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+.plugin-needs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+.plugin-how {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.plugin-needs code {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
 .mcp-allow {
   display: flex;
   align-items: center;
@@ -1101,10 +1566,11 @@ body.canvas-resizing iframe {
 }
 
 @media (prefers-color-scheme: dark) {
-  .skill-note.warn {
+  .skill-note.warn,
+  .panel-detail.warn,
+  .panel-sub .warn {
     color: #f59e0b;
   }
-  .skill-text-btn.danger,
   .skills-error {
     color: #f87171;
   }
@@ -1133,6 +1599,10 @@ body.canvas-resizing iframe {
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow);
+}
+/* The parts' colours, for the view and for the overview's context. */
+.ctx-view,
+.session-panel {
   --part-system: #2a78d6;
   --part-tools: #eb6834;
   --part-skills: #1baf7a;
@@ -1145,7 +1615,8 @@ body.canvas-resizing iframe {
   --part-track: var(--surface-2);
 }
 @media (prefers-color-scheme: dark) {
-  .ctx-view {
+  .ctx-view,
+  .session-panel {
     --part-system: #3987e5;
     --part-tools: #d95926;
     --part-skills: #199e70;
@@ -1292,7 +1763,8 @@ body.canvas-resizing iframe {
   transform: rotate(-45deg);
   transition: transform 0.15s;
 }
-.ctx-expand[aria-expanded="true"] .ctx-chevron {
+.ctx-expand[aria-expanded="true"] .ctx-chevron,
+.panel-legend-btn[aria-expanded="true"] .ctx-chevron {
   transform: rotate(45deg);
 }
 .ctx-table tr.ctx-detail td {
@@ -1482,4 +1954,334 @@ body.canvas-resizing iframe {
   color: var(--muted);
   font-size: 0.85rem;
   padding: 0.5rem;
+}
+
+/* ---- The overview: what the chat works in and with, at its right ---- */
+.session-panel {
+  flex: 0 0 18rem;
+  width: 18rem;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+}
+.panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--bar-h);
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.panel-head h2 {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.3rem 0 1rem;
+}
+.panel-part {
+  padding: 0.7rem 0.75rem 0.6rem;
+}
+.panel-part + .panel-part {
+  border-top: 1px solid var(--border);
+}
+/* A part's name, quiet, and a figure on it at the right. */
+.panel-part-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.25rem 0.3rem;
+}
+.panel-part-head h3 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.panel-aside {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* A row: an icon, a name and a word on it, the whole a button to the thing. */
+.panel-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+}
+.panel-row:has(> button.panel-row-main:hover, > a.panel-row-main:hover, > .panel-row-action:hover) {
+  background: var(--surface-2);
+}
+.panel-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.28rem 0.25rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+}
+button.panel-row-main,
+a.panel-row-main {
+  cursor: pointer;
+}
+.panel-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 1.35em;
+  color: var(--muted);
+}
+.panel-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.panel-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.panel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel-name.wrap {
+  white-space: normal;
+}
+.panel-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.panel-detail {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+/* What a row does besides lead to its thing, shown when it is pointed at. */
+.panel-row-action {
+  margin-right: 0.1rem;
+}
+.panel-row:hover .panel-row-action,
+.panel-row-action:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .panel-row-action {
+    opacity: 1;
+  }
+}
+.panel-row-action:hover:not(:disabled) {
+  color: var(--text);
+}
+.panel-row-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* A REPL's or a job's state: going, starting or idle. */
+.panel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.panel-dot.on {
+  background: var(--live);
+}
+.panel-dot.starting {
+  background: var(--accent);
+  animation: panel-pulse 1.4s ease-in-out infinite;
+}
+@keyframes panel-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-dot.starting {
+    animation: none;
+  }
+}
+/* A quiet word that does something: compact, stop. */
+.panel-text-btn {
+  flex: none;
+  padding: 0.15rem 0.45rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+}
+.panel-text-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.panel-text-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.panel-more {
+  display: block;
+  margin-top: 0.1rem;
+  padding: 0.2rem 0.25rem 0.2rem calc(0.25rem + 16px + 0.55rem);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  text-align: left;
+}
+.panel-more:hover {
+  color: var(--text);
+}
+.panel-note {
+  margin: 0.15rem 0.25rem 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+/* A job's command in two lines; the whole of it on its tooltip. */
+.panel-command {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+}
+/* The context: its bar, what fills it, and what is left. */
+.session-panel .ctx-bar-wrap {
+  margin: 0.15rem 0.25rem 0.55rem;
+}
+.panel-legend {
+  list-style: none;
+  margin: 0 0.25rem;
+  padding: 0;
+  font-size: 0.78rem;
+}
+.panel-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.08rem 0;
+}
+.panel-legend .panel-name {
+  flex: 1;
+}
+.panel-legend .ctx-swatch {
+  margin: 0;
+}
+.panel-legend > li {
+  flex-wrap: wrap;
+}
+/* A part that opens: the tool results to their largest, the memory, the skills. */
+.panel-legend-btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.panel-legend-btn .panel-name {
+  flex: 0 1 auto;
+}
+.panel-legend-btn:hover .panel-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.panel-largest {
+  flex-basis: 100%;
+  min-width: 0;
+  list-style: none;
+  margin: 0.1rem 0 0.25rem;
+  padding: 0 0 0 1.05rem;
+  color: var(--muted);
+}
+.panel-num {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0.35rem 0 0 0.25rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.panel-meter {
+  height: 6px;
+  margin: 0.15rem 0.25rem 0.3rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.panel-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.panel-dot.warn,
+.panel-meter.warn span {
+  background: #d97706;
+}
+.panel-meter.high span {
+  background: var(--danger);
+}
+/* A job opens on its command and the end of its output. */
+.panel-job.open {
+  margin-bottom: 0.3rem;
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.panel-job.going .panel-detail {
+  color: var(--accent);
+}
+.panel-job-detail {
+  padding: 0 0.25rem 0.4rem calc(16px + 0.55rem);
+}
+/* Turned on where the chat has no room beside it, it lies over the chat. */
+.session-panel.over {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 60;
+  width: min(18rem, 100%);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }

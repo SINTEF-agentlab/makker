@@ -12,7 +12,8 @@ describe("argPreview", () => {
   });
 
   it("shows a path as its last two segments", () => {
-    expect(argPreview({ file_path: "/Users/me/pkg/examples/wells_intro.jl" })).toBe("examples/wells_intro.jl");
+    expect(argPreview({ file_path: "/Users/me/pkg/examples/wells_intro.jl" })).toBe("…/examples/wells_intro.jl");
+    expect(shortPath("Q:\\scratch\\note.txt")).toBe("…/scratch/note.txt");
     expect(shortPath("a.jl")).toBe("a.jl");
   });
 

@@ -3,15 +3,17 @@
 // and any pending approval. Keeps the view pinned to the bottom while streaming
 // unless the user has scrolled up to read.
 
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useController, useSel } from "../context";
-import { currentPlan, groupSteps, isRunning, type Block, type Step } from "../steps";
+import { currentPlan, groupSteps, isRunning, lastDone, openGroup, type Block, type Step } from "../steps";
+import type { ThreadItem } from "../store";
 import { Approval } from "./Approval";
 import { ErrorBoundary } from "./ErrorBoundary";
 import {
   ArtifactFileCard,
   ArtifactImageCard,
+  ArtifactVideoCard,
   AssistantMessage,
   ErrorCard,
   HelpCard,
@@ -26,29 +28,28 @@ import {
 
 const NO_STEPS: Step[] = [];
 
+// What the server offers in a folder with no plugins, for when it offers none.
 const DEFAULT_EXAMPLES = [
-  "Set up a small simulation and show me the interactive result.",
-  "Plot the results from the run.",
-  "Give me a quick tour of what this simulator can do.",
+  "Look at the files in this folder and tell me what is here.",
+  "Fit a curve to noisy data and show the fit with its residuals.",
+  "Solve the 1D heat equation numerically and plot how the temperature evolves.",
 ];
 
 const DEFAULT_TAGLINE =
-  "Ask a question or describe a task. The agent runs the simulator, writes and runs Julia, and shows results here.";
+  "Ask a question or describe a task. The agent runs your simulators and tools, writes and runs code, and shows results here.";
 
 function Welcome() {
-  const sim = useSel((s) => s.sim);
-  const details = useSel((s) => s.simDetails);
+  const welcome = useSel((s) => s.welcome);
   const branding = useSel((s) => s.branding);
   const busy = useSel((s) => s.busy);
   const controller = useController();
-  const d = sim ? details[sim] : undefined;
-  // An installed capability speaks for the whole session, so it names the screen
-  // and sets its starter prompts ahead of the simulator underneath it.
-  const display = branding?.display_name || d?.display_name || sim;
+  // An installed application speaks for the whole session, so it names the
+  // screen and sets its starter prompts ahead of the project's plugins.
+  const display = branding?.display_name || welcome?.display_name;
   const tagline = branding?.tagline || DEFAULT_TAGLINE;
   const prompts =
     (branding?.examples?.length && branding.examples) ||
-    (d?.examples?.length && d.examples) ||
+    (welcome?.examples?.length && welcome.examples) ||
     DEFAULT_EXAMPLES;
   return (
     <div className="welcome">
@@ -77,10 +78,12 @@ const ThreadItemView = memo(function ThreadItemView({ item }: { item: Item }) {
       return <VizChip viewId={item.viewId} title={item.title} viewKind={item.viewKind} />;
     case "artifact-image":
       return <ArtifactImageCard url={item.url} title={item.title} />;
+    case "artifact-video":
+      return <ArtifactVideoCard url={item.url} title={item.title} />;
     case "artifact-file":
       return <ArtifactFileCard url={item.url} caption={item.caption} />;
     case "sys-note":
-      return <SysNote text={item.text} level={item.level} />;
+      return <SysNote text={item.text} level={item.level} ask={item.ask} />;
     case "ui-note":
       return <UiNote action={item.action} payload={item.payload} />;
     case "error":
@@ -90,9 +93,42 @@ const ThreadItemView = memo(function ThreadItemView({ item }: { item: Item }) {
   }
 });
 
+// How long a reply's text may rest before the status line comes back under it.
+const STILL_MS = 3000;
+
+/** Whether the reply is arriving: the newest thing in the thread is text still
+ *  growing, which shows its own progress. And when text last arrived, which the
+ *  status line is timed from once the text rests. A thread laid down anew (a
+ *  reconnect, or another chat) brings its text at once: that is not when it came. */
+function useWriting(items: ThreadItem[], liveId: string | null): { writing: boolean; at: number | null } {
+  const last = items[items.length - 1];
+  const text = last?.kind === "assistant" && last.id === liveId ? last.text : null;
+  // Items keep their ids as a thread grows; one laid down anew has new ones.
+  const thread = items[0]?.id ?? null;
+  const shown = useRef(thread);
+  const [at, setAt] = useState<number | null>(null);
+  const [resting, setResting] = useState(false);
+  useEffect(() => {
+    if (shown.current !== thread) {
+      shown.current = thread;
+      setAt(null);
+      setResting(true);
+      return;
+    }
+    if (text === null) return;
+    setAt(Date.now());
+    setResting(false);
+    const timer = window.setTimeout(() => setResting(true), STILL_MS);
+    return () => window.clearTimeout(timer);
+  }, [text, thread]);
+  return { writing: text !== null && !resting, at };
+}
+
 export function Thread() {
   const items = useSel((s) => s.items);
   const busy = useSel((s) => s.busy);
+  const turnStartedAt = useSel((s) => s.turnStartedAt);
+  const liveAssistantId = useSel((s) => s.liveAssistantId);
   const pending = useSel((s) => s.pending);
   const bottomPin = useSel((s) => s.bottomPin);
   const blocks = useMemo(() => groupSteps(items), [items]);
@@ -101,9 +137,15 @@ export function Thread() {
   const started = items.some((item) => item.kind === "user");
   // While the turn runs, the steps still under way belong to the status line at
   // the bottom; a group shows them once they are done.
-  const last = blocks[blocks.length - 1];
-  const live = busy && last?.kind === "group" ? last.steps : NO_STEPS;
+  const last = openGroup(blocks);
+  const live = busy && last ? last.steps : NO_STEPS;
   const plan = useMemo(() => (busy ? currentPlan(items) : null), [busy, items]);
+  const { writing, at } = useWriting(items, liveAssistantId);
+  // The line says how long the agent has been at what it does now: since the
+  // turn began, its last call ended, or its text last arrived, whichever is last.
+  const done = useMemo(() => lastDone(items), [items]);
+  const marks = [turnStartedAt, done, at].filter((t): t is number => t != null);
+  const since = busy && marks.length ? Math.max(...marks) : null;
 
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -152,8 +194,9 @@ export function Thread() {
         })}
         {busy ? (
           <ErrorBoundary what="item">
+            {/* Under the steps it continues; not under a reply still arriving. */}
+            {writing ? null : <Status steps={live} since={since} />}
             {plan ? <Plan todos={plan} /> : null}
-            <Status steps={live} />
           </ErrorBoundary>
         ) : null}
         {pending ? <Approval /> : null}

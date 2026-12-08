@@ -1,12 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api, type HistoryEntry } from "./api";
+import { api, ApiError, type HistoryEntry } from "./api";
 import { registerPanel } from "./canvas/registry";
 import { Canvas } from "./components/Canvas";
 import { Composer } from "./components/Composer";
 import { MoreModels } from "./components/Models";
 import { Sidebar } from "./components/Sidebar";
+import { SIDEBAR_W_KEY, SidebarGrip } from "./components/SidebarGrip";
 import { Thread } from "./components/Thread";
 import type { ServerMessage } from "./protocol";
 import { renderWithStore } from "./test/util";
@@ -213,6 +214,32 @@ describe("composer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(stop).toHaveBeenCalled();
   });
+
+  it("shows the approval mode, and changes it from its menu", () => {
+    const { store, controller } = renderWithStore(<Composer />);
+    const change = vi.spyOn(controller, "setApproval").mockImplementation(() => {});
+    expect(screen.queryByRole("button", { name: /^Approval/ })).toBeNull(); // no session says yet
+
+    act(() => store.setState({ approvalMode: "ask" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approval: Ask" }));
+    const items = within(screen.getByRole("menu", { name: "Approval" })).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "AskAsks before edits and shell commands",
+      "Accept editsEdits files in the project without asking",
+      "AutoNever asks",
+    ]);
+    expect(items.map((item) => item.querySelectorAll("svg").length)).toEqual([1, 0, 0]);
+
+    fireEvent.click(items[0]); // the mode it is in: nothing to change
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Approval: Ask" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Auto/ }));
+    expect(change).toHaveBeenCalledExactlyOnceWith("auto");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    act(() => store.setState({ approvalMode: "auto" }));
+    expect(screen.getByRole("button", { name: "Approval: Auto" })).toHaveTextContent("Auto");
+  });
 });
 
 describe("context ring and view", () => {
@@ -347,12 +374,11 @@ describe("Thread rendering", () => {
     expect(screen.queryByText(/What would you like to explore/)).toBeNull();
   });
 
-  it("lets an installed capability name the welcome screen and set its prompts", () => {
+  it("lets an installed plugin name the welcome screen and set its prompts", () => {
     const { store } = renderWithStore(<Thread />);
     act(() =>
       store.getState().setConfig({
-        sim: "jutuldarcy",
-        simDetails: { jutuldarcy: { display_name: "JutulDarcy", examples: ["Sim prompt."] } },
+        welcome: { display_name: "JutulDarcy", examples: ["Sim prompt."] },
         branding: { display_name: "MyApp", tagline: "Build a model.", examples: ["Build the model."] },
       }),
     );
@@ -362,12 +388,11 @@ describe("Thread rendering", () => {
     expect(screen.queryByText("Sim prompt.")).toBeNull();
   });
 
-  it("falls back to the simulator when nothing is branded", () => {
+  it("names the project's plugins when nothing is branded", () => {
     const { store } = renderWithStore(<Thread />);
     act(() =>
       store.getState().setConfig({
-        sim: "jutuldarcy",
-        simDetails: { jutuldarcy: { display_name: "JutulDarcy", examples: ["Sim prompt."] } },
+        welcome: { display_name: "JutulDarcy", examples: ["Sim prompt."] },
       }),
     );
     expect(screen.getByText(/explore with JutulDarcy/)).toBeInTheDocument();
@@ -402,7 +427,7 @@ describe("Thread rendering", () => {
       { type: "tool", event: "finished", name: "read_file", tool_call_id: "1", content: "@@ lines 1-74 of 74 @@\nx" },
       { type: "text", text: "Read it." },
     );
-    expect(container.querySelector(".group-line")?.textContent).toBe("Readexamples/wells.jl74 lines");
+    expect(container.querySelector(".group-line")?.textContent).toBe("Read…/examples/wells.jl74 lines");
   });
 
   it("folds the steps between two messages into one line that opens", () => {
@@ -424,7 +449,7 @@ describe("Thread rendering", () => {
     expect(container.querySelectorAll(".steps .step")).toHaveLength(0);
     fireEvent.click(screen.getByText("Read 2 files, ran Julia"));
     expect(container.querySelectorAll(".steps .step")).toHaveLength(4);
-    expect(screen.getByText("examples/wells.jl")).toBeInTheDocument();
+    expect(screen.getByText("…/examples/wells.jl")).toBeInTheDocument();
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getByText("Look at the examples first.")).toBeInTheDocument();
   });
@@ -435,7 +460,10 @@ describe("Thread rendering", () => {
       const { store, container } = renderWithStore(<Thread />);
       act(() => store.getState().startTurn("go"));
       expect(container.querySelector(".status")?.textContent).toContain("Working");
+      // A reply arriving shows its own progress; the line is back once it rests.
       drive(store, { type: "text", text: "On it." });
+      expect(container.querySelector(".status")).toBeNull();
+      act(() => void vi.advanceTimersByTime(3000));
       expect(container.querySelector(".status")?.textContent).toContain("Working");
       drive(store, { type: "tool", event: "requested", name: "run_julia", label: "Julia", tool_call_id: "1", args: { code: "simulate()" } });
       // The step under way is the status line, not yet a line of the thread.
@@ -446,11 +474,60 @@ describe("Thread rendering", () => {
       expect(container.querySelector(".status .elapsed")?.textContent).toBe("1:05");
       drive(store, { type: "tool", event: "finished", name: "run_julia", tool_call_id: "1", content: "ok" });
       expect(container.querySelector(".step-group")?.textContent).toContain("simulate()");
+      // The clock times what the agent does now, not the whole turn.
+      expect(container.querySelector(".status .elapsed")).toBeNull();
+      act(() => void vi.advanceTimersByTime(4000));
+      expect(container.querySelector(".status .elapsed")?.textContent).toBe("4s");
       drive(store, { type: "turn_end", text: "" });
       expect(container.querySelector(".status")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("times the status line of a chat laid down anew from its record, not from when it arrived", () => {
+    vi.useFakeTimers();
+    try {
+      const { store, container } = renderWithStore(<Thread />);
+      act(() => store.getState().startTurn("go"));
+      drive(store, { type: "text", text: "Looking." });
+      act(() => void vi.advanceTimersByTime(60_000));
+      // Another chat, whose turn began five minutes ago and whose last call
+      // ended two minutes ago; it was writing when it was left.
+      const now = Date.now();
+      act(() => store.getState().setSession("s2", ""));
+      drive(store, {
+        type: "snapshot",
+        messages: [{ type: "user", text: "simulate" }],
+        busy: true,
+        model: null,
+        now,
+        started_at: now - 300_000,
+        turn: [
+          { type: "tool", event: "requested", name: "run_julia", tool_call_id: "1", args: { code: "x" }, at: now - 290_000 },
+          { type: "tool", event: "finished", name: "run_julia", tool_call_id: "1", content: "ok", at: now - 120_000 },
+          { type: "text", text: "It ran; reading the results." },
+        ],
+      });
+      expect(container.querySelector(".status .elapsed")?.textContent).toBe("2:00");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("puts the step under way right under the steps before it, and the plan below", () => {
+    const { store, container } = renderWithStore(<Thread />);
+    act(() => store.getState().startTurn("go"));
+    drive(
+      store,
+      { type: "tool", event: "requested", name: "write_todos", tool_call_id: "p1", args: { todos: [{ content: "Run it", status: "in_progress" }] } },
+      { type: "tool", event: "finished", name: "write_todos", tool_call_id: "p1", content: "ok" },
+      { type: "tool", event: "requested", name: "read_file", label: "Read", tool_call_id: "1", args: { file_path: "/a.jl" } },
+      { type: "tool", event: "finished", name: "read_file", tool_call_id: "1", content: "x" },
+      { type: "tool", event: "requested", name: "run_julia", label: "Julia", tool_call_id: "2", args: { code: "simulate()" } },
+    );
+    const order = [...(container.querySelector(".thread")?.children ?? [])].map((el) => el.className.split(" ")[0]);
+    expect(order.slice(-3)).toEqual(["step-group", "status", "plan"]);
   });
 
   it("shows what a long step prints while it runs, and all of it when opened", () => {
@@ -470,6 +547,22 @@ describe("Thread rendering", () => {
       fireEvent.click(screen.getByText("simulate()"));
       expect(container.querySelector(".live-tail")).toBeNull();
       expect(container.querySelector(".status .tool-code")?.textContent).toContain("simulate()");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a running step on the status line when a note comes after it, such as a compaction", () => {
+    vi.useFakeTimers();
+    try {
+      const { store, container } = renderWithStore(<Thread />);
+      act(() => store.getState().startTurn("go"));
+      drive(store, { type: "tool", event: "requested", name: "run_julia", label: "Julia", tool_call_id: "1", args: { code: "simulate()" } });
+      act(() => store.getState().addSysNote("Compacted the conversation."));
+      drive(store, { type: "tool", event: "delta", name: "run_julia", tool_call_id: "1", content: "Progress 40%" });
+      act(() => void vi.advanceTimersByTime(3000));
+      expect(container.querySelector(".status .live-tail")?.textContent).toBe("Progress 40%");
+      expect(container.querySelector(".step-group")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -498,7 +591,7 @@ describe("Thread rendering", () => {
 });
 
 describe("canvas interaction", () => {
-  it("mounts the panel an extension registered for a view's kind", () => {
+  it("mounts the panel a plugin registered for a view's kind", () => {
     registerPanel("test-map", ({ view }) => <div>map of {view.title}</div>);
     const { store } = renderWithStore(
       <>
@@ -613,7 +706,7 @@ describe("session list live markers", () => {
     title: `Session ${id}`,
     started: "2026-01-01T00:00:00Z",
     last_active: "2026-01-01T00:00:00Z",
-    sim: "jutuldarcy",
+    plugins: ["jutuldarcy"],
     ...extra,
   });
 
@@ -639,8 +732,22 @@ describe("session list live markers", () => {
   it("labels the marker for screen readers and on hover", () => {
     const { container } = renderList([entry("a", { live: true })]);
     const dot = container.querySelector(".h-live");
-    expect(dot?.getAttribute("aria-label")).toMatch(/Julia session intact/);
+    expect(dot?.getAttribute("aria-label")).toMatch(/variables intact/);
     expect(dot?.getAttribute("title")).toBe(dot?.getAttribute("aria-label"));
+  });
+
+  it("marks a chat the page left by whether it works, waits for approval or finished", () => {
+    const { container, store } = renderList([
+      entry("a", { live: true, working: true }),
+      entry("b", { live: true, waiting: true }),
+      entry("c", { live: true, unseen: true }),
+      entry("d", { live: true, working: true }),
+    ]);
+    act(() => store.setState({ sessionId: "d" })); // the open chat shows its own turn
+    const dots = [...container.querySelectorAll(".history-item")].map((item) =>
+      item.querySelector(".h-live")?.getAttribute("class"),
+    );
+    expect(dots).toEqual(["h-live working", "h-live waiting", "h-live unseen", "h-live "]);
   });
 
   it("keeps the title truncatable next to the marker", () => {
@@ -657,7 +764,7 @@ describe("session list freshness", () => {
     title: `Session ${id}`,
     started: "2026-01-01T00:00:00Z",
     last_active: "2026-01-01T00:00:00Z",
-    sim: "jutuldarcy",
+    plugins: ["jutuldarcy"],
     live: true,
   });
 
@@ -686,6 +793,50 @@ describe("session list freshness", () => {
 });
 
 describe("switching sessions", () => {
+  const chat = (id: string, extra: Partial<HistoryEntry> = {}): HistoryEntry => ({
+    id,
+    title: `Session ${id}`,
+    started: "2026-01-01T00:00:00Z",
+    last_active: "2026-01-01T00:00:00Z",
+    plugins: [],
+    live: true,
+    ...extra,
+  });
+
+  it("follows a chat left while it works until it finishes, and marks it until it is opened", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, controller } = renderWithStore(<Sidebar collapsed={false} />);
+      store.setState({ sessionId: "here" });
+      const history = vi
+        .spyOn(api, "history")
+        .mockResolvedValueOnce([chat("here"), chat("away", { working: true })])
+        .mockResolvedValueOnce([chat("here"), chat("away", { working: true })])
+        .mockResolvedValue([chat("here"), chat("away")]);
+      await act(() => controller.refreshHistory());
+      expect(history).toHaveBeenCalledTimes(1);
+      // Looked at again while it works, and no more once it is done.
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4000)));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4000)));
+      expect(history).toHaveBeenCalledTimes(3);
+      expect(store.getState().history.find((h) => h.id === "away")?.unseen).toBe(true);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(20000)));
+      expect(history).toHaveBeenCalledTimes(3);
+
+      // Opened, it is seen.
+      vi.spyOn(api, "resumeSession").mockResolvedValue({ session_id: "away", kernel_restarted: false });
+      vi.spyOn(controller.transport, "open").mockImplementation(() => {});
+      await act(() => controller.resume("away"));
+      await act(() => controller.refreshHistory());
+      expect(store.getState().history.find((h) => h.id === "away")?.unseen).toBeUndefined();
+      // A live chat comes back without a note: it is as it was left.
+      expect((controller as unknown as { arrivalNote: string | null }).arrivalNote).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("marks the resumed session live without waiting for the replay", async () => {
     // The refresh used to run after the conversation had been re-fetched and laid
     // down, so on a long chat the dot appeared well after the click. Liveness is
@@ -705,24 +856,160 @@ describe("switching sessions", () => {
   });
 });
 
+describe("chat list actions", () => {
+  const chat = (id: string, live = false): HistoryEntry => ({
+    id,
+    title: `Session ${id}`,
+    started: "2026-01-01T00:00:00Z",
+    last_active: "2026-01-01T00:00:00Z",
+    plugins: ["jutuldarcy"],
+    live,
+  });
+
+  function renderList(history: HistoryEntry[], open?: string) {
+    const rendered = renderWithStore(<Sidebar collapsed={false} />);
+    vi.spyOn(api, "history").mockImplementation(async () => rendered.store.getState().history);
+    act(() => {
+      rendered.store.getState().setHistory(history);
+      if (open) rendered.store.getState().setSession(open, "");
+    });
+    return rendered;
+  }
+
+  const openMenu = (id: string, title = `Session ${id}`) =>
+    fireEvent.click(screen.getByRole("button", { name: `Options for ${title}` }));
+  const menuItems = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("offers Stop only for a chat whose session is live", () => {
+    renderList([chat("a", true), chat("b")]);
+    openMenu("a");
+    expect(menuItems()).toEqual(["Rename", "Download", "Stop", "Delete"]);
+    // Escape closes the menu and gives its button the focus back.
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Options for Session a" }));
+    openMenu("b");
+    expect(menuItems()).toEqual(["Rename", "Download", "Delete"]);
+  });
+
+  it("renames in the row: Enter saves, Escape leaves the title as it was", async () => {
+    const rename = vi.spyOn(api, "renameSession").mockResolvedValue({ title: "Two wells" });
+    renderList([chat("a")]);
+
+    openMenu("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = screen.getByRole("textbox", { name: "Chat title" }) as HTMLInputElement;
+    expect(field.value).toBe("Session a");
+    fireEvent.change(field, { target: { value: "  Two wells " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    // The new title shows at once, before the server has answered.
+    expect(screen.getByText("Two wells")).toBeTruthy();
+    await act(async () => {});
+    expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Two wells");
+
+    openMenu("a", "Two wells");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const again = screen.getByRole("textbox", { name: "Chat title" });
+    fireEvent.change(again, { target: { value: "Something else" } });
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect(screen.getByText("Two wells")).toBeTruthy();
+    expect(rename).toHaveBeenCalledTimes(1);
+  });
+
+  it("stopping the open chat leaves it on the page, to be resumed by a message", async () => {
+    const stop = vi.spyOn(api, "stopSession").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "sessionMessages").mockResolvedValue({
+      messages: [{ type: "user", text: "hi" }],
+    });
+    const { store, controller } = renderList([chat("a", true)], "a");
+    const closed = vi.spyOn(controller.transport, "close");
+    act(() => store.getState().startTurn("still running"));
+
+    openMenu("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stop" }));
+    await act(async () => {});
+
+    // The page's own connection goes first: the server stops what nothing holds.
+    expect(closed.mock.invocationCallOrder[0]).toBeLessThan(stop.mock.invocationCallOrder[0]);
+    const state = store.getState();
+    expect(state.sessionId).toBe("a");
+    expect(state.busy).toBe(false);
+    expect(state.items.map((item) => item.kind)).toEqual(["user", "sys-note"]);
+  });
+
+  it("downloads a chat from its menu", () => {
+    const go = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign: go });
+    renderList([chat("a"), chat("b")], "a");
+    openMenu("b");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    expect(go).toHaveBeenCalledWith(api.sessionArchiveUrl("b"));
+    vi.unstubAllGlobals();
+  });
+
+  it("asks before deleting, and a deleted open chat gives way to a new one", async () => {
+    const remove = vi.spyOn(api, "deleteSession").mockResolvedValue({ ok: true });
+    const { controller } = renderList([chat("a"), chat("b")], "a");
+    const fresh = vi.spyOn(controller, "startSession").mockResolvedValue(undefined);
+
+    openMenu("b");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete chat" });
+    expect(dialog.textContent).toMatch(/Session b.*Files it wrote in the project folder stay/);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+
+    openMenu("b");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await act(async () => {});
+    expect(remove).toHaveBeenCalledExactlyOnceWith("b");
+    expect(fresh).not.toHaveBeenCalled(); // another chat than the open one
+
+    openMenu("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await act(async () => {});
+    expect(remove).toHaveBeenLastCalledWith("a");
+    expect(fresh).toHaveBeenCalled();
+  });
+
+  it("says why a chat could not be stopped, and goes back to it", async () => {
+    vi.spyOn(api, "stopSession").mockRejectedValue(
+      new ApiError(409, "This session is open in another window."),
+    );
+    const { store, controller } = renderList([chat("a", true)], "a");
+    const back = vi
+      .spyOn(controller as unknown as { reconnect: () => Promise<void> }, "reconnect")
+      .mockResolvedValue(undefined);
+
+    openMenu("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stop" }));
+    await act(async () => {});
+
+    expect(store.getState().items.at(-1)).toMatchObject({
+      kind: "sys-note",
+      text: "This session is open in another window.",
+    });
+    expect(back).toHaveBeenCalled();
+  });
+});
+
 describe("version line", () => {
-  it("names Makker and the simulator quietly, and an available update", () => {
+  it("names Makker quietly, and an available update", () => {
     const { store, container } = renderWithStore(<Sidebar collapsed={false} />);
     expect(container.querySelector(".sidebar-foot")).toBeNull();
     act(() =>
       store.setState({
-        versions: {
-          makker: "0.2.1",
-          update: null,
-          simulator: { package: "JutulDarcy", version: "0.4.0" },
-        },
+        versions: { makker: "0.2.1", update: null },
       }),
     );
-    expect(container.querySelector(".sidebar-versions")?.textContent).toBe(
-      "Makker 0.2.1 · JutulDarcy 0.4.0",
-    );
+    expect(container.querySelector(".sidebar-versions")?.textContent).toBe("Makker 0.2.1");
     expect(container.querySelector(".sidebar-update")).toBeNull();
-    act(() => store.setState({ versions: { makker: "0.2.1", update: "0.2.2", simulator: null } }));
+    act(() => store.setState({ versions: { makker: "0.2.1", update: "0.2.2" } }));
     const update = container.querySelector(".sidebar-update");
     expect(update?.textContent).toBe("Makker 0.2.2 available");
     expect(update?.tagName).toBe("BUTTON"); // opens the update dialog
@@ -732,9 +1019,42 @@ describe("version line", () => {
     const { store, container } = renderWithStore(<Sidebar collapsed={false} />);
     act(() =>
       store.setState({
-        versions: { makker: "0.2.1", update: null, simulator: null, env_update: true },
+        versions: { makker: "0.2.1", update: null, env_update: true },
       }),
     );
     expect(container.querySelector(".sidebar-update")?.textContent).toBe("Update environment");
+  });
+});
+
+describe("sidebar width", () => {
+  const width = () => document.documentElement.style.getPropertyValue("--sidebar-w");
+
+  it("follows the arrow keys within its limits, is remembered, and goes back on a double click", () => {
+    localStorage.removeItem(SIDEBAR_W_KEY);
+    renderWithStore(<SidebarGrip />);
+    const grip = screen.getByRole("separator", { name: "Sidebar width" });
+    expect(width()).toBe("256px");
+
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(width()).toBe("272px");
+    expect(localStorage.getItem(SIDEBAR_W_KEY)).toBe("272");
+    expect(grip).toHaveAttribute("aria-valuenow", "272");
+
+    fireEvent.keyDown(grip, { key: "End" });
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(width()).toBe("480px");
+    fireEvent.keyDown(grip, { key: "Home" });
+    expect(width()).toBe("200px");
+
+    fireEvent.doubleClick(grip);
+    expect(width()).toBe("256px");
+    expect(localStorage.getItem(SIDEBAR_W_KEY)).toBeNull();
+  });
+
+  it("comes back as it was left, and a width out of range is brought in", () => {
+    localStorage.setItem(SIDEBAR_W_KEY, "9000");
+    renderWithStore(<SidebarGrip />);
+    expect(width()).toBe("480px");
+    localStorage.removeItem(SIDEBAR_W_KEY);
   });
 });
