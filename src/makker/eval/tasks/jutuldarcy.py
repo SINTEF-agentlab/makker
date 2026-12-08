@@ -49,7 +49,7 @@ def jutuldarcy() -> Task:
     ]
     return Task(
         dataset=samples,
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             # A saturation is a fraction; goldens replace this once captured.
             numeric_answer(0.0, 1.0, keys=("saturation_min", "saturation_max")),
@@ -88,7 +88,7 @@ def jutuldarcy_rate_change() -> Task:
     )
     return Task(
         dataset=[sample],
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             numeric_answer(
                 1.0, 1000.0, keys=("base_pressure", "halved_pressure"), order="decreasing"
@@ -140,7 +140,7 @@ def jutuldarcy_unit_conversion() -> Task:
     )
     return Task(
         dataset=[sample],
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             # Golden from a trusted 0.3.8 run; the tolerance absorbs solver noise but
             # is far tighter than the gap to any unconverted-permeability result.

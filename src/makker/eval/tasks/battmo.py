@@ -49,7 +49,7 @@ def battmo() -> Task:
     ]
     return Task(
         dataset=samples,
-        solver=makker_solver(simulator="battmo"),
+        solver=makker_solver(plugins=["battmo"]),
         scorer=[
             numeric_close(4.154, 0.05, key="start_voltage"),
             numeric_close(2.417, 0.05, key="end_voltage"),
@@ -83,7 +83,7 @@ def battmo_sweep() -> Task:
     )
     return Task(
         dataset=[sample],
-        solver=makker_solver(simulator="battmo"),
+        solver=makker_solver(plugins=["battmo"]),
         scorer=[
             numeric_answer(0.0, 10.0, keys=("capacities",), count=3, order="decreasing"),
             used_tools(["run_julia"]),

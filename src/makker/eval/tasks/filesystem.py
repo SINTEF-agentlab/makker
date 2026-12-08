@@ -90,7 +90,7 @@ def filesystem() -> Task:
             id=f"fs1-write-and-include-{sim}",
             input=prompt,
             target="5050",
-            metadata={"simulator": sim},
+            metadata={"plugins": [sim]},
         )
         for sim in _OTHER_SIMULATORS
     ]

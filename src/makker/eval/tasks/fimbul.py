@@ -46,7 +46,7 @@ def fimbul() -> Task:
     ]
     return Task(
         dataset=samples,
-        solver=makker_solver(simulator="fimbul"),
+        solver=makker_solver(plugins=["fimbul"]),
         scorer=[
             numeric_answer(
                 1.0, 250.0, keys=("start_temperature", "end_temperature"), order="decreasing"

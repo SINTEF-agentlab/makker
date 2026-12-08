@@ -25,7 +25,7 @@ from inspect_ai.scorer import includes
 
 from makker.eval.scorers import no_interpreters_via_execute, used_any_tool
 from makker.eval.solver import load_eval_credentials, makker_solver
-from makker.simulators import registry
+from makker.plugins import environments
 
 load_eval_credentials()
 
@@ -37,7 +37,7 @@ def search_source() -> Task:
     """Find a package's main module file in its installed source, per simulator."""
     samples = []
     for sim in _SIMULATORS:
-        package = registry.get(sim).primary_package
+        package = environments.get(sim).julia.package
         samples.append(
             Sample(
                 id=f"src-{sim}-locate-module",
@@ -51,7 +51,7 @@ def search_source() -> Task:
                 # The module file is named <Package>.jl on every release, so the
                 # filename is a stable target in whatever real path the agent reports.
                 target=f"{package}.jl",
-                metadata={"skills": ["workspace-and-source"], "needs_env": True, "simulator": sim},
+                metadata={"skills": ["workspace-and-source"], "needs_env": True, "plugins": [sim]},
             )
         )
     return Task(

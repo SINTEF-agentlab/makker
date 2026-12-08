@@ -51,13 +51,13 @@ def _sample(
     sample_id: str,
     prompt: str,
     target: str = "",
-    simulator: str | None = None,
+    plugins: list[str] | None = None,
     answer: dict[str, str] | None = None,
 ) -> Sample:
     """A search sample carrying a fresh copy of the corpus as fixtures."""
     metadata: dict = {"fixtures": corpus_fixtures()}
-    if simulator:
-        metadata["simulator"] = simulator
+    if plugins is not None:
+        metadata["plugins"] = plugins
     if answer:
         metadata["answer"] = answer
     return Sample(id=sample_id, input=prompt, target=target, metadata=metadata)
@@ -91,7 +91,7 @@ def search() -> Task:
         ),
     ]
     samples += [
-        _sample(f"se1-locate-definition-{sim}", _LOCATE_DEF, target="darcy.jl", simulator=sim)
+        _sample(f"se1-locate-definition-{sim}", _LOCATE_DEF, target="darcy.jl", plugins=[sim])
         for sim in _OTHER_SIMULATORS
     ]
     return Task(

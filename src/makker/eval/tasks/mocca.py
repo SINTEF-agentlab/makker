@@ -52,7 +52,7 @@ def mocca() -> Task:
     ]
     return Task(
         dataset=samples,
-        solver=makker_solver(simulator="mocca"),
+        solver=makker_solver(plugins=["mocca"]),
         scorer=[
             numeric_close(0.6560, 0.01, key="co2_fraction"),
             numeric_close(353.75, 1.0, key="max_temperature"),

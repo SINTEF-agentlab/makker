@@ -41,7 +41,7 @@ def usage_jutuldarcy() -> Task:
             "the function name."
         ),
         target="setup_vertical_well",
-        metadata={"skills": ["jutuldarcy-wells"], "needs_env": True, "simulator": "jutuldarcy"},
+        metadata={"skills": ["jutuldarcy-wells"], "needs_env": True, "plugins": ["jutuldarcy"]},
     )
     return Task(
         dataset=[sample],
@@ -68,7 +68,7 @@ def usage_battmo() -> Task:
             "skills": ["battmo-overview"],
             "answer": {"capacity": "the cell's nominal capacity, in Ah"},
             "needs_env": True,
-            "simulator": "battmo",
+            "plugins": ["battmo"],
         },
     )
     return Task(
@@ -94,7 +94,7 @@ def usage_mocca() -> Task:
         id="use-mc-list-examples",
         input=("List the example scripts that ship with the installed Mocca package, by filename."),
         target="haghpanah",
-        metadata={"skills": ["mocca-overview"], "needs_env": True, "simulator": "mocca"},
+        metadata={"skills": ["mocca-overview"], "needs_env": True, "plugins": ["mocca"]},
     )
     return Task(
         dataset=[sample],

@@ -33,7 +33,7 @@ from makker.eval.scorers import (
     workspace_file_exists,
 )
 from makker.eval.solver import load_eval_credentials, makker_solver
-from makker.simulators import registry
+from makker.plugins import environments
 
 load_eval_credentials()
 
@@ -45,7 +45,7 @@ def filesystem_source() -> Task:
     """Read installed source at its real path, then write a workspace file, per simulator."""
     samples = []
     for sim in _SIMULATORS:
-        package = registry.get(sim).primary_package
+        package = environments.get(sim).julia.package
         samples.append(
             Sample(
                 id=f"fss-{sim}-source-to-workspace",
@@ -59,7 +59,7 @@ def filesystem_source() -> Task:
                 # The reported source path always contains the package name, so a
                 # correct round-trip names it. The path itself is not pinned.
                 target=package,
-                metadata={"skills": ["workspace-and-source"], "needs_env": True, "simulator": sim},
+                metadata={"skills": ["workspace-and-source"], "needs_env": True, "plugins": [sim]},
             )
         )
     return Task(

@@ -122,6 +122,10 @@ def test_reads_the_agent_skills_test_files(tmp_path: Path) -> None:
             '"answer" should map names',
         ),
         (
+            {"evals.json": {"evals": [{"prompt": "p", "makker": {"plugins": "opm"}}]}},
+            '"plugins" should be a list of plugin names',
+        ),
+        (
             {"evals.json": {"evals": [{"prompt": "p", "makker": {"time_limit": "1h"}}]}},
             '"time_limit" should be a number',
         ),
@@ -167,13 +171,13 @@ def test_a_skill_without_tests_has_none(tmp_path: Path) -> None:
 def test_each_trigger_query_is_a_sample_that_stops_at_the_skill(tmp_path: Path) -> None:
     task = trigger_task(
         load_skill_tests(_skill(tmp_path, files={"eval_queries.json": QUERIES})),
-        simulator="battmo",
+        plugins=["battmo"],
         runs=3,
     )
     samples = list(task.dataset)
     assert [s.input for s in samples] == [q["query"] for q in QUERIES]
     assert samples[1].metadata == {
-        "simulator": "battmo",
+        "plugins": ["battmo"],
         "should_trigger": False,
         "trigger": {"skill": "fit-rates"},
     }
@@ -193,7 +197,7 @@ def test_a_case_puts_its_files_in_the_workspace_and_grades_its_assertions(tmp_pa
                         "files": ["evals/files/data/wells.csv"],
                         "assertions": ["The reply gives a rate"],
                         "makker": {
-                            "simulator": "jutuldarcy",
+                            "plugins": ["jutuldarcy"],
                             "needs_env": True,
                             "expect": {"rate": [1.8, 0.1]},
                             "checks": [{"used_tools": ["run_julia"]}, "typed_numbers_shown"],
@@ -205,13 +209,13 @@ def test_a_case_puts_its_files_in_the_workspace_and_grades_its_assertions(tmp_pa
         },
     )
 
-    fit, described = case_tasks(load_skill_tests(folder), simulator="battmo", grader=None)
+    fit, described = case_tasks(load_skill_tests(folder), plugins=["battmo"], grader=None)
     [sample] = list(fit.dataset)
     assert sample.input == "Fit the rates.\n\nInput files: data/wells.csv"
     assert sample.metadata["fixture_files"] == {
         "data/wells.csv": str((folder / "evals/files/data/wells.csv").resolve())
     }
-    assert sample.metadata["simulator"] == "jutuldarcy"
+    assert sample.metadata["plugins"] == ["jutuldarcy"]
     assert sample.metadata["needs_env"] is True
     assert sample.metadata["answer"] == {"rate": "rate"}
     names = [registry_info(s).name.split("/")[-1] for s in fit.scorer]
@@ -224,6 +228,15 @@ def test_a_case_puts_its_files_in_the_workspace_and_grades_its_assertions(tmp_pa
         "tool_call_count",
         "julia_probe_count",
     ]
+    # A case that names no plugins runs on the ones given; one written before
+    # plugins names a simulator.
+    assert next(iter(described.dataset)).metadata["plugins"] == ["battmo"]
+    older = _skill(
+        tmp_path / "older",
+        files={"evals.json": {"evals": [{"prompt": "Fit.", "makker": {"simulator": "mocca"}}]}},
+    )
+    [task] = case_tasks(load_skill_tests(older), plugins=[], grader=None)
+    assert next(iter(task.dataset)).metadata["plugins"] == ["mocca"]
     # With no assertions, the expected output is the one to judge.
     graded = described.scorer[0]
     assert registry_info(graded).name.endswith("assertions_hold")
@@ -441,12 +454,15 @@ def test_the_runconfig_hashes_the_skills_in_use(
     from makker.agent.skills import set_skill_enabled
     from makker.eval.runconfig import build_runconfig
     from makker.paths import set_user_config_path
-    from makker.simulators import registry
+    from makker.plugins import environments
 
-    adapter = registry.get("jutuldarcy")
+    plugin = environments.get("jutuldarcy")
     under = tmp_path / "under"
     folder = _skill(under, name="ensembles", files={"eval_queries.json": QUERIES})
-    sources = [(str(adapter.skills_dir.parent / "x"), "none"), (str(under), "Under test")]
+    sources = [
+        (str(Path(plugin.skill_dirs[0][0]).parent / "x"), "none"),
+        (str(under), "Under test"),
+    ]
     set_user_config_path(tmp_path / "config.toml")
     try:
         set_skill_enabled("plotting-basics", False)
@@ -455,9 +471,12 @@ def test_the_runconfig_hashes_the_skills_in_use(
             from makker.agent.skills import skill_sources
 
             return build_runconfig(
-                adapter,
+                [plugin],
                 surface="web",
-                skill_sources=[*skill_sources(adapter, user_skills=False), *sources],
+                skill_sources=[
+                    *skill_sources(plugins=plugin.skill_dirs, user_skills=False),
+                    *sources,
+                ],
                 skills_under_test=["ensembles"],
             )
 
@@ -595,7 +614,7 @@ def test_skills_test_turns_a_bundled_skill_off_for_the_run_without(
     )
     monkeypatch.setattr(skill_tests, "bench_tasks", lambda name: [])
     monkeypatch.setattr(
-        "makker.interfaces.cli.skills._home_of", lambda folder, ws: ("jutuldarcy", True)
+        "makker.interfaces.cli.skills._home_of", lambda folder, ws: (["jutuldarcy"], True)
     )
     calls = _fake_run(monkeypatch, lambda tasks: [_log(tasks[0].name, _sample("e", {}))])
     assert _skills_cli("test", str(folder), "--model", "anthropic:claude-test", "--cases-only") == 0
@@ -769,3 +788,16 @@ def test_skills_under_test_are_copied_without_their_tests(
     monkeypatch.setenv(SKILLS_ENV, os.pathsep.join([str(folder), str(other)]))
     with pytest.raises(ValueError, match="two skills under test are named fit-rates"):
         _copy_skills_under_test(tmp_path / "again")
+
+
+def test_a_project_plugins_skill_is_tested_with_that_plugin_by_its_folder(tmp_path: Path) -> None:
+    from makker.interfaces.cli.skills import _home_of
+
+    ws = tmp_path / "project"
+    plugin = ws / ".makker" / "plugins" / "foo"
+    skill = plugin / "skills" / "bar"
+    skill.mkdir(parents=True)
+    (plugin / "plugin.toml").write_text('name = "foo"\nhints = "x"\n', encoding="utf-8")
+    (skill / "SKILL.md").write_text("---\nname: bar\ndescription: B.\n---\nB.\n", encoding="utf-8")
+    # The test runs in a scratch folder, where `foo` by its name is nothing.
+    assert _home_of(skill.resolve(), ws) == ([str(plugin.resolve())], True)

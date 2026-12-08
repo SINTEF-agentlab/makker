@@ -32,7 +32,7 @@ def _record(**overrides) -> SampleRecord:
         run="2026-06-12T18-41-16",
         task="ensembles",
         sample="ens-jutuldarcy-parallel-sweep",
-        simulator="jutuldarcy",
+        plugins="jutuldarcy",
         model="openai/gpt-5.4-mini",
         verdict="pass",
         category="pass",
@@ -50,7 +50,7 @@ def _record(**overrides) -> SampleRecord:
     return SampleRecord(**base)
 
 
-def test_render_has_overview_suite_and_simulator_sections() -> None:
+def test_render_has_overview_suite_and_plugin_sections() -> None:
     records = [
         _record(),
         _record(
@@ -64,7 +64,7 @@ def test_render_has_overview_suite_and_simulator_sections() -> None:
     page = render_markdown(records)
     assert "## Overview" in page
     assert "## By suite" in page
-    assert "## By simulator" in page
+    assert "## By plugins" in page
     # Status is carried by coloured spans, with the per-sample failure
     # category shown in the detail table.
     assert 'class="bench-pass"' in page
@@ -112,6 +112,11 @@ def test_load_records_round_trips_a_json_snapshot(tmp_path) -> None:
     loaded = load_records(snapshot)
     assert [r.model for r in loaded] == [r.model for r in records]
     assert loaded[0] == records[0]
+    # A snapshot written before plugins names a simulator.
+    older = {**asdict(records[0]), "simulator": "battmo"}
+    del older["plugins"]
+    snapshot.write_text(json.dumps(older) + "\n", encoding="utf-8")
+    assert load_records(snapshot)[0].plugins == "battmo"
 
 
 def test_dedupe_keeps_distinct_runs_but_drops_exact_duplicates() -> None:

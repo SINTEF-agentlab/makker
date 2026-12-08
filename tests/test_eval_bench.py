@@ -8,6 +8,7 @@ files ``inspect eval`` loads as entrypoints. Skipped entirely when the
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,7 +27,7 @@ from makker.eval.solver import (
     STORE_TRACE_DB,
     STORE_WORKSPACE,
 )
-from makker.simulators import registry
+from makker.plugins import environments
 from makker.trace import TraceLog
 
 
@@ -134,18 +135,31 @@ def test_inspect_usage_leaves_cached_tokens_out_of_the_input() -> None:
 
 
 def test_runconfig_hashes_the_tunable_inputs() -> None:
-    config = build_runconfig(registry.get("jutuldarcy"), surface="web")
+    config = build_runconfig([environments.get("jutuldarcy")], surface="web")
     assert len(config["prompt_sha256"]) == 64
     assert config["skills_sha256"], "no skills hashed"
     assert all(len(sha) == 64 for sha in config["skills_sha256"].values())
-    assert config["simulator"] == "jutuldarcy"
+    assert config["plugins"] == ["jutuldarcy"]
     assert config["deps"]["inspect-ai"]
     # Stable across calls: same inputs, same hashes.
-    assert build_runconfig(registry.get("jutuldarcy"), surface="web") == config
+    assert build_runconfig([environments.get("jutuldarcy")], surface="web") == config
     # The surface's prompt is the one hashed.
-    tui = build_runconfig(registry.get("jutuldarcy"), surface="tui")
+    tui = build_runconfig([environments.get("jutuldarcy")], surface="tui")
     assert (tui["surface"], config["surface"]) == ("tui", "web")
     assert tui["prompt_sha256"] != config["prompt_sha256"]
+    # What a plugin needs on this machine (where a program is) is not part of it.
+    here = replace(environments.get("jutuldarcy"), needs=("`flow`: ready (/opt/flow)",))
+    assert build_runconfig([here], surface="web")["prompt_sha256"] == config["prompt_sha256"]
+
+
+def test_runconfig_of_a_session_without_plugins() -> None:
+    general = build_runconfig(surface="web")
+    assert general["plugins"] == []
+    # Its prompt and skills are its own: the shared ones, no plugin's.
+    with_plugin = build_runconfig([environments.get("jutuldarcy")], surface="web")
+    assert general["prompt_sha256"] != with_plugin["prompt_sha256"]
+    assert general["skills_sha256"]
+    assert set(general["skills_sha256"]) < set(with_plugin["skills_sha256"])
 
 
 def test_runconfig_records_the_eval_version_and_package_versions(tmp_path: Path) -> None:
@@ -158,11 +172,11 @@ def test_runconfig_records_the_eval_version_and_package_versions(tmp_path: Path)
         'manifest_format = "2.0"\n\n[[deps.JutulDarcy]]\nversion = "0.3.8"\n'
         '\n[[deps.Jutul]]\nversion = "0.4.1"\n'
     )
-    config = build_runconfig(registry.get("jutuldarcy"), surface="web", julia_project=env)
+    config = build_runconfig([environments.get("jutuldarcy")], surface="web", julia_project=env)
     assert config["eval_version"] == EVAL_VERSION
     # The env's own packages, as resolved; one it declares but didn't resolve shows as None.
     assert config["julia_packages"] == {"JutulDarcy": "0.3.8", "Plots": None}
-    assert build_runconfig(registry.get("jutuldarcy"), surface="web")["julia_packages"] == {}
+    assert build_runconfig([environments.get("jutuldarcy")], surface="web")["julia_packages"] == {}
 
 
 def test_task_suites_import_and_build() -> None:
@@ -173,9 +187,11 @@ def test_task_suites_import_and_build() -> None:
         filesystem,
         filesystem_source,
         fimbul,
+        general,
         guardrails,
         jutuldarcy,
         mocca,
+        opm,
         plotting,
         search,
         search_source,
@@ -194,6 +210,9 @@ def test_task_suites_import_and_build() -> None:
         (search, search.search),
         (search_source, search_source.search_source),
         (api_discovery, api_discovery.api_discovery_solver),
+        (general, general.general),
+        (general, general.general_julia),
+        (opm, opm.opm),
     ]:
         suite = factory()
         assert suite.dataset, f"{module.__name__}: empty dataset"
@@ -227,115 +246,6 @@ def test_eval_cli_lists_suites_and_rejects_unknown(capsys) -> None:
     args = eval_cmd.build_parser().parse_args(["nonexistent", "--model", "anthropic:claude-test"])
     assert eval_cmd.run(args) == 2
     assert "unknown suite or path: nonexistent" in capsys.readouterr().err
-
-
-def test_golden_env_realigns_a_cached_env_once_per_run(tmp_path: Path, monkeypatch) -> None:
-    """A cached env is re-resolved on first use; a fresh build is not; and the
-    golden is brought current (warm source + bake) exactly once per simulator."""
-    from contextlib import contextmanager
-
-    from makker import paths
-    from makker.eval import solver
-    from makker.simulators import env_setup
-
-    monkeypatch.setattr(paths, "state_home", lambda: tmp_path)
-    updated: list[Path] = []
-    built: list[Path] = []
-    aligned: list[Path] = []
-    locked: list[Path] = []
-
-    @contextmanager
-    def lock(workspace: Path):
-        locked.append(workspace)
-        yield
-
-    monkeypatch.setattr(env_setup, "_workspace_env_lock", lock)
-    monkeypatch.setattr(env_setup, "update_env", updated.append)
-    monkeypatch.setattr(
-        env_setup,
-        "bootstrap_workspace",
-        lambda adapter, *, workspace, precompile: built.append(workspace),
-    )
-    monkeypatch.setattr(
-        env_setup,
-        "prepare_workspace_env",
-        lambda adapter, *, workspace, julia_project, sim_name: aligned.append(julia_project),
-    )
-
-    monkeypatch.setattr(solver, "_ALIGNED_ENVS", set())
-    adapter = SimpleNamespace(julia_env_template_path=tmp_path / "template")
-    solver._golden_env(adapter=adapter, simulator="fresh")
-    assert built and not updated
-    assert len(aligned) == 1  # the golden is aligned once after building
-
-    manifest = tmp_path / "eval-envs" / "cached" / ".makker" / "julia-env" / "Manifest.toml"
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text("", encoding="utf-8")
-    solver._golden_env(adapter=adapter, simulator="cached")
-    solver._golden_env(adapter=adapter, simulator="cached")
-    assert len(updated) == 1
-    assert locked == [tmp_path / "eval-envs" / "cached"]
-    assert len(aligned) == 2  # fresh + cached, aligned once each, not on the repeat
-
-
-def test_golden_env_recopies_makker_packages_a_sample_edited(tmp_path: Path, monkeypatch) -> None:
-    """Samples share the golden's Makker packages, so an edit there drops the
-    golden's warm-source marker, and aligning the golden copies them afresh."""
-    from makker import paths, workspace
-    from makker.eval import solver
-    from makker.simulators import env_setup
-
-    monkeypatch.setattr(paths, "state_home", lambda: tmp_path)
-    monkeypatch.setattr(env_setup, "update_env", lambda env: None)
-    monkeypatch.setattr(env_setup, "prepare_workspace_env", lambda *a, **k: None)
-    env = tmp_path / "eval-envs" / "sim" / ".makker" / "julia-env"
-    env.mkdir(parents=True)
-    (env / "Manifest.toml").write_text("", encoding="utf-8")
-    marker = env / workspace.WARM_SOURCE_MARKER
-    adapter = SimpleNamespace(julia_env_template_path=tmp_path / "template")
-
-    for edited in (False, True):
-        marker.write_text("current", encoding="utf-8")
-        monkeypatch.setattr(
-            workspace, "env_warm_source_fingerprint", lambda _, e=edited: "edited" if e else "same"
-        )
-        monkeypatch.setattr(workspace, "warm_source_fingerprint", lambda _: "same")
-        monkeypatch.setattr(solver, "_ALIGNED_ENVS", set())
-        solver._golden_env(adapter=adapter, simulator="sim")
-        assert marker.exists() is not edited
-
-
-def test_samples_share_the_golden_makker_packages(tmp_path: Path, monkeypatch) -> None:
-    """Julia keeps a package's compiled cache for the source file it was built from,
-    so a sample's Makker packages are the golden's files; the env's own files are
-    the sample's to change. Where a link is refused, the files are copied."""
-    import os
-
-    from makker.eval import solver
-
-    golden = tmp_path / "golden"
-    for name in ("Makker", "MakkerSim"):
-        (golden / name / "src").mkdir(parents=True)
-        (golden / name / "src" / f"{name}.jl").write_text(f"module {name} end\n", encoding="utf-8")
-    (golden / "Project.toml").write_text("[deps]\n", encoding="utf-8")
-
-    env = tmp_path / "sample" / "julia-env"
-    solver._copy_golden_env(golden, env)
-    for name in ("Makker", "MakkerSim"):
-        assert os.path.samefile(
-            env / name / "src" / f"{name}.jl", golden / name / "src" / f"{name}.jl"
-        )
-    assert not os.path.samefile(env / "Project.toml", golden / "Project.toml")
-
-    def refuse(src, dst):
-        raise OSError("cross-device link")
-
-    monkeypatch.setattr(os, "link", refuse)
-    elsewhere = tmp_path / "elsewhere" / "julia-env"
-    solver._copy_golden_env(golden, elsewhere)
-    copied = elsewhere / "Makker" / "src" / "Makker.jl"
-    assert copied.read_text(encoding="utf-8") == "module Makker end\n"
-    assert not os.path.samefile(copied, golden / "Makker" / "src" / "Makker.jl")
 
 
 def test_eval_cli_accepts_all_suites_flag() -> None:

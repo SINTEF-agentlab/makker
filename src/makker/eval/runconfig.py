@@ -16,6 +16,7 @@ import platform
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -89,39 +90,41 @@ def _julia_packages(julia_project: Path | None) -> dict[str, str | None]:
     """
     if julia_project is None:
         return {}
-    import tomllib
 
-    from makker.workspace import resolved_package_version
+    from makker.workspace import project_deps, resolved_package_version
 
-    try:
-        project = tomllib.loads((julia_project / "Project.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
     return {
         name: resolved_package_version(julia_project, name)
-        for name in sorted(project.get("deps") or {})
+        for name in sorted(project_deps(julia_project))
     }
 
 
 def build_runconfig(
-    adapter: Any,
+    plugins: Sequence[Any] = (),
     *,
     surface: str,
     julia_project: Path | None = None,
     skill_sources: Sequence[tuple[str, str]] | None = None,
     skills_under_test: Sequence[str] = (),
+    session: Any = None,
 ) -> dict[str, Any]:
     """The attribution record for one eval run (JSON-serializable).
 
-    ``skill_sources`` are the session's skill folders (the bundled ones by default),
-    and ``skills_under_test`` the names a run added to them.
+    ``session`` is the sample's session host, whose plugins give the skills and
+    the prompt their part; without one, ``plugins`` do. ``skill_sources`` are the
+    skill folders otherwise (the bundled ones and the plugins' by default), and
+    ``skills_under_test`` the names a run added to them.
     """
     from makker import __version__
     from makker.agent import skills
     from makker.agent.prompts import assemble_session_prompt
+    from makker.plugins.base import collect_skill_dirs, select_for_surface
 
+    layers = select_for_surface(session.session_plugins if session else plugins, surface)
+    python = session.session.python is not None if session else True
+    julia = session.session.julia is not None if session else True
     if skill_sources is None:
-        skill_sources = skills.skill_sources(adapter, user_skills=False)
+        skill_sources = skills.skill_sources(plugins=collect_skill_dirs(layers), user_skills=False)
 
     manifest = (julia_project / "Manifest.toml") if julia_project else None
     return {
@@ -134,12 +137,21 @@ def build_runconfig(
         },
         "surface": surface,
         "prompt_sha256": _sha256_text(
-            assemble_session_prompt(adapter, open_windows=False, surface=surface)
+            # As the agent's builder puts it together, without the session's
+            # folder and paths, and without what each plugin needs on this
+            # machine (where a program was found), which differs between them.
+            assemble_session_prompt(
+                [replace(layer, needs=()) for layer in layers],
+                python=python,
+                julia=julia,
+                open_windows=False,
+                surface=surface,
+            )
         ),
         "skills_sha256": _skill_hashes(skill_sources),
         "skills_under_test": sorted(skills_under_test),
         "skills_off": sorted(skills.disabled_skills()),
-        "simulator": adapter.name,
+        "plugins": list(session.plugin_entries) if session else [p.name for p in plugins],
         "manifest_sha256": (
             _sha256_file(manifest) if manifest is not None and manifest.exists() else None
         ),
