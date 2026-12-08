@@ -4,39 +4,46 @@ sessions on disk, and a session's recorded conversation.
 
 from __future__ import annotations
 
-from pathlib import Path
+import asyncio
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from makker.agent.capabilities import (
-    HttpToolSpec,
-    host_context_capability,
-    http_tool_capability,
-)
 from makker.interfaces.server import protocol
-from makker.interfaces.server.deps import BasePathDep, DefaultsDep, ManagerDep, UpdaterDep
-from makker.interfaces.server.manager import SessionBusyError
+from makker.interfaces.server.deps import (
+    BasePathDep,
+    DefaultsDep,
+    ManagerDep,
+    UpdaterDep,
+    own_folder,
+    request_folder,
+)
+from makker.interfaces.server.manager import SessionBusyError, SessionManager, busy_detail
 from makker.interfaces.server.replay import (
     _is_valid_session_id,
     _session_overview,
     _session_state_dir,
+    _stored_session,
     replay_events,
 )
 from makker.interfaces.server.stream import _stream_of
 from makker.interfaces.server.updates import Updater
-from makker.simulators.env_setup import EnvOutdatedError, EnvSetupError
-from makker.sysimage import SysimageUnavailable
+from makker.plugins.base import (
+    HttpToolSpec,
+    host_context_plugin,
+    http_tool_plugin,
+)
+from makker.plugins.folder import PluginError
 
 router = APIRouter()
 
 
 class CreateSessionRequest(BaseModel):
-    # Optional: a server bound to a simulator (the web case) uses its own; a
-    # request may still name one, which must match the bound simulator.
-    sim: str | None = None
+    # Plugins to put on the project's list first, as `makker plugins add` does,
+    # so the session starts with them. The list itself is the project's.
+    plugins: list[str] | None = None
     model: str | None = None
     approval_mode: str | None = None
     workspace: str | None = None
@@ -53,7 +60,6 @@ class CreateSessionRequest(BaseModel):
 
 
 class ResumeSessionRequest(BaseModel):
-    sim: str | None = None
     model: str | None = None
     approval_mode: str | None = None
     workspace: str | None = None
@@ -75,7 +81,7 @@ def _host_api_url(value: str | None) -> str | None:
 
     This is the trust boundary: the bundled UI checks the value too, but a
     request can reach here without going through it. The address ends up in URLs
-    the agent's tools call, and a capability may interpolate it into code it
+    the agent's tools call, and a plugin may interpolate it into code it
     evaluates, so only a plain http(s) origin (with an optional path prefix) is
     accepted: no credentials, no query, no fragment, and none of the characters
     that let a string escape the literal it is placed in.
@@ -107,48 +113,24 @@ def _host_api_url(value: str | None) -> str | None:
     return candidate
 
 
-def _request_extensions(
+def _request_plugins(
     tools: list[HttpToolSpec] | None, host_context: dict[str, Any] | None = None
 ) -> list:
-    """The capability layers a session-create request brings with it.
+    """The plugin layers a session-create request brings with it.
 
     Two things an embedding application declares per session: the routines it
     exposes to the agent (HTTP tool specs) and what it currently has selected.
     Both are request-scoped rather than installed, because they describe this
-    launch, which is also why they travel as capabilities instead of as
+    launch, which is also why they travel as plugins instead of as
     arguments threaded through the session bootstrap.
     """
     layers = []
     if tools:
-        layers.append(http_tool_capability("host-app", tools))
-    selection = host_context_capability(host_context)
+        layers.append(http_tool_plugin("host-app", tools))
+    selection = host_context_plugin(host_context)
     if selection is not None:
         layers.append(selection)
     return layers
-
-
-def _bound_sim(requested: str | None, default_sim: str | None) -> str:
-    """The simulator a new/resumed session must use.
-
-    The server is bound to one folder, and a folder is bound to one simulator
-    (chosen when ``makker web`` starts), so every session here uses that
-    one — the web UI does not switch simulators in place. A request for a
-    different simulator is refused. Without a bound simulator (tests, or a future
-    multi-folder launcher) the caller's choice is honoured.
-    """
-    if default_sim is None:
-        if not requested:
-            raise HTTPException(status_code=400, detail="no simulator specified")
-        return requested
-    if requested and requested != default_sim:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"this server is bound to simulator '{default_sim}'; run "
-                "`makker` from another folder to use a different simulator"
-            ),
-        )
-    return default_sim
 
 
 def _require_credential(model: str) -> None:
@@ -173,21 +155,12 @@ def _require_credential(model: str) -> None:
     )
 
 
-def _workspace_for(requested: str | None) -> Path | None:
-    """The folder a session runs in: an explicit request, else the server's folder.
-
-    The server runs in one folder (its launch directory, where the bound
-    simulator's Julia environment lives), so a normal session runs there
-    (``None`` lets ``SessionHost.start`` fall back to ``workspace_root()``).
-    The ``requested`` override is retained for a future launcher that opens a
-    session in a chosen folder.
-    """
-    return Path(requested) if requested else None
-
-
 @router.get("/sessions/history")
-def session_history(manager: ManagerDep, defaults: DefaultsDep, limit: int = 40) -> dict[str, Any]:
-    """Resumable sessions on disk, newest first, with a title and simulator.
+def session_history(
+    manager: ManagerDep, limit: int = 40, workspace: str | None = None
+) -> dict[str, Any]:
+    """A project's resumable sessions on disk (default: the server's own
+    folder), newest first, with a title and the plugins each started with.
 
     A session's title comes from its stored ``title`` file (the first-prompt or
     LLM name). When that is missing (its titling never persisted) we fall back to
@@ -210,27 +183,34 @@ def session_history(manager: ManagerDep, defaults: DefaultsDep, limit: int = 40)
     history refresh right after "New chat" would mark it as in use by someone
     else, and one browser client is the normal case anyway.
     """
+    from makker.paths import workspace_state_dir
     from makker.session import derive_session_title, list_sessions
 
+    folder = request_folder(workspace)
     live_ids = set(manager.list_ids())
 
     # Consider every session, then sort by last activity and cap last — slicing
     # before the sort would order by creation and cut an old-but-recently-used
     # session even though it belongs near the top.
     sessions: list[dict[str, Any]] = []
-    for info in list_sessions():
-        sim, first_prompt, last_active = _session_overview(info.state_dir)
+    for info in list_sessions(workspace_state_dir(folder)):
+        plugins, first_prompt, last_active = _session_overview(info.state_dir)
         title = info.title or (derive_session_title(first_prompt) if first_prompt else None)
         if not title:
             continue  # no stored title and no prompt: an empty/abandoned new-chat
+        # A turn goes on without a page, so a chat left while it works still works.
+        host = manager.get(info.session_id) if info.session_id in live_ids else None
+        stream = host.turn_stream if host is not None else None
         sessions.append(
             {
                 "id": info.session_id,
                 "title": title,
                 "started": info.started.isoformat(),
                 "last_active": last_active or info.started.isoformat(),
-                "sim": sim or defaults.sim,
+                "plugins": plugins,
                 "live": info.session_id in live_ids,
+                "working": bool(stream is not None and stream.working),
+                "waiting": bool(host is not None and host.awaits_approval),
             }
         )
     sessions.sort(key=lambda s: s["last_active"], reverse=True)
@@ -277,29 +257,15 @@ def _refuse_while_updating(updater: Updater) -> None:
         )
 
 
-def _env_conflict(exc: EnvSetupError | SysimageUnavailable, updater: Updater) -> HTTPException:
-    """A 409 for an environment a session can't start in, saying how to fix it."""
-    if isinstance(exc, EnvOutdatedError) and updater.local:
-        found = ", ".join(f"{pkg} {ver}" for pkg, ver, _ in exc.outdated)
-        needed = ", ".join(f"{pkg} {spec}" for pkg, _, spec in exc.outdated)
-        return HTTPException(
-            status_code=409,
-            detail=(
-                f"this folder's Julia environment has {found}, but this version of "
-                f"Makker requires {needed}. Update it with “Update environment” "
-                "at the foot of the sidebar."
-            ),
-        )
-    return HTTPException(status_code=409, detail=str(exc))
-
-
 @router.post("/sessions")
 async def create_session(
     req: CreateSessionRequest, manager: ManagerDep, updater: UpdaterDep, defaults: DefaultsDep
 ) -> dict[str, str]:
     _refuse_while_updating(updater)
-    sim = _bound_sim(req.sim, defaults.sim)
-    workspace = _workspace_for(req.workspace)
+    workspace = request_folder(req.workspace)
+    if workspace is None and own_folder() is None:
+        # Started outside a project: a session is in a folder the user opens.
+        raise HTTPException(status_code=400, detail="Open a folder to start a chat in.")
     model = req.model or defaults.new_session_model(workspace)
     # Refuse before standing up the kernel if the model has no key: the UI
     # shows a key prompt on this structured error, then retries the create.
@@ -308,24 +274,22 @@ async def create_session(
     # leave a live session behind that no caller knows the id of.
     host_api = _host_api_url(req.host_api)
     try:
+        if req.plugins:
+            from makker.paths import workspace_root
+            from makker.plugins import listing
+
+            await asyncio.to_thread(listing.put_on, workspace or workspace_root(), req.plugins)
         host = await manager.create(
-            sim=sim,
             model=model,
             approval_mode=req.approval_mode or defaults.approval_mode,
             workspace=workspace,
-            extensions=_request_extensions(req.tools, req.host_context),
+            plugins=_request_plugins(req.tools, req.host_context),
         )
-    except KeyError as exc:  # unknown simulator
+    except (KeyError, PluginError) as exc:  # a plugin that is nothing
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except (SysimageUnavailable, EnvSetupError) as exc:
-        # The CLI checked the prepared environment before starting the server,
-        # so reaching here normally means it moved while the server was up (a
-        # package was installed or edited, or Makker itself was upgraded).
-        # The message explains itself.
-        raise _env_conflict(exc, updater) from exc
     # The agent already carries the selection (it was built with the layer
     # above); this records it on the session, so it is persisted for a later
-    # resume, visible in the trace, and readable by capability tools. The API
+    # resume, visible in the trace, and readable by plugin tools. The API
     # URL is only ever read from the session, so assigning it is all it needs.
     host.set_host_context(req.host_context, rebuild=False)
     host.session.host_api = host_api
@@ -396,30 +360,26 @@ async def resume_session(
     # rebuilding the agent we just built.
     from makker.session import read_host_context, recorded_model
 
-    state_dir = _session_state_dir(session_id)
-    if state_dir is None:  # before anything starts a kernel for it
+    stored = _stored_session(session_id)
+    if stored is None:  # before anything starts a kernel for it
         raise HTTPException(status_code=404, detail="no such session")
+    state_dir, folder = stored
+    # The folder its record is kept for is the one it ran in, and runs in again.
+    workspace = request_folder(req.workspace or str(folder))
     host_context = req.host_context
     if host_context is None:
         host_context = read_host_context(state_dir)
     try:
         host = await manager.resume(
             session_id,
-            sim=_bound_sim(req.sim, defaults.sim),
             # The model it last ran, unless the request names one.
             model=req.model or recorded_model(state_dir) or defaults.model,
             approval_mode=req.approval_mode or defaults.approval_mode,
-            workspace=_workspace_for(req.workspace),
-            extensions=_request_extensions(req.tools, host_context),
+            workspace=workspace,
+            plugins=_request_plugins(req.tools, host_context),
         )
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except (SysimageUnavailable, EnvSetupError) as exc:
-        # Match fresh-session creation: environment preparation can reveal
-        # that an image or the environment went stale while the server was
-        # running, and that is an actionable launch conflict rather than an
-        # internal server error the page would wait on.
-        raise _env_conflict(exc, updater) from exc
     # The resumed session read its own stored selection on the way up. Defer to
     # that when the request carried none: a front end running outside the host
     # application has nothing to say about the selection, and adopting its
@@ -432,20 +392,94 @@ async def resume_session(
     return {"session_id": host.session_id, "kernel_restarted": True}
 
 
-@router.delete("/sessions/{session_id}")
-async def delete_session(session_id: str, manager: ManagerDep) -> dict[str, bool]:
-    # Refuse to tear down a session a connection is still driving — closing its
-    # kernel/checkpointer under a running turn would crash that turn. The client
-    # closes its WebSocket first (which detaches), so this only blocks a stray
-    # delete of an in-use session. The check-and-close is one atomic step in the
-    # manager, so a connection can't attach in a gap and lose its kernel mid-turn.
-    # Shutdown still force-closes via manager.aclose.
+async def _stop(manager: SessionManager, session_id: str) -> bool:
+    """Stop a live session, turn and all; a 409 if another connection holds it."""
     try:
-        closed = await manager.close(session_id, require_idle=True)
+        return await manager.stop(session_id)
     except SessionBusyError as exc:
-        raise HTTPException(
-            status_code=409, detail="session is open in a connection; close it first"
-        ) from exc
+        raise HTTPException(status_code=409, detail=busy_detail(exc)) from exc
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str, manager: ManagerDep, force: bool = False
+) -> dict[str, bool]:
+    """Close a live session. Its record stays, so it can be resumed.
+
+    Refuses to tear down a session a connection is still driving — closing its
+    kernel/checkpointer under a running turn would crash that turn. The client
+    closes its WebSocket first (which detaches), so this only blocks a stray
+    delete of an in-use session. The check-and-close is one atomic step in the
+    manager, so a connection can't attach in a gap and lose its kernel mid-turn.
+    A session whose jobs still run is refused too: they would end with it.
+    Shutdown still force-closes via manager.aclose.
+
+    ``force`` is the user stopping the session: a turn still running is
+    cancelled first, a connection that has only just been closed is waited for,
+    and its jobs end with it.
+    """
+    if force:
+        closed = await _stop(manager, session_id)
+    else:
+        try:
+            closed = await manager.close(session_id, require_idle=True)
+        except SessionBusyError as exc:
+            detail = "session is open in a connection; close it first"
+            raise HTTPException(
+                status_code=409, detail=busy_detail(exc) if exc.jobs else detail
+            ) from exc
     if not closed:
         raise HTTPException(status_code=404, detail="no such session")
+    return {"ok": True}
+
+
+class RenameSessionRequest(BaseModel):
+    title: str
+
+
+@router.patch("/sessions/history/{session_id}")
+async def rename_session(
+    session_id: str, req: RenameSessionRequest, manager: ManagerDep
+) -> dict[str, str]:
+    """Give a session, open or not, the title its listings show.
+
+    On the event loop, not in a worker thread: an open session's trace is written
+    from the thread that opened it.
+    """
+    from makker.session import clean_title, retitle_stored_session
+
+    title = clean_title(req.title)
+    if not title:
+        raise HTTPException(status_code=400, detail="A title needs some text.")
+    host = manager.get(session_id)
+    if host is not None:
+        host.titled = True  # the title a model would give must not replace this one
+        host.session.retitle(title)
+        return {"title": title}
+    state_dir = _session_state_dir(session_id)
+    if state_dir is None:
+        raise HTTPException(status_code=404, detail="no such session")
+    retitle_stored_session(state_dir, title)
+    return {"title": title}
+
+
+@router.delete("/sessions/history/{session_id}")
+async def delete_session_history(session_id: str, manager: ManagerDep) -> dict[str, bool]:
+    """Delete a session's record, closing the session first if it is live.
+
+    What the session wrote under the project's output folder stays.
+    """
+    from makker.session import delete_session_record
+
+    host = manager.get(session_id)
+    state_dir = host.session.state_dir if host else _session_state_dir(session_id)
+    if state_dir is None:
+        raise HTTPException(status_code=404, detail="no such session")
+    await _stop(manager, session_id)
+    try:
+        delete_session_record(state_dir)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=409, detail=f"Could not delete this session's files: {exc}"
+        ) from exc
     return {"ok": True}

@@ -54,6 +54,8 @@ def artifact_wire_events(
     events: list[dict[str, Any]] = []
     live_prefix = f"/live/{session_id}"
     for payload in payloads:
+        if payload.get("kind") == "linked":
+            continue  # the copy of a picture the reply itself shows
         url = _artifact_url(session_id, str(payload.get("path") or ""), base_path=base_path)
         live_url = payload.get("live_url") if live else None
         if live_url and live_routes is not None:
@@ -89,6 +91,8 @@ def artifact_wire_events(
                     record=(str(payload.get("path")) if payload.get("source_code") else None),
                     width=size_px[0],
                     height=size_px[1],
+                    tool_call_id=payload.get("tool_call_id"),
+                    file=payload.get("linked_from"),
                 )
             )
         else:
@@ -136,6 +140,8 @@ def replay_events(
         schema.MESSAGE_REASONING: "reasoning",
     }
     for ev in events:
+        if ev.kind == schema.MESSAGE_USER and ev.payload.get("note"):
+            continue  # said to the agent for the user, not by them
         if ev.kind in replayed_kinds:
             text = str(ev.payload.get("content", "")).strip()
             if text:
@@ -195,12 +201,13 @@ def replay_events(
 _ACTIVITY_KINDS = (schema.MESSAGE_USER, schema.MESSAGE_ASSISTANT)
 
 
-def _session_overview(state_dir: Path) -> tuple[str | None, str | None, str | None]:
-    """A persisted session's simulator, first user prompt, and last-activity time.
+def _session_overview(state_dir: Path) -> tuple[list[str], str | None, str | None]:
+    """A persisted session's plugins at its start, first user prompt, and
+    last-activity time.
 
     Used to label the history list, give an untitled session a fallback title, and
     order the list by when each was last used. Three indexed point-queries, so it
-    stays cheap even on a long trace. Returns ``(None, None, None)`` on a
+    stays cheap even on a long trace. Returns ``([], None, None)`` on a
     missing/unreadable trace.
     """
     from makker.trace import TraceLog
@@ -209,16 +216,16 @@ def _session_overview(state_dir: Path) -> tuple[str | None, str | None, str | No
         with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
             start = log.first_payload(schema.SESSION_START) or {}
             user = log.first_payload(schema.MESSAGE_USER) or {}
-            sim = start.get("simulator")
+            plugins = schema.plugins_at_start(start)
             content = user.get("content")
             first_prompt = content if isinstance(content, str) else None
             # What was last *said*, not the last event of any kind: resuming a
             # session writes lifecycle events, and counting those sent a chat to
             # the top of the list just for being opened.
             last = log.last_timestamp_of(_ACTIVITY_KINDS) or log.last_timestamp()
-            return sim, first_prompt, last
+            return plugins, first_prompt, last
     except Exception:
-        return None, None, None
+        return [], None, None
 
 
 # A session id is server-generated and shaped like ``2026-06-21-2315-3f2a`` (plus
@@ -231,14 +238,31 @@ def _is_valid_session_id(session_id: str) -> bool:
     return bool(_SESSION_ID_RE.match(session_id)) and ".." not in session_id
 
 
-def _session_state_dir(session_id: str) -> Path | None:
-    """The on-disk state dir for a (possibly not-loaded) session, if it exists."""
-    from makker.session import sessions_root
+def _stored_session(session_id: str) -> tuple[Path, Path] | None:
+    """A (possibly not-loaded) session's state dir and the folder it ran in:
+    the server's own folder, or another project's."""
+    from makker import projects
+    from makker.paths import workspace_root
 
     if not _is_valid_session_id(session_id):
         return None
-    root = sessions_root().resolve()
-    candidate = (root / session_id).resolve()
-    if not candidate.is_relative_to(root):  # belt-and-braces against traversal
+    found = projects.find_session(session_id, first=workspace_root())
+    if found is None:
         return None
-    return candidate if (candidate / "trace.sqlite").exists() else None
+    state_dir, _ = found
+    # Belt-and-braces against traversal: the id names a folder of its own.
+    if state_dir.resolve().parent != state_dir.parent.resolve():
+        return None
+    return found
+
+
+def _session_state_dir(session_id: str) -> Path | None:
+    """The on-disk state dir for a (possibly not-loaded) session, if it exists."""
+    found = _stored_session(session_id)
+    return found[0] if found else None
+
+
+def _session_workspace(session_id: str) -> Path | None:
+    """The folder a stored session ran in, if the session exists."""
+    found = _stored_session(session_id)
+    return found[1] if found else None

@@ -4,20 +4,26 @@ Building one is the slowest thing Makker does, and the folder that has one
 is expected to keep it. So the two commands that change what is on disk also
 change the folder's setting to match: a successful build turns the image on, and
 clearing it turns it off. Leaving those apart is how a workspace ends up either
-refusing to start over an image it no longer has, or quietly taking the slow path
-over an image it does.
+asking for an image it no longer has, or quietly taking the slow path over an
+image it does.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from dataclasses import replace as dc_replace
 from pathlib import Path
 
-from makker.interfaces.cli._helpers import add_workspace_flags, folder_simulator
+from makker.interfaces.cli._helpers import (
+    add_plugin_flags,
+    add_workspace_flags,
+    env_plugins,
+    named_plugins,
+    put_named_plugins,
+)
 from makker.paths import workspace_root
-from makker.simulators import registry
 from makker.workspace import (
     load_workspace_config,
     resolve_julia_project,
@@ -42,12 +48,7 @@ def build_parser(prog: str = "makker sysimage") -> argparse.ArgumentParser:
         choices=ACTIONS,
         help="build a new image, show the current one (default), or remove it.",
     )
-    parser.add_argument(
-        "--sim",
-        choices=registry.names(),
-        default=None,
-        help="Simulator to build for. Defaults to the folder's own.",
-    )
+    add_plugin_flags(parser)
     parser.add_argument(
         "--cpu-target",
         default="native",
@@ -81,7 +82,7 @@ def run(args: argparse.Namespace) -> int:
             return 1
         print("Removed the system image." if removed else "No system image to remove.")
         # Turned off in the same breath. A folder still set to use an image it no
-        # longer has would refuse every launch until someone worked out why.
+        # longer has would start Julia without one, and say so, at every launch.
         if config.sysimage:
             write_workspace_config(dc_replace(config, sysimage=False), workspace=ws)
             print("This folder no longer starts from one.")
@@ -98,55 +99,42 @@ def _build(args: argparse.Namespace, ws: Path, project: Path, config) -> int:
     except JuliaRequirementError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    from makker.plugins import listing
 
-    sim_name = folder_simulator(args.sim, ws)
-    if sim_name is None:
-        print(
-            "error: no simulator for this folder. Pass --sim <name>, or run "
-            "`makker init --sim <name>` here first. Known: " + ", ".join(registry.names()) + ".",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        adapter = registry.get(sim_name)
-    except KeyError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    return 0 if build_for_workspace(adapter, ws, project, config, cpu_target=args.cpu_target) else 1
+    if named_plugins(args):
+        if not put_named_plugins(args, ws):
+            return 2
+        config = load_workspace_config(ws)
+    entries = listing.project_list(ws, config)
+    return 0 if build_for_workspace(ws, entries, config, cpu_target=args.cpu_target) else 1
 
 
 def build_for_workspace(
-    adapter,
     ws: Path,
-    project: Path,
+    entries: Sequence[str],
     config,
     *,
     cpu_target: str = "native",
     skip_current: bool = False,
 ) -> bool:
-    """Prepare the env, build and install the image, and record the folder's opt-in.
+    """Make the project's environment current, build and install the image of
+    it, and record the folder's opt-in.
 
-    The one build path, shared by the explicit ``sysimage build`` and by ``init
-    --sysimage``. ``skip_current`` is for callers like ``init`` that build as one
-    step of a larger command: an image that still matches the environment just
-    prepared is left alone rather than rebuilt identically, since a rebuild costs
-    tens of minutes and changes nothing. The explicit command never skips: asking
-    for a build gets one.
+    The one build path. ``skip_current`` is for a caller that builds as one step
+    of a larger command: an image that still matches the environment just made
+    is left alone rather than rebuilt identically, since a rebuild costs tens of
+    minutes and changes nothing. The explicit command never skips: asking for a
+    build gets one.
     """
 
     from makker import sysimage as sysimage_mod
     from makker import sysimage_build
-    from makker.agent.capabilities import collect_warm_code, discover_extensions
-    from makker.simulators.env_setup import EnvSetupError
+    from makker.julia.env_setup import EnvSetupError
+    from makker.plugins.base import collect_warm_code, discover_plugins
 
     result = None
     try:
-        # Discovered once, for both halves of the build: the same capabilities
-        # whose Julia dependencies the environment is prepared with also carry
-        # the warm-up code the image bakes.
-        extensions = discover_extensions()
-        prepare_environment(adapter, workspace=ws, julia_project=project, extensions=extensions)
+        project = prepare_environment(ws, entries)
         current = (
             skip_current
             and sysimage_mod.decide(ws, project, enabled=True).status == sysimage_mod.CURRENT
@@ -158,7 +146,7 @@ def build_for_workspace(
                 workspace=ws,
                 julia_project=project,
                 cpu_target=cpu_target,
-                warmup_code=collect_warm_code(extensions),
+                warmup_code=collect_warm_code(discover_plugins()),
             )
     except (EnvSetupError, sysimage_build.SysimageBuildError) as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
@@ -168,7 +156,6 @@ def build_for_workspace(
         # only moved into place once it has passed verification.
         print("\nBuild interrupted; the existing image (if any) is untouched.", file=sys.stderr)
         return False
-
     if result is not None:
         print(f"\nSystem image built in {result.seconds / 60:.0f} min: {result.path}")
         print(
@@ -187,36 +174,24 @@ def build_for_workspace(
             )
             for failure in result.warmup_failures:
                 print(f"    {failure}", file=sys.stderr)
+    # Read again: a build takes long enough for the config to be changed meanwhile.
+    config = load_workspace_config(ws)
     if config.sysimage is not True:
         write_workspace_config(dc_replace(config, sysimage=True), workspace=ws)
         print("  this folder now starts from it; `--no-sysimage` skips it for one run.")
     return True
 
 
-def prepare_environment(adapter, *, workspace: Path, julia_project: Path, extensions=None) -> None:
-    """Bring the environment to exactly what a session would run against.
+def prepare_environment(ws: Path, entries: Sequence[str]) -> Path:
+    """Make the project's Julia environment what a session would run against,
+    with the packages of the plugins its list names and of the installed ones;
+    where it is."""
 
-    Capabilities are composed here for the same reason a session composes them
-    before preparing its environment: their Julia dependencies belong to the
-    project, and an image built before they are installed is missing precisely
-    the packages an extended workspace exists to use. ``extensions`` lets a
-    caller that has already discovered them (to read their warm-up code, say)
-    pass the same list rather than discover twice.
-    """
-
-    from makker.agent.capabilities import collect_dependency_paths, discover_extensions
-    from makker.simulators.env_setup import prepare_workspace_env
+    from makker.julia import prepared
     from makker.sysimage_build import apply_windows_preferences
 
-    if extensions is None:
-        extensions = discover_extensions()
-    # Before the environment precompiles, so a workload turned off here is one
-    # nothing compiles twice. The build sets them again anyway.
-    apply_windows_preferences(julia_project)
-    prepare_workspace_env(
-        adapter,
-        workspace=workspace,
-        julia_project=julia_project,
-        sim_name=adapter.name,
-        dependencies=collect_dependency_paths(extensions),
-    )
+    made = prepared.project_env(ws, env_plugins(ws, entries))
+    if made.note:
+        print(made.note)
+    apply_windows_preferences(made.path)
+    return made.path

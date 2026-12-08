@@ -297,7 +297,7 @@ class PlanView(Static):
         self.update(Content.assemble(*parts))
 
 
-_ARTIFACT_KIND = {"plot": "Plot", "report": "Report", "snapshot": "Snapshot"}
+_ARTIFACT_KIND = {"plot": "Plot", "report": "Report", "snapshot": "Snapshot", "page": "Page"}
 
 
 class ArtifactLine(Static):
@@ -328,6 +328,8 @@ class ArtifactLine(Static):
         self.path = path
         image = (mime or "").startswith("image/")
         label = _ARTIFACT_KIND.get(kind or "", "Image" if image else "File")
+        if (mime or "").startswith("video/"):
+            label = "Film"
         self.update(
             Content.assemble(
                 ("▣ ", "$accent"),

@@ -790,6 +790,38 @@ async def test_add_dir_command_lists_when_no_arg(session: Session, tmp_path: Pat
         )
 
 
+async def test_a_plugin_change_runs_beside_the_chat(session: Session) -> None:
+    """Preparing a plugin can take minutes: the command returns at once with a
+    note, and says how it went when the change is done."""
+    app = TUIApp(agent=_stub_agent(), session=session)
+    release = asyncio.Event()
+    asked: list[dict[str, str]] = []
+
+    async def change_plugins(**kwargs: str) -> None:
+        asked.append(kwargs)
+        await release.wait()
+
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        app._host.change_plugins = change_plugins  # type: ignore[method-assign]
+        await asyncio.wait_for(app._handle_command("/plugins add tides"), timeout=2)
+        await pilot.pause()
+
+        def notes() -> list[str]:
+            return [block._content for block in app.query(MessageBlock) if block.border_title]
+
+        assert asked == [{"add": "tides"}]
+        assert any("Adding tides…" in note for note in notes())
+        assert not any("Added tides." in note for note in notes())
+
+        release.set()
+        for _ in range(20):
+            await pilot.pause()
+            if any("Added tides." in note for note in notes()):
+                break
+        assert any("Added tides." in note for note in notes())
+
+
 async def test_model_command_opens_selector(session: Session) -> None:
     from makker.interfaces.tui.model_menu import ModelMenu
 
@@ -1321,7 +1353,7 @@ async def test_first_prompt_adopts_session_title(session: Session) -> None:
 async def test_resumed_session_replays_history(tmp_path: Path, fake_julia, fake_adapter) -> None:
     from makker.session import Session as SessionCls
 
-    original = SessionCls.create(julia=fake_julia, state_root=tmp_path, simulator=fake_adapter)
+    original = SessionCls.create(julia=fake_julia, state_root=tmp_path)
     original.adopt_title("Earlier battery work")
     original.trace.append("message_user", {"content": "set up the cell"})
     original.trace.append("message_assistant", {"content": "Cell ready, OCV 4.1 V."})
@@ -1330,7 +1362,6 @@ async def test_resumed_session_replays_history(tmp_path: Path, fake_julia, fake_
 
     resumed = SessionCls.resume(
         julia=fake_julia,
-        simulator=fake_adapter,
         session_id=original.session_id,
         state_root=tmp_path,
     )

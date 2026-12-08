@@ -9,7 +9,7 @@ never drifts from what the runner emits.
 The streaming events (``to_wire``) come from the runner's callback; the
 end-of-turn events (interrupts, usage, final text) are built from the
 ``TurnRunResult`` after the turn drains. ``artifact``/``viz``/``ui`` are emitted
-out of band by the server and capability tools.
+out of band by the server and plugin tools.
 
 Import-light on purpose (no FastAPI): the schema can be used and tested without
 loading the web server stack.
@@ -18,6 +18,7 @@ loading the web server stack.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any
 
 from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
@@ -34,6 +35,7 @@ from makker.tool_labels import tool_label
 
 __all__ = [
     "PROTOCOL_VERSION",
+    "approval_mode_to_wire",
     "artifact_to_wire",
     "compaction_to_wire",
     "context_to_wire",
@@ -119,12 +121,16 @@ def to_wire(event: Any) -> dict[str, Any] | None:
 
 
 def interrupt_to_wire(
-    interrupt: SupportsInterrupt, *, always_allow: frozenset[str] = frozenset()
+    interrupt: SupportsInterrupt,
+    *,
+    always_allow: frozenset[str] = frozenset(),
+    workspace: Path | None = None,
 ) -> dict[str, Any]:
     """Serialize a pending approval interrupt: its id, actions, and allowed decisions.
 
     ``always_allow`` is what the session's policy lets this card offer to always
-    allow (``ApprovalPolicy.always_allow_offer``).
+    allow (``ApprovalPolicy.always_allow_offer``). ``workspace`` is the session's
+    folder, which the card's paths are read against.
     """
 
     value = interrupt.value if isinstance(interrupt.value, dict) else {}
@@ -152,7 +158,7 @@ def interrupt_to_wire(
         from makker.paths import workspace_root
 
         cards = render_interrupt_cards(
-            interrupt.interrupt_id, value, workspace_root=workspace_root()
+            interrupt.interrupt_id, value, workspace_root=workspace or workspace_root()
         )
         for action, card in zip(actions, cards, strict=False):
             action["body"] = card.body
@@ -193,16 +199,22 @@ def artifact_to_wire(payload: dict[str, Any], *, url: str) -> dict[str, Any]:
     """Serialize a produced artifact (plot PNG, report) as a fetchable URL.
 
     ``payload`` is the trace ``artifact`` event payload; ``url`` is where the
-    server exposes that file for this session.
+    server exposes that file for this session. ``kind`` ``step`` is a picture
+    that stays beside the call that made it; ``source`` is the file a shown
+    picture is a copy of, by which a reply that links that file is known to
+    show it too.
     """
 
     return {
         "type": "artifact",
         "url": url,
         "mime": payload.get("mime"),
+        "kind": payload.get("kind"),
+        "source": payload.get("linked_from"),
         "caption": payload.get("caption"),
         "slot": payload.get("slot"),
         "format": payload.get("format"),
+        "tool_call_id": payload.get("tool_call_id"),
     }
 
 
@@ -217,6 +229,8 @@ def viz_to_wire(
     record: str | None = None,
     width: int | None = None,
     height: int | None = None,
+    tool_call_id: str | None = None,
+    file: str | None = None,
 ) -> dict[str, Any]:
     """Serialize an interactive view to pin in the front end's canvas.
 
@@ -231,6 +245,9 @@ def viz_to_wire(
     which is what a client sends back in a ``replot`` request (regenerate a dead
     view, or build an independent popout view). ``width``/``height`` are the
     figure's own pixel size, so a client can present it at its designed shape.
+    ``tool_call_id`` is the call that made it, as on an ``artifact``: a front end
+    shows a call's pictures on that call's step. ``file`` is the file a page
+    was copied from, so a reply that links that file opens the view.
     """
 
     return {
@@ -244,6 +261,8 @@ def viz_to_wire(
         "record": record,
         "width": width,
         "height": height,
+        "tool_call_id": tool_call_id,
+        **({"file": file} if file else {}),
     }
 
 
@@ -336,9 +355,11 @@ def snapshot_to_wire(
     *,
     busy: bool,
     model: str | None,
+    approval_mode: str | None = None,
     context: dict[str, Any] | None = None,
     started_at: float | None = None,
     warming: bool = False,
+    building: bool = False,
 ) -> dict[str, Any]:
     """The session as a newly connected front end finds it; the first message.
 
@@ -346,12 +367,14 @@ def snapshot_to_wire(
     /sessions/{id}/messages`` does. ``busy`` says a turn is running: ``turn``
     then holds the live messages it has sent so far, for the front end to apply
     as if it had been connected all along, before the turn's next message.
-    ``model`` is the one the session runs (``None``: the server's default), and
+    ``model`` is the one the session runs (``None``: the server's default),
+    ``approval_mode`` its approval mode (``ask``, ``workspace`` or ``auto``), and
     ``context`` its context meter (see ``context_to_wire``). ``started_at`` is
     when the running turn began and ``now`` when this was sent (epoch ms, the
     server's clock, as is a turn message's ``at``), so the front end can time
     the turn from its own clock. ``warming`` says Julia is still warming up; a
-    ``warm`` message follows once it is done.
+    ``warm`` message follows once it is done. ``building`` says the warm-up
+    starts with Julia's packages being compiled, which takes minutes.
     """
 
     wire: dict[str, Any] = {
@@ -360,9 +383,12 @@ def snapshot_to_wire(
         "turn": turn,
         "busy": busy,
         "model": model,
+        "approval_mode": approval_mode,
         "context": context,
         "warming": warming,
     }
+    if building:
+        wire["building"] = True
     if busy and started_at is not None:
         wire["started_at"] = started_at
         wire["now"] = time.time() * 1000
@@ -375,10 +401,23 @@ def warm_to_wire() -> dict[str, Any]:
     return {"type": "warm"}
 
 
+def plugins_changed_to_wire() -> dict[str, Any]:
+    """A change of the session's plugins that waited for a turn was applied:
+    its plugins, skills and MCP servers are to be read again."""
+
+    return {"type": "plugins_changed"}
+
+
 def model_to_wire(model: str | None) -> dict[str, Any]:
     """A model switch took effect: the session now runs ``model``."""
 
     return {"type": "model", "model": model}
+
+
+def approval_mode_to_wire(mode: str) -> dict[str, Any]:
+    """The session's approval mode changed: it now runs in ``mode``."""
+
+    return {"type": "approval_mode", "mode": mode}
 
 
 def compaction_to_wire(text: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -409,7 +448,7 @@ def notice_to_wire(text: str) -> dict[str, Any]:
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """A UI-control command for the front end: an opaque action plus its payload.
 
-    The envelope is fixed; the ``action`` vocabulary belongs to the capability
+    The envelope is fixed; the ``action`` vocabulary belongs to the plugin
     bundle that owns that part of the UI, not to this module.
     """
 

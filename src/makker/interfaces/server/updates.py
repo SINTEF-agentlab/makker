@@ -3,10 +3,10 @@
 The browser can do what ``makker upgrade`` does in a terminal:
 
 1. Upgrade the install with ``uv tool upgrade makker``.
-2. Bring this folder's Julia environment up to what the installed version supports,
-   by running ``makker upgrade --env-only`` on the interpreter this server runs
-   on. After step 1 that interpreter imports the new version, so its simulator
-   templates decide, as they do in the terminal.
+2. Prepare the Julia packages on this machine again, and make this folder's Julia
+   environment follow, by running ``makker upgrade --env-only`` on the
+   interpreter this server runs on. After step 1 that interpreter imports the
+   new version, so its plugins decide, as they do in the terminal.
 3. Restart the server into the new version when step 1 changed the install.
 
 Step 1 needs a uv tool install. On Windows a running program can't replace its own
@@ -38,14 +38,13 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from makker.interfaces.cli.upgrade import workspace_env_status
 from makker.paths import state_home
 from makker.update_check import (
     install_info,
     is_enabled,
     pending_update,
     upgrade_command,
-    uv_tool_name,
+    uv_upgrade,
 )
 from makker.workspace import load_workspace_config
 
@@ -106,24 +105,18 @@ class UpdateRefused(Exception):
 
 
 def env_status(workspace: Path) -> dict[str, Any] | None:
-    """This folder's simulator packages that the installed version needs updated.
+    """Whether this folder's Julia environment, or what it is made from, is
+    behind the installed version. ``None`` when the folder has no environment
+    Makker makes, or it can't be read."""
+    from makker.interfaces.cli.upgrade import _has_env, env_behind
 
-    ``None`` when there is no managed environment, or it can't be read.
-    """
     try:
-        status = workspace_env_status(workspace)
-    except (OSError, ValueError):  # an unreadable or malformed manifest
+        if not _has_env(workspace):
+            return None
+        behind = env_behind(workspace)
+    except (OSError, ValueError):  # an unreadable or malformed list
         return None
-    if status is None:
-        return None
-    _, _, _, outdated = status
-    return {
-        "outdated": [
-            {"package": package, "version": found, "required": spec}
-            for package, found, spec in outdated
-        ],
-        "sysimage": bool(load_workspace_config(workspace).sysimage),
-    }
+    return {"behind": behind, "sysimage": bool(load_workspace_config(workspace).sysimage)}
 
 
 def _on_windows() -> bool:
@@ -238,7 +231,7 @@ class Updater:
         if self.running:
             return False
         status = env_status(self._workspace)
-        return bool(status and status["outdated"])
+        return bool(status and status["behind"])
 
     async def start(self, manager: SessionManager, *, install: bool, sysimage: str | None) -> None:
         if not self.local:
@@ -264,7 +257,7 @@ class Updater:
             self._hand_off(job, sysimage)
             return
         try:
-            if job.install and self._step(job, ["uv", "tool", "upgrade", uv_tool_name()]):
+            if job.install and self._step(job, uv_upgrade()):
                 job.error = _UPGRADE_FAILED
                 job.state = "failed"
                 return
@@ -324,7 +317,7 @@ class Updater:
             "cwd": str(self._workspace),
             "steps": [
                 {
-                    "argv": [shutil.which("uv") or "uv", "tool", "upgrade", uv_tool_name()],
+                    "argv": uv_upgrade(shutil.which("uv") or "uv"),
                     "shown": upgrade_command(),
                     "error": _UPGRADE_FAILED,
                 },

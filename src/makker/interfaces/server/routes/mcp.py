@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from makker.interfaces.server.deps import ManagerDep
+from makker.interfaces.server.deps import ManagerDep, require_host
 from makker.mcp_servers import (
     ORIGIN_PROJECT,
     McpConfigError,
@@ -50,13 +50,6 @@ class ServerChange(BaseModel):
     allowed: bool | None = None
     trusted: bool | None = None
     digest: str | None = None  # with trusted: the entry the user was shown
-
-
-def _host(manager: Any, session_id: str) -> Any:
-    host = manager.get(session_id)
-    if host is None:
-        raise HTTPException(status_code=404, detail="no such session")
-    return host
 
 
 def _entries(host: Any) -> list[ServerEntry]:
@@ -128,12 +121,12 @@ def _file(workspace: Any, scope: str) -> Any:
 
 @router.get("/sessions/{session_id}/mcp")
 def list_servers(session_id: str, manager: ManagerDep) -> dict[str, Any]:
-    return _listing(_host(manager, session_id))
+    return _listing(require_host(manager, session_id))
 
 
 @router.post("/sessions/{session_id}/mcp")
 async def add(session_id: str, req: NewServer, manager: ManagerDep) -> dict[str, Any]:
-    host = _host(manager, session_id)
+    host = require_host(manager, session_id)
     workspace = host.workspace or workspace_root()
     path = _file(workspace, req.scope)
 
@@ -151,7 +144,7 @@ async def add(session_id: str, req: NewServer, manager: ManagerDep) -> dict[str,
 async def change(
     session_id: str, name: str, req: ServerChange, manager: ManagerDep
 ) -> dict[str, Any]:
-    host = _host(manager, session_id)
+    host = require_host(manager, session_id)
     workspace = host.workspace or workspace_root()
     try:
         entry = next((e for e in _entries(host) if e.name == name), None)
@@ -188,7 +181,7 @@ async def change(
 async def delete(
     session_id: str, name: str, manager: ManagerDep, scope: str = "user"
 ) -> dict[str, Any]:
-    host = _host(manager, session_id)
+    host = require_host(manager, session_id)
     path = _file(host.workspace or workspace_root(), scope)
     if name not in read_servers(path):
         raise HTTPException(status_code=404, detail=f"no server named {name!r} there")
@@ -198,4 +191,4 @@ async def delete(
 @router.post("/sessions/{session_id}/mcp/restart")
 async def restart(session_id: str, manager: ManagerDep) -> dict[str, Any]:
     """Start every server again: after a change made outside, or one that went away."""
-    return await _restart(_host(manager, session_id))
+    return await _restart(require_host(manager, session_id))

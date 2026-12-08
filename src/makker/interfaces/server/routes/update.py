@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from makker.interfaces.server.access import request_is_local
-from makker.interfaces.server.deps import DefaultsDep, ManagerDep, UpdaterDep
+from makker.interfaces.server.deps import ManagerDep, UpdaterDep
 from makker.interfaces.server.updates import BOOT_ID, UpdateRefused
 
 router = APIRouter()
@@ -24,33 +24,20 @@ class UpdateRequest(BaseModel):
 
 
 @router.get("/version")
-def version_info(updater: UpdaterDep, defaults: DefaultsDep) -> dict[str, Any]:
-    """What this server runs, for the quiet version line in the UI.
-
-    The Makker version, a newer release when the update check knows of
-    one, and the simulator version this folder's Julia environment resolved.
-    Each part is best-effort: an unknown one is ``None``, never an error.
+def version_info(updater: UpdaterDep) -> dict[str, Any]:
+    """What this server runs, for the quiet version line in the UI: the Makker
+    version, and a newer release when the update check knows of one. Each part
+    is best-effort: an unknown one is ``None``, never an error. A plugin's
+    package version is in its row of the Plugins dialog.
     """
     from makker import __version__
-    from makker.paths import workspace_root
-    from makker.simulators import registry
     from makker.update_check import is_enabled, pending_update, refresh_if_stale
-    from makker.workspace import resolve_julia_project, resolved_package_version
 
-    simulator = None
-    if defaults.sim is not None:
-        package = registry.get(defaults.sim).primary_package
-        project = defaults.julia_project or resolve_julia_project(workspace_root())
-        simulator = {
-            "package": package,
-            "version": resolved_package_version(project, package),
-        }
     # A server can run for days, so it keeps its own view of releases current.
     refresh_if_stale()
     return {
         "makker": __version__.split("+")[0],
         "update": pending_update() if is_enabled() else None,
-        "simulator": simulator,
         # The folder's Julia environment is older than this version supports.
         "env_update": updater.env_update_needed(),
         # Changes when the server restarts, e.g. after an update.

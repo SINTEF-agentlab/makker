@@ -179,7 +179,7 @@ def test_new_version_then_environment_then_restart(tmp_path, uv_tool, run_update
     updater.bind_server(lambda: stopped.append(True))
     ran = run_update(updater, _Manager(), install=True, codes=[0, 0], versions=("1.0", "1.1"))
 
-    assert ran[0] == ["uv", "tool", "upgrade", "makker"]
+    assert ran[0] == ["uv", "tool", "upgrade", "--compile-bytecode", "makker"]
     # The interpreter now imports the new version, so its templates decide.
     assert ran[1][:5] == [sys.executable, "-m", "makker", "upgrade", "--env-only"]
     assert updater._job.state == "restarting"
@@ -219,7 +219,10 @@ def test_the_restarted_server_reports_how_the_update_went(tmp_path, uv_tool, run
     restarted.report_last_update()
     job = restarted.status()["job"]
     assert job["state"] == "failed" and "Julia environment" in job["error"]
-    assert job["lines"] == ["$ uv tool upgrade makker", "$ makker upgrade --env-only"]
+    assert job["lines"] == [
+        "$ uv tool upgrade --compile-bytecode makker",
+        "$ makker upgrade --env-only",
+    ]
     assert not restarted.running  # sessions may start
     # Reported once: a later restart of the server says nothing.
     later = _updater(tmp_path)
@@ -261,7 +264,7 @@ def test_windows_hands_the_update_to_a_helper_and_exits(
     assert plan["wait_for"] == [os.getpid(), os.getppid()]
     assert plan["free"] == [str(launcher)]
     upgrade, env = (step["argv"] for step in plan["steps"])
-    assert upgrade == ["/usr/bin/uv", "tool", "upgrade", "makker"]
+    assert upgrade == ["/usr/bin/uv", "tool", "upgrade", "--compile-bytecode", "makker"]
     assert env[0] == str(launcher)
     assert env[1:] == ["upgrade", "--env-only", "--workspace", str(tmp_path), "--sysimage", "off"]
     assert plan["relaunch"] == {
@@ -350,7 +353,7 @@ def test_a_starting_session_counts_as_busy() -> None:
 
     manager = SessionManager(host_factory=factory)
     with pytest.raises(RuntimeError):
-        asyncio.run(manager.create(sim="jutuldarcy"))
+        asyncio.run(manager.create())
     assert seen == [True]
     assert not manager.any_busy()
 
@@ -382,7 +385,7 @@ def _app(updater: Updater, manager: SessionManager | None = None):
         raise AssertionError("no session should start")
 
     manager = manager or SessionManager(host_factory=unused_factory)
-    return create_app(manager, default_sim="jutuldarcy", updater=updater)
+    return create_app(manager, updater=updater)
 
 
 def test_update_endpoint_refuses_other_sites(tmp_path) -> None:
@@ -425,18 +428,14 @@ def test_sessions_wait_for_an_update(tmp_path) -> None:
         assert resumed.status_code == 409 and "updating" in resumed.json()["detail"]
 
 
-def test_an_outdated_environment_points_at_the_sidebar(tmp_path) -> None:
-    from makker.simulators.env_setup import EnvOutdatedError
+def test_the_page_hears_whether_the_environment_is_behind(tmp_path, monkeypatch) -> None:
+    from makker.interfaces.cli import upgrade
 
-    async def outdated_factory(**_kwargs):
-        raise EnvOutdatedError("old", [("JutulDarcy", "0.3.12", "0.4")])
-
-    manager = SessionManager(host_factory=outdated_factory)
-    with TestClient(_app(_updater(tmp_path), manager)) as client:
-        response = client.post("/sessions", json={"model": "ollama:qwen3"})
-    assert response.status_code == 409
-    detail = response.json()["detail"]
-    assert "has JutulDarcy 0.3.12" in detail and "Update environment" in detail
+    assert updates.env_status(tmp_path) is None  # no environment Makker makes
+    monkeypatch.setattr(upgrade, "_has_env", lambda ws: True)
+    monkeypatch.setattr(upgrade, "env_behind", lambda ws: True)
+    assert updates.env_status(tmp_path) == {"behind": True, "sysimage": False}
+    assert _updater(tmp_path).env_update_needed()
 
 
 def test_version_tells_the_page_about_restarts_and_the_environment(tmp_path, monkeypatch) -> None:
@@ -457,7 +456,7 @@ def _web_args(**overrides):
     from makker.interfaces.cli import web
 
     # Keep the test's state folder: launching sets it from the arguments.
-    args = web.build_parser().parse_args(["--sim", "jutuldarcy", "--state-home", str(state_home())])
+    args = web.build_parser().parse_args(["--state-home", str(state_home())])
     for key, value in overrides.items():
         setattr(args, key, value)
     return args
@@ -472,7 +471,6 @@ def web_run(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     calls = SimpleNamespace(
-        checks=[],
         restarted=False,
         updater=None,
         ask_restart=False,
@@ -497,12 +495,7 @@ def web_run(tmp_path, monkeypatch):
             if calls.ctrl_c:  # as uvicorn re-raises it once it has shut down
                 raise KeyboardInterrupt
 
-    def check(name):
-        return lambda *a, **k: not calls.checks.append(name)
-
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
-    monkeypatch.setattr(web, "_env_versions_ok", check("env"))
-    monkeypatch.setattr(web, "_sysimage_ready", check("image"))
     monkeypatch.setattr(updates, "restart_server", lambda: setattr(calls, "restarted", True))
     monkeypatch.setattr("makker.update_check.notify_at_launch", lambda: None)
     hangup = signal.getsignal(signal.SIGHUP) if hasattr(signal, "SIGHUP") else None
@@ -552,12 +545,9 @@ def test_a_closed_terminal_stops_the_server(web_run) -> None:
 def test_a_restarted_server_starts_even_if_something_needs_fixing(web_run, monkeypatch) -> None:
     web, calls = web_run
     monkeypatch.setenv(updates.RESTARTED_ENV_VAR, "1")
-    monkeypatch.setattr(web, "_sysimage_ready", lambda *a, **k: calls.checks.append("image"))
     updates._record_outcome(["$ uv tool upgrade makker"], None)
     args = _web_args()
     assert web.run(args) == 0
-    # The env check (which would refuse) is skipped; a stale image is dropped.
-    assert calls.checks == ["image"] and args.sysimage is False
     assert updates.RESTARTED_ENV_VAR not in os.environ
     # The page that asked for the update hears how it went.
     assert calls.updater.status()["job"]["state"] == "done"
@@ -626,7 +616,7 @@ def test_upgrade_choice_for_a_system_image(tmp_path, monkeypatch) -> None:
     from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
 
     write_workspace_config(
-        WorkspaceConfig(simulator="jutuldarcy", sysimage=True), workspace=tmp_path
+        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=tmp_path
     )
     monkeypatch.setattr("builtins.input", lambda _p: pytest.fail("must not ask"))
     assert upgrade.decide_sysimage(tmp_path, interactive=True, choice="rebuild") is True

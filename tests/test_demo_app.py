@@ -6,7 +6,7 @@ import asyncio
 import importlib.util
 from pathlib import Path
 
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
 from makker.trace import schema
 
@@ -24,16 +24,14 @@ demo = _load_demo()
 
 
 def _session(tmp_path: Path) -> Session:
-    return Session.create(
-        julia=FakeJulia(), simulator=make_fake_adapter(tmp_path), state_root=tmp_path
-    )
+    return Session.create(julia=FakeJulia(), state_root=tmp_path)
 
 
-def test_capability_is_web_with_two_tools() -> None:
-    cap = demo.demo_capability()
+def test_plugin_is_web_with_two_tools() -> None:
+    cap = demo.demo_plugin()
     assert cap.surfaces == ("web",)
     assert len(cap.tools) == 2
-    assert cap.prompt_fragment
+    assert cap.hints
 
 
 def test_set_param_emits_ui_event(tmp_path: Path) -> None:
@@ -57,21 +55,16 @@ def test_plot_response_records_html_artifact(tmp_path: Path) -> None:
     assert any("Bonito.export_static" in code for code in session.julia.calls)
 
 
-def test_ensure_env_refreshes_capability_dependencies(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_env_makes_the_demos_environment(tmp_path: Path, monkeypatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-
-    captured: dict[str, object] = {}
-
-    def _fake_prepare(adapter, *, workspace, julia_project, sim_name):
-        captured["workspace"] = workspace
-        captured["julia_project"] = julia_project
-        captured["sim_name"] = sim_name
+    captured: list[tuple[Path, list]] = []
 
     monkeypatch.setattr(demo, "WORKSPACE", workspace)
-    monkeypatch.setattr(demo, "prepare_workspace_env", _fake_prepare)
+    monkeypatch.setattr(
+        demo.prepared, "project_env", lambda ws, plugins: captured.append((ws, plugins))
+    )
 
     demo.ensure_env()
 
-    assert captured["workspace"] == workspace
-    assert captured["sim_name"] == "demo"
+    assert captured == [(workspace, [demo.DEMO_PLUGIN])]

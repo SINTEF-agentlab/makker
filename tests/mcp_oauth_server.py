@@ -45,7 +45,8 @@ class AgreeingProvider:
             token=token,
             client_id=client_id,
             scopes=scopes,
-            expires_at=int(time.time()) + self.lasts,
+            # Whole seconds, rounded up: access never ends here before the client expects.
+            expires_at=int(time.time()) + self.lasts + 1,
             resource=resource,
         )
         self.refresh[renew] = RefreshToken(token=renew, client_id=client_id, scopes=scopes)

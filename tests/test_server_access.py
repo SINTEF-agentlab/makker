@@ -137,9 +137,7 @@ def test_the_server_is_guarded(tmp_path) -> None:
     async def unused_factory(**_kwargs):
         raise AssertionError("no session should start")
 
-    app = create_app(
-        SessionManager(host_factory=unused_factory), default_sim="jutuldarcy", token=TOKEN
-    )
+    app = create_app(SessionManager(host_factory=unused_factory), token=TOKEN)
     with TestClient(app) as client:
         assert client.get("/sessions").status_code == 401
         assert client.get("/sessions", headers=BEARER).status_code == 200
@@ -168,7 +166,7 @@ def test_a_server_restarted_after_an_update_says_it_is_back(tmp_path) -> None:
 
     def app(**kwargs):
         manager = SessionManager(host_factory=unused_factory)
-        return create_app(manager, default_sim="jutuldarcy", token=TOKEN, **kwargs)
+        return create_app(manager, token=TOKEN, **kwargs)
 
     with TestClient(app(restarted=True)) as client:
         assert client.get("/version").json()["boot"]

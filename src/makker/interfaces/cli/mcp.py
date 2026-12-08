@@ -33,7 +33,7 @@ from makker.mcp_servers import (
     trust_server,
     user_config_file,
 )
-from makker.paths import workspace_root
+from makker.paths import tilde, workspace_root
 
 EPILOG = """examples:
   makker mcp add viewer -- /path/to/server
@@ -236,7 +236,7 @@ def _add_json(args: argparse.Namespace, ws: Path) -> int:
 def _save(name: str, config: dict[str, Any], path: Path) -> int:
     replaced = name in _servers_in(path)
     add_server(name, config, path=path)
-    print(f"{'Replaced' if replaced else 'Added'} {name} in {_short(path)}.")
+    print(f"{'Replaced' if replaced else 'Added'} {name} in {tilde(path)}.")
     if path.name == ".mcp.json":
         # You added it yourself, so it is trusted as it is; a change by anyone
         # else (a pull, say) asks again.
@@ -257,9 +257,9 @@ def _servers_in(path: Path) -> dict[str, Any]:
 
 def _remove(name: str, path: Path) -> int:
     if not remove_server(name, path=path):
-        print(f"error: {name} is not in {_short(path)}.", file=sys.stderr)
+        print(f"error: {name} is not in {tilde(path)}.", file=sys.stderr)
         return 1
-    print(f"Removed {name} from {_short(path)}.")
+    print(f"Removed {name} from {tilde(path)}.")
     return 0
 
 
@@ -386,10 +386,3 @@ def _where(entry: ServerEntry) -> str:
     if entry.origin == ORIGIN_PROJECT:
         return "project"
     return entry.origin
-
-
-def _short(path: Path) -> str:
-    try:
-        return "~/" + path.relative_to(Path.home()).as_posix()
-    except ValueError:
-        return str(path)

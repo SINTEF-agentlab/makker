@@ -28,9 +28,10 @@ from makker.agent.skills import (
     user_skills_dir,
     write_skill,
 )
-from makker.interfaces.server.deps import ManagerDep
+from makker.interfaces.server.deps import ManagerDep, require_host
 from makker.interfaces.server.routes.artifacts import _doc_page
 from makker.paths import workspace_root
+from makker.plugins.base import collect_skill_dirs
 
 router = APIRouter()
 
@@ -50,13 +51,15 @@ class SkillToggle(BaseModel):
 
 
 def _context(manager: Any, session_id: str) -> tuple[list[tuple[str, str]], Path]:
-    host = manager.get(session_id)
-    if host is None:
-        raise HTTPException(status_code=404, detail="no such session")
+    host = require_host(manager, session_id)
     # The folder the agent reads project skills from (see build_agent).
-    workspace = workspace_root()
+    workspace = host.workspace or workspace_root()
     session = host.session
-    sources = skill_sources(session.simulator, workspace=workspace, user_skills=session.user_skills)
+    sources = skill_sources(
+        plugins=collect_skill_dirs(host.session_plugins),
+        workspace=workspace,
+        user_skills=session.user_skills,
+    )
     return sources, workspace
 
 

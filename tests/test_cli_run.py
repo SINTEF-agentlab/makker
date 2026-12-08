@@ -52,7 +52,6 @@ def test_a_signal_closes_the_session(name, monkeypatch) -> None:
     monkeypatch.setattr(SessionHost, "start", staticmethod(_start))
     monkeypatch.setattr(tui, "TUIApp", _TUI)
     monkeypatch.setattr(requirements, "require_julia", lambda: None)
-    monkeypatch.setattr(run_cmd, "env_versions_ok", lambda *a, **k: True)
     monkeypatch.setattr(run_cmd, "_warn_if_plotting_unavailable", lambda: None)
     monkeypatch.setattr("makker.update_check.notify_at_launch", lambda: None)
 
@@ -79,3 +78,64 @@ def test_a_turn_with_no_reply_says_so_on_stderr(capsys) -> None:
     out, err = capsys.readouterr()
     assert out == "the answer\n"
     assert err == NO_REPLY_NOTE + "\n"
+
+
+async def test_a_headless_turn_is_driven_by_the_host(monkeypatch, tmp_path, capsys) -> None:
+    """What the host does around a turn holds for ``makker run`` too: the agent
+    hears of a job that ended, and the host knows a turn runs, so a Julia that
+    starts in it does not have the agent rebuilt under the turn."""
+    from makker.agent import builder as builder_mod
+    from makker.agent.turns import TurnRunner
+    from makker.lab.fakes import make_scripted_model, scripted_final
+    from makker.session_host import CALL_WAITS, COMPILING, SessionHost
+    from makker.trace.schema import MESSAGE_USER
+
+    real, model = (
+        builder_mod.build_agent,
+        make_scripted_model([scripted_final("the answer"), scripted_final("another")]),
+    )
+    monkeypatch.setattr(
+        builder_mod, "build_agent", lambda session, **kw: real(session, **{**kw, "model": model})
+    )
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    host = await SessionHost.start(
+        workspace=workspace,
+        state_root=tmp_path / "state",
+        surface="cli",
+        approval_mode="auto",
+        mcp=False,
+    )
+    try:
+        jobs = host.session.jobs
+        job = jobs.start(f'"{sys.executable}" -c "print(1)"')
+        await jobs.wait([job.id], 20.0)
+        run, busy = TurnRunner._run, []
+
+        async def watched(self, *args, **kwargs):
+            busy.append(host.busy)
+            return await run(self, *args, **kwargs)
+
+        monkeypatch.setattr(TurnRunner, "_run", watched)
+        # Packages compile first: the terminal is told, in its own words.
+        compiling = COMPILING.format("Fimbul") + CALL_WAITS
+        monkeypatch.setattr(host.session, "julia", SimpleNamespace(waits_for=lambda: compiling))
+        monkeypatch.setattr(host, "_warmup_task", asyncio.get_running_loop().create_future())
+        assert await run_cmd._headless_turn(host, "go") == 0
+        # Nothing is compiled behind a session whose plugins bring no Julia
+        # packages: Julia is made at a first call, if the turn makes one.
+        monkeypatch.setattr(host, "_warmup_task", None)
+        assert await run_cmd._headless_turn(host, "again") == 0
+        monkeypatch.undo()
+        said = [event.payload for event in host.session.trace.events_of(MESSAGE_USER)]
+    finally:
+        await host.aclose()
+
+    out, err = capsys.readouterr()
+    assert err.count(f"note: {COMPILING.format('Fimbul')}\n") == 1
+    assert out == "the answer\nanother\n"
+    assert busy == [True, True]
+    assert [message.get("note", False) for message in said] == [True, False, False]
+    assert (
+        said[0]["content"].startswith("[harness] Jobs that ended") and job.id in said[0]["content"]
+    )

@@ -13,15 +13,16 @@ import signal
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from makker import __version__
-from makker.interfaces.cli._helpers import add_session_flags, add_workspace_flags
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from makker.workspace import WorkspaceConfig
+from makker.interfaces.cli._helpers import (
+    add_plugin_flags,
+    add_session_flags,
+    add_workspace_flags,
+    named_plugins,
+    put_named_plugins,
+)
 
 
 def _origin(value: str) -> str:
@@ -74,7 +75,6 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
             "options."
         ),
     )
-    from makker.simulators import registry
 
     parser.add_argument(
         "--host",
@@ -103,16 +103,7 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
             "include the prefix."
         ),
     )
-    parser.add_argument(
-        "--sim",
-        default=None,
-        choices=registry.names(),
-        help=(
-            "Simulator this folder's sessions use (e.g. jutuldarcy). One folder is "
-            "bound to one simulator; defaults to the folder's saved choice or "
-            "auto-detection. Use another simulator by serving from another folder."
-        ),
-    )
+    add_plugin_flags(parser)
     parser.add_argument(
         "--approval-mode",
         choices=["ask", "workspace", "auto"],
@@ -136,105 +127,6 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
     return parser
 
 
-def _resolve_simulator(args: argparse.Namespace) -> str | None:
-    """The one simulator this folder is bound to, or ``None`` if none can be found.
-
-    Same precedence the CLI uses everywhere: the ``--sim`` flag, then the folder's
-    saved ``[workspace] simulator``, then auto-detection from its packages. The
-    resolved choice is saved back so a later launch here needs no flag. The web UI
-    deliberately does not switch simulators in place — a different simulator means
-    a different folder, each with its own Julia environment.
-    """
-    from makker.interfaces.cli._helpers import folder_simulator, remember_simulator
-    from makker.paths import workspace_root
-    from makker.simulators import registry
-
-    ws = workspace_root()
-    sim = folder_simulator(args.sim, ws)
-    if sim is None:
-        print(
-            "error: no simulator for this folder. Pass --sim <name>, or run "
-            "`makker init --sim <name>` here first. Known: " + ", ".join(registry.names()) + ".",
-            file=sys.stderr,
-        )
-        return None
-    try:
-        registry.get(sim)
-    except KeyError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return None
-    remember_simulator(sim, ws)
-    return sim
-
-
-def _env_versions_ok(args: argparse.Namespace, ws: Path, *, sim: str) -> bool:
-    """Refuse a workspace env older than this install supports, before binding.
-
-    Without a usable system image the env is prepared per session, so the same
-    check inside that preparation would only fail once the browser is open.
-    """
-    from makker.interfaces.cli._helpers import env_versions_ok
-    from makker.simulators import registry
-
-    return env_versions_ok(registry.get(sim), ws, args.julia_project, sim)
-
-
-def _sysimage_ready(
-    args: argparse.Namespace, ws: Path, config: WorkspaceConfig, *, sim: str
-) -> bool:
-    """Check the system image before binding the port, and explain if it fails.
-
-    Every session this server creates goes through the same check, so a bad
-    image would otherwise surface as a session that refuses to start once the
-    browser is already open. Checking here puts the explanation in the terminal
-    the user launched from. The check inside the session is still the
-    authoritative one: it runs after the environment is prepared, when the
-    manifest reflects what the session will really load.
-    """
-    from makker import sysimage as sysimage_mod
-    from makker.workspace import resolve_julia_project
-
-    project = args.julia_project or resolve_julia_project(ws)
-    enabled = sysimage_mod.resolve_enabled(args.sysimage, workspace_enabled=config.sysimage)
-    decision = sysimage_mod.decide(ws, project, enabled=enabled)
-
-    # A missing or already-stale image needs no potentially expensive environment
-    # preparation to explain it. A currently usable image does: preparation syncs
-    # bundled path packages into the managed environment, and that sync can be the
-    # very operation that makes the image stale after an upgrade. Do it before the
-    # server binds its port so the terminal refuses the launch instead of serving a
-    # browser application in which every session creation is doomed to fail.
-    if decision.usable and args.julia_project is None:
-        from makker.agent.capabilities import collect_dependency_paths, discover_extensions
-        from makker.simulators import registry
-        from makker.simulators.env_setup import EnvSetupError, prepare_workspace_env
-
-        try:
-            prepare_workspace_env(
-                registry.get(sim),
-                workspace=ws,
-                julia_project=project,
-                sim_name=sim,
-                dependencies=collect_dependency_paths(discover_extensions()),
-            )
-        except EnvSetupError as exc:
-            print(f"error: could not prepare the Julia environment:\n{exc}", file=sys.stderr)
-            return False
-        decision = sysimage_mod.decide(ws, project, enabled=enabled)
-
-    if decision.blocks:
-        print(
-            f"\n{sysimage_mod.refusal(decision, command='makker')}",
-            file=sys.stderr,
-        )
-        return False
-    for note in decision.notes:
-        print(f"note: {note}", file=sys.stderr)
-    if decision.usable:
-        print(f"System image: {decision.path}", file=sys.stderr)
-    return True
-
-
 def run(args: argparse.Namespace) -> int:
     try:
         import uvicorn
@@ -252,8 +144,25 @@ def run(args: argparse.Namespace) -> int:
 
     apply_workspace_flags(args)  # bind the server to its --workspace folder (or the cwd)
 
-    sim = _resolve_simulator(args)
-    if sim is None:
+    from makker.interfaces.cli._helpers import not_a_project
+    from makker.paths import workspace_root
+
+    refusal = not_a_project(workspace_root())
+    if refusal is not None and args.workspace is not None:
+        print(f"error: {refusal}", file=sys.stderr)
+        return 2
+    # Started in the home folder: no project of its own. The window lists the
+    # projects, and a session starts in one that is opened there.
+    no_project = refusal is not None
+    from makker.plugins import listing
+
+    if named_plugins(args) and no_project:
+        print(
+            "note: --plugin is left out: the home folder is no project. A project's "
+            "plugins are added in the window once it is open.",
+            file=sys.stderr,
+        )
+    elif named_plugins(args) and not put_named_plugins(args, workspace_root()):
         return 2
 
     from makker.interfaces.cli._helpers import resolve_add_dirs
@@ -263,6 +172,7 @@ def run(args: argparse.Namespace) -> int:
 
     ws = workspace_root()
     config = load_workspace_config(ws)
+    plugins = "" if no_project else ", ".join(listing.project_list(ws, config))
     # Defaults for every session this server creates (same precedence as the
     # TUI/run: flag, then the folder's saved config). The UI can still change the
     # model and approval policy per session; the rest are fixed to the folder. The
@@ -279,25 +189,20 @@ def run(args: argparse.Namespace) -> int:
         # Restarted by an update from the browser, which is waiting for this server:
         # start, and let the page report anything the update left to fix.
         print("Restarted after updating.", file=sys.stderr)
-        if not _sysimage_ready(args, ws, config, sim=sim):
-            print("Starting without the system image.", file=sys.stderr)
-            args.sysimage = False
     else:
         from makker.update_check import notify_at_launch
 
         notify_at_launch()
-        if not _env_versions_ok(args, ws, sim=sim) or not _sysimage_ready(
-            args, ws, config, sim=sim
-        ):
-            return 1
 
     from makker.interfaces.server.access import server_token
     from makker.interfaces.server.urls import normalize_base_path
 
     token = server_token()
+    if no_project:
+        print("No project in this folder: open one in the window.", file=sys.stderr)
     print(
         f"makker {__version__.split('+')[0]} server on http://{args.host}:{args.port} "
-        f"(simulator: {sim}"
+        f"(plugins: {plugins or 'none'}"
         + (f", model: {model}" if model else "")
         + (f", approval: {approval_mode}" if approval_mode else "")
         + (f", +{len(add_dirs)} dir(s)" if add_dirs else "")
@@ -319,7 +224,6 @@ def run(args: argparse.Namespace) -> int:
     if restarted:
         updater.report_last_update()
     app = create_app(
-        default_sim=sim,
         default_approval_mode=approval_mode,
         default_model=args.model,
         julia_project=args.julia_project,

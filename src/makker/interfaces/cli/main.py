@@ -3,24 +3,26 @@
 Dispatched on the first argument. With no command, ``makker`` starts the
 web UI, the normal way to work:
 
-- ``makker [--sim <name>]``             web UI (HTTP + WebSocket server);
+- ``makker [--plugin <name>]``          web UI (HTTP + WebSocket server);
   ``makker web`` is the same command.
-- ``makker tui [--sim <name>]``         terminal UI.
-- ``makker run "<prompt>" [--sim …]``   one headless turn, then print the result.
+- ``makker tui [--plugin <name>]``      terminal UI.
+- ``makker run "<prompt>" [--plugin …]`` one headless turn, then print the result.
 - ``makker mcp [add|list|remove|…]``     the MCP servers Makker's agent uses.
-- ``makker mcp serve [--sim <name>]``   serve the session to another agent over MCP
+- ``makker mcp serve [--plugin <name>]`` serve the session to another agent over MCP
   (``makker.__main__`` dispatches it before this module loads; see there).
 
 Setup and utilities:
 
-- ``makker init|setup [--sim <name>]``  bootstrap the current workspace.
+- ``makker setup [--with <name>]``      make this machine ready.
 - ``makker key [<provider>]``           view or set provider API keys.
 - ``makker skills [add|remove|…]``      list, add, and turn skills on or off.
 - ``makker sysimage [build|status]``    manage the folder's Julia system image.
 - ``makker doctor``                     diagnose the workspace setup.
 - ``makker upgrade``                    update the install to the latest.
 - ``makker transcript [<id>]``         render a session trace.
+- ``makker plugins [add|remove|set]`` what this project works with.
 - ``makker sessions``                  list resumable sessions.
+- ``makker jobs [stop|log|clear]``    this workspace's background jobs.
 - ``makker eval [<suite>...]``          run bench suites through Inspect.
 - ``makker review [<id>]``              list review findings, or review a session.
 
@@ -69,14 +71,16 @@ with interactive plots and reports, in the browser at the link it prints.
   makker mcp serve        Serve this folder to another agent over MCP; that
                           agent's MCP settings start it.
 
-The web UI's options (--sim, --port, --model, ...) work with or without `web`;
+The web UI's options (--plugin, --port, --model, ...) work with or without `web`;
 `makker web -h` lists them.
 
-Set up a folder first:  makker init --sim <name>
 Set an API key:         makker key <provider>
 Add your own skills:    makker skills
 Add MCP servers:        makker mcp
-More commands:          doctor, sysimage, upgrade, transcript, sessions, review, eval
+Add plugins:            makker plugins
+Make the machine ready: makker setup
+More commands:          doctor, sysimage, upgrade, transcript, sessions, jobs, review,
+                        eval
                         (add -h to any of them for options)
 """
 
@@ -85,22 +89,36 @@ COMMANDS = (
     "tui",
     "run",
     "mcp",
-    *sorted(init_cmd.INIT_COMMANDS),
+    "init",
     "key",
     "keys",
     "auth",
     "skills",
+    "plugins",
+    "plugin",
     "sysimage",
     "doctor",
+    "setup",
     "upgrade",
     "transcript",
     "sessions",
+    "jobs",
     "eval",
     "review",
 )
 
 
 def main(argv: list[str] | None = None) -> int:
+    from makker.workspace import WorkspaceConfigError
+
+    try:
+        return _main(argv)
+    except WorkspaceConfigError as exc:
+        print(f"error: {exc}.", file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str] | None) -> int:
     _force_utf8_streams()
     argv = sys.argv[1:] if argv is None else argv
 
@@ -154,11 +172,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return mcp_cmd.main(argv[1:])
 
-    if argv and argv[0] in init_cmd.INIT_COMMANDS:
-        sub = argv[0]
-        args = init_cmd.build_parser(prog=f"makker {sub}").parse_args(argv[1:])
-        apply_workspace_flags(args)
-        return init_cmd.run(args)
+    if argv and argv[0] == "init":
+        return init_cmd.run(argv[1:])
 
     if argv and argv[0] in ("key", "keys", "auth"):
         from makker.interfaces.cli import key as key_cmd
@@ -185,6 +200,14 @@ def main(argv: list[str] | None = None) -> int:
         apply_workspace_flags(args)
         return doctor_cmd.run(args)
 
+    if argv and argv[0] == "setup":
+        from makker.interfaces.cli import setup as setup_cmd
+
+        if any(a == "--sim" or a.startswith("--sim=") for a in argv[1:]):
+            return init_cmd.run(argv[1:], command="makker setup --sim")
+
+        return setup_cmd.run(setup_cmd.build_parser().parse_args(argv[1:]))
+
     if argv and argv[0] == "upgrade":
         from makker.interfaces.cli import upgrade as upgrade_cmd
 
@@ -196,6 +219,20 @@ def main(argv: list[str] | None = None) -> int:
         args = transcript_cmd.build_parser().parse_args(argv[1:])
         apply_workspace_flags(args)
         return transcript_cmd.run(args)
+
+    if argv and argv[0] in ("plugins", "plugin"):
+        from makker.interfaces.cli import plugins as plugins_cmd
+
+        args = plugins_cmd.build_parser().parse_args(argv[1:])
+        apply_workspace_flags(args)
+        return plugins_cmd.run(args)
+
+    if argv and argv[0] == "jobs":
+        from makker.interfaces.cli import jobs as jobs_cmd
+
+        args = jobs_cmd.build_parser().parse_args(argv[1:])
+        apply_workspace_flags(args)
+        return jobs_cmd.run(args)
 
     if argv and argv[0] == "sessions":
         from makker.interfaces.cli import sessions as sessions_cmd

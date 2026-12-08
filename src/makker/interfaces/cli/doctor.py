@@ -18,19 +18,20 @@ from makker.display import (
     xvfb_opted_out,
 )
 from makker.interfaces.cli._helpers import (
+    add_plugin_flags,
     add_workspace_flags,
-    folder_simulator,
+    env_plugins,
+    named_plugins,
 )
-from makker.julia.requirements import MIN_JULIA_VERSION, check_julia
+from makker.julia.requirements import check_julia, min_version_str
 from makker.models import key_env_var, provider_info, provider_of
 from makker.paths import workspace_root
-from makker.simulators import registry
 from makker.workspace import (
-    env_declares_warm_packages,
+    WorkspaceConfig,
+    anew,
     load_workspace_config,
-    newer_env_packages,
-    outdated_env_packages,
     resolve_julia_project,
+    user_owns_root_project,
     warm_failure_is_current,
 )
 
@@ -46,11 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="makker doctor",
         description="Check that this workspace is ready to run Makker.",
     )
-    parser.add_argument(
-        "--sim",
-        choices=registry.names(),
-        required=False,
-        help="Simulator to check against (default: workspace config / auto-detect).",
+    add_plugin_flags(
+        parser,
+        help="Check the project as if this plugin were on its list too; the list is "
+        "left as it is. Repeat it for more.",
     )
     parser.add_argument(
         "--model",
@@ -76,32 +76,83 @@ class _Report:
 
 
 def run(args: argparse.Namespace) -> int:
+    from makker.plugins import listing
+
     ws = workspace_root()
     config = load_workspace_config(ws)
-    sim_name = folder_simulator(args.sim, ws)
+    listed = listing.project_list(ws, config)
+    entries = (*listed, *(name for name in named_plugins(args) if name not in listed))
+    wanted = env_plugins(ws, entries)
 
     report = _Report()
     print(f"makker doctor - workspace: {ws}\n")
-
-    julia = _check_julia(report)
     _check_model_and_key(report, args.model or _resolve_model_id(config))
-    sim_name = _check_simulator(report, sim_name)
-    project = _check_julia_project(report, ws)
-    _check_simulator_installed(report, project, sim_name)
-    _check_simulator_version(report, ws, project, sim_name)
-    _check_sysimage(report, ws, project, config)
-    _check_plotting_display(report)
+    julia = _check_julia(report, ws, wanted)
+    _check_plugins(report, ws, entries, config, julia=julia is not None)
+    project = None
+    if julia is not None:
+        project = _check_julia_project(report, ws, wanted)
+        _check_packages_resolved(report, project, wanted)
+        _check_env_current(report, ws, project, wanted)
+        _check_sysimage(report, ws, project, config)
+        _check_plotting_display(report)
+    _check_python(report, ws, config)
     _check_mcp_servers(report, ws)
 
     # Confirm Julia actually boots in this env; catches a broken/half-resolved
-    # manifest before the agent starts the kernel. Only when the cheap checks
-    # passed, else the error would just restate what we already reported.
-    if julia.ok and project is not None:
+    # manifest before the agent starts the kernel.
+    if julia is not None and project is not None:
         _check_julia_runs(report, project)
         _check_fast_startup(report, project, julia.version_str)
-    else:
-        report.line(WARN, "Julia runs in env", "skipped (fix the items above first)")
+    return _verdict(report)
 
+
+def _check_plugins(
+    report: _Report, ws: Path, entries: tuple[str, ...], config: WorkspaceConfig, *, julia: bool
+) -> None:
+    """A row for each of the project's plugins: what it needs, and whether it
+    is there. A missing program or package is a warning: the session starts
+    without it and the agent is told what is missing.
+    """
+    from makker.julia import prepared
+    from makker.plugins import folder as plugin_folder
+
+    if not entries:
+        report.line(PASS, "Plugins", "none (a general session)")
+    loaded = plugin_folder.load(entries, ws)
+    for problem in loaded.problems:
+        report.line(WARN, "Plugins", problem, "`makker plugins` lists what can be added")
+    own = prepared.apart(ws)
+    for folder in loaded.folders:
+        needs = plugin_folder.requirements(folder, ws, config.executables, julia=julia)
+        missing = [need for need in needs if not need.ready and not need.optional]
+        if not missing:
+            where = f"its Julia packages in {own[folder.name]}" if folder.name in own else ""
+            report.line(PASS, folder.label, where or ("ready" if needs else ""))
+        for need in missing:
+            report.line(WARN, folder.label, f"{need.what} is missing", need.detail)
+
+
+def _check_python(report: _Report, ws: Path, config: WorkspaceConfig) -> None:
+    """The project's Python REPL: whether its environment is there or can be made."""
+    from makker.python.env import env_python, find_uv, python_env_dir
+
+    if config.python is False:
+        report.line(PASS, "Python REPL", "turned off in the workspace config")
+    elif env_python(python_env_dir(ws)).exists():
+        report.line(PASS, "Python REPL", str(python_env_dir(ws)))
+    elif find_uv() is not None:
+        report.line(PASS, "Python REPL", "its environment is made on first use")
+    else:
+        report.line(
+            FAIL,
+            "Python REPL",
+            "`uv` is not on PATH, and it makes the project's Python environment",
+            "Install uv from https://docs.astral.sh/uv/",
+        )
+
+
+def _verdict(report: _Report) -> int:
     print()
     if report.worst == FAIL:
         print("Setup has problems — fix the [FAIL] items above, then re-run `makker doctor`.")
@@ -146,28 +197,53 @@ def _check_mcp_servers(report: _Report, ws: Path) -> None:
             )
 
 
-def _check_julia(report: _Report):
+def _check_julia(report: _Report, ws: Path, wanted: list):
+    """Julia on this machine: the check, or ``None`` where sessions have none.
+    Needed where a plugin brings Julia packages; a session without it works in
+    Python."""
+    from makker.julia import prepared
+    from makker.julia.requirements import julia_on_machine
+
+    needed = bool(wanted)
+    status = FAIL if needed else PASS
+    if not julia_on_machine():
+        names = ", ".join(plugin.label for plugin in wanted)
+        detail = "none: sessions here work in Python, and `makker setup` fetches Julia"
+        if needed:
+            detail = f"none, and {names} need it"
+        report.line(status, "Julia", detail, "`makker setup` fetches Julia for Makker's own use.")
+        return None
     julia = check_julia()
-    min_str = ".".join(str(n) for n in MIN_JULIA_VERSION)
-    if not julia.found:
+    if not julia.ok:
+        detail = f"{julia.version_str or julia.error} (need {min_version_str()}+)"
+        report.line(FAIL if needed else WARN, "Julia", detail, _FETCH_NEWER)
+        return None
+    used = f"{julia.version_str} ({_which_julia(julia.path)})"
+    if switched := prepared.julia_changed(ws):
+        report.line(WARN, "Julia", switched)
+    due = [plugin.label for plugin in prepared.unprepared(ws, wanted)]
+    if not prepared.ready():
+        due.insert(0, "the base packages")
+    if due:
         report.line(
-            FAIL,
-            "Julia on PATH",
-            "`julia` not found",
-            f"Install Julia {min_str}+ via juliaup, then open a new terminal.",
-        )
-    elif julia.version is None:
-        report.line(WARN, "Julia on PATH", julia.error or "version unknown", julia.path or "")
-    elif not julia.version_ok:
-        report.line(
-            FAIL,
-            "Julia version",
-            f"{julia.version_str} (need {min_str}+)",
-            f"juliaup add {min_str} && juliaup default {min_str}",
+            WARN,
+            "Julia",
+            f"{used}; not prepared on this machine: {', '.join(due)}",
+            "`makker setup` prepares them; else the first Julia call does, in minutes.",
         )
     else:
-        report.line(PASS, "Julia version", f"{julia.version_str} ({julia.path})")
+        report.line(PASS, "Julia", f"{used}, its packages prepared")
     return julia
+
+
+_FETCH_NEWER = "`makker setup` fetches a newer one for Makker's own use."
+
+
+def _which_julia(path: str | None) -> str:
+    """Where the Julia in use is, and whose: the one on PATH, or Makker's own."""
+    from makker.julia.fetch import is_own
+
+    return f"{path}, {'the one `makker setup` fetched' if is_own(path) else 'on PATH'}"
 
 
 def _resolve_model_id(config) -> str:
@@ -279,117 +355,85 @@ def _check_ollama(report: _Report, model_id: str) -> None:
         )
 
 
-def _check_simulator(report: _Report, sim_name: str | None) -> str | None:
-    if sim_name is None:
-        report.line(
-            FAIL,
-            "Simulator",
-            "not set and not auto-detected",
-            "Run `makker init --sim <name>`. Known: " + ", ".join(registry.names()) + ".",
-        )
-        return None
-    if sim_name not in registry.names():
-        report.line(
-            FAIL, "Simulator", f"unknown: {sim_name}", "Known: " + ", ".join(registry.names())
-        )
-        return None
-    report.line(PASS, "Simulator", sim_name)
-    return sim_name
-
-
-def _check_julia_project(report: _Report, ws: Path) -> Path | None:
+def _check_julia_project(report: _Report, ws: Path, wanted: list) -> Path | None:
     project = resolve_julia_project(ws)
     proj_toml = project / "Project.toml"
-    using_root = (ws / "Project.toml").resolve() == proj_toml.resolve()
+    using_root = user_owns_root_project(ws)
     where = "workspace root Project.toml" if using_root else "workspace-local .makker/julia-env"
     if not proj_toml.exists():
-        report.line(
-            FAIL,
-            "Julia project",
-            f"no Project.toml at {project}",
-            "Run `makker init --sim <name>` in this directory.",
-        )
+        # Made by the folder's first session, from what the machine has prepared.
+        from makker.julia import prepared
+
+        if prepared.ready() and all(prepared.ready(p) for p in prepared.with_julia(wanted)):
+            report.line(PASS, "Julia project", "made at the first session, in seconds")
+        else:
+            report.line(
+                WARN,
+                "Julia project",
+                "made at the first session, which compiles its packages first (minutes)",
+                "`makker setup` compiles them ahead.",
+            )
         return None
     detail = f"{project} ({where})"
-    if using_root:
+    if using_root and wanted:
         report.line(
             WARN,
             "Julia project",
             detail,
             "A root Project.toml takes precedence over .makker/julia-env — "
-            "make sure it includes the simulator package.",
+            "make sure it lists the plugins' packages.",
         )
     else:
         report.line(PASS, "Julia project", detail)
     return project
 
 
-def _check_simulator_installed(report: _Report, project: Path | None, sim_name: str | None) -> None:
-    """Verify the simulator's package is resolved in the env's manifest.
+def _check_packages_resolved(report: _Report, project: Path | None, wanted: list) -> None:
+    """Verify each plugin's package that the environment lists is resolved in
+    its manifest.
 
     `_check_julia_runs` only proves Julia boots; a workspace whose
-    Project lists the simulator but whose Manifest never resolved it still
-    passes that check, then fails at runtime on `using <Sim>`. This closes
-    that gap cheaply (a manifest read, no Julia subprocess).
+    Project lists a package but whose Manifest never resolved it still
+    passes that check, then fails at runtime on `using <Pkg>`. This closes
+    that gap cheaply (a manifest read, no Julia subprocess). A package the
+    environment does not list yet is the next session's to add.
     """
-
-    if project is None or sim_name is None or sim_name not in registry.names():
+    if project is None:
         return
-    from makker.simulators.env_setup import manifest_has_package
+    from makker.julia.env_setup import manifest_has_package, project_has_package
 
-    adapter = registry.get(sim_name)
-    pkg = adapter.primary_package
-    if manifest_has_package(project, pkg):
-        report.line(PASS, f"{pkg} resolved in env")
-        return
-    report.line(
-        FAIL,
-        f"{pkg} resolved in env",
-        f"{pkg} is in Project.toml but not in Manifest.toml (env not instantiated)",
-        f"Run `makker init --sim {sim_name}` to install it.",
-    )
-
-
-def _check_simulator_version(
-    report: _Report, ws: Path, project: Path | None, sim_name: str | None
-) -> None:
-    """Report a managed env whose simulator is older or newer than this install's.
-
-    Launch refuses an older one and notes a newer one; this puts the same finding in
-    the one report users are told to paste. Only applies to a managed
-    ``.makker/julia-env`` (a user-owned root Project.toml is theirs).
-    """
-
-    if project is None or sim_name is None or sim_name not in registry.names():
-        return
-    if (ws / "Project.toml").resolve() == (project / "Project.toml").resolve():
-        return  # user-owned root env
-    if not env_declares_warm_packages(project):
-        return
-
-    template = registry.get(sim_name).julia_env_template_path
-    outdated = outdated_env_packages(project, template)
-    if outdated:
-        found = ", ".join(f"{package} {version}" for package, version, _ in outdated)
-        needed = ", ".join(f"{package} {spec}" for package, _, spec in outdated)
+    for plugin in wanted:
+        package = plugin.julia.package
+        if not package or not project_has_package(project, package):
+            continue
+        if manifest_has_package(project, package):
+            report.line(PASS, f"{package} resolved in env")
+            continue
         report.line(
             FAIL,
-            "Simulator version",
-            f"the env has {found}; this Makker requires {needed}",
-            "Update it with `makker upgrade` (or rebuild with "
-            f"`makker init --sim {sim_name} --force`).",
+            f"{package} resolved in env",
+            f"{package} is in Project.toml but not in Manifest.toml (env not instantiated)",
+            "The next session installs it.",
         )
-    elif newer := newer_env_packages(project, template):
-        found = ", ".join(f"{package} {version}" for package, version, _ in newer)
-        made_for = ", ".join(f"{package} {spec}" for package, _, spec in newer)
+
+
+def _check_env_current(report: _Report, ws: Path, project: Path | None, wanted: list) -> None:
+    """Report a project's Julia environment that the next session brings up to date:
+    it, or what it is a copy of, is behind this Makker. Only for the environment
+    Makker makes (a user-owned root Project.toml is theirs)."""
+    from makker.julia import prepared
+
+    if project is None or user_owns_root_project(ws):
+        return
+    if prepared.current(ws, wanted):
+        report.line(PASS, "Julia environment current")
+    else:
         report.line(
             WARN,
-            "Simulator version",
-            f"the env has {found}, newer than this Makker was made for ({made_for})",
-            "It runs, but the bundled skills may not cover what changed.",
+            "Julia environment current",
+            "the next session brings it up to date for this Makker",
+            "Do it now with `makker upgrade --env-only`.",
         )
-    else:
-        report.line(PASS, "Simulator version")
 
 
 def _check_sysimage(report: _Report, ws: Path, project: Path | None, config) -> None:
@@ -471,7 +515,7 @@ def _check_plotting_display(report: _Report) -> None:
 
 
 def _check_fast_startup(report: _Report, project: Path, julia_version: str | None) -> None:
-    """Warn when the env has it on record that the simulator's warm package does
+    """Warn when the env has it on record that a plugin's warm package does
     not build here. An optimisation only, so never a failure."""
 
     if warm_failure_is_current(project):
@@ -492,7 +536,7 @@ def _check_julia_runs(report: _Report, project: Path) -> None:
     with the same actionable rebuild hint.
     """
 
-    from makker.simulators.env_setup import julia_probe
+    from makker.julia.env_setup import julia_probe
 
     ok, tail = julia_probe(project)
     if ok:
@@ -502,7 +546,7 @@ def _check_julia_runs(report: _Report, project: Path) -> None:
         FAIL,
         "Julia runs in env",
         "Julia exited with an error in this env",
-        "Run `makker init --sim <name> --force` to rebuild the env.",
+        f"For a new environment, {anew(project)}.",
     )
     if tail:
         print("        Julia said:", file=sys.stderr)

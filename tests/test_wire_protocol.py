@@ -84,6 +84,18 @@ def test_note_wire_and_replay() -> None:
     assert replay_events([make_event(1, schema.TURN_NO_REPLY, {})], "s1") == [live]
 
 
+def test_a_note_said_for_the_user_is_not_replayed_as_theirs() -> None:
+    from makker.interfaces.server.replay import replay_events
+    from makker.lab.fakes import make_event
+    from makker.trace import schema
+
+    events = [
+        make_event(1, schema.MESSAGE_USER, {"content": "Plot it."}),
+        make_event(2, schema.MESSAGE_USER, {"content": "[harness] Jobs that ended", "note": True}),
+    ]
+    assert [m["text"] for m in replay_events(events, "s1")] == ["Plot it."]
+
+
 def test_unknown_event_is_none() -> None:
     assert protocol.to_wire(object()) is None
 
@@ -154,14 +166,20 @@ def test_artifact_wire() -> None:
         "slot": "s",
         "format": "png",
         "path": "artifacts/x.png",
+        "tool_call_id": "call-1",
+        "kind": "snapshot",
+        "linked_from": "/work/x.png",
     }
     assert protocol.artifact_to_wire(payload, url="/sessions/1/artifacts/x.png") == {
         "type": "artifact",
         "url": "/sessions/1/artifacts/x.png",
         "mime": "image/png",
+        "kind": "snapshot",
+        "source": "/work/x.png",
         "caption": "fig",
         "slot": "s",
         "format": "png",
+        "tool_call_id": "call-1",
     }
 
 
@@ -177,6 +195,7 @@ def test_viz_and_ui_wire() -> None:
         "record": None,
         "width": None,
         "height": None,
+        "tool_call_id": None,
     }
     assert protocol.viz_to_wire(
         "http://x/r.html",
@@ -199,6 +218,7 @@ def test_viz_and_ui_wire() -> None:
         "record": "artifacts/r.png",
         "width": 1600,
         "height": 900,
+        "tool_call_id": None,
     }
     assert protocol.popout_ready_to_wire("artifacts/r.png", "/live/s/viz/r--pop1") == {
         "type": "popout_ready",

@@ -8,25 +8,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 
 from makker.interfaces.server.manager import SessionManager
 from makker.interfaces.server.updates import Updater
 
+if TYPE_CHECKING:
+    from makker.session_host import SessionHost
+
 
 @dataclass(frozen=True)
 class ServerDefaults:
-    """What the launch fixed for every request: the bound simulator (``None`` lets
-    a request choose), the model and approval mode a request may override, and
-    the Julia project the version line reads the simulator's version from."""
+    """What the launch fixed for every request: the model and approval mode a
+    request may override."""
 
-    sim: str | None = None
     model: str | None = None
     approval_mode: str | None = None
-    julia_project: Path | None = None
 
     def new_session_model(self, workspace: Path | None = None) -> str:
         """The model a new session in ``workspace`` (default: the server's folder)
@@ -42,6 +42,43 @@ class ServerDefaults:
         return resolve_model(
             self.model, workspace_model=folder.model, user_model=load_user_config().model
         )
+
+
+def own_folder() -> Path | None:
+    """The folder the server was started in, or ``None`` when that is no project
+    (the home folder): the server then has the listed projects and none of its own."""
+    from makker.interfaces.cli._helpers import not_a_project
+    from makker.paths import workspace_root
+
+    folder = workspace_root()
+    return None if not_a_project(folder) is not None else folder
+
+
+def request_folder(requested: str | None) -> Path | None:
+    """The project a request names, or ``None`` for the server's own folder
+    (also when that is the one named). An error for what cannot be a project."""
+    from makker.interfaces.cli._helpers import not_a_project
+    from makker.paths import workspace_root
+
+    if not requested:
+        return None
+    folder = Path(requested).expanduser()
+    if not folder.is_absolute():
+        raise HTTPException(status_code=400, detail="Give the folder's full path.")
+    if not folder.is_dir():
+        raise HTTPException(status_code=404, detail=f"There is no folder {folder}.")
+    folder = folder.resolve()
+    if (refusal := not_a_project(folder)) is not None:
+        raise HTTPException(status_code=400, detail=refusal)
+    return None if folder == workspace_root() else folder
+
+
+def require_host(manager: SessionManager, session_id: str) -> SessionHost:
+    """The running session ``session_id``; a 404 when there is none."""
+    host = manager.get(session_id)
+    if host is None:
+        raise HTTPException(status_code=404, detail="no such session")
+    return host
 
 
 # Async so that reading them never waits for a threadpool slot.

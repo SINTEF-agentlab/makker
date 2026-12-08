@@ -67,11 +67,17 @@ def test_a_usable_image_reports_when_it_was_built(
 
 
 def test_doctor_actually_runs_the_check(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A check nobody calls reports nothing, and passes every test of itself."""
+    from makker.julia.requirements import JuliaCheck
+
+    monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: True)
+    found = JuliaCheck(found=True, path="/bin/julia", version=(1, 12, 3), version_str="1.12.3")
+    monkeypatch.setattr(doctor, "check_julia", lambda: found)
+    monkeypatch.setattr(doctor, "_check_julia_runs", lambda report, project: None)
     write_workspace_config(
-        WorkspaceConfig(simulator="jutuldarcy", sysimage=True), workspace=workspace
+        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=workspace
     )
-    doctor.run(argparse.Namespace(sim=None, model=None, workspace=workspace, state_home=None))
+    doctor.run(argparse.Namespace(plugins=None, model=None, workspace=workspace, state_home=None))
     assert "System image" in capsys.readouterr().out

@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from makker.agent.skills import project_skills_dir, user_skills_dir
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
-from makker.lab.fakes import FakeJulia, ScriptedV3Agent, make_fake_adapter
+from makker.lab.fakes import FakeJulia, ScriptedV3Agent
+from makker.plugins.base import Plugin
 from makker.session import Session
 from makker.session_host import SessionHost
 from makker.user_config import load_user_config
@@ -28,7 +29,6 @@ def _client(tmp_path: Path) -> tuple[TestClient, SessionManager]:
     async def host_factory(**kwargs) -> SessionHost:
         session = Session.create(
             julia=FakeJulia(),
-            simulator=make_fake_adapter(tmp_path),
             session_id=kwargs.get("session_id"),
             state_root=tmp_path,
         )
@@ -53,7 +53,7 @@ def _by_name(listing: dict) -> dict[str, dict]:
 def test_the_dialog_can_add_view_turn_off_and_remove_skills(tmp_path: Path) -> None:
     client, manager = _client(tmp_path)
     with client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         manager.get(sid).workspace = tmp_path  # type: ignore[union-attr]
 
         listing = client.get(f"/sessions/{sid}/skills").json()
@@ -97,6 +97,24 @@ def test_the_dialog_can_add_view_turn_off_and_remove_skills(tmp_path: Path) -> N
         assert client.delete(f"/sessions/{sid}/skills/ensembles").status_code == 404
 
 
+def test_the_dialog_lists_the_guides_of_the_sessions_plugins(tmp_path: Path) -> None:
+    guide = tmp_path / "flow" / "skills" / "flow-running"
+    guide.mkdir(parents=True)
+    (guide / "SKILL.md").write_text(_skill("flow-running"), encoding="utf-8")
+    layer = Plugin(name="flow", skill_dirs=((str(guide.parent), "Flow"),))
+
+    async def host_factory(**kwargs) -> SessionHost:
+        session = Session.create(julia=None, state_root=tmp_path)
+        return SessionHost(session=session, agent=ScriptedV3Agent([]), plugins=[layer])
+
+    with TestClient(create_app(SessionManager(host_factory=host_factory))) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        listing = client.get(f"/sessions/{sid}/skills").json()
+
+    assert {"label": "Flow", "path": str(guide.parent), "scope": "bundled"} in listing["folders"]
+    assert _by_name(listing)["flow-running"]["source"] == "Flow"
+
+
 def test_delete_removes_the_skill_in_the_folder_asked_for(tmp_path: Path) -> None:
     """A broken project skill of the same name must not be deleted in its place."""
     client, _ = _client(tmp_path)
@@ -107,7 +125,7 @@ def test_delete_removes_the_skill_in_the_folder_asked_for(tmp_path: Path) -> Non
     mine.parent.mkdir(parents=True)
     mine.write_text(_skill("fit"), encoding="utf-8")
     with client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
 
         assert client.delete(f"/sessions/{sid}/skills/fit?scope=user").status_code == 200
 
@@ -118,7 +136,7 @@ def test_delete_removes_the_skill_in_the_folder_asked_for(tmp_path: Path) -> Non
 def test_the_dialog_refuses_skills_that_would_not_load(tmp_path: Path) -> None:
     client, _ = _client(tmp_path)
     with client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
 
         broken = client.post(
             f"/sessions/{sid}/skills/upload",
