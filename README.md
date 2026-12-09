@@ -101,7 +101,7 @@ model in the middle of a session.
 
 <p align="center">
   <a href="https://github.com/sintefmath/JutulDarcy.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/jutuldarcy-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/jutuldarcy.png" alt="JutulDarcy" width="168"></picture></a>
-  <a href="https://opm-project.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/opm-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/opm-light.png" alt="OPM Flow" width="168"></picture></a>
+  <a href="https://github.com/OPM/opm-simulators"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/opm-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/opm-light.png" alt="OPM Flow" width="168"></picture></a>
   <a href="https://github.com/BattMoTeam/BattMo.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/battmo-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/battmo-light.png" alt="BattMo" width="168"></picture></a>
   <a href="https://github.com/sintefmath/Fimbul.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/fimbul-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/fimbul-light.png" alt="Fimbul" width="168"></picture></a>
   <a href="https://github.com/sintefmath/Mocca.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/mocca-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/mocca-light.png" alt="Mocca" width="168"></picture></a>
@@ -114,7 +114,7 @@ comes with these:
 | Plugin | For |
 |---|---|
 | `jutuldarcy` | Flow in porous media, from reservoirs to CO2 storage, with [JutulDarcy.jl](https://github.com/sintefmath/JutulDarcy.jl) |
-| `opm` | The [OPM Flow](https://opm-project.org) reservoir simulator on your machine, with Eclipse-format decks |
+| `opm` | The [OPM Flow](https://github.com/OPM/opm-simulators) reservoir simulator on your machine, with Eclipse-format decks |
 | `reservoir` | JutulDarcy and OPM Flow together: one deck, or one case in both |
 | `battmo` | Battery cells: cycling, voltage and concentration, with [BattMo.jl](https://github.com/BattMoTeam/BattMo.jl) |
 | `fimbul` | Geothermal doublets, heat storage and borehole heat exchangers, with [Fimbul.jl](https://github.com/sintefmath/Fimbul.jl) |

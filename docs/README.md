@@ -103,7 +103,7 @@ forming." No plugin needed.</figcaption>
 
 <p class="mk-logos">
   <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="images/logos/jutuldarcy.png#only-light" alt="JutulDarcy"><img src="images/logos/jutuldarcy-dark.png#only-dark" alt="JutulDarcy"></a>
-  <a href="https://opm-project.org"><img src="images/logos/opm-light.png#only-light" alt="OPM Flow"><img src="images/logos/opm-dark.png#only-dark" alt="OPM Flow"></a>
+  <a href="https://github.com/OPM/opm-simulators"><img src="images/logos/opm-light.png#only-light" alt="OPM Flow"><img src="images/logos/opm-dark.png#only-dark" alt="OPM Flow"></a>
   <a href="https://github.com/BattMoTeam/BattMo.jl"><img src="images/logos/battmo-light.png#only-light" alt="BattMo"><img src="images/logos/battmo-dark.png#only-dark" alt="BattMo"></a>
   <a href="https://github.com/sintefmath/Fimbul.jl"><img src="images/logos/fimbul-light.png#only-light" alt="Fimbul"><img src="images/logos/fimbul-dark.png#only-dark" alt="Fimbul"></a>
   <a href="https://github.com/sintefmath/Mocca.jl"><img src="images/logos/mocca-light.png#only-light" alt="Mocca"><img src="images/logos/mocca-dark.png#only-dark" alt="Mocca"></a>
@@ -116,7 +116,7 @@ servers. Makker comes with these:
 | Plugin | For |
 |---|---|
 | `jutuldarcy` | Flow in porous media, from reservoirs to CO2 storage, with [JutulDarcy.jl](https://github.com/sintefmath/JutulDarcy.jl) |
-| `opm` | The [OPM Flow](https://opm-project.org) reservoir simulator on your machine, with Eclipse-format decks |
+| `opm` | The [OPM Flow](https://github.com/OPM/opm-simulators) reservoir simulator on your machine, with Eclipse-format decks |
 | `reservoir` | JutulDarcy and OPM Flow together: one deck, or one case in both |
 | `battmo` | Battery cells: cycling, voltage and concentration, with [BattMo.jl](https://github.com/BattMoTeam/BattMo.jl) |
 | `fimbul` | Geothermal doublets, heat storage and borehole heat exchangers, with [Fimbul.jl](https://github.com/sintefmath/Fimbul.jl) |
