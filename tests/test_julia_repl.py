@@ -1445,10 +1445,13 @@ async def test_a_simulator_added_to_a_running_julia_asks_before_it_starts_again(
             await host.change_plugins(add="jutuldarcy")
         assert kernel.restart_count == 0
 
+        before_restart = len(kernel.calls)
         reply = await _call(add, name="jutuldarcy", restart=True)
         assert "Julia was started again for it" in reply and kernel.restart_count == 1
         assert "JutulDarcy" in _deps(env) and host.plugin_entries == ("jutuldarcy",)
-        assert kernel.calls[-2] == "using MakkerJutulDarcy, Makker"
+        # The new Julia loads the simulator's warm package; the setup calls after
+        # it come in an order the event loop decides.
+        assert "using MakkerJutulDarcy, Makker" in kernel.calls[before_restart:]
         assert host.session.warm.name == "MakkerJutulDarcy"
     finally:
         await host.aclose()
