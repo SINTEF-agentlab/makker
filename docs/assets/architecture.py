@@ -11,33 +11,34 @@ from html import escape
 from pathlib import Path
 
 HERE = Path(__file__).parent
-W, H = 1240, 846
+W, H = 1300, 780
 SANS = "Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
-# Three kinds of box: Makker's own, a plugin, and what is outside Makker (dashed).
-# Folders on disk are plain. Fills are see-through, so a page's own background
-# shows through.
+# Kinds of box: Makker's own, a plugin, and what is outside Makker (dashed).
+# Folders on disk are plain. A kind is (fill, line), or (fill, line, title
+# colour, line colour) for a filled box. Fills are see-through, so a page's own
+# background shows through.
 PALETTES = {
     "light": {
         "text": "#0f172a",
-        "sub": "#526072",
-        "group": "rgba(15,23,42,0.028)",
-        "group_line": "rgba(15,23,42,0.12)",
+        "sub": "#4b5868",
+        "group": "rgba(15,23,42,0.02)",
+        "group_line": "#d3dadf",
         "arrow": "#7b8794",
-        "makker": ("rgba(15,118,140,0.08)", "#1f8299"),
-        "plugin": ("rgba(217,119,6,0.09)", "#d07a1c"),
+        "makker": ("#003c65", "#003c65", "#ffffff", "#c9d8e6"),
+        "plugin": ("rgba(5,129,79,0.06)", "#05814f"),
         "outside": ("rgba(255,255,255,0.6)", "#8a96a3"),
         "disk": ("rgba(15,23,42,0.04)", "#8a96a3"),
     },
     "dark": {
         "text": "#e6edf3",
         "sub": "#9aa6b2",
-        "group": "rgba(255,255,255,0.03)",
-        "group_line": "rgba(255,255,255,0.11)",
+        "group": "rgba(255,255,255,0.025)",
+        "group_line": "rgba(255,255,255,0.13)",
         "arrow": "#7d8894",
-        "makker": ("rgba(79,179,200,0.11)", "#4fb3c8"),
-        "plugin": ("rgba(240,160,80,0.11)", "#e9a15a"),
+        "makker": ("#13507e", "#3f78a8", "#ffffff", "#d2deea"),
+        "plugin": ("rgba(20,185,120,0.08)", "#14b978"),
         "outside": ("rgba(255,255,255,0.02)", "#7d8894"),
         "disk": ("rgba(255,255,255,0.05)", "#7d8894"),
     },
@@ -45,8 +46,8 @@ PALETTES = {
 
 # Columns: the model and what reads the trace; the session; the plugins.
 LEFT, LEFT_W = 24, 184
-MID, MID_W = 248, 720
-RIGHT, RIGHT_W = 1032, 184
+MID, MID_W = 248, 780
+RIGHT, RIGHT_W = 1092, 184
 PAD = 18  # inside a group, around its boxes
 
 
@@ -58,30 +59,31 @@ class Svg:
     def group(self, x, y, w, h, label) -> None:
         p = self.p
         self.parts.append(
-            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" '
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" '
             f'fill="{p["group"]}" stroke="{p["group_line"]}"/>'
         )
         self.text(x + PAD, y + 26, label, size=12.5, weight=600, color=p["sub"], spacing=0.2)
 
     def box(self, x, y, w, h, kind, title, sub="", mono=False) -> None:
-        fill, line = self.p[kind]
+        fill, line, *colours = self.p[kind]
+        title_colour, sub_colour = colours or (self.p["text"], self.p["sub"])
         dash = ' stroke-dasharray="5 4"' if kind == "outside" else ""
         self.parts.append(
-            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" '
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="4" '
             f'fill="{fill}" stroke="{line}" stroke-width="1.3"{dash}/>'
         )
         cx = x + w / 2
         lines = sub.split("\n") if sub else []
         # Centre the title and its lines together in the box.
         top = y + h / 2 - (15 + 15 * len(lines)) / 2 + 12
-        self.text(cx, top, title, size=15, weight=600, anchor="middle")
+        self.text(cx, top, title, size=15, weight=600, color=title_colour, anchor="middle")
         for i, line_text in enumerate(lines):
             self.text(
                 cx,
                 top + 19 + 15 * i,
                 line_text,
                 size=12 if mono else 12.5,
-                color=self.p["sub"],
+                color=sub_colour,
                 anchor="middle",
                 mono=mono,
             )
@@ -167,89 +169,81 @@ def draw(palette: dict) -> str:
         s.box(x, 56, bw, 60, "makker", title, cmd, mono=True)
         s.arrow([(x + bw / 2, 116), (x + bw / 2, 176)])
 
-    # The session.
-    s.group(MID, 176, MID_W, 196, "Session")
-    half, (a, b) = _row(2)
-    s.box(a, 216, half, 70, "makker", "Agent loop", "deepagents on LangGraph")
-    s.box(b, 216, half, 70, "makker", "Context", "ground rules, plugin guides,\nskills, memory")
-    third, xs = _row(3)
-    small = [
-        ("Trace", "every message and call"),
-        ("Approval", "asks before it acts"),
-        ("Checkpoints", "resume, switch model"),
-    ]
-    for x, (title, sub) in zip(xs, small, strict=True):
-        s.box(x, 298, third, 58, "makker", title, sub)
+    # The session: the loop, what it writes down, and what it is told.
+    s.group(MID, 176, MID_W, 130, "Session")
+    third, (loop, trace, context) = _row(3)
+    s.box(loop, 216, third, 70, "makker", "Agent loop", "deepagents on LangGraph")
+    s.box(trace, 216, third, 70, "makker", "Trace", "every message and call")
+    s.box(
+        context, 216, third, 70, "makker", "Context", "ground rules, plugin\nguides, skills, memory"
+    )
 
     # The model.
     s.box(LEFT, 216, LEFT_W, 70, "outside", "Model", "any provider,\nor your own server")
-    s.arrow([(LEFT + LEFT_W, 251), (a, 251)], both=True)
+    s.arrow([(LEFT + LEFT_W, 251), (loop, 251)], both=True)
 
     # Tools, and what outside Makker they reach.
-    s.arrow([(MID + MID_W / 2, 372), (MID + MID_W / 2, 412)])
-    s.group(MID, 412, MID_W, 228, "Tools")
+    s.arrow([(MID + MID_W / 2, 306), (MID + MID_W / 2, 346)])
+    s.group(MID, 346, MID_W, 232, "Tools")
     tools = [
-        ("REPLs", "Julia, Python,\nkept per session"),
+        ("REPLs", "Julia and Python;\nstate kept, packages\ncompiled ahead"),
+        ("Live figures", "stay open in the REPL;\nyou and the agent\nturn the same one"),
         ("Shell, files", "commands, read,\nedit, search"),
-        ("Jobs", "commands and long\nREPL calls"),
+        ("Jobs", "long runs, queued\nby cores, past\nthe turn"),
         ("MCP tools", "from servers you\nor plugins add"),
-        ("Pictures", "plots, films and\npages for the user"),
     ]
     tw, xs = _row(len(tools))
     for x, (title, sub) in zip(xs, tools, strict=True):
-        s.box(x, 452, tw, 76, "makker", title, sub)
-    # Programs run from the shell and as jobs; MCP tools call their servers.
-    shell, jobs, mcp = xs[1], xs[2], xs[3]
+        s.box(x, 386, tw, 84, "makker", title, sub)
+    _, _, shell, jobs, mcp = xs
     s.box(
-        shell, 564, jobs + tw - shell, 58, "outside", "Programs", "simulators, solvers, any command"
+        shell, 506, jobs + tw - shell, 54, "outside", "Programs", "simulators, solvers, any command"
     )
-    s.arrow([(shell + tw / 2, 528), (shell + tw / 2, 564)])
-    s.arrow([(jobs + tw / 2, 528), (jobs + tw / 2, 564)])
-    s.box(mcp, 564, tw, 58, "outside", "MCP servers", "local or remote")
-    s.arrow([(mcp + tw / 2, 528), (mcp + tw / 2, 564)])
+    s.arrow([(shell + tw / 2, 470), (shell + tw / 2, 506)])
+    s.arrow([(jobs + tw / 2, 470), (jobs + tw / 2, 506)])
+    s.box(mcp, 506, tw, 54, "outside", "MCP servers", "local or remote")
+    s.arrow([(mcp + tw / 2, 470), (mcp + tw / 2, 506)])
 
     # On disk.
-    s.group(MID, 684, MID_W, 146, "On disk")
+    half, (a, b) = _row(2)
+    s.group(MID, 622, MID_W, 142, "On disk")
     s.box(
         a,
-        724,
+        662,
         half,
-        88,
+        84,
         "disk",
         "Makker's data folder",
-        "sessions, memory for each project,\n"
-        "settings, your skills and plugins,\n"
-        "prepared environments",
+        "sessions and their traces, memory\n"
+        "for each project, settings, your\n"
+        "skills and plugins, prepared environments",
     )
     s.box(
         b,
-        724,
+        662,
         half,
-        88,
+        84,
         "disk",
         "The project folder",
-        "your files and what sessions made;\n"
-        ".makker/: the project's settings,\n"
-        "environments and jobs",
+        "your files, and what sessions made:\n"
+        "results, pictures, films, reports;\n"
+        ".makker/: settings, environments, jobs",
     )
-    s.arrow([(b + half / 2, 640), (b + half / 2, 724)])
-    # The trace, down the session's left side into the data folder.
-    gutter = MID - 20
-    s.arrow([(a, 327), (gutter, 327), (gutter, 752), (a, 752)])
+    s.arrow([(b + half / 2, 578), (b + half / 2, 662)])
     # What reads the trace.
     s.box(
         LEFT,
-        724,
+        662,
         LEFT_W,
-        88,
+        84,
         "makker",
         "From the trace",
         "transcripts, reports,\nreview, evaluation",
     )
-    s.arrow([(a, 790), (LEFT + LEFT_W, 790)])
+    s.arrow([(a, 704), (LEFT + LEFT_W, 704)])
 
     # Plugins: where they come from, not each one, so the picture keeps.
-    s.group(RIGHT, 176, RIGHT_W, 464, "Plugins")
+    s.group(RIGHT, 176, RIGHT_W, 402, "Plugins")
     kinds = [
         ("With Makker", "simulators and\nguides for a field"),
         ("Other agents'", "Claude Code and\nAgent Plugins folders"),
@@ -274,10 +268,10 @@ def draw(palette: dict) -> str:
             anchor="middle",
         )
     between = (MID + MID_W + RIGHT) / 2
-    s.arrow([(RIGHT, 251), (b + half, 251)], label="guides", label_at=(between, 243))
-    s.arrow([(RIGHT, 593), (MID + MID_W, 593)], label="needs", label_at=(between, 585))
+    s.arrow([(RIGHT, 251), (context + third, 251)], label="guides", label_at=(between, 243))
+    s.arrow([(RIGHT, 533), (MID + MID_W, 533)], label="needs", label_at=(between, 525))
 
-    # Key, below the plugins.
+    # Key, beside the folders.
     for i, (kind, word) in enumerate(
         (
             ("makker", "Makker"),
@@ -286,11 +280,11 @@ def draw(palette: dict) -> str:
             ("disk", "a folder"),
         )
     ):
-        fill, line = palette[kind]
+        fill, line, *_ = palette[kind]
         dash = ' stroke-dasharray="3 2"' if kind == "outside" else ""
-        y = 728 + i * 22
+        y = 666 + i * 22
         s.parts.append(
-            f'<rect x="{RIGHT + PAD}" y="{y}" width="14" height="14" rx="3.5" fill="{fill}" '
+            f'<rect x="{RIGHT + PAD}" y="{y}" width="14" height="14" rx="2.5" fill="{fill}" '
             f'stroke="{line}" stroke-width="1.3"{dash}/>'
         )
         s.text(RIGHT + PAD + 24, y + 11.5, word, size=12.5, color=palette["sub"])

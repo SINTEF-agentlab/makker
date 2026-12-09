@@ -1,18 +1,20 @@
 /* Makker docs styling on top of Material. */
 
 :root {
-  --md-primary-fg-color: #0f4c5c;
-  --md-primary-fg-color--light: #2a6f97;
-  --md-primary-fg-color--dark: #0a3540;
-  --md-accent-fg-color: #e36414;
+  --md-primary-fg-color: #003c65;
+  --md-primary-fg-color--light: #2f6a96;
+  --md-primary-fg-color--dark: #002a47;
+  --md-accent-fg-color: #05814f;
+  --md-accent-fg-color--transparent: rgba(5, 129, 79, 0.1);
 }
 
 [data-md-color-scheme="slate"] {
-  --md-primary-fg-color: #0f4c5c;
-  --md-accent-fg-color: #fb8b24;
+  --md-primary-fg-color: #003c65;
+  --md-accent-fg-color: #14b978;
+  --md-accent-fg-color--transparent: rgba(20, 185, 120, 0.1);
   --md-default-bg-color: #14181d;
-  /* The primary teal is too dark to read as link text on this background. */
-  --md-typeset-a-color: #6cc4d9;
+  /* The primary blue is too dark to read as link text on this background. */
+  --md-typeset-a-color: #7fb2e0;
 }
 
 .md-typeset h1 {
@@ -52,6 +54,11 @@
   line-height: 1.6;
   color: var(--md-default-fg-color--light);
   margin: 0 0 1.4rem;
+}
+
+/* The outlined button takes the primary blue, too dark on the dark background. */
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) {
+  color: var(--md-typeset-a-color);
 }
 
 .mk-hero .md-button {

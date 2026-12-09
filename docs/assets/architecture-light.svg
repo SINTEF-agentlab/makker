@@ -1,124 +1,120 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 846" width="1240" height="846" role="img" aria-label="How Makker is put together">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 780" width="1300" height="780" role="img" aria-label="How Makker is put together">
   <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1,1 L9,5 L1,9 z" fill="#7b8794"/></marker></defs>
-  <rect x="248" y="16" width="720" height="116" rx="12" fill="rgba(15,23,42,0.028)" stroke="rgba(15,23,42,0.12)"/>
-  <text x="266" y="42" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#526072" text-anchor="start" letter-spacing="0.2">Interfaces</text>
-  <rect x="266.0" y="56" width="162.0" height="60" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="347" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Web UI</text>
-  <text x="347" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">makker</text>
-  <path d="M347,116 L347,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="440.0" y="56" width="162.0" height="60" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="521" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Terminal UI</text>
-  <text x="521" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">makker tui</text>
-  <path d="M521,116 L521,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="614.0" y="56" width="162.0" height="60" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="695" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Command line</text>
-  <text x="695" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">makker run</text>
-  <path d="M695,116 L695,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="788.0" y="56" width="162.0" height="60" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="869" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Other agents</text>
-  <text x="869" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">makker mcp serve</text>
-  <path d="M869,116 L869,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="248" y="176" width="720" height="196" rx="12" fill="rgba(15,23,42,0.028)" stroke="rgba(15,23,42,0.12)"/>
-  <text x="266" y="202" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#526072" text-anchor="start" letter-spacing="0.2">Session</text>
-  <rect x="266.0" y="216" width="336.0" height="70" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="434" y="248" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Agent loop</text>
-  <text x="434" y="267" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">deepagents on LangGraph</text>
-  <rect x="614.0" y="216" width="336.0" height="70" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="782" y="240.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Context</text>
-  <text x="782" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">ground rules, plugin guides,</text>
-  <text x="782" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">skills, memory</text>
-  <rect x="266.0" y="298" width="220.0" height="58" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="376" y="324" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Trace</text>
-  <text x="376" y="343" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">every message and call</text>
-  <rect x="498.0" y="298" width="220.0" height="58" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="608" y="324" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Approval</text>
-  <text x="608" y="343" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">asks before it acts</text>
-  <rect x="730.0" y="298" width="220.0" height="58" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="840" y="324" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Checkpoints</text>
-  <text x="840" y="343" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">resume, switch model</text>
-  <rect x="24" y="216" width="184" height="70" rx="8" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <rect x="248" y="16" width="780" height="116" rx="8" fill="rgba(15,23,42,0.02)" stroke="#d3dadf"/>
+  <text x="266" y="42" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4b5868" text-anchor="start" letter-spacing="0.2">Interfaces</text>
+  <rect x="266.0" y="56" width="177.0" height="60" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="354.5" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Web UI</text>
+  <text x="354.5" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#c9d8e6" text-anchor="middle">makker</text>
+  <path d="M354.5,116 L354.5,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="455.0" y="56" width="177.0" height="60" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="543.5" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Terminal UI</text>
+  <text x="543.5" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#c9d8e6" text-anchor="middle">makker tui</text>
+  <path d="M543.5,116 L543.5,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="644.0" y="56" width="177.0" height="60" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="732.5" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Command line</text>
+  <text x="732.5" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#c9d8e6" text-anchor="middle">makker run</text>
+  <path d="M732.5,116 L732.5,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="833.0" y="56" width="177.0" height="60" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="921.5" y="83" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Other agents</text>
+  <text x="921.5" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#c9d8e6" text-anchor="middle">makker mcp serve</text>
+  <path d="M921.5,116 L921.5,176" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="248" y="176" width="780" height="130" rx="8" fill="rgba(15,23,42,0.02)" stroke="#d3dadf"/>
+  <text x="266" y="202" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4b5868" text-anchor="start" letter-spacing="0.2">Session</text>
+  <rect x="266.0" y="216" width="240.0" height="70" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="386" y="248" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Agent loop</text>
+  <text x="386" y="267" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">deepagents on LangGraph</text>
+  <rect x="518.0" y="216" width="240.0" height="70" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="638" y="248" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Trace</text>
+  <text x="638" y="267" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">every message and call</text>
+  <rect x="770.0" y="216" width="240.0" height="70" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="890" y="240.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Context</text>
+  <text x="890" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">ground rules, plugin</text>
+  <text x="890" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">guides, skills, memory</text>
+  <rect x="24" y="216" width="184" height="70" rx="4" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
   <text x="116" y="240.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Model</text>
-  <text x="116" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">any provider,</text>
-  <text x="116" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">or your own server</text>
+  <text x="116" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">any provider,</text>
+  <text x="116" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">or your own server</text>
   <path d="M208,251 L266,251" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-start="url(#tip)" marker-end="url(#tip)"/>
-  <path d="M608,372 L608,412" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="248" y="412" width="720" height="228" rx="12" fill="rgba(15,23,42,0.028)" stroke="rgba(15,23,42,0.12)"/>
-  <text x="266" y="438" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#526072" text-anchor="start" letter-spacing="0.2">Tools</text>
-  <rect x="266.0" y="452" width="127.2" height="76" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="329.6" y="479.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">REPLs</text>
-  <text x="329.6" y="498.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">Julia, Python,</text>
-  <text x="329.6" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">kept per session</text>
-  <rect x="405.2" y="452" width="127.2" height="76" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="468.8" y="479.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Shell, files</text>
-  <text x="468.8" y="498.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">commands, read,</text>
-  <text x="468.8" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">edit, search</text>
-  <rect x="544.4" y="452" width="127.2" height="76" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="608" y="479.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Jobs</text>
-  <text x="608" y="498.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">commands and long</text>
-  <text x="608" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">REPL calls</text>
-  <rect x="683.5999999999999" y="452" width="127.2" height="76" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="747.2" y="479.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">MCP tools</text>
-  <text x="747.2" y="498.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">from servers you</text>
-  <text x="747.2" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">or plugins add</text>
-  <rect x="822.8" y="452" width="127.2" height="76" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="886.4" y="479.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Pictures</text>
-  <text x="886.4" y="498.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">plots, films and</text>
-  <text x="886.4" y="513.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">pages for the user</text>
-  <rect x="405.2" y="564" width="266.40000000000003" height="58" rx="8" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
-  <text x="538.4" y="590" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Programs</text>
-  <text x="538.4" y="609" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">simulators, solvers, any command</text>
-  <path d="M468.8,528 L468.8,564" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <path d="M608,528 L608,564" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="683.5999999999999" y="564" width="127.2" height="58" rx="8" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
-  <text x="747.2" y="590" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">MCP servers</text>
-  <text x="747.2" y="609" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">local or remote</text>
-  <path d="M747.2,528 L747.2,564" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="248" y="684" width="720" height="146" rx="12" fill="rgba(15,23,42,0.028)" stroke="rgba(15,23,42,0.12)"/>
-  <text x="266" y="710" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#526072" text-anchor="start" letter-spacing="0.2">On disk</text>
-  <rect x="266.0" y="724" width="336.0" height="88" rx="8" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
-  <text x="434" y="750" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Makker&#x27;s data folder</text>
-  <text x="434" y="769" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">sessions, memory for each project,</text>
-  <text x="434" y="784" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">settings, your skills and plugins,</text>
-  <text x="434" y="799" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">prepared environments</text>
-  <rect x="614.0" y="724" width="336.0" height="88" rx="8" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
-  <text x="782" y="750" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">The project folder</text>
-  <text x="782" y="769" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">your files and what sessions made;</text>
-  <text x="782" y="784" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">.makker/: the project&#x27;s settings,</text>
-  <text x="782" y="799" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">environments and jobs</text>
-  <path d="M782,640 L782,724" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <path d="M266,327 L236,327 Q228,327 228,335 L228,744 Q228,752 236,752 L266,752" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="24" y="724" width="184" height="88" rx="8" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="116" y="757.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">From the trace</text>
-  <text x="116" y="776.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">transcripts, reports,</text>
-  <text x="116" y="791.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">review, evaluation</text>
-  <path d="M266,790 L208,790" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <rect x="1032" y="176" width="184" height="464" rx="12" fill="rgba(15,23,42,0.028)" stroke="rgba(15,23,42,0.12)"/>
-  <text x="1050" y="202" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#526072" text-anchor="start" letter-spacing="0.2">Plugins</text>
-  <rect x="1050" y="216" width="148" height="70" rx="8" fill="rgba(217,119,6,0.09)" stroke="#d07a1c" stroke-width="1.3"/>
-  <text x="1124" y="240.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">With Makker</text>
-  <text x="1124" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">simulators and</text>
-  <text x="1124" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">guides for a field</text>
-  <rect x="1050" y="298" width="148" height="70" rx="8" fill="rgba(217,119,6,0.09)" stroke="#d07a1c" stroke-width="1.3"/>
-  <text x="1124" y="322.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Other agents&#x27;</text>
-  <text x="1124" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">Claude Code and</text>
-  <text x="1124" y="356.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">Agent Plugins folders</text>
-  <rect x="1050" y="380" width="148" height="70" rx="8" fill="rgba(217,119,6,0.09)" stroke="#d07a1c" stroke-width="1.3"/>
-  <text x="1124" y="412" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Your own</text>
-  <text x="1124" y="431" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">a folder you write</text>
-  <text x="1124" y="486" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">Each is a folder of</text>
-  <text x="1124" y="503" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">guides and what they</text>
-  <text x="1124" y="520" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">need: packages,</text>
-  <text x="1124" y="537" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="middle">programs, MCP servers.</text>
-  <path d="M1032,251 L950,251" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <text x="1000" y="243" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">guides</text>
-  <path d="M1032,593 L968,593" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
-  <text x="1000" y="585" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#526072" text-anchor="middle">needs</text>
-  <rect x="1050" y="728" width="14" height="14" rx="3.5" fill="rgba(15,118,140,0.08)" stroke="#1f8299" stroke-width="1.3"/>
-  <text x="1074" y="739.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="start">Makker</text>
-  <rect x="1050" y="750" width="14" height="14" rx="3.5" fill="rgba(217,119,6,0.09)" stroke="#d07a1c" stroke-width="1.3"/>
-  <text x="1074" y="761.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="start">a plugin</text>
-  <rect x="1050" y="772" width="14" height="14" rx="3.5" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="3 2"/>
-  <text x="1074" y="783.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="start">outside Makker</text>
-  <rect x="1050" y="794" width="14" height="14" rx="3.5" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
-  <text x="1074" y="805.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#526072" text-anchor="start">a folder</text>
+  <path d="M638,306 L638,346" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="248" y="346" width="780" height="232" rx="8" fill="rgba(15,23,42,0.02)" stroke="#d3dadf"/>
+  <text x="266" y="372" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4b5868" text-anchor="start" letter-spacing="0.2">Tools</text>
+  <rect x="266.0" y="386" width="139.2" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="335.6" y="410" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">REPLs</text>
+  <text x="335.6" y="429" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">Julia and Python;</text>
+  <text x="335.6" y="444" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">state kept, packages</text>
+  <text x="335.6" y="459" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">compiled ahead</text>
+  <rect x="417.2" y="386" width="139.2" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="486.8" y="410" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Live figures</text>
+  <text x="486.8" y="429" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">stay open in the REPL;</text>
+  <text x="486.8" y="444" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">you and the agent</text>
+  <text x="486.8" y="459" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">turn the same one</text>
+  <rect x="568.4" y="386" width="139.2" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="638" y="417.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Shell, files</text>
+  <text x="638" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">commands, read,</text>
+  <text x="638" y="451.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">edit, search</text>
+  <rect x="719.5999999999999" y="386" width="139.2" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="789.2" y="410" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Jobs</text>
+  <text x="789.2" y="429" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">long runs, queued</text>
+  <text x="789.2" y="444" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">by cores, past</text>
+  <text x="789.2" y="459" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">the turn</text>
+  <rect x="870.8" y="386" width="139.2" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="940.4" y="417.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">MCP tools</text>
+  <text x="940.4" y="436.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">from servers you</text>
+  <text x="940.4" y="451.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">or plugins add</text>
+  <rect x="568.4" y="506" width="290.4" height="54" rx="4" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="713.6" y="530" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Programs</text>
+  <text x="713.6" y="549" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">simulators, solvers, any command</text>
+  <path d="M638,470 L638,506" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <path d="M789.2,470 L789.2,506" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="870.8" y="506" width="139.2" height="54" rx="4" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="940.4" y="530" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">MCP servers</text>
+  <text x="940.4" y="549" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">local or remote</text>
+  <path d="M940.4,470 L940.4,506" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="248" y="622" width="780" height="142" rx="8" fill="rgba(15,23,42,0.02)" stroke="#d3dadf"/>
+  <text x="266" y="648" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4b5868" text-anchor="start" letter-spacing="0.2">On disk</text>
+  <rect x="266.0" y="662" width="366.0" height="84" rx="4" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
+  <text x="449" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Makker&#x27;s data folder</text>
+  <text x="449" y="705" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">sessions and their traces, memory</text>
+  <text x="449" y="720" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">for each project, settings, your</text>
+  <text x="449" y="735" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">skills and plugins, prepared environments</text>
+  <rect x="644.0" y="662" width="366.0" height="84" rx="4" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
+  <text x="827" y="686" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">The project folder</text>
+  <text x="827" y="705" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">your files, and what sessions made:</text>
+  <text x="827" y="720" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">results, pictures, films, reports;</text>
+  <text x="827" y="735" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">.makker/: settings, environments, jobs</text>
+  <path d="M827,578 L827,662" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="24" y="662" width="184" height="84" rx="4" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="116" y="693.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">From the trace</text>
+  <text x="116" y="712.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">transcripts, reports,</text>
+  <text x="116" y="727.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c9d8e6" text-anchor="middle">review, evaluation</text>
+  <path d="M266,704 L208,704" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <rect x="1092" y="176" width="184" height="402" rx="8" fill="rgba(15,23,42,0.02)" stroke="#d3dadf"/>
+  <text x="1110" y="202" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#4b5868" text-anchor="start" letter-spacing="0.2">Plugins</text>
+  <rect x="1110" y="216" width="148" height="70" rx="4" fill="rgba(5,129,79,0.06)" stroke="#05814f" stroke-width="1.3"/>
+  <text x="1184" y="240.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">With Makker</text>
+  <text x="1184" y="259.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">simulators and</text>
+  <text x="1184" y="274.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">guides for a field</text>
+  <rect x="1110" y="298" width="148" height="70" rx="4" fill="rgba(5,129,79,0.06)" stroke="#05814f" stroke-width="1.3"/>
+  <text x="1184" y="322.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Other agents&#x27;</text>
+  <text x="1184" y="341.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">Claude Code and</text>
+  <text x="1184" y="356.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">Agent Plugins folders</text>
+  <rect x="1110" y="380" width="148" height="70" rx="4" fill="rgba(5,129,79,0.06)" stroke="#05814f" stroke-width="1.3"/>
+  <text x="1184" y="412" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Your own</text>
+  <text x="1184" y="431" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">a folder you write</text>
+  <text x="1184" y="486" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">Each is a folder of</text>
+  <text x="1184" y="503" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">guides and what they</text>
+  <text x="1184" y="520" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">need: packages,</text>
+  <text x="1184" y="537" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="middle">programs, MCP servers.</text>
+  <path d="M1092,251 L1010,251" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <text x="1060" y="243" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4b5868" text-anchor="middle">guides</text>
+  <path d="M1092,533 L1028,533" fill="none" stroke="#7b8794" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#tip)"/>
+  <text x="1060" y="525" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#4b5868" text-anchor="middle">needs</text>
+  <rect x="1110" y="666" width="14" height="14" rx="2.5" fill="#003c65" stroke="#003c65" stroke-width="1.3"/>
+  <text x="1134" y="677.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="start">Makker</text>
+  <rect x="1110" y="688" width="14" height="14" rx="2.5" fill="rgba(5,129,79,0.06)" stroke="#05814f" stroke-width="1.3"/>
+  <text x="1134" y="699.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="start">a plugin</text>
+  <rect x="1110" y="710" width="14" height="14" rx="2.5" fill="rgba(255,255,255,0.6)" stroke="#8a96a3" stroke-width="1.3" stroke-dasharray="3 2"/>
+  <text x="1134" y="721.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="start">outside Makker</text>
+  <rect x="1110" y="732" width="14" height="14" rx="2.5" fill="rgba(15,23,42,0.04)" stroke="#8a96a3" stroke-width="1.3"/>
+  <text x="1134" y="743.5" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#4b5868" text-anchor="start">a folder</text>
 </svg>
