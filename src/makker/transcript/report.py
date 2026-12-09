@@ -383,7 +383,7 @@ def render_report(
     narrative_markdown: str = "",
     title: str | None = None,
     session_id: str | None = None,
-    simulator: str | None = None,
+    works_with: str | None = None,
     artifact_dirs: Sequence[Path] | None = None,
     blocks: Sequence[dict[str, Any]] | None = None,
     custom_css: str = "",
@@ -401,10 +401,9 @@ def render_report(
     event_list = list(events)
     flat = _flatten(build_attempt_tree(event_list))
     sid = session_id or _event_field(event_list, schema.SESSION_START, "session_id")
-    sim = simulator or _event_field(
-        event_list, schema.SESSION_START, "simulator", default="unknown"
-    )
-    heading = title or f"{sim} investigation report"
+    start = next((e.payload for e in event_list if e.kind == schema.SESSION_START), None)
+    subject = works_with or schema.started_with(start) or "unknown"
+    heading = title or f"{subject} investigation report"
     dirs = artifact_dirs or ()
 
     if blocks is not None:
@@ -417,7 +416,7 @@ def render_report(
             _render_attempt_details(flat, dirs),
         ]
 
-    sections = [_render_header(heading, sim, sid, flat), *body, _render_footer(sid)]
+    sections = [_render_header(heading, subject, sid, flat), *body, _render_footer(sid)]
 
     doc = (
         '<!doctype html>\n<html lang="en"><head>'
@@ -524,8 +523,8 @@ def _fmt(value: float) -> str:
 # Header (hero stat + tally panel)
 
 
-def _render_header(heading: str, simulator: str, session_id: str, flat: list[Attempt]) -> str:
-    side = _render_summary_side(simulator, session_id, flat)
+def _render_header(heading: str, subject: str, session_id: str, flat: list[Attempt]) -> str:
+    side = _render_summary_side(subject, session_id, flat)
     return f'<header><div class="hero-wrap"><h1>{html.escape(heading)}</h1></div>{side}</header>'
 
 
@@ -567,7 +566,7 @@ def _render_results(flat: list[Attempt]) -> str:
     )
 
 
-def _render_summary_side(simulator: str, session_id: str, flat: list[Attempt]) -> str:
+def _render_summary_side(subject: str, session_id: str, flat: list[Attempt]) -> str:
     pills: list[str] = []
     if flat:
         n = len(flat)
@@ -579,7 +578,7 @@ def _render_summary_side(simulator: str, session_id: str, flat: list[Attempt]) -
         if leaves and n > 1:
             leaf_label = "leaf" if leaves == 1 else "leaves"
             pills.append(f"<span>{leaves} {leaf_label}</span>")
-    parts: list[str] = [f'<div class="sim">{html.escape(simulator)}</div>']
+    parts: list[str] = [f'<div class="sim">{html.escape(subject)}</div>']
     if pills:
         parts.append(f'<div class="tally">{"".join(pills)}</div>')
     if session_id:

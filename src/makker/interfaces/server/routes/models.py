@@ -1,9 +1,10 @@
 """What a session can be started with: the model catalog, provider API keys,
-and the simulators (with any installed branding for the welcome screen).
+and an installed application's branding for the welcome screen.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -11,7 +12,7 @@ from pydantic import BaseModel
 
 from makker.interfaces.server import protocol
 from makker.interfaces.server.access import request_is_local
-from makker.interfaces.server.deps import DefaultsDep
+from makker.interfaces.server.deps import DefaultsDep, request_folder
 
 router = APIRouter()
 
@@ -24,20 +25,20 @@ class CredentialRequest(BaseModel):
 
 
 def _installed_branding() -> dict[str, Any] | None:
-    """What the installed extensions call the web UI, or ``None`` when unbranded.
+    """What the installed plugins call the web UI, or ``None`` when unbranded.
 
     Read from the entry points rather than from a session, because the welcome
     screen is the first thing the page draws and no session exists yet. Only
-    installed capabilities can brand it; the per-session layers a host sends on
+    installed plugins can brand it; the per-session layers a host sends on
     create describe one launch, not the product.
     """
-    from makker.agent.capabilities import (
+    from makker.plugins.base import (
         collect_branding,
-        discover_extensions,
+        discover_plugins,
         select_for_surface,
     )
 
-    branding = collect_branding(select_for_surface(discover_extensions(), "web"))
+    branding = collect_branding(select_for_surface(discover_plugins(), "web"))
     if branding is None:
         return None
     return {
@@ -49,6 +50,8 @@ def _installed_branding() -> dict[str, Any] | None:
 
 class ModelRequest(BaseModel):
     model: str
+    # The project the choice is for; the server's own folder when left out.
+    workspace: str | None = None
 
 
 class PinRequest(BaseModel):
@@ -57,7 +60,7 @@ class PinRequest(BaseModel):
 
 
 @router.get("/models")
-def list_models(defaults: DefaultsDep) -> dict[str, Any]:
+def list_models(defaults: DefaultsDep, workspace: str | None = None) -> dict[str, Any]:
     from makker.models import discover_models, providers
 
     # Every model the provider data lists, newest first per provider. Read from
@@ -66,7 +69,7 @@ def list_models(defaults: DefaultsDep) -> dict[str, Any]:
     # The model a new session starts on. The UI seeds its model from this, so it
     # must match what new sessions use.
     return {
-        "default": defaults.new_session_model(),
+        "default": defaults.new_session_model(request_folder(workspace)),
         "providers": sorted(providers()),
         "models": models,
         # The wire-contract version for third-party front ends (see
@@ -122,7 +125,7 @@ def choose_model(req: ModelRequest) -> dict[str, Any]:
 
     if (problem := missing_provider_error(req.model)) is not None:
         raise HTTPException(status_code=400, detail=problem)
-    remember_model(req.model, workspace=workspace_root())
+    remember_model(req.model, workspace=request_folder(req.workspace) or workspace_root())
     return {"model": req.model}
 
 
@@ -358,21 +361,49 @@ def delete_provider(name: str, request: Request) -> dict[str, Any]:
     return {"name": name}
 
 
-@router.get("/simulators")
-def list_simulators(defaults: DefaultsDep) -> dict[str, Any]:
-    from makker.simulators import registry
-
-    names = registry.names()
-    details = {}
-    for name in names:
-        adapter = registry.get(name)
-        details[name] = {
-            "display_name": adapter.display_name,
-            "examples": list(adapter.example_prompts),
-        }
+@router.get("/start")
+def project_start(workspace: str | None = None) -> dict[str, Any]:
+    """What the welcome screen says in a project (default: the server's own
+    folder). An installed application's own name and prompts (``branding``)
+    stand in front of it."""
     return {
-        "simulators": names,
-        "default": defaults.sim,
-        "details": details,
+        "welcome": _welcome(request_folder(workspace)),
         "branding": _installed_branding(),
+    }
+
+
+# How many starter prompts the welcome screen shows.
+WELCOME_PROMPTS = 4
+
+# Starter prompts of a folder with no plugins: each runs on the Python REPL as
+# it starts.
+GENERAL_EXAMPLES = (
+    "Look at the files in this folder and tell me what is here.",
+    "Fit a curve to noisy data and show the fit with its residuals.",
+    "Solve the 1D heat equation numerically and plot how the temperature evolves.",
+)
+
+
+def _welcome(workspace: Path | None) -> dict[str, Any]:
+    """What the welcome screen says in a project: the titles of the plugins its
+    list names, and their starter prompts in turn. A plugin that another brings
+    along is not named. In a folder with no plugins, the general prompts."""
+    from itertools import zip_longest
+
+    from makker.paths import workspace_root
+    from makker.plugins import folder as plugin_folder
+    from makker.plugins import listing
+
+    ws = workspace or workspace_root()
+    # The list a new session starts with: where the folder has none, the plugin
+    # whose package its own Julia project uses.
+    folders = plugin_folder.load(listing.project_list(ws), ws).folders
+    brought = {name for folder in folders for name in folder.brings}
+    named = [(f.label, f.example_prompts) for f in folders if f.name not in brought]
+    *first, last = [title for title, _ in named] or [""]
+    prompts = [each for _, each in named if each] or [f.example_prompts for f in folders]
+    examples = [prompt for turn in zip_longest(*prompts) for prompt in turn if prompt]
+    return {
+        "display_name": f"{', '.join(first)} and {last}" if first else last,
+        "examples": examples[:WELCOME_PROMPTS] or list(GENERAL_EXAMPLES),
     }

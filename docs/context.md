@@ -7,9 +7,11 @@ is managed.
 
 Every turn, the model receives:
 
-- The system prompt, assembled per session (`agent/prompts.py`): the
-  harness ground rules, the active simulator's description and domain
-  hints, and runtime context (paths, plotting availability).
+- The system prompt, assembled per session (`agent/prompts.py`): the working
+  directory, the REPLs the session has, the harness ground rules, a note on
+  the front end and its display, and a section for each of the session's
+  plugins (its description, where its Julia packages are, its hints and
+  needs).
 - The skills index: every skill's name and description. Skill bodies are
   not in the context until the agent reads one. That is the
   progressive-disclosure contract, and it is why always-on rules live in
@@ -22,10 +24,10 @@ Every turn, the model receives:
 Tool results enter as real content, not summaries, but they are not kept
 forever at full size: a large single result is offloaded at once, and older
 ones move to files as the window fills (see [Growth and its limits](#growth-and-its-limits)
-below). The Julia kernel's streamed output is rendered through a terminal
-emulator (so progress bars collapse to their final state instead of thousands of
-carriage-return frames) and tail-capped at 256 KB; result values and error
-messages are capped at 64 KiB on the kernel side.
+below). A REPL call's output is rendered through a terminal emulator (so
+progress bars collapse to their final state instead of thousands of
+carriage-return frames), and only its first and last 256 KiB per stream are
+kept; result values and error messages are capped at 64 KiB on the kernel side.
 
 The TUI's folded steps are display only. `Ctrl+O` shows every step's full
 output for you, and the model's context is unaffected either way.
@@ -103,19 +105,18 @@ model (a `model` event). The window comes from:
   working set and the conclusions, not every byte. Durable knowledge belongs in
   memory, which survives the session boundary by design.
 - Token usage per model turn is recorded in the trace (`model_usage` events), so
-  the cost of a workflow is measurable, and the bench records it per sample.
+  the cost of a workflow is measurable, and an evaluation records it per sample.
 
 Subagents are the structural answer for context-heavy sub-tasks: a subagent runs
 in its own context window and returns a result, so the parent's context pays for
-the conclusion, not the exploration. The seam exists per simulator
-(`subagent_factories`); a general source-exploration subagent (so that browsing
-installed package source never enters the main context at all) is the planned
-next step.
+the conclusion, not the exploration. A plugin made in Python can add them
+(`subagents`); none of the shipped plugins does.
 
 ## Seeing it
 
 The context view (`/context` in both front ends; in the browser also the ring
-under the message box) shows how full the context is and what fills it. Its
+under the message box, and the overview's Context part) shows how full the
+context is and what fills it. Its
 figures come from the trace, so a resumed session shows the same as a live one,
 and both front ends show the same numbers:
 

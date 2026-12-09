@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +27,10 @@ from makker.interfaces.mcp.runtime import (
     shorten,
 )
 from makker.interfaces.mcp.server import ProgressRelay, build_server, last_line
-from makker.juliakernel import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.jobs.manager import Jobs
+from makker.kernel import EvalResult
+from makker.lab.fakes import FakeJulia
+from makker.plugins import listing
 from makker.session import Session
 from makker.session_host import SessionHost
 from makker.trace.schema import ARTIFACT, TOOL_CALL, TOOL_RESULT
@@ -39,12 +42,28 @@ def _runtime(tmp_path: Path, kernel: FakeJulia | None = None, **launch: Any) -> 
     workspace.mkdir(exist_ok=True)
 
     async def start_host() -> SessionHost:
-        session = Session.create(
-            julia=kernel or FakeJulia(), simulator=make_fake_adapter(tmp_path), state_root=tmp_path
-        )
-        return SessionHost(session=session, agent=None)
+        session = Session.create(julia=kernel or FakeJulia(), state_root=tmp_path)
+        # The plugins of the list it starts with are its layers.
+        layers = listing.layers(workspace, runtime.entries())
+        return SessionHost(session=session, agent=None, plugins=layers)
 
-    return McpRuntime(Launch(workspace=workspace, **launch), start_host=start_host)
+    runtime = McpRuntime(Launch(workspace=workspace, **launch), start_host=start_host)
+    return runtime
+
+
+def _plugin_folder(root: Path) -> Path:
+    """A plugin folder with one guide and a line of hints."""
+    (root / "skills" / "tide-tables").mkdir(parents=True)
+    (root / "skills" / "tide-tables" / "SKILL.md").write_text(
+        "---\nname: tide-tables\ndescription: Read a tide table.\n---\n\nHigh water first.\n",
+        encoding="utf-8",
+    )
+    (root / "plugin.toml").write_text(
+        'name = "tides"\ntitle = "Tides"\ndescription = "Work with tide tables."\n'
+        'hints = "Heights are in metres above chart datum."\n',
+        encoding="utf-8",
+    )
+    return root
 
 
 def _text(result: types.CallToolResult) -> str:
@@ -65,17 +84,20 @@ class _Gate:
         return EvalResult(output=f"done: {code}")
 
 
-def test_the_server_answers_before_loading_the_agent_stack() -> None:
+def test_the_server_answers_before_loading_the_agent_stack(tmp_path) -> None:
     # A client gives a server seconds to connect and list its tools. Starting
     # loads no LangChain, and listing loads the tools but not the agent stack.
     code = (
-        "import sys, makker.__main__, makker.interfaces.mcp.cli, makker.interfaces.mcp.server;"
+        "import sys, pathlib;"
+        "import makker.__main__, makker.interfaces.mcp.cli, makker.interfaces.mcp.server;"
         "loaded=lambda: [m for m in ('langchain_core', 'deepagents') if m in sys.modules];"
         "started=loaded();"
-        "from makker.interfaces.mcp import specs; specs.tool_specs();"
+        "from makker.interfaces.mcp import specs; specs.tool_specs(pathlib.Path(sys.argv[1]));"
         "print(started, loaded())"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True
+    )
     assert result.stdout.strip() == "[] ['langchain_core']", result.stdout + result.stderr
 
 
@@ -92,16 +114,15 @@ async def test_connecting_and_listing_tools_start_no_session(tmp_path) -> None:
     runtime = McpRuntime(Launch(workspace=tmp_path), start_host=start_host)
     async with Client(build_server(runtime)) as client:
         listed = (await client.list_tools()).tools
-        assert client.instructions and "no simulator" in client.instructions
-        # Nor do guides, in a folder that has no simulator to have guides for.
-        await client.call_tool("read_guide", {})
         await asyncio.sleep(0.05)
         idle = starts
         await client.call_tool("run_julia", {"code": "1"})
 
     assert idle == 0 and starts == 1
     names = [tool.name for tool in listed]
-    assert names[:3] == ["run_julia", "reset_julia", "plot_julia"]
+    assert names[:5] == ["run_julia", "reset_julia", "run_python", "reset_python", "plot_julia"]
+    assert {"start_job", "list_jobs", "wait_job", "stop_job"} <= set(names)
+    assert {"add_plugin", "remove_plugin"} <= set(names)
     assert {"julia_wait", "julia_interrupt", "read_guide"} <= set(names)
     by_name = {tool.name: tool for tool in listed}
     # The id a plot is filed under is the framework's to inject, not the caller's.
@@ -154,11 +175,13 @@ async def test_a_long_call_answers_still_running_and_is_collected_later(tmp_path
         nothing = await client.call_tool("julia_wait", {})
 
     assert not first.is_error
-    assert "Still running" in _text(first) and "job-1: run_julia" in _text(first)
+    assert "Still running" in _text(first) and "call-1: run_julia" in _text(first)
     assert "Still running" in _text(again)
     # What the code has printed so far comes with the news.
     assert "step 2" in _text(again)
-    assert _text(done).startswith("Result of job-1 (run_julia):") and "done: solve()" in _text(done)
+    assert _text(done).startswith("Result of call-1 (run_julia):") and "done: solve()" in _text(
+        done
+    )
     assert "No call is running" in _text(nothing)
 
 
@@ -184,9 +207,9 @@ async def test_an_interrupt_stops_the_running_call(tmp_path) -> None:
         idle = await client.call_tool("julia_interrupt", {})
         nothing = await client.call_tool("julia_wait", {})
 
-    assert "Interrupted job-1 (run_julia)" in _text(stopped)
+    assert "Interrupted call-1 (run_julia)" in _text(stopped)
     assert "intact" in _text(stopped) and "step 2" in _text(stopped)
-    assert "No Julia code is running" in _text(idle)
+    assert "No code is running" in _text(idle)
     assert "No call is running" in _text(nothing)
 
 
@@ -222,7 +245,7 @@ async def test_an_interrupt_passes_over_a_finished_call_nobody_collected(tmp_pat
         await started.wait()
         stopped = await client.call_tool("julia_interrupt", {})
 
-    assert "Interrupted job-2 (run_julia)" in _text(stopped)
+    assert "Interrupted call-2 (run_julia)" in _text(stopped)
 
 
 def test_serving_is_makker_mcp_serve(capsys, monkeypatch) -> None:
@@ -264,8 +287,8 @@ async def test_calls_take_turns(tmp_path) -> None:
         gate.release.set()
         results = [_text(await client.call_tool("julia_wait", {})) for _ in range(2)]
 
-    waiting = _text(second) if "job-2" in _text(second) else _text(first)
-    assert "Waiting for an earlier call to finish (job-1: run_julia" in waiting
+    waiting = _text(second) if "call-2" in _text(second) else _text(first)
+    assert "Waiting for an earlier call to finish (call-1: run_julia" in waiting
     assert "done: a()" in results[0] and "done: b()" in results[1]
 
 
@@ -277,11 +300,7 @@ async def test_a_failed_start_is_reported_then_tried_again(tmp_path) -> None:
         attempts += 1
         if attempts == 1:
             raise RuntimeError("Julia is not installed")
-        session = Session.create(
-            julia=FakeJulia(answers={"1": "1"}),
-            simulator=make_fake_adapter(tmp_path),
-            state_root=tmp_path,
-        )
+        session = Session.create(julia=FakeJulia(answers={"1": "1"}), state_root=tmp_path)
         return SessionHost(session=session, agent=None)
 
     runtime = McpRuntime(Launch(workspace=tmp_path), start_host=start_host)
@@ -293,8 +312,320 @@ async def test_a_failed_start_is_reported_then_tried_again(tmp_path) -> None:
     assert not retried.is_error and attempts == 2
 
 
+async def test_a_plugin_change_that_could_not_be_applied_keeps_its_answer_and_is_tried_again(
+    tmp_path, monkeypatch
+) -> None:
+    from makker.julia import requirements
+
+    monkeypatch.setattr(requirements, "julia_on_machine", lambda: False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    plugin = _plugin_folder(tmp_path / "tides")
+    runtime = McpRuntime(Launch(workspace=workspace))
+    async with Client(build_server(runtime)) as client:
+        await client.call_tool("list_jobs", {})  # the session is up
+        apply, failed = runtime.host.apply_plugins, []
+
+        async def fail_once() -> None:
+            if not failed:
+                failed.append(True)
+                raise RuntimeError("the servers did not start")
+            await apply()
+
+        monkeypatch.setattr(runtime.host, "apply_plugins", fail_once)
+        added = await client.call_tool("add_plugin", {"name": str(plugin)})
+        before = _text(await client.call_tool("read_guide", {}))
+        later = _text(await client.call_tool("record_attempt", {"rationale": "baseline"}))
+        after = _text(await client.call_tool("read_guide", {}))
+
+    # The tool's own answer comes back, with what waits.
+    assert not added.is_error and _text(added).startswith("Added Tides.")
+    assert (
+        "The session's plugins changed, which its tools do not have yet: the servers "
+        "did not start. The next call tries again."
+    ) in _text(added)
+    # The next call that takes its turn in the session applies it.
+    assert "tide-tables" not in before and "do not have yet" not in later
+    assert "- tide-tables: Read a tide table." in after
+
+
+async def test_a_folder_without_a_simulator_is_served(tmp_path, monkeypatch) -> None:
+    # As a session of Makker's own there: no simulator, and plugins added as the
+    # work needs them. The real start, on a machine without Julia.
+    from makker.julia import requirements
+
+    monkeypatch.setattr(requirements, "julia_on_machine", lambda: False)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    plugin = _plugin_folder(tmp_path / "tides")
+    runtime = McpRuntime(Launch(workspace=workspace))
+    async with Client(build_server(runtime)) as client:
+        told = client.instructions or ""
+        await client.call_tool("list_jobs", {})  # the first result repeats the instructions
+        before = _text(await client.call_tool("read_guide", {}))
+        added = _text(await client.call_tool("add_plugin", {"name": str(plugin)}))
+        after = _text(await client.call_tool("read_guide", {}))
+        guide = _text(await client.call_tool("read_guide", {"name": "tide-tables"}))
+        julia = await client.call_tool("run_julia", {"code": "1"})
+        removed = _text(await client.call_tool("remove_plugin", {"name": str(plugin)}))
+        gone = _text(await client.call_tool("read_guide", {}))
+        session = runtime.host.session
+        # A REPL call is the other agent's to wait for, so it is no job here.
+        assert session.jobs.eval_wait is None
+
+    assert f"one persistent session in {workspace}" in told and "`add_plugin`" in told
+    assert "- plotting-basics:" in told and "- plotting-basics:" in before
+    assert "tide-tables" not in before
+    # What the plugin says is in the reply, and its guides are there at once.
+    assert added.startswith("Added Tides.") and "Heights are in metres" in added
+    assert "From your next turn" not in added
+    assert "- tide-tables: Read a tide table." in after and "High water first." in guide
+    assert julia.is_error and "this machine has no Julia" in _text(julia)
+    assert "`makker setup`" in _text(julia)
+    assert removed.startswith("Removed") and "tide-tables" not in gone
+
+
+def _unreadable_config(workspace: Path) -> str:
+    """Give ``workspace`` a config that is no TOML; the line that says so."""
+    path = workspace / ".makker" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text('plugins = ["tides"\n', encoding="utf-8")
+    return f"{path} is not valid TOML: Unclosed array (at end of document)"
+
+
+def test_makker_mcp_serve_says_that_the_folders_config_cannot_be_read_and_leaves(
+    tmp_path, capsys
+) -> None:
+    from makker.__main__ import main
+
+    said = _unreadable_config(tmp_path / "ws")
+    serve = ["mcp", "serve", "--workspace", str(tmp_path / "ws"), "--state-home", str(tmp_path)]
+    assert main(serve) == 2
+    assert capsys.readouterr().err == f"error: {said}.\n"
+
+
+async def test_a_folder_named_later_whose_config_cannot_be_read_is_answered_with_the_line(
+    tmp_path,
+) -> None:
+    said = _unreadable_config(tmp_path / "ws")
+    runtime = McpRuntime(Launch(workspace=tmp_path, unplaced=True))
+    async with Client(build_server(runtime)) as client:
+        named = await client.call_tool("open_folder", {"path": str(tmp_path / "ws")})
+        called = await client.call_tool("list_jobs", {})
+
+    assert named.is_error and _text(named) == f"ERROR: {said}."
+    assert called.is_error and _text(called) == f"ERROR: {said}."
+
+
+async def test_the_instructions_carry_what_the_folders_plugins_say(tmp_path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    plugin = _plugin_folder(tmp_path / "tides")
+    listing.save_project(workspace, (listing.entry_for(str(plugin), workspace),))
+    async with Client(build_server(McpRuntime(Launch(workspace=workspace)))) as client:
+        told = client.instructions or ""
+
+    assert "## Tides" in told and "Heights are in metres above chart datum." in told
+    assert "- tide-tables: Read a tide table." in told
+
+
+async def test_the_home_folder_is_not_served(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    async with Client(build_server(McpRuntime(Launch(workspace=tmp_path)))) as client:
+        told = client.instructions or ""
+        failed = await client.call_tool("run_julia", {"code": "1"})
+        home = await client.call_tool("open_folder", {"path": str(tmp_path)})
+
+    assert "is not used as one" in told and "`open_folder`" in told
+    assert failed.is_error and "is not used as one" in _text(failed)
+    # Naming the home folder again opens nothing.
+    assert home.is_error and "is not used as one" in _text(home)
+
+
+async def test_a_server_started_in_a_plugins_folder_asks_for_the_folder(
+    tmp_path, monkeypatch
+) -> None:
+    # Some clients start a plugin's server in the plugin's folder and say nothing
+    # of where their user works, so the model names the folder.
+    monkeypatch.setattr("makker.paths._workspace_root_override", None)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    runtime = _runtime(tmp_path)
+    workspace = runtime.launch.workspace.resolve()
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    runtime.launch = Launch(workspace=plugin, unplaced=True)
+    async with Client(build_server(runtime)) as client:
+        told = client.instructions or ""
+        refused = await client.call_tool("read_guide", {})
+        relative = await client.call_tool("open_folder", {"path": "ws"})
+        opened = _text(await client.call_tool("open_folder", {"path": str(workspace)}))
+        guides = await client.call_tool("read_guide", {})
+        again = await client.call_tool("open_folder", {"path": str(workspace)})
+        moved = await client.call_tool("open_folder", {"path": str(plugin)})
+
+    assert "`open_folder`" in told and "session in" not in told
+    assert refused.is_error and "`open_folder`" in _text(refused)
+    assert relative.is_error
+    # The reply says what holds in the folder, as the instructions would have.
+    assert opened.startswith(f"Makker works in {workspace}.")
+    assert f"session in {workspace}" in opened
+    assert not guides.is_error and "- plotting-basics:" in _text(guides)
+    assert not again.is_error
+    assert moved.is_error and "stays there" in _text(moved)
+    assert not (plugin / ".makker").exists()
+
+
+def test_a_plugins_own_folder_is_told_from_the_users(tmp_path, monkeypatch) -> None:
+    from makker.interfaces.mcp.cli import _a_plugins_own
+
+    monkeypatch.delenv("PLUGIN_ROOT", raising=False)
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(tmp_path / "plugin"))
+    assert not _a_plugins_own(tmp_path.resolve())  # started where the user works
+    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path))
+    assert _a_plugins_own(tmp_path.resolve())
+
+    # A client that sets neither: Makker's own plugin is known by its files.
+    monkeypatch.delenv("PLUGIN_ROOT")
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT")
+    repo = Path(__file__).resolve().parents[1]
+    assert _a_plugins_own(repo / "plugins" / "makker")
+    # A project whose .mcp.json starts Makker is where its user works.
+    project = tmp_path / "project"
+    project.mkdir()
+    shutil.copy(repo / "plugins" / "makker" / ".mcp.json", project / ".mcp.json")
+    assert not _a_plugins_own(project)
+
+
+async def test_the_plugin_that_named_the_server_is_on_in_the_folder(tmp_path, monkeypatch) -> None:
+    # A user who installed a simulator's plugin in their agent works with that
+    # simulator: the folder's session has it without an `add_plugin` call.
+    from makker.interfaces.mcp.cli import _named_plugin
+    from makker.plugins.folder import BUNDLED_DIR
+    from makker.workspace import load_workspace_config
+
+    monkeypatch.delenv("PLUGIN_ROOT", raising=False)
+    repo = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(repo / "plugins" / "makker"))
+    assert _named_plugin() is None  # Makker's own plugin brings no other
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(BUNDLED_DIR / "opm"))
+    assert _named_plugin() == "opm"
+
+    runtime = _runtime(tmp_path)
+    workspace = runtime.launch.workspace
+    runtime.launch = Launch(workspace=workspace, plugin="opm")
+    async with Client(build_server(runtime)) as client:
+        # Connecting changes nothing in the folder; the first call does.
+        assert not (workspace / ".makker").exists()
+        guides = _text(await client.call_tool("read_guide", {}))
+    assert load_workspace_config(workspace).plugins == ("opm",)
+    assert "- opm-flow-running:" in guides
+    # What the model is told about the folder is said again, with the plugin in it.
+    assert "## OPM Flow" in guides
+
+
+def test_the_plugin_that_named_the_server_is_agreed_to_as_when_named_at_a_launch(
+    tmp_path,
+) -> None:
+    # Naming a plugin is the user's yes to what it brings, as `--plugin` is: one
+    # that came with the project gets its Julia environment.
+    from makker.plugins import folder as plugin_folder
+
+    runtime = _runtime(tmp_path)
+    workspace = runtime.launch.workspace
+    root = plugin_folder.project_plugins_dir(workspace) / "darcy"
+    (root / "julia_env").mkdir(parents=True)
+    (root / "julia_env" / "Project.toml").write_text("[deps]\n", encoding="utf-8")
+    (root / "plugin.toml").write_text(
+        'name = "darcy"\n[julia]\npackage = "Darcy"\n', encoding="utf-8"
+    )
+
+    def darcy() -> plugin_folder.PluginFolder:
+        (folder,) = plugin_folder.load(["darcy"], workspace).folders
+        return folder
+
+    assert darcy().held_back
+    runtime.launch = Launch(workspace=workspace, plugin="darcy")
+    runtime._use_named_plugin()
+    assert listing.project_list(workspace) == ("darcy",)
+    assert not darcy().held_back and darcy().julia_env is not None
+
+
+async def test_a_job_runs_beside_the_calls(tmp_path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    jobs = Jobs(workspace, session_id="s1")
+
+    async def start_host() -> SessionHost:
+        session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+        session.jobs = jobs
+        return SessionHost(session=session, agent=None)
+
+    runtime = McpRuntime(Launch(workspace=workspace, wait=1.0), start_host=start_host)
+    sleeps = f'"{sys.executable}" -c "import time; time.sleep(60)"'
+    quick = f'"{sys.executable}" -c "print(1)"'
+    try:
+        async with Client(build_server(runtime)) as client:
+            await client.call_tool("start_job", {"command": quick})
+            await jobs.wait(["job-1"], 20.0)
+            started = _text(await client.call_tool("start_job", {"command": sleeps}))
+            waited = _text(await client.call_tool("wait_job", {"job_id": "job-2", "seconds": 600}))
+            ran = await client.call_tool("run_julia", {"code": "1 + 1"})
+    finally:
+        await jobs.aclose()
+
+    # That a job ended is said once, with the call that comes next.
+    assert started.startswith("Started job-2")
+    assert "Jobs that ended" in started and "job-1  done" in started
+    # A job's own wait ends before the client's would, so the reply is how far it is.
+    assert "job-2" in waited and "running" in waited and "Still running" not in waited
+    assert "Jobs that ended" not in waited + _text(ran) and not ran.is_error
+
+
+async def test_a_job_is_listed_and_stopped_while_a_repl_call_runs(tmp_path) -> None:
+    """The job tools touch no REPL, so they take no turn behind one that is busy."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    jobs = Jobs(workspace, session_id="s1")
+    gate = _Gate()
+
+    async def start_host() -> SessionHost:
+        session = Session.create(julia=gate.kernel, state_root=tmp_path)
+        session.jobs = jobs
+        return SessionHost(session=session, agent=None)
+
+    runtime = McpRuntime(Launch(workspace=workspace, wait=1.0), start_host=start_host)
+    sleeps = f'"{sys.executable}" -c "import time; time.sleep(60)"'
+    try:
+        async with Client(build_server(runtime)) as client:
+            await client.call_tool("start_job", {"command": sleeps})
+            await client.call_tool("run_julia", {"code": "solve()"})  # still running
+            await gate.started.wait()
+            listed = _text(await client.call_tool("list_jobs", {}))
+            stopped = _text(await client.call_tool("stop_job", {"job_id": "job-1"}))
+            # The code is what an interrupt stops, whatever else was called since.
+            interrupted = _text(await client.call_tool("julia_interrupt", {}))
+    finally:
+        await jobs.aclose()
+
+    assert "job-1  running" in listed and "Still running" not in listed
+    assert stopped.startswith("Stopped.\njob-1  stopped")
+    assert "Interrupted call-2 (run_julia)" in interrupted
+
+
+async def test_a_tool_the_session_lacks_says_why(tmp_path) -> None:
+    # The client's list is every tool a session can have; this one has no
+    # Python REPL and keeps no jobs.
+    async with Client(build_server(_runtime(tmp_path))) as client:
+        python = await client.call_tool("run_python", {"code": "1"})
+        jobs = await client.call_tool("list_jobs", {})
+
+    assert python.is_error and "has no `run_python`: the Python REPL is turned off" in _text(python)
+    assert jobs.is_error and "has no `list_jobs`: jobs are turned off" in _text(jobs)
+
+
 async def test_guides_are_listed_and_read(tmp_path) -> None:
-    runtime = _runtime(tmp_path, simulator="jutuldarcy")
+    runtime = _runtime(tmp_path, plugins=("jutuldarcy",))
     async with Client(build_server(runtime)) as client:
         assert "jutuldarcy-overview" in (client.instructions or "")
         listing = _text(await client.call_tool("read_guide", {}))
@@ -362,9 +693,7 @@ async def test_progress_carries_the_last_line_of_output(monkeypatch) -> None:
 async def test_figure_links_open_only_with_their_key(tmp_path) -> None:
     from makker.interfaces.mcp.pages import Pages
 
-    session = Session.create(
-        julia=FakeJulia(), simulator=make_fake_adapter(tmp_path), state_root=tmp_path
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     session.web_plot_secret, session.web_plot_port = "s3cret", 1
     host = SessionHost(session=session, agent=None)
     pages = Pages(lambda: host)

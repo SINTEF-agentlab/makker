@@ -29,20 +29,13 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import CompositeBackend
+from deepagents.middleware.filesystem import EXECUTE_TOOL_DESCRIPTION
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
 
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
-from makker.agent.capabilities import (
-    Capability,
-    collect_prompt_fragments,
-    collect_skill_dirs,
-    collect_subagents,
-    collect_tools,
-    select_for_surface,
-)
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -57,12 +50,18 @@ from makker.agent.skills_middleware import MakkerSkillsMiddleware
 from makker.agent.stream_usage import enable_summed_stream_usage
 from makker.agent.tools import session_tools
 from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budget
-from makker.credentials import is_secret_env_var
+from makker.credentials import safe_environ
 from makker.model_settings import DEFAULT_OUTPUT, chosen_effort, effort, load_settings
 from makker.models import PROVIDERS, ProviderInfo, is_ollama_cloud, provider_info, provider_of
-from makker.paths import workspace_memory_dir, workspace_root
+from makker.paths import PACKAGE_ROOT, workspace_memory_dir, workspace_root
+from makker.plugins.base import (
+    Plugin,
+    collect_skill_dirs,
+    collect_subagents,
+    collect_tools,
+    select_for_surface,
+)
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 from makker.trace import TraceRecorder
 from makker.trace.schema import MODEL, model_payload
 
@@ -101,9 +100,9 @@ def resolve_package_sources(julia_project: Path) -> list[PackageSource]:
     One fast, no-compile Julia call (``Pkg.dependencies``); a ``Pkg.develop``
     checkout is writable, a registry install is not. Returns ``[]`` on an
     unresolved manifest. Shared by every interface so the read-only depot guard and
-    the simulator source-path prompt note are derived the same way everywhere; run
+    the source-path prompt note are derived the same way everywhere; run
     it off the event loop (``asyncio.to_thread``)."""
-    from makker.simulators.env_setup import resolve_env_package_sources
+    from makker.julia.env_setup import resolve_env_package_sources
 
     env = resolve_env_package_sources(julia_project)
     return [
@@ -114,14 +113,49 @@ def resolve_package_sources(julia_project: Path) -> list[PackageSource]:
 
 _provider_profiles_registered = False
 
+# deepagents' own `execute` text, which says the command runs in an isolated
+# sandbox. Makker's runs on the user's machine, so that phrase alone is replaced.
+EXECUTE_ON_THE_MACHINE = EXECUTE_TOOL_DESCRIPTION.replace(
+    "in an isolated sandbox and", "on the user's machine, in the working directory, and"
+)
+
+# The todo list's one text, as its tool's description: the model reads it there,
+# and the system prompt says nothing more of it.
+WRITE_TODOS_DESCRIPTION = (
+    "Keep a short task list that the user follows while you work. Most requests need "
+    "none: skip it for a question, a plot, or anything done in a few calls. Use it "
+    "for work of many steps, such as building, running and checking a model."
+    "\n\nSend the whole list each time. Mark a step in_progress when you start it and "
+    "completed as soon as it is done, and change the list when the plan changes. The "
+    "list is not the answer: write your reply to the user after the last update."
+)
+
+
+class _TodoList(TodoListMiddleware):
+    """LangChain's todo list (its tool, and its guard against two lists in one
+    reply) with our description and without its section of the system prompt."""
+
+    def __init__(self) -> None:
+        super().__init__(tool_description=WRITE_TODOS_DESCRIPTION)
+
+    @property
+    def name(self) -> str:
+        return "TodoListMiddleware"
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return handler(request)
+
+    async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return await handler(request)
+
 
 def register_provider_profiles() -> None:
     """Register the base HarnessProfile for every provider, once per process.
 
     deepagents has no wildcard profile key, so the same profile is registered
-    under each provider in ``models.PROVIDERS``. The profile only disables the
-    stock general-purpose subagent; every prompt rule lives in
-    ``agent.prompts`` so each is stated exactly once.
+    under each provider in ``models.PROVIDERS``. The profile disables the
+    stock general-purpose subagent and corrects one phrase of ``execute``'s
+    description; the prompt's rules live in ``agent.prompts``.
 
     Parallel tool calls are a first-class capability (the tool node runs them
     concurrently) and we do not suppress them per provider: local models emit
@@ -136,6 +170,7 @@ def register_provider_profiles() -> None:
 
     profile = HarnessProfile(
         general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        tool_description_overrides={"execute": EXECUTE_ON_THE_MACHINE},
     )
     # Built instances resolve by the provider they report, which can differ from
     # the spec prefix (AzureChatOpenAI reports "azure"), so aliases register too.
@@ -487,18 +522,10 @@ def _summarizer(model: Any, backend: Any, budget: ContextBudget) -> Any:
     )
 
 
-def _primary_source_path(
-    adapter: SimulatorAdapter,
-    package_sources: Sequence[PackageSource] | None,
-) -> Path | None:
-    """The simulator's primary-package source dir from the resolved sources, if any.
-
-    Lets the system prompt hand the agent that path directly so it needn't run
-    ``using <Sim>; pkgdir(<Sim>)`` (loading the package just to find a known path).
-    ``None`` when sources weren't resolved, so the prompt falls back to ``pkgdir``.
-    """
-    name = adapter.primary_package
-    return next((src.path for src in package_sources or () if src.name == name), None)
+def _apart(session: Session) -> dict[str, Path]:
+    """The environment of each plugin that has one of its own, by plugin name."""
+    environments = getattr(session.julia, "environments", None)
+    return environments() if callable(environments) else {}
 
 
 def _depot_readonly_roots(
@@ -511,9 +538,13 @@ def _depot_readonly_roots(
     corrupt other projects, so writes there are refused. We guard the whole
     ``packages`` ancestor (so a package the agent ``Pkg.add``s mid-session is
     covered too), and never a ``Pkg.develop`` checkout, which lives outside the
-    depot and stays writable. Reads/greps are unaffected.
+    depot and stays writable. Reads/greps are unaffected. The depots Julia is
+    set to use are guarded before Julia has started and said where its
+    packages are.
     """
-    roots: set[Path] = set()
+    from makker.julia.requirements import depot_paths
+
+    roots: set[Path] = {(depot / "packages").resolve() for depot in depot_paths()}
     for src in package_sources or ():
         if src.writable:
             continue
@@ -523,12 +554,25 @@ def _depot_readonly_roots(
     return tuple(sorted(roots))
 
 
+def _own_install(workspace: Path) -> Path | None:
+    """Makker's own folder, for the file tools to refuse writes into, unless the
+    workspace is Makker's checkout (the folder that holds ``src/makker``) or a
+    folder in it. A workspace that only holds the install further up, such as
+    the home folder, still has it guarded."""
+    checkout = PACKAGE_ROOT.parents[1]
+    workspace = Path(workspace).resolve()
+    return None if workspace == checkout or checkout in workspace.parents else PACKAGE_ROOT
+
+
 def build_backend(
     *,
     workspace: Path | None = None,
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
+    refuse_python: bool = False,
+    refuse_julia: bool = True,
+    jobs: bool = False,
 ) -> CompositeBackend:
     """The agent's filesystem: one real-path backend over the workspace.
 
@@ -537,8 +581,9 @@ def build_backend(
     absolute path as itself, the same file the shell and the Julia REPL see.
     Package source, skills, memory, and added folders are all read and written
     at their real paths through this backend.
-    Writes into the shared Julia depot (registry ``package_sources``) are refused
-    so the agent can study installed source but not corrupt it. ``added_dirs``
+    Writes into the shared Julia depot (registry ``package_sources``) and into
+    Makker's own install are refused so the agent can study installed source but
+    not corrupt it. ``added_dirs``
     are validated and recorded (see ``agent.added_dirs``), and the agent uses their
     real paths. The composite wrapper carries the recursive-grep fix and an (empty)
     route table the live session can still extend.
@@ -551,8 +596,12 @@ def build_backend(
             virtual_mode=False,
             # The user's environment, minus its credentials: a command like
             # `env` would otherwise print them into the trace.
-            env={k: v for k, v in os.environ.items() if not is_secret_env_var(k)},
+            env=safe_environ(),
             readonly_roots=_depot_readonly_roots(package_sources),
+            install=_own_install(ws),
+            refuse_python=refuse_python,
+            refuse_julia=refuse_julia,
+            jobs=jobs,
         ),
         routes={},
         # Where the framework writes offloaded artifacts (evicted tool results,
@@ -575,7 +624,7 @@ def build_agent(
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     surface: str | None = None,
-    extensions: Sequence[Capability] = (),
+    plugins: Sequence[Plugin] = (),
 ) -> tuple[Any, CompositeBackend]:
     """Build the session agent and return it with its live ``CompositeBackend``.
 
@@ -599,16 +648,29 @@ def build_agent(
     # Record a streamed reply's cache reads and thinking tokens (see stream_usage).
     enable_summed_stream_usage()
 
-    memory_dir = ensure_memory_dir(session.memory_dir(workspace_memory=workspace_memory_dir()))
+    memory_dir = ensure_memory_dir(
+        session.memory_dir(workspace_memory=workspace_memory_dir(session.workspace))
+    )
+    jobs = getattr(session, "jobs", None) is not None
     backend = build_backend(
+        workspace=session.workspace,
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
+        # A session with a Python REPL keeps Python out of the shell, where
+        # `python` is some other interpreter than the project's. The variable is
+        # there to test the other way, until the rule is settled.
+        refuse_python=session.python is not None
+        and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
+        # Julia is kept out of the shell for the same reason, when there is a
+        # Julia REPL to use instead.
+        refuse_julia=session.julia is not None,
+        jobs=jobs,
     )
 
-    # Compose the agent from layers: base tools/skills, the simulator, and any
-    # extension capabilities that apply to this surface (see agent.capabilities).
-    active = select_for_surface(list(extensions), surface)
+    # Compose the agent from layers: base tools/skills and the plugins that
+    # apply to this surface (see plugins.base).
+    active = select_for_surface(list(plugins), surface)
 
     tools = [
         *session_tools(session, surface=surface),
@@ -620,11 +682,11 @@ def build_agent(
         if isinstance(approval_mode, ApprovalPolicy)
         else ApprovalPolicy(approval_mode)
     )
-    subagents = [
-        factory(session) for factory in session.simulator.subagent_factories
-    ] + collect_subagents(active, session)
+    subagents = collect_subagents(active, session)
     skills = skill_sources(
-        session.simulator, extensions=collect_skill_dirs(active), user_skills=session.user_skills
+        workspace=session.workspace,
+        plugins=collect_skill_dirs(active),
+        user_skills=session.user_skills,
     )
     model_spec = resolve_model(model)
     resolved_model = _resolve_model_for_agent(model_spec)
@@ -634,29 +696,32 @@ def build_agent(
     if built is not None:
         _fit_to_budget(built, budget)
     session.context_budget = budget
-    session.trace.append(
-        MODEL,
-        model_payload(
-            model=model_id or type(built).__name__,
-            window=budget.window,
-            window_source=budget.source,
-            compact_at=budget.compact_at,
-            offload_at=budget.offload_at,
-            settings=_recorded_settings(built),
-        ),
+    recorded = model_payload(
+        model=model_id or type(built).__name__,
+        window=budget.window,
+        window_source=budget.source,
+        compact_at=budget.compact_at,
+        offload_at=budget.offload_at,
+        settings=_recorded_settings(built),
     )
+    if recorded != session.model_recorded:
+        session.trace.append(MODEL, recorded)
+        session.model_recorded = recorded
     agent = create_deep_agent(
         model=resolved_model,
         backend=backend,
         tools=tools,
         system_prompt=assemble_session_prompt(
-            session.simulator,
+            active,
+            python=session.python is not None,
+            julia=session.julia is not None,
             open_windows=session.open_windows,
             resumed=session.resumed,
-            workspace=workspace_root(),
-            primary_source=_primary_source_path(session.simulator, package_sources),
+            workspace=session.workspace or workspace_root(),
+            package_sources={src.name: src.path for src in package_sources or ()},
+            apart=_apart(session),
             surface=surface,
-            extra_fragments=collect_prompt_fragments(active),
+            jobs=jobs,
         ),
         skills=skills,
         subagents=subagents,
@@ -674,7 +739,7 @@ def build_agent(
                 # planning it gives the model is worth its prompt cost on the
                 # long multi-step runs this agent does, and the todo list is a
                 # rendered surface in every front end.
-                TodoListMiddleware(),
+                _TodoList(),
                 # Takes the stock skills middleware's slot (see skills_middleware).
                 MakkerSkillsMiddleware(backend=backend, sources=skills),
                 build_memory_middleware(backend, memory_dir),

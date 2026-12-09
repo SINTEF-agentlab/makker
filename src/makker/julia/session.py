@@ -10,9 +10,14 @@ from typing import Protocol
 
 # The canonical result type lives with the kernel that produces it; re-exported
 # here so the protocol and every consumer share one ``EvalResult`` identity.
-from makker.juliakernel.result import EvalResult, OnChunk
+from makker.kernel.result import EvalResult, OnChunk
+from makker.paths import PACKAGE_ROOT
 
-__all__ = ["EvalResult", "JuliaSession", "OnChunk"]
+__all__ = ["FIGURES_JL", "EvalResult", "JuliaSession", "OnChunk"]
+
+# Included into a session's Julia when it starts: what its code displays or
+# ends a call with is saved as a picture, into the folder MAKKER_FIGURES names.
+FIGURES_JL = PACKAGE_ROOT / "julia_runtime" / "figures.jl"
 
 
 class JuliaSession(Protocol):

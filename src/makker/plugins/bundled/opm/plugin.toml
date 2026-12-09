@@ -1,0 +1,35 @@
+name = "opm"
+title = "OPM Flow"
+description = "Run the OPM Flow reservoir simulator on Eclipse-format decks, read its results and show them in 3D."
+hints = """
+OPM Flow is a program, not a library: it reads a deck (`CASE.DATA`), runs to the
+end and writes result files next to it or in `--output-dir`. A run can take
+long, so start it as a background job when the session has job tools. Read
+numbers and curves in the Python REPL with `resdata`, and show the reservoir
+in 3D with its wells in the Julia REPL, where JutulDarcy's viewers read Flow's
+files. The skills `opm-flow-running` and `opm-flow-results` have the commands.
+Summary vectors come in the deck's own units (FIELD, METRIC or LAB), so read
+the unit before comparing a number with another simulator's.
+"""
+example_prompts = [
+    "Run this deck in OPM Flow and show the water saturation at the end in 3D, with the wells.",
+    "Run this deck in OPM Flow and plot the field oil rate and the producer's bottom-hole pressure.",
+    "Run this deck in OPM Flow and summarise the production: how long the plateau lasts, and the rates and pressure at the end.",
+]
+
+[[executable]]
+name = "flow"
+env = "OPM_FLOW"
+hint = "install a current OPM Flow release (opm-project.org), or point at a build with `makker plugins set flow <path>`"
+
+[[executable]]
+name = "mpirun"
+optional = true
+
+[python]
+packages = ["resdata", "matplotlib", "pandas"]
+
+# The 3D view and the interactive summary view are JutulDarcy's, on Flow's files.
+[julia]
+packages = ["JutulDarcy", "GeoEnergyIO", "Jutul"]
+environment = "jutuldarcy"

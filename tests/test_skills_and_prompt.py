@@ -8,70 +8,72 @@ from deepagents.backends import CompositeBackend, LocalShellBackend
 
 from makker.agent.builder import build_backend, skill_sources
 from makker.agent.prompts import assemble_session_prompt
-from makker.lab.fakes import make_fake_adapter
+from makker.lab.fakes import make_fake_plugin
 from makker.paths import SHARED_SKILLS_DIR
-from makker.simulators import registry
-from makker.simulators.base import SimulatorAdapter
+from makker.plugins import environments
+from makker.plugins.base import JuliaPackages, Plugin
+
+
+def _skills(plugin: Plugin) -> Path:
+    """The folder of a shipped plugin's own guides."""
+    return Path(plugin.skill_dirs[0][0])
 
 
 def test_registry_lists_known_simulators() -> None:
-    assert "jutuldarcy" in registry.names()
-    assert "battmo" in registry.names()
-    assert "fimbul" in registry.names()
-    assert "mocca" in registry.names()
+    assert "jutuldarcy" in environments.names()
+    assert "battmo" in environments.names()
+    assert "fimbul" in environments.names()
+    assert "mocca" in environments.names()
 
 
 def test_assemble_session_prompt_includes_runtime_context(tmp_path: Path) -> None:
-    adapter = SimulatorAdapter(
+    plugin = Plugin(
         name="testsim",
-        display_name="TestSim",
-        module_dir=tmp_path,
-        package_imports=("Jutul", "TestSim"),
-        primary_package="TestSim",
-        domain_hints="use the runtime and inspect installed packages",
+        title="TestSim",
+        hints="use the runtime and inspect installed packages",
+        skill_dirs=((str(tmp_path / "skills"), "TestSim"),),
+        julia=JuliaPackages(
+            env=tmp_path / "julia_env", imports=("Jutul", "TestSim"), package="TestSim"
+        ),
     )
 
-    prompt = assemble_session_prompt(adapter)
+    prompt = assemble_session_prompt([plugin], julia=True)
 
-    assert "TestSim" in prompt
+    assert "## TestSim" in prompt
     assert "Jutul, TestSim" in prompt
     assert "inspect installed packages" in prompt
     assert "run_julia" in prompt
-    assert "write_file" in prompt
-    assert "workspace" in prompt
+    assert "project folder" in prompt
     # Installed source is reachable by its pkgdir path (the general mechanism); with
     # no resolved primary source, the prompt does not yet hand over a concrete path.
     assert "pkgdir(<Package>)" in prompt
-    assert "already on disk at" not in prompt
+    assert "source, with its examples and documentation, is at" not in prompt
     assert "/packages/" not in prompt
-    # Retry guidance lives in HarnessProfile suffix, not the static prompt.
-    assert "retry before responding" not in prompt
 
 
 def test_assemble_session_prompt_hands_over_resolved_source_path(tmp_path: Path) -> None:
     # When the simulator package's source path is resolved at session start, the
     # prompt states it directly so the agent reads it without `using <Sim>;
     # pkgdir(<Sim>)` (which would load the package just to find a known path).
-    adapter = SimulatorAdapter(
+    plugin = Plugin(
         name="testsim",
-        display_name="TestSim",
-        module_dir=tmp_path,
-        package_imports=("Jutul", "TestSim"),
-        primary_package="TestSim",
-        domain_hints="",
+        title="TestSim",
+        skill_dirs=((str(tmp_path / "skills"), "TestSim"),),
+        julia=JuliaPackages(
+            env=tmp_path / "julia_env", imports=("Jutul", "TestSim"), package="TestSim"
+        ),
     )
     src = str(tmp_path / "depot" / "TestSim")
 
-    prompt = assemble_session_prompt(adapter, primary_source=src)
+    prompt = assemble_session_prompt([plugin], julia=True, package_sources={"TestSim": src})
 
     assert src in prompt
-    assert "already on disk at" in prompt
-    assert "Do not run `using TestSim`" in prompt  # don't pay the load to find it
+    assert f"TestSim's source, with its examples and documentation, is at {src}." in prompt
     assert "pkgdir(<Package>)" in prompt  # other packages still use pkgdir
 
 
 def test_build_backend_is_a_single_real_path_backend(tmp_path: Path) -> None:
-    adapter = make_fake_adapter(tmp_path)
+    plugin = make_fake_plugin(tmp_path)
 
     backend = build_backend(workspace=tmp_path)
 
@@ -82,9 +84,9 @@ def test_build_backend_is_a_single_real_path_backend(tmp_path: Path) -> None:
     assert backend.routes == {}
     # Skills are sourced from their real directories, the bundled ones first
     # (the user's own follow; see test_skills.py).
-    assert skill_sources(adapter, user_skills=False) == [
+    assert skill_sources(plugins=plugin.skill_dirs, user_skills=False) == [
         (str(SHARED_SKILLS_DIR), "Built-in"),
-        (str(adapter.skills_dir), adapter.display_name),
+        *plugin.skill_dirs,
     ]
 
 
@@ -104,23 +106,23 @@ def test_repo_deepagents_skill_assets_exist() -> None:
         ("mocca", "mocca-overview"),
     ]
     for sim, skill in expected:
-        assert registry.get(sim).skills_dir.joinpath(skill, "SKILL.md").exists()
+        assert _skills(environments.get(sim)).joinpath(skill, "SKILL.md").exists()
 
 
 def test_real_adapters_produce_nonempty_session_prompt() -> None:
-    for name in registry.names():
-        adapter = registry.get(name)
-        prompt = assemble_session_prompt(adapter)
-        assert adapter.display_name in prompt
-        assert adapter.name in prompt
+    for name in environments.names():
+        plugin = environments.get(name)
+        prompt = assemble_session_prompt([plugin], julia=True)
+        assert f"## {plugin.label}" in prompt
+        assert plugin.julia.package in prompt
 
 
 def test_every_simulator_has_env_template_and_overview_skill() -> None:
-    for name in registry.names():
-        adapter = registry.get(name)
-        template = adapter.julia_env_template_path / "Project.toml"
+    for name in environments.names():
+        plugin = environments.get(name)
+        template = plugin.julia.env / "Project.toml"
         assert template.exists(), f"missing env template for {name}: {template}"
-        overview = adapter.skills_dir / f"{name}-overview" / "SKILL.md"
+        overview = _skills(plugin) / f"{name}-overview" / "SKILL.md"
         assert overview.exists(), f"missing overview skill for {name}: {overview}"
 
 
@@ -133,8 +135,8 @@ def test_every_skill_frontmatter_parses_with_name_and_description() -> None:
     import yaml
 
     skill_files = list(SHARED_SKILLS_DIR.glob("*/SKILL.md"))
-    for name in registry.names():
-        skill_files.extend(registry.get(name).skills_dir.glob("*/SKILL.md"))
+    for name in environments.names():
+        skill_files.extend(_skills(environments.get(name)).glob("*/SKILL.md"))
     assert skill_files
 
     for skill in skill_files:

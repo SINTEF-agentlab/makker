@@ -8,7 +8,7 @@
 # GOOGLE_API_KEY). host networking lets ollama/<model> reach the host's
 # Ollama at localhost:11434. The named volumes hold Julia's depot and the
 # Makker state home (golden eval envs, eval logs), so only the first
-# run per simulator pays the instantiate + precompile cost.
+# run per plugin pays the instantiate + precompile cost.
 #
 # Parallelism: run one container per (suite, model) pair — samples inside a
 # container are serial by design. Example:

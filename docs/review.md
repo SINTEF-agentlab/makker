@@ -1,7 +1,7 @@
 # Session review (self-improvement)
 
 Session review is a developer tool: an autonomous critic that reads a finished
-session and flags what the agent (or its in-Julia validation) missed, so gaps become
+session and flags what the agent (or the software's own input checks) missed, so gaps become
 concrete improvements instead of things you spot by hand. It is off by default and
 never shown to end users.
 
@@ -18,11 +18,12 @@ errors, so a second pair of eyes, here a capable model, is what catches them.
 | `MAKKER_REVIEW_MODEL` | Reviewer model (default `openai:gpt-5.4`). Judging plausibility is harder than the agent's own work, so this is usually a more capable model than the one driving the session. Use a `mini` model for quick local iteration. |
 
 ```bash
-MAKKER_REVIEW=1 makker "set up and run a case"
+MAKKER_REVIEW=1 makker run "set up and run a case"
 ```
 
-The whole session is reviewed once, when it ends (you quit the TUI, or the `--prompt`
-turn finishes): one review per session, not per turn.
+The whole session is reviewed once, when it ends (you quit the TUI, or a `makker run`
+turn finishes): one review per session, not per turn. Sessions in the web UI are not
+reviewed as they end; mine them afterwards (below).
 
 A review sends the rendered session (a busy one is about 25k tokens) and gets back a
 small JSON report, plus a small curation call. With `openai:gpt-5.4` that is roughly
@@ -57,7 +58,7 @@ makker review dismiss <id>     # hide a not-worth-fixing issue
 makker review delete <id>      # drop an issue from the store entirely
 makker review prune --stale    # resolve every issue badged "possibly fixed"
 makker review fix <id>         # print a fix-this-issue brief for a coding agent
-makker review --json           # the curated store as JSON (for tooling)
+makker review issues --json    # the curated store as JSON (for tooling)
 makker review <session-id>     # review a past session now, log and curate it
 ```
 
@@ -83,7 +84,7 @@ backlog too.
 
 Eval runs are worth reviewing: the expected answer is known, so a plausible-but-wrong
 result is easy to spot. The eval harness persists each sample's session under
-`workspaces/eval-<sim>/`, so they appear in `review pending` and `mine` like any other
+`workspaces/eval-<plugins>/`, so they appear in `review pending` and `mine` like any other
 session. A task's expected answer is recorded in the trace, and after scoring the
 run's pass/fail verdict is linked back onto the session. A review is then given both,
 so it judges the result against ground truth, and the dashboard badges each eval
@@ -97,10 +98,8 @@ makker review dashboard            # opens http://127.0.0.1:8765
 makker review dashboard --port N --no-open
 ```
 
-![The review dashboard](images/review-dashboard.png)
-
 The dashboard is a local server (stdlib only, bound to 127.0.0.1). It shows coverage,
-breakdowns by fix target, severity, category, and simulator, and the issues ranked by
+breakdowns by fix target, severity, category, and plugin, and the issues ranked by
 priority and filterable, including a "possibly fixed only" filter. One click opens the
 exact session transcript behind any issue or finding.
 
@@ -120,7 +119,7 @@ bulk with `review prune --stale`.
 `review fix <id>` prints a self-contained brief: the problem, the evidence gathered
 across every session it appeared in, where the fix most likely belongs (from its fix
 target), and transcript pointers, ready to paste into a coding agent. The
-`/review-fix <id>` command runs this in Claude Code and resolves the issue when done.
+repository's `review-fix` agent command does this and resolves the issue when done.
 
 ## Sharing
 
@@ -137,7 +136,7 @@ Markdown form is a short digest for pasting into a doc or message.
 ## Reviewing with a coding agent (no API cost)
 
 The expensive part is reading the session. You can hand that to a coding agent you
-already pay for (Claude Code and the like) instead of the API:
+already pay for instead of the API:
 
 ```bash
 makker review prompt <session-id> > req.md            # critic prompt + transcript
@@ -152,12 +151,10 @@ provider key is set it falls back to deterministic exact-title matching, so the
 offline path stays API-free end to end. A later `review curate` with a key re-clusters
 any reworded duplicates the title match missed.
 
-### One command in Claude Code
-
-The repo ships a `/review-mine` project command. Run it in Claude Code and it does the
-whole loop: list pending sessions, read each transcript via `review prompt`, review it
-against the rubric, reuse existing issue titles to curate, and `ingest` the result, at
-no API cost. Pass an optional limit, e.g. `/review-mine 10`.
+The repository's `review-mine` agent command runs the whole loop: it lists pending
+sessions, reads each transcript through `review prompt`, reviews it against the
+rubric, reuses existing issue titles (`makker review issues --json`) and `ingest`s the
+result. It takes an optional limit, 10 by default.
 
 ## What a finding looks like
 
@@ -165,7 +162,7 @@ Each review returns a short summary plus zero or more findings. A finding has a
 category, a severity, evidence quoted from the session, a concrete suggestion, an
 optional free-form detail, and a fix target that says where the fix belongs:
 
-- `case-validation`: extend the active simulator's input/case validation to catch the input next time.
+- `case-validation`: extend the software's input/case validation to catch the input next time.
 - `skill`: clarify or extend a skill so the agent avoids the mistake.
 - `prompt`: adjust the system prompt.
 - `eval`: add the session as a regression case to the eval suite.
@@ -192,6 +189,6 @@ finding naming the numbers (`review/grounding.py`). The eval suite `small_window
 grades the same check.
 
 The reviewer is general: it reasons from the actual session, not a hard-coded
-checklist, so it works across simulators and surfaces more than unit errors (agent
+checklist, so it works across fields and surfaces more than unit errors (agent
 mistakes, unverified claims, missing checks). It is best-effort, so a missing key or a
 model error simply skips the review without disturbing the run.

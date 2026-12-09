@@ -7,13 +7,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import unquote
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 
 from makker.interfaces.server.deps import ManagerDep
-from makker.interfaces.server.replay import _is_valid_session_id, _session_state_dir
-from makker.trace import schema
+from makker.interfaces.server.replay import _session_state_dir, _session_workspace
+from makker.trace import TraceLog, schema
 
 router = APIRouter()
 
@@ -53,6 +54,26 @@ def _doc_page(title: str, body_html: str) -> str:
     )
 
 
+def _workspace(session_id: str, host: Any) -> Path | None:
+    """The folder the session works in: the live session's, else the one its
+    record is kept for."""
+    if host is not None and host.workspace is not None:
+        return host.workspace
+    return _session_workspace(session_id)
+
+
+def _output_dir(session_id: str, host: Any) -> Path | None:
+    """The session's output folder: the live session's when it is loaded, else
+    the one on disk, so a plot or report stays fetchable after the session left
+    the live registry or the server restarted."""
+    from makker.session import existing_output_dir
+
+    if host is not None:
+        return host.session.output_dir
+    workspace = _session_workspace(session_id)
+    return existing_output_dir(session_id, workspace) if workspace else None
+
+
 def _resolve_artifact(output_dir: Path, path: str):
     """The artifact file for ``path``, or ``None`` if it escapes the artifacts dir."""
     base = (output_dir / "artifacts").resolve()
@@ -65,46 +86,192 @@ def _resolve_artifact(output_dir: Path, path: str):
 # HEAD too: the canvas probes a plot's URL with it before mounting the frame.
 @router.api_route("/sessions/{session_id}/artifacts/{path:path}", methods=["GET", "HEAD"])
 def get_artifact(session_id: str, path: str, manager: ManagerDep) -> FileResponse:
-    # Resolve against the live session when it's loaded, else its on-disk output
-    # dir — the same fallback get_transcript uses — so a plot or report stays
-    # fetchable after the session is evicted from the live registry or the server
-    # restarts, instead of going dead (404) while the file is still on disk.
-    from makker.session import existing_output_dir
-
-    host = manager.get(session_id)
-    if host is not None:
-        out_dir: Path | None = host.session.output_dir
-    elif _is_valid_session_id(session_id):
-        out_dir = existing_output_dir(session_id)
-    else:
-        out_dir = None
+    out_dir = _output_dir(session_id, manager.get(session_id))
     if out_dir is None:
         raise HTTPException(status_code=404, detail="no such session")
     target = _resolve_artifact(out_dir, path)
     if target is None:
         raise HTTPException(status_code=404, detail="no such artifact")
-    return FileResponse(target)
+    # A page some program wrote runs its scripts, as a document of no origin:
+    # it gets no cookie of this server's and reads nothing of the page around it.
+    from makker.agent.pictures import PAGES_DIR
+
+    closed = target.parent.name == PAGES_DIR
+    headers = {"Content-Security-Policy": "sandbox allow-scripts"} if closed else None
+    return FileResponse(target, headers=headers)
 
 
-@router.get("/sessions/{session_id}/transcript")
-def get_transcript(session_id: str, manager: ManagerDep, format: str = "html") -> Response:
-    """Download the session transcript to share (html or md)."""
+@router.get("/sessions/{session_id}/picture")
+def get_picture(session_id: str, path: str, manager: ManagerDep) -> FileResponse:
+    """A picture or a film a reply links to, named as the agent names files, or
+    as the session's tools name a file of its own (``artifacts/<name>``).
+
+    The file itself while it is there, else the copy the session kept of it.
+    """
+    from makker.agent.pictures import FILMS, PICTURES, linked_file
+
     host = manager.get(session_id)
+    workspace = _workspace(session_id, host)
+    found = linked_file(path, workspace, _output_dir(session_id, host))
+    shown = found if found is not None and found.suffix.lower() in PICTURES | FILMS else None
+    target = shown or _kept_copy(session_id, host, path, workspace)
+    if target is None:
+        raise HTTPException(status_code=404, detail="no such picture or film")
+    # ``sandbox``: an SVG opened on its own is a page, and runs no script.
+    # ``no-cache``: the agent may draw the same file again.
+    headers = {"Content-Security-Policy": "sandbox", "Cache-Control": "no-cache"}
+    return FileResponse(target, headers=headers)
+
+
+# The largest file a link opens as text.
+_MAX_TEXT_BYTES = 2 * 1024 * 1024
+
+
+@router.get("/sessions/{session_id}/file")
+def get_file(session_id: str, path: str, manager: ManagerDep) -> PlainTextResponse:
+    """A file a reply links to, named as the agent names files, as text.
+
+    Whoever may use this server can have the agent read any file (see
+    ``access.py``), so this opens no door. It is sent as plain text whatever
+    it holds, so a page the agent wrote is read here, not run.
+    """
+    from makker.agent.pictures import linked_file
+
+    host = manager.get(session_id)
+    workspace = _workspace(session_id, host)
+    target = linked_file(path, workspace, _output_dir(session_id, host))
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"There is no file {path}.")
+    if target.stat().st_size > _MAX_TEXT_BYTES:
+        mb = _MAX_TEXT_BYTES // (1024 * 1024)
+        detail = f"{target.name} is larger than the {mb} MB a file is shown up to."
+        raise HTTPException(status_code=413, detail=detail)
+    try:
+        text = target.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        detail = f"{target.name} is not a text file."
+        raise HTTPException(status_code=415, detail=detail) from None
+    headers = {
+        "Content-Security-Policy": "sandbox",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-cache",
+    }
+    return PlainTextResponse(text, headers=headers)
+
+
+# The most entries of one folder the file tree is sent.
+_MAX_ENTRIES = 500
+
+
+@router.get("/sessions/{session_id}/files")
+def list_files(session_id: str, manager: ManagerDep, dir: str = "") -> dict[str, Any]:
+    """One folder of the session's project for the file tree, folders first.
+
+    Only the project folder and what is under it, without the hidden entries.
+    A folder there that is a link to one elsewhere is a folder of the project:
+    the tree opens what it lists. ``changed`` marks what was written since the
+    session started.
+    """
+    import os
+
+    from makker.paths import workspace_root
+    from makker.session import started_from_id
+
+    host = manager.get(session_id)
+    root = _workspace(session_id, host) or (workspace_root() if host is not None else None)
+    if root is None:
+        raise HTTPException(status_code=404, detail="no such session")
+    root = root.resolve()
+    # By its name under the project, with `..` taken out but no link followed.
+    folder = Path(os.path.normpath(root / dir))
+    if not folder.is_dir() or not folder.is_relative_to(root):
+        raise HTTPException(status_code=404, detail=f"There is no folder {dir}.")
+    started = started_from_id(session_id)
+    since = started.timestamp() if started else float("inf")
+    entries = []
+    with os.scandir(folder) as found:
+        for entry in found:
+            if entry.name.startswith("."):
+                continue
+            try:
+                entries.append(
+                    {
+                        "name": entry.name,
+                        "dir": entry.is_dir(),
+                        "changed": entry.stat().st_mtime >= since,
+                    }
+                )
+            except OSError:  # a link to nothing, or gone since it was listed
+                continue
+    entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return {"entries": entries[:_MAX_ENTRIES], "more": max(0, len(entries) - _MAX_ENTRIES)}
+
+
+def _kept_copy(session_id: str, host: Any, path: str, workspace: Path | None) -> Path | None:
+    """The copy the session kept of a linked picture whose file is gone."""
+    from makker.agent.pictures import linked_copy
+    from makker.paths import resolve_agent_path
+
+    named = resolve_agent_path(unquote(path), workspace=workspace)
+    state_dir = host.session.state_dir if host else _session_state_dir(session_id)
+    out_dir = _output_dir(session_id, host)
+    if named is None or state_dir is None or out_dir is None:
+        return None
+    # A connection of its own: this route runs in a threadpool (see ``get_context``).
+    with TraceLog(state_dir / "trace.sqlite") as log:
+        return linked_copy(log, out_dir, named)
+
+
+def _transcript(session_id: str, host: Any, *, markdown: bool) -> str:
+    """The session's transcript as it stands now."""
     state_dir = host.session.state_dir if host else _session_state_dir(session_id)
     if state_dir is None:
         raise HTTPException(status_code=404, detail="no such session")
-    from makker.session import existing_output_dir
-    from makker.trace import TraceLog
     from makker.transcript import render_html, render_markdown
 
     with TraceLog(state_dir / "trace.sqlite") as log:
         events = list(log.iter_events())
-    md = format in ("md", "markdown")
+    if markdown:
+        return render_markdown(events)
     # Inline images so the downloaded transcript shows its plots on its own,
     # off the server (the artifacts live in the session's output folder).
-    out_dir = host.session.output_dir if host else existing_output_dir(session_id)
+    out_dir = _output_dir(session_id, host)
     artifact_dirs = [out_dir / "artifacts", out_dir] if out_dir else []
-    body = render_markdown(events) if md else render_html(events, artifact_dirs=artifact_dirs)
+    return render_html(events, artifact_dirs=artifact_dirs)
+
+
+@router.get("/sessions/{session_id}/archive")
+def download_session(session_id: str, manager: ManagerDep) -> Response:
+    """The session as one zip: its transcript, written now, and what it made
+    (its figures, reports and other output)."""
+    from makker.interfaces.server.archive import download
+
+    host = manager.get(session_id)
+    written = {
+        "transcript.html": _transcript(session_id, host, markdown=False),
+        "transcript.md": _transcript(session_id, host, markdown=True),
+    }
+    out_dir = _output_dir(session_id, host)
+    return download(out_dir.name if out_dir else session_id, out_dir, written=written)
+
+
+@router.get("/sessions/{session_id}/transcript")
+def get_transcript(
+    session_id: str, manager: ManagerDep, format: str = "html", view: bool = False
+) -> Response:
+    """The session transcript: to share (html or md), or, with ``view``, the page
+    to read in the canvas. Sandboxed there, as any page Makker did not write
+    itself: the conversation quotes what tools and the model wrote."""
+    md = format in ("md", "markdown")
+    body = _transcript(session_id, manager.get(session_id), markdown=md)
+    if view and not md:
+        return HTMLResponse(
+            body,
+            headers={
+                "Content-Security-Policy": "sandbox allow-scripts",
+                "Cache-Control": "no-cache",
+            },
+        )
     ext = "md" if md else "html"
     return PlainTextResponse(
         body,
@@ -136,7 +303,6 @@ def get_context(session_id: str, manager: ManagerDep) -> dict[str, Any]:
     if host is None:
         raise HTTPException(status_code=404, detail="no such session")
     from makker.context_panel import context_report
-    from makker.trace import TraceLog
 
     # A fresh connection on the trace file: this endpoint runs in a threadpool, and
     # the session's own SQLite connection is bound to the event loop's thread.

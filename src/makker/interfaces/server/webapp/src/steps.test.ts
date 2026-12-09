@@ -8,6 +8,7 @@ import {
   groupSteps,
   groupSummary,
   liveActivity,
+  openGroup,
   snippet,
   type Step,
 } from "./steps";
@@ -28,6 +29,20 @@ const user = (text: string): ThreadItem => ({ kind: "user", id: `u${++n}`, text 
 const plan = (...statuses: string[]): ThreadItem =>
   tool("write_todos", { args: { todos: statuses.map((status, i) => ({ content: `step ${i}`, status })) } });
 
+describe("openGroup", () => {
+  const note = (text: string): ThreadItem => ({ kind: "sys-note", id: `n${++n}`, text });
+
+  it("is the last group, also with a note after it", () => {
+    const running = tool("run_julia", { status: "running" });
+    const blocks = groupSteps([user("go"), tool("read_file"), running, note("Compacted the conversation.")]);
+    expect(openGroup(blocks)?.steps).toContain(running);
+  });
+
+  it("is none once the agent says something after the steps", () => {
+    expect(openGroup(groupSteps([user("go"), tool("read_file"), said("Done.")]))).toBeUndefined();
+  });
+});
+
 describe("groupSteps", () => {
   it("makes one group of the steps between two things the agent says or shows", () => {
     const items = [
@@ -43,6 +58,33 @@ describe("groupSteps", () => {
     const blocks = groupSteps(items);
     expect(blocks.map((b) => (b.kind === "group" ? b.steps.length : b.item.kind))).toEqual([
       "user", 3, "assistant", 1, "viz-chip", 1,
+    ]);
+  });
+
+  it("leaves out a picture card whose file a reply of that turn links: the reply shows it", () => {
+    const card = (id: string, source: string | null): ThreadItem => ({
+      kind: "artifact-image",
+      id,
+      url: `/${id}.png`,
+      title: id,
+      source,
+    });
+    const items = [
+      user("plot it"),
+      tool("show"),
+      card("a", "/work/out/fit one.png"),
+      tool("show"),
+      card("b", "C:\\work\\out\\b.png"),
+      tool("show"),
+      card("c", "/work/out/c.png"),
+      card("d", null),
+      said("The fit: ![fit](<out/fit%20one.png>) and ![b](./out/b.png \"B\"), not ![x](other/c.png)."),
+      user("again"),
+      card("e", "/work/out/b.png"), // a later turn's card is its own
+    ];
+    const blocks = groupSteps(items);
+    expect(blocks.map((b) => (b.kind === "group" ? b.steps.length : b.item.id))).toEqual([
+      items[0].id, 3, "c", "d", items[8].id, items[9].id, "e",
     ]);
   });
 

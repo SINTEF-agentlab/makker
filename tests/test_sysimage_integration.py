@@ -8,8 +8,8 @@ start a kernel with the packages already in memory. That is what these check.
 They need a workspace that has been built, so they are gated on
 ``MAKKER_SYSIMAGE_WORKSPACE`` pointing at one:
 
-    makker init --sim jutuldarcy --workspace /tmp/ws
-    makker sysimage build --workspace /tmp/ws
+    makker setup --with jutuldarcy
+    makker sysimage build --plugin jutuldarcy --workspace /tmp/ws
     MAKKER_SYSIMAGE_WORKSPACE=/tmp/ws pytest tests/test_sysimage_integration.py
 
 The weekly simulator workflow builds one and sets the variable; locally these
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from makker import sysimage
-from makker.juliakernel import JuliaKernel, KernelConfig
+from makker.kernel import JuliaKernel, KernelConfig
 from makker.workspace import resolve_julia_project
 
 pytestmark = pytest.mark.integration
@@ -135,7 +135,7 @@ def test_the_guard_notices_an_edited_package(built) -> None:
         assert decision.status == sysimage.DIVERGENT
         assert decision.blocks and not decision.usable
         assert name in decision.reason
-        assert "sysimage build" in sysimage.refusal(decision)
+        assert "sysimage build" in sysimage.not_used(decision)
     finally:
         source.write_bytes(original)
 

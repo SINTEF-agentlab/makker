@@ -14,7 +14,7 @@ from makker.agent.approval import (
     build_resume_payload,
     parse_approval_mode,
 )
-from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 from makker.session_host import SessionHost
 
@@ -104,9 +104,7 @@ def _host(tmp_path: Path, responses: list, mode: str = "ask") -> SessionHost:
 
     from makker.agent.builder import build_agent
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path / "state", simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path / "state")
     policy = ApprovalPolicy(mode)
     agent, backend = build_agent(
         session,
@@ -208,9 +206,7 @@ async def test_a_card_left_pending_is_answered_as_shown_after_a_restart(tmp_path
     from langgraph.checkpoint.memory import InMemorySaver
 
     def session() -> Session:
-        return Session.create(
-            julia=FakeJulia(), state_root=tmp_path / "state", simulator=make_fake_adapter(tmp_path)
-        )
+        return Session.create(julia=FakeJulia(), state_root=tmp_path / "state")
 
     # Asked under "ask", rejected after a restart in "auto": it must not run.
     first, saver = session(), InMemorySaver()

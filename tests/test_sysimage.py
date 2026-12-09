@@ -25,8 +25,8 @@ from makker.sysimage import (
     UNUSABLE,
     Decision,
     decide,
+    not_used,
     read_env_state,
-    refusal,
     resolve_enabled,
     write_stamp,
 )
@@ -101,6 +101,11 @@ def test_env_state_resolves_a_relative_path_against_the_manifest(tmp_path: Path)
 def test_env_state_of_an_unresolved_env_is_empty(tmp_path: Path) -> None:
     assert read_env_state(tmp_path).versions == {}
     assert read_env_state(tmp_path).path_packages == {}
+    assert not read_env_state(tmp_path).resolved
+    # An environment with no packages is resolved all the same: Julia writes
+    # an empty ``deps`` table for it.
+    (tmp_path / "Manifest.toml").write_text('manifest_format = "2.0"\n\n[deps]\n')
+    assert read_env_state(tmp_path).resolved
 
 
 def test_a_broken_manifest_does_not_turn_into_a_stale_image(tmp_path: Path) -> None:
@@ -243,7 +248,7 @@ def test_a_changed_preference_diverges(tmp_path: Path) -> None:
 
 
 def test_rewriting_the_preferences_unchanged_does_not_diverge(tmp_path: Path) -> None:
-    """Capability composition rewrites this file on every launch."""
+    """Plugin composition rewrites this file on every launch."""
     ws, env = build_workspace(tmp_path)
     (env / "LocalPreferences.toml").write_text(
         '# a comment\n[CondaPkg]\nbackend = "Null"\n', encoding="utf-8"
@@ -341,21 +346,19 @@ def test_makker_version_alone_does_not_diverge(tmp_path: Path) -> None:
 # What the user is told, and how they turned it on.
 
 
-def test_the_refusal_names_the_cause_and_both_ways_out() -> None:
-    decision = Decision(status=DIVERGENT, reason="  edited: CapabilityPackage")
-    message = refusal(decision, command="makker tui")
-    assert "CapabilityPackage" in message
+def test_an_image_not_used_names_the_cause_and_the_way_back() -> None:
+    decision = Decision(status=DIVERGENT, reason="  edited: PluginPackage")
+    message = not_used(decision)
+    assert "PluginPackage" in message
     assert "makker sysimage build" in message
-    assert "makker tui --no-sysimage" in message
 
 
-def test_a_refusal_rebuilding_cannot_fix_says_so_instead() -> None:
+def test_an_image_a_rebuild_cannot_fix_says_so_instead() -> None:
     decision = Decision(status=UNUSABLE, reason="no display", fix=("Install Xvfb:", "    xvfb-run"))
-    message = refusal(decision)
-    assert "Install Xvfb" in message
+    message = not_used(decision)
+    assert "Install Xvfb: xvfb-run" in message
     # Telling someone to spend 20 minutes rebuilding would not help them here.
     assert "makker sysimage build" not in message
-    assert "--no-sysimage" in message
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from makker.review.findings import Finding, ReviewReport, append_report, now_iso
@@ -62,7 +62,7 @@ async def review_transcript(
     session_id: str,
     title: str,
     model_id: str,
-    simulator: str | None = None,
+    plugins: Sequence[str] = (),
     ground_truth: str | None = None,
     events: Iterable[Any] = (),
 ) -> ReviewReport:
@@ -77,7 +77,7 @@ async def review_transcript(
     from makker.review.grounding import ungrounded_writes
 
     model = init_chat_model(model_id)
-    user = build_user_message(_clip(transcript), simulator=simulator, ground_truth=ground_truth)
+    user = build_user_message(_clip(transcript), plugins=plugins, ground_truth=ground_truth)
     reply = await model.ainvoke([SystemMessage(content=SYSTEM), HumanMessage(content=user)])
     data = _extract_json(_coerce_text(reply.content))
     findings = [Finding.from_dict(f) for f in (data.get("findings") or []) if isinstance(f, dict)]
@@ -89,7 +89,7 @@ async def review_transcript(
         created_at=now_iso(),
         summary=str(data.get("summary", "")),
         findings=findings,
-        simulator=simulator or "",
+        plugins=list(plugins),
         app_version=app_version(),
     )
 
@@ -111,8 +111,13 @@ def render_session(session: Any) -> str:
     return render_markdown(session.trace.iter_events())
 
 
-def session_simulator(session: Any) -> str | None:
-    return getattr(getattr(session, "simulator", None), "name", None)
+def session_plugins(session: Any) -> list[str]:
+    """The plugins the live ``session`` worked with, from its trace."""
+    from makker.trace.schema import PLUGINS, SESSION_START, plugins_in_session
+
+    trace = session.trace
+    changes = [event.payload for event in trace.events_of(PLUGINS)]
+    return plugins_in_session(trace.first_payload(SESSION_START), changes)
 
 
 async def review_session(
@@ -139,7 +144,7 @@ async def review_session(
             session_id=session.session_id,
             title=getattr(session, "title", "") or "",
             model_id=model_id,
-            simulator=session_simulator(session),
+            plugins=session_plugins(session),
             events=session.trace.iter_events(),
         )
         return await store_report(report, store=store, curate=curate, model_id=model_id)
@@ -176,7 +181,7 @@ async def ingest_findings(
     title: str = "",
     model_id: str,
     source: str = "external",
-    simulator: str | None = None,
+    plugins: Sequence[str] = (),
     store: bool = True,
     curate: bool = True,
     events: Iterable[Any] = (),
@@ -201,7 +206,7 @@ async def ingest_findings(
         created_at=now_iso(),
         summary=str(data.get("summary", "")),
         findings=findings,
-        simulator=simulator or "",
+        plugins=list(plugins),
         app_version=app_version(),
     )
     return await store_report(report, store=store, curate=curate, model_id=model_id)

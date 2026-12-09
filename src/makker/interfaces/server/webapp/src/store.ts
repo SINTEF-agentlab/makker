@@ -9,14 +9,18 @@ import type {
   Branding,
   CredentialInfo,
   HistoryEntry,
+  ProjectInfo,
   ModelInfo,
   ModelSettings,
-  SimDetails,
+  Welcome,
   SkillsListing,
   McpListing,
+  JobsListing,
+  PluginsListing,
   UpdateStatus,
   VersionInfo,
 } from "./api";
+import { withBase } from "./basePath";
 import { framePool } from "./canvas/framePool";
 import type {
   ContextMeter,
@@ -28,14 +32,17 @@ import type {
 import { HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
 import { toolNote } from "./toolPolicy";
 
-// The built-in kinds; any other names a panel an extension registered
+// The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "image" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
   report: "Report",
+  page: "Page",
   image: "Image",
+  file: "File",
+  files: "Files",
 };
 
 /** How a live figure sits in the panel. "scale": rendered at its own design
@@ -71,6 +78,18 @@ export interface View {
   /** Tab closed, record kept: the thread's chip reopens it (a closed live view
    *  comes back as its poster plus the regenerate button). */
   closed?: boolean;
+  /** The file a page was copied from, in full: a link to it opens this view. */
+  file?: string | null;
+}
+
+/** A picture of the chat: an image a tool call made, or a plot's still. The
+ *  step of its call shows it small, and the viewer steps through them all. */
+export interface Picture {
+  url: string;
+  title: string;
+  toolCallId: string | null;
+  /** The canvas view it is the still of, for a plot. */
+  viewId?: string;
 }
 
 // "stopped": the turn was stopped while the tool ran, so it never finished.
@@ -98,9 +117,10 @@ export type ThreadItem =
       endedAt?: number;
     }
   | { kind: "viz-chip"; id: string; viewId: string; title: string; viewKind: ViewKind }
-  | { kind: "artifact-image"; id: string; url: string; title: string }
+  | { kind: "artifact-image"; id: string; url: string; title: string; source?: string | null }
+  | { kind: "artifact-video"; id: string; url: string; title: string }
   | { kind: "artifact-file"; id: string; url: string; caption: string }
-  | { kind: "sys-note"; id: string; text: string; level?: "warn" }
+  | { kind: "sys-note"; id: string; text: string; level?: "warn"; ask?: string }
   | { kind: "ui-note"; id: string; action: string; payload: Record<string, unknown> }
   // `retry` is the prompt of the turn that failed, when it can be sent again.
   | { kind: "error"; id: string; message: string; retry: string | null }
@@ -172,13 +192,15 @@ export interface ApiKeysModal {
 export interface SessionState {
   // identity / config
   sessionId: string | null;
-  sim: string | null;
-  simDetails: Record<string, SimDetails>;
-  // Set when an installed capability names the UI instead of the simulator.
+  // What the project's plugins put on the welcome screen.
+  welcome: Welcome | null;
+  // Set when an installed application names the UI in their place.
   branding: Branding | null;
   // What the server runs, for the version line in the sidebar.
   versions: VersionInfo | null;
   model: string | null;
+  // what the agent may do without asking (ask, workspace or auto), once the session says
+  approvalMode: string | null;
   models: ModelInfo[];
   // the model menu under the message box, or the full list it opens
   modelMenu: "closed" | "menu" | "more";
@@ -189,6 +211,8 @@ export interface SessionState {
   // status
   busy: boolean;
   warming: boolean;
+  // the warm-up starts with Julia's packages being compiled, which takes minutes
+  building: boolean;
   working: boolean;
   // when the running turn started, for the clock on the status line
   turnStartedAt: number | null;
@@ -212,6 +236,12 @@ export interface SessionState {
   contextView: { open: boolean; report: ContextReport | null };
   // history + retry
   history: HistoryEntry[];
+  /** The folders with chats, the server's own first; empty until they are read. */
+  projects: ProjectInfo[];
+  /** The open project's folder: its chats are listed, and a new chat starts there. */
+  project: string | null;
+  /** No project is open and the server has none of its own: a folder is asked for. */
+  needsFolder: boolean;
   lastPrompt: string;
   // provider API keys (status + the key-prompt modal)
   credentials: CredentialInfo[];
@@ -223,6 +253,24 @@ export interface SessionState {
   // the session's MCP servers, and their dialog
   mcp: McpListing | null;
   mcpOpen: boolean;
+  // what the session works with, and its dialog
+  plugins: PluginsListing | null;
+  pluginsOpen: boolean;
+  /** The plugin being turned on or off, until the server has answered. */
+  pluginChanging: string | null;
+  /** Whether that change turns it on: the list may show it on before it ends. */
+  pluginChangeOn: boolean;
+  /** The change has taken long enough to say what it waits for. */
+  pluginChangeSlow: boolean;
+  // the session's jobs, as the overview shows them
+  jobs: JobsListing | null;
+  /** The overview, beside the chat, is shown. */
+  panelOpen: boolean;
+  /** It was turned on where the chat has no room beside it: it lies over the chat. */
+  panelOver: boolean;
+  // the chat's pictures in order, and the one the viewer shows (its URL)
+  pictures: Picture[];
+  viewing: string | null;
   // the dialog that adds an OpenAI-compatible endpoint
   providersOpen: boolean;
 }
@@ -249,11 +297,21 @@ export interface SessionActions {
   pinBottom: () => void;
   clearInterrupt: () => void;
   markRejected: (actions: InterruptAction[]) => void;
-  addSysNote: (text: string, level?: "warn") => void;
+  /** A note in the conversation; `ask` adds a button that sends it to the agent. */
+  addSysNote: (text: string, level?: "warn", ask?: string) => void;
   addHelp: () => void;
   // canvas
   openView: (id: string) => void;
   openImage: (url: string, title: string) => void;
+  /** Open a file a reply names in the side panel: a picture, or a file's text. */
+  openFile: (url: string, title: string) => void;
+  /** Open the project folder's file tree in the side panel. */
+  openFiles: () => void;
+  /** Show a picture in the viewer, or close it with null. */
+  view: (url: string | null) => void;
+  /** Move a picture from the viewer to the side panel: a plot's own view while
+   *  the panel still has it, else the picture as an image tab. */
+  openPicture: (picture: Picture) => void;
   closeCanvas: () => void;
   removeView: (id: string) => void;
   /** Show a page in the side panel; `chip` also puts its card in the conversation. */
@@ -268,11 +326,11 @@ export type SessionStore = SessionState & SessionActions;
 
 const initialState: SessionState = {
   sessionId: null,
-  sim: null,
-  simDetails: {},
+  welcome: null,
   branding: null,
   versions: null,
   model: null,
+  approvalMode: null,
   models: [],
   modelMenu: "closed",
   modelSettings: null,
@@ -280,6 +338,7 @@ const initialState: SessionState = {
   meta: "",
   busy: false,
   warming: false,
+  building: false,
   working: false,
   turnStartedAt: null,
   reconnecting: false,
@@ -294,6 +353,9 @@ const initialState: SessionState = {
   context: null,
   contextView: { open: false, report: null },
   history: [],
+  projects: [],
+  project: null,
+  needsFolder: false,
   lastPrompt: "",
   bottomPin: 0,
   credentials: [],
@@ -303,11 +365,51 @@ const initialState: SessionState = {
   skillsOpen: false,
   mcp: null,
   mcpOpen: false,
+  plugins: null,
+  pluginsOpen: false,
+  pluginChanging: null,
+  pluginChangeOn: false,
+  pluginChangeSlow: false,
+  jobs: null,
+  panelOpen: false,
+  panelOver: false,
+  pictures: [],
+  viewing: null,
   providersOpen: false,
 };
 
 function viewIdOf(msg: { slot?: string | null; url: string }): string {
   return msg.slot ? `slot:${msg.slot}` : `url:${msg.url}`;
+}
+
+/** The view of this session that shows the file a link names: a plot by its
+ *  still, a report by itself, a page by the file it was copied from. A file of
+ *  the session's own is named as its tools name it (`artifacts/<name>`) or in
+ *  its output folder; a page's file as the agent names files, in full or under
+ *  the project (not a file of the same name further down in it). */
+function viewOfFile(
+  views: Record<string, View>,
+  sessionId: string | null,
+  project: string | null,
+  url: string,
+): string | undefined {
+  let path = "";
+  try {
+    path = decodeURIComponent(/[?&]path=([^&]*)/.exec(url)?.[1] ?? "");
+  } catch {
+    // Not an address this page wrote: it names no view.
+  }
+  const slashed = (p: string) => p.replace(/\\/g, "/").replace(/^file:\/\//i, "");
+  const named = slashed(path).replace(/^\.\//, "");
+  const under = project ? `${slashed(project).replace(/\/$/, "")}/${named}` : named;
+  const page = Object.values(views).find(
+    (v) => !!v.file && !!named && [named, under].includes(slashed(v.file)),
+  );
+  if (page) return page.id;
+  const [, folder, name] = /^(?:artifacts|(?:.*\/)?sessions\/([^/]+)\/artifacts)\/(.+)$/.exec(path) ?? [];
+  if (!sessionId || !name || (folder !== undefined && !folder.startsWith(sessionId))) return undefined;
+  const shows = (address?: string | null) => !!address && address.split("?")[0].endsWith(`/artifacts/${name}`);
+  return Object.values(views).find((v) => shows(v.poster) || shows(v.url))?.id;
 }
 
 export function createSessionStore() {
@@ -441,11 +543,19 @@ export function createSessionStore() {
         };
       });
 
+    const addPicture = (picture: Picture) =>
+      set((s) =>
+        s.pictures.some((p) => p.url === picture.url) ? {} : { pictures: [...s.pictures, picture] },
+      );
+
     const onViz = (msg: Extract<ServerMessage, { type: "viz" }>, replayed = false, chip = true) => {
       if (chip) finalizeAssistant();
       const id = viewIdOf(msg);
       const kind: ViewKind = msg.kind || "plot";
       const title = msg.title || (KIND_LABEL[kind] ?? "View");
+      if (msg.poster && msg.tool_call_id) {
+        addPicture({ url: msg.poster, title, toolCallId: msg.tool_call_id, viewId: id });
+      }
       const live = !!msg.live;
       let nonce = 0;
       if (replayed) {
@@ -476,6 +586,7 @@ export function createSessionStore() {
           record: msg.record ?? null,
           width: msg.width ?? null,
           height: msg.height ?? null,
+          file: msg.file ?? null,
           // The upsert spreads the patch over the old view, so carry the mode the
           // user chose for this slot across the refresh explicitly.
           mode: get().views[id]?.mode,
@@ -491,13 +602,25 @@ export function createSessionStore() {
     };
 
     const onArtifact = (msg: Extract<ServerMessage, { type: "artifact" }>) => {
+      const image = !!msg.mime && msg.mime.startsWith("image/");
+      if (image && msg.kind === "step" && msg.tool_call_id) {
+        // A picture a call made on the way: small on its step. The agent shows
+        // large what it chooses, in its reply or with `show`.
+        addPicture({ url: msg.url, title: msg.caption || "Image", toolCallId: msg.tool_call_id });
+        return;
+      }
       finalizeAssistant();
-      if (msg.mime && msg.mime.startsWith("image/")) {
+      if (image) {
         // No view yet: its card shows the image in full, so a canvas tab up front
         // is one per image nobody asked for. `openImage` registers one on demand.
         const title = msg.caption || "Image";
+        const card = { kind: "artifact-image", id: nextId(), url: msg.url, title, source: msg.source } as const;
+        set((s) => ({ items: [...s.items, card] }));
+        addPicture({ url: msg.url, title, toolCallId: msg.tool_call_id ?? null });
+      } else if (msg.mime && msg.mime.startsWith("video/")) {
+        const title = msg.caption || "Film";
         set((s) => ({
-          items: [...s.items, { kind: "artifact-image", id: nextId(), url: msg.url, title }],
+          items: [...s.items, { kind: "artifact-video", id: nextId(), url: msg.url, title }],
         }));
       } else {
         set((s) => ({
@@ -592,7 +715,14 @@ export function createSessionStore() {
     const onSnapshot = (msg: Extract<ServerMessage, { type: "snapshot" }>) => {
       const { sessionId, meta } = get();
       get().reset();
-      set({ sessionId, meta, warming: !!msg.warming, context: msg.context ?? null });
+      set({
+        sessionId,
+        meta,
+        warming: !!msg.warming,
+        building: !!msg.building,
+        context: msg.context ?? null,
+        approvalMode: msg.approval_mode ?? null,
+      });
       get().replay(msg.messages);
       if (!msg.busy) return;
       get().beginWorking();
@@ -611,7 +741,7 @@ export function createSessionStore() {
       handle(msg) {
         if (msg.type === "snapshot") return onSnapshot(msg);
         // Julia's warm-up has ended; nothing else changes.
-        if (msg.type === "warm") return set({ warming: false });
+        if (msg.type === "warm") return set({ warming: false, building: false });
         // Anything but a side output means the agent produced content, so the
         // "thinking" indicator clears. Side outputs (a plot, a context tick) arrive
         // mid-turn while the agent keeps working, so they must not clear it.
@@ -634,6 +764,8 @@ export function createSessionStore() {
             return set({ pending: null, busy: true, working: true });
           case "context":
             return onContext(msg);
+          case "approval_mode":
+            return set({ approvalMode: msg.mode });
           case "turn_end":
             return onTurnEnd(!!msg.cancelled);
           case "ui":
@@ -688,12 +820,24 @@ export function createSessionStore() {
       },
 
       setConfig: (patch) => set(patch),
-      // Another session's MCP servers are not this one's: the dialog starts over.
+      // Another session's MCP servers, plugins and jobs are not this one's: their
+      // dialogs start over.
       setSession: (id, meta) =>
         set((s) =>
           s.sessionId === id
             ? { sessionId: id, meta }
-            : { sessionId: id, meta, mcp: null, mcpOpen: false },
+            : {
+                sessionId: id,
+                meta,
+                mcp: null,
+                mcpOpen: false,
+                plugins: null,
+                pluginsOpen: false,
+                pluginChanging: null,
+                pluginChangeOn: false,
+                pluginChangeSlow: false,
+                jobs: null,
+              },
         ),
       setModel: (model) => set({ model }),
       setModelMenu: (modelMenu) => set({ modelMenu }),
@@ -708,8 +852,7 @@ export function createSessionStore() {
         set((s) => ({
           ...initialState,
           // keep the connection-independent config
-          sim: s.sim,
-          simDetails: s.simDetails,
+          welcome: s.welcome,
           branding: s.branding,
           versions: s.versions,
           model: s.model,
@@ -717,6 +860,11 @@ export function createSessionStore() {
           pinned: s.pinned,
           modelSettings: s.modelSettings,
           history: s.history,
+          projects: s.projects,
+          project: s.project,
+          needsFolder: s.needsFolder,
+          panelOpen: s.panelOpen,
+          panelOver: s.panelOver,
           // key status is account-wide, not per-session; keep it across a reset
           credentials: s.credentials,
           // an update outlives the session it was started from
@@ -769,8 +917,8 @@ export function createSessionStore() {
           };
         }),
 
-      addSysNote: (text, level) =>
-        set((s) => ({ items: [...s.items, { kind: "sys-note", id: nextId(), text, level }] })),
+      addSysNote: (text, level, ask) =>
+        set((s) => ({ items: [...s.items, { kind: "sys-note", id: nextId(), text, level, ask }] })),
 
       addHelp: () => set((s) => ({ items: [...s.items, { kind: "help", id: nextId() }] })),
 
@@ -789,6 +937,32 @@ export function createSessionStore() {
         const id = viewIdOf({ url });
         upsertView({ id, url, title, kind: "image", poster: url, nonce: 0 }, false);
         get().openView(id);
+      },
+
+      openFile: (url, title) => {
+        // A link to a plot's still, or to the report, opens the view that shows it.
+        const shown = viewOfFile(get().views, get().sessionId, get().project, url);
+        if (shown) return get().openView(shown);
+        if (/\/picture\?path=/.test(url)) return get().openImage(url, title);
+        const id = viewIdOf({ url });
+        upsertView({ id, url, title, kind: "file", nonce: 0 }, false);
+        get().openView(id);
+      },
+
+      openFiles: () => {
+        const sid = get().sessionId;
+        if (!sid) return;
+        const url = withBase(`/sessions/${sid}/files`);
+        upsertView({ id: "files", url, title: "Files", kind: "files", nonce: 0 }, false);
+        get().openView("files");
+      },
+
+      view: (viewing) => set({ viewing }),
+
+      openPicture: (picture) => {
+        set({ viewing: null });
+        if (picture.viewId && get().views[picture.viewId]) get().openView(picture.viewId);
+        else get().openImage(picture.url, picture.title);
       },
 
       closeCanvas: () => set({ canvasOpen: false }),

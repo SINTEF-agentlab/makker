@@ -35,6 +35,9 @@ class UserConfig:
     # whose tools run without asking; see ``mcp_servers`` and ``agent.approval``.
     disabled_mcp_servers: tuple[str, ...] = ()
     allowed_mcp_servers: tuple[str, ...] = ()
+    # ``[executables]``: where a program a plugin needs is on this machine, for
+    # every project; a project's own table wins.
+    executables: dict[str, str] = field(default_factory=dict)
 
 
 def load_user_config() -> UserConfig:
@@ -50,6 +53,7 @@ def load_user_config() -> UserConfig:
     settings = data.get("model_settings")
     compact_at = data.get("compact_at")
     disabled = data.get("disabled_skills")
+    programs = data.get("executables")
 
     def names(key: str) -> tuple[str, ...]:
         value = data.get(key)
@@ -71,6 +75,9 @@ def load_user_config() -> UserConfig:
         else (),
         disabled_mcp_servers=names("disabled_mcp_servers"),
         allowed_mcp_servers=names("allowed_mcp_servers"),
+        executables={k: v for k, v in programs.items() if isinstance(v, str)}
+        if isinstance(programs, dict)
+        else {},
     )
 
 
@@ -94,6 +101,10 @@ def write_user_config(config: UserConfig) -> Path:
         if values := getattr(config, key):
             names = ", ".join(toml_basic_string(n) for n in values)
             lines.append(f"{key} = [{names}]")
+    if config.executables:
+        lines.append("\n[executables]")
+        for name, where in sorted(config.executables.items()):
+            lines.append(f"{toml_basic_string(name)} = {toml_basic_string(where)}")
     for model_id, values in sorted(config.model_settings.items()):
         if not values:
             continue

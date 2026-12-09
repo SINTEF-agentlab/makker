@@ -1,0 +1,15 @@
+{
+  "name": "opm",
+  "description": "Run the OPM Flow reservoir simulator on Eclipse-format decks, read its results and show them in 3D.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "reservoir",
+    "opm-flow"
+  ]
+}

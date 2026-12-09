@@ -1,16 +1,20 @@
 /* Makker docs styling on top of Material. */
 
 :root {
-  --md-primary-fg-color: #0f4c5c;
-  --md-primary-fg-color--light: #2a6f97;
-  --md-primary-fg-color--dark: #0a3540;
-  --md-accent-fg-color: #e36414;
+  --md-primary-fg-color: #003c65;
+  --md-primary-fg-color--light: #2f6a96;
+  --md-primary-fg-color--dark: #002a47;
+  --md-accent-fg-color: #05814f;
+  --md-accent-fg-color--transparent: rgba(5, 129, 79, 0.1);
 }
 
 [data-md-color-scheme="slate"] {
-  --md-primary-fg-color: #0f4c5c;
-  --md-accent-fg-color: #fb8b24;
+  --md-primary-fg-color: #003c65;
+  --md-accent-fg-color: #14b978;
+  --md-accent-fg-color--transparent: rgba(20, 185, 120, 0.1);
   --md-default-bg-color: #14181d;
+  /* The primary blue is too dark to read as link text on this background. */
+  --md-typeset-a-color: #7fb2e0;
 }
 
 .md-typeset h1 {
@@ -30,171 +34,114 @@
   max-width: 72rem;
 }
 
-/* Landing-page hero: gradient panel with the tagline and a terminal mockup */
-.ja-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1.6rem 2.4rem;
-  margin: 1rem 0 2rem;
-  padding: 2.2rem 2.4rem;
-  border-radius: 0.7rem;
-  background: linear-gradient(135deg, #0f4c5c 0%, #14607a 55%, #0a3540 100%);
+/* Landing page (docs/README.md). */
+.mk-hero {
+  text-align: center;
+  margin: 1.6rem auto 2rem;
+  max-width: 40rem;
 }
 
-.ja-hero-text {
-  flex: 1 1 21rem;
-}
-
-.ja-hero h1 {
-  color: #ffffff;
-  font-size: 2.2rem;
+.md-typeset .mk-hero h1 {
+  font-size: 2.3rem;
   font-weight: 700;
-  margin: 0 0 0.6rem;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: 0 0 0.9rem;
 }
 
-.ja-hero .ja-tagline {
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 0.86rem;
+.mk-hero .mk-lead {
+  font-size: 0.95rem;
   line-height: 1.6;
-  margin: 0 0 1.2rem;
+  color: var(--md-default-fg-color--light);
+  margin: 0 0 1.4rem;
 }
 
-.ja-hero .ja-tagline a {
-  color: #ffd9b3;
+/* The outlined button takes the primary blue, too dark on the dark background. */
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) {
+  color: var(--md-typeset-a-color);
 }
 
-.ja-hero .md-button {
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.55);
-  margin-right: 0.5rem;
+.mk-hero .md-button {
+  margin: 0 0.3rem;
 }
 
-.ja-hero .md-button:hover {
-  border-color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+.md-typeset .mk-shot {
+  margin: 0 auto 2.4rem;
+  width: 85%;
+  max-width: none;
 }
 
-.ja-hero .md-button--primary {
-  background-color: #e36414;
-  border-color: #e36414;
+.md-typeset .mk-shot img,
+.md-typeset .mk-gallery img {
+  width: 100%;
+  border-radius: 0.6rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.18);
 }
 
-.ja-hero .md-button--primary:hover {
-  background-color: #fb8b24;
-  border-color: #fb8b24;
+.md-typeset .mk-shot figcaption,
+.md-typeset .mk-gallery figcaption {
+  font-style: italic;
+  color: var(--md-default-fg-color--light);
+  max-width: 44rem;
 }
 
-/* Terminal mockup */
-.ja-terminal {
-  flex: 1 1 23rem;
-  max-width: 30rem;
-  border-radius: 0.55rem;
-  overflow: hidden;
-  box-shadow: 0 0.7rem 2rem rgba(0, 0, 0, 0.35);
-  font-size: 0.68rem;
+.mk-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.6rem 2rem;
 }
 
-.ja-terminal-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.38rem;
-  background: #1c2128;
-  padding: 0.5rem 0.8rem;
+@media screen and (max-width: 44.9375em) {
+  .mk-gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .md-typeset .mk-shot {
+    width: 100%;
+  }
 }
 
-.ja-terminal-bar > span {
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.ja-terminal-bar > span:nth-child(1) { background: #ff5f57; }
-.ja-terminal-bar > span:nth-child(2) { background: #febc2e; }
-.ja-terminal-bar > span:nth-child(3) { background: #28c840; }
-
-.ja-terminal-title {
-  color: #8b949e;
-  font-size: 0.62rem;
-  margin: 0 auto;
-  transform: translateX(-0.9rem);
-}
-
-.ja-terminal pre {
+.md-typeset .mk-gallery figure {
   margin: 0;
-  padding: 1rem 1.1rem 1.1rem;
-  background: #0d1117;
+  width: auto;
+  max-width: none;
 }
 
-.ja-terminal pre code {
-  background: none;
-  color: #e6edf3;
+.md-typeset .mk-gallery figcaption {
   font-size: 0.68rem;
-  line-height: 1.75;
-  padding: 0;
+  margin-top: 0.6rem;
 }
 
-.ja-t-dim { color: #8b949e; }
-.ja-t-prompt { color: #fb8b24; font-weight: 700; }
-.ja-t-tool { color: #79c0ff; }
-.ja-t-ok { color: #56d364; }
-
-/* Simulator logo strip */
-.ja-logos {
+/* The simulators' logos, each on a white tile of its own. */
+.mk-logos {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 1rem 2.4rem;
-  margin: 1.2rem 0 1.4rem;
+  justify-content: center;
+  gap: 0.6rem 0.8rem;
+  margin: 1.2rem 0 1.6rem;
 }
 
-.ja-logos img {
-  height: 2.1rem;
-  width: auto;
+.mk-logos img {
+  width: 10.5rem;
+  height: auto;
 }
 
-[data-md-color-scheme="slate"] .ja-logos img {
-  background: #ffffff;
-  border-radius: 0.3rem;
-  padding: 0.25rem 0.5rem;
+.mk-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0 2rem;
 }
 
-/* Card grid (used with Material's grid cards) */
-.md-typeset .grid.cards > ul > li {
-  border-radius: 0.45rem;
-  transition: box-shadow 125ms, border-color 125ms, transform 125ms;
+.md-typeset .mk-columns h3 {
+  margin-top: 0.4rem;
 }
 
-.md-typeset .grid.cards > ul > li:hover {
-  border-color: var(--md-accent-fg-color);
-  box-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.08);
-  transform: translateY(-2px);
+.md-typeset .mk-columns ul {
+  list-style: none;
+  margin-left: 0;
 }
 
-/* Mermaid diagrams: give them room and center them */
-.md-typeset .mermaid {
-  text-align: center;
-}
-
-/* Color legend under diagrams */
-.ja-legend {
-  text-align: center;
-  font-size: 0.7rem;
-  color: var(--md-default-fg-color--light);
-}
-
-.ja-legend .ja-dot {
-  display: inline-block;
-  width: 0.65em;
-  height: 0.65em;
-  border-radius: 50%;
-  margin: 0 0.35em 0 1.1em;
-  vertical-align: baseline;
-}
-
-.ja-legend .ja-dot:first-child {
+.md-typeset .mk-columns li {
   margin-left: 0;
 }
 
@@ -205,10 +152,6 @@
 
 .md-typeset table:not([class]) th {
   background-color: var(--md-default-fg-color--lightest);
-}
-
-.ja-terminal .md-clipboard {
-  display: none;
 }
 
 /* Benchmark result colouring (docs/benchmark.md, generated by eval/report.py).

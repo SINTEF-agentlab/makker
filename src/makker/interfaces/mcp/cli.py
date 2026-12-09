@@ -9,6 +9,9 @@ and a client gives a server seconds to answer.
 from __future__ import annotations
 
 import argparse
+import os
+import sys
+from pathlib import Path
 
 
 def _seconds(text: str) -> float:
@@ -19,7 +22,11 @@ def _seconds(text: str) -> float:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    from makker.interfaces.cli._helpers import add_julia_flags, add_workspace_flags
+    from makker.interfaces.cli._helpers import (
+        add_julia_flags,
+        add_plugin_flags,
+        add_workspace_flags,
+    )
     from makker.interfaces.mcp.runtime import DEFAULT_WAIT
 
     parser = argparse.ArgumentParser(
@@ -30,12 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
             "run by hand."
         ),
     )
-    parser.add_argument(
-        "--sim",
-        default=None,
-        metavar="NAME",
-        help="The simulator. Default: the folder's saved choice, else what its packages say.",
-    )
+    add_plugin_flags(parser)
     parser.add_argument(
         "--max-wait",
         type=_seconds,
@@ -51,12 +53,82 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _plugin_roots() -> list[Path]:
+    """The folder of the plugin that named this server, as its client says it."""
+    roots = (os.environ.get(name) for name in ("PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT"))
+    return [Path(root).resolve() for root in roots if root]
+
+
+def _a_plugins_own(folder: Path) -> bool:
+    """Whether ``folder`` is the plugin's that named this server: some clients
+    start a plugin's server there, not in the folder their user works in. A
+    client that says so sets ``PLUGIN_ROOT``; for one that does not, a folder
+    with a plugin's manifest whose own server list starts Makker is one too."""
+    return folder in _plugin_roots() or _names_this_server(folder)
+
+
+def _names_this_server(folder: Path) -> bool:
+    """Whether ``folder`` is a plugin (a ``plugin.json`` with a name) whose server
+    list starts Makker. A project whose ``.mcp.json`` starts Makker, with no
+    plugin manifest, is where its user works."""
+    import json
+
+    from makker.mcp_servers import PROJECT_FILE, McpConfigError, read_servers, serves_makker
+    from makker.plugins.folder import CLAUDE_MANIFEST, STANDARD_MANIFEST, STANDARD_SERVERS
+
+    def named(manifest: Path) -> bool:
+        try:
+            data = json.loads((folder / manifest).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and bool(data.get("name"))
+
+    if not (named(CLAUDE_MANIFEST) or named(STANDARD_MANIFEST)):
+        return False
+    for listed in (PROJECT_FILE, STANDARD_SERVERS):
+        try:
+            servers = read_servers(folder / listed)
+        except McpConfigError:
+            continue
+        if any(serves_makker(config) for config in servers.values()):
+            return True
+    return False
+
+
+def _named_plugin() -> str | None:
+    """The plugin that named this server, where Makker has one of that name:
+    the client's user installed it to work with it. Makker's own plugin for
+    other agents is none."""
+    from makker.plugins import folder as plugin_folder
+
+    for root in _plugin_roots():
+        try:
+            name = plugin_folder.read_folder(root).name
+        except plugin_folder.PluginError:
+            continue
+        if name in plugin_folder.available():
+            return name
+    return None
+
+
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
 
+    from makker.workspace import WorkspaceConfigError
+
+    try:
+        return _serve(args)
+    except WorkspaceConfigError as exc:
+        # As the other commands say it: the client shows its user what a
+        # server that did not start wrote here.
+        print(f"error: {exc}.", file=sys.stderr)
+        return 2
+
+
+def _serve(args: argparse.Namespace) -> int:
     import anyio
 
-    from makker.interfaces.cli._helpers import apply_workspace_flags
+    from makker.interfaces.cli._helpers import apply_workspace_flags, named_plugins
     from makker.interfaces.mcp.runtime import Launch
     from makker.interfaces.mcp.server import serve_stdio
     from makker.paths import workspace_root
@@ -64,7 +136,9 @@ def main(argv: list[str]) -> int:
     apply_workspace_flags(args)
     launch = Launch(
         workspace=workspace_root(),
-        simulator=args.sim,
+        unplaced=args.workspace is None and _a_plugins_own(workspace_root()),
+        plugins=tuple(named_plugins(args)),
+        plugin=_named_plugin(),
         julia_project=args.julia_project,
         threads=args.threads,
         sysimage=args.sysimage,

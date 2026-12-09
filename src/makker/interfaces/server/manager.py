@@ -1,8 +1,8 @@
 """Holds the running sessions and stands new ones up on request.
 
 The manager maps a session id to its ``SessionHost``. New sessions are built by
-a *host factory*, which defaults to standing up a real session from the
-simulator registry. Tests inject a factory that returns a host wrapping fakes,
+a *host factory*, which defaults to standing up a real session in the
+folder asked for. Tests inject a factory that returns a host wrapping fakes,
 so the server can be exercised without a Julia kernel or a model.
 
 Each live host holds a Julia kernel (a real OS process, hundreds of MB) and a
@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from makker.session_host import SessionHost
 
 if TYPE_CHECKING:
-    from makker.agent.capabilities import Capability
+    from makker.plugins.base import Plugin
 
 HostFactory = Callable[..., Awaitable[SessionHost]]
 
@@ -35,11 +35,11 @@ HostFactory = Callable[..., Awaitable[SessionHost]]
 # works in one session at a time; a few extra cover quickly flipping between
 # recent chats. The oldest beyond this are closed (and stay resumable on disk).
 #
-# The cap exists because each live session holds a Julia process, which for a
-# reservoir workload is one to two gigabytes resident before it simulates
-# anything. Raise it with MAKKER_MAX_LIVE_SESSIONS when there is memory to
-# spare and you flip between more chats than this; the cost of being wrong is
-# only that a resume restarts Julia.
+# The cap exists because each live session holds its REPL processes, and a
+# Julia one with a reservoir workload is one to two gigabytes resident before
+# it simulates anything. Raise it with MAKKER_MAX_LIVE_SESSIONS when there is
+# memory to spare and you flip between more chats than this; the cost of being
+# wrong is only that a resume restarts the REPLs.
 DEFAULT_MAX_LIVE = 4
 
 
@@ -60,7 +60,23 @@ def _configured_max_live() -> int:
 
 
 class SessionBusyError(RuntimeError):
-    """An operation needed an idle session, but a connection is attached to it."""
+    """An operation needed an idle session, but a connection is attached to it,
+    it is changing its plugins or tools (``changing``), or jobs that end with
+    it still run (``jobs``)."""
+
+    def __init__(self, session_id: str, *, changing: bool = False, jobs: bool = False) -> None:
+        super().__init__(session_id)
+        self.changing = changing
+        self.jobs = jobs
+
+
+def busy_detail(exc: SessionBusyError) -> str:
+    """Why the session cannot be closed now, for the user."""
+    if exc.changing:
+        return "This session is changing its plugins or tools. Try again when that is done."
+    if exc.jobs:
+        return "This session has jobs that still run. Stop the session, or let them end."
+    return "This session is open in another window."
 
 
 @dataclass(frozen=True)
@@ -94,30 +110,30 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
 
     async def factory(
         *,
-        sim: str,
         model: str | None,
         approval_mode: str | None,
         workspace: Any | None,
         resume: bool,
         session_id: str | None,
-        extensions: Sequence[Capability],
+        plugins: Sequence[Plugin],
     ) -> SessionHost:
-        from makker.simulators import registry
+        from makker.paths import workspace_root
 
-        adapter = registry.get(sim)
+        # A Julia project and added folders named at the launch are for the
+        # folder the server was started in, not for another project.
+        here = workspace is None or Path(workspace).resolve() == workspace_root()
+        julia_project = launch.julia_project if here else None
         host = await SessionHost.start(
-            simulator=adapter,
             surface="web",
             model=model,
             approval_mode=approval_mode,
             workspace=workspace,
             resume=resume,
             session_id=session_id,
-            extensions=extensions,
-            julia_project=launch.julia_project,
-            prepare_env=launch.julia_project is None,
+            plugins=plugins,
+            julia_project=julia_project,
             threads=launch.threads,
-            add_dirs=launch.add_dirs,
+            add_dirs=launch.add_dirs if here else (),
             ephemeral_memory=launch.ephemeral_memory,
             sysimage=launch.sysimage,
             mcp=launch.mcp,
@@ -153,37 +169,21 @@ class SessionManager:
     async def create(
         self,
         *,
-        sim: str,
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
     ) -> SessionHost:
-        self._starting += 1
-        try:
-            host = await self._host_factory(
-                sim=sim,
-                model=model,
-                approval_mode=approval_mode,
-                workspace=workspace,
-                resume=False,
-                session_id=None,
-                extensions=extensions,
-            )
-        finally:
-            self._starting -= 1
-        await self._register(host)
-        return host
+        return await self._stand_up(None, model, approval_mode, workspace, plugins)
 
     async def resume(
         self,
         session_id: str,
         *,
-        sim: str,
         model: str | None = None,
         approval_mode: str | None = None,
         workspace: Any | None = None,
-        extensions: Sequence[Capability] = (),
+        plugins: Sequence[Plugin] = (),
     ) -> SessionHost:
         """Stand ``session_id`` up from disk; a resume already under way is joined.
 
@@ -194,24 +194,24 @@ class SessionManager:
         task = self._resuming.get(session_id)
         if task is None:
             task = asyncio.ensure_future(
-                self._resume(session_id, sim, model, approval_mode, workspace, extensions)
+                self._stand_up(session_id, model, approval_mode, workspace, plugins)
             )
             self._resuming[session_id] = task
             task.add_done_callback(lambda _t: self._resuming.pop(session_id, None))
         # Shielded: a caller that goes away (a closed tab) leaves the resume to finish.
         return await asyncio.shield(task)
 
-    async def _resume(self, session_id, sim, model, approval_mode, workspace, extensions):
+    async def _stand_up(self, session_id, model, approval_mode, workspace, plugins) -> SessionHost:
+        """Start a host, a new session's or ``session_id``'s from disk, and register it."""
         self._starting += 1
         try:
             host = await self._host_factory(
-                sim=sim,
                 model=model,
                 approval_mode=approval_mode,
                 workspace=workspace,
-                resume=True,
+                resume=session_id is not None,
                 session_id=session_id,
-                extensions=extensions,
+                plugins=plugins,
             )
         finally:
             self._starting -= 1
@@ -223,8 +223,10 @@ class SessionManager:
 
         A host already registered under this id (a re-resume) is replaced and the
         stale one closed, and anything beyond ``max_live`` is evicted oldest-first
-        — skipping any host a client is still connected to, and any still running a
-        turn after its connection went away, so an in-use kernel is never torn down
+        — skipping any host a client is still connected to, any still running a
+        turn after its connection went away, any whose turn waits for an
+        approval, and any whose jobs still run (they would end with it), so an
+        in-use kernel is never torn down
         mid-turn (if every live host is spoken for, the cap is exceeded rather than
         killing an active one). Kernels are torn down outside the lock so
         a slow shutdown can't block other sessions; eviction never raises (a closed
@@ -241,7 +243,10 @@ class SessionManager:
                     (
                         sid
                         for sid, h in self._hosts.items()
-                        if not h.attached and not h.busy and not h.rebuilding and h is not host
+                        if not (
+                            h.attached or h.busy or h.changing or h.holds_work or h.awaits_approval
+                        )
+                        and h is not host
                     ),
                     None,
                 )
@@ -283,26 +288,60 @@ class SessionManager:
         return list(self._hosts)
 
     def any_busy(self) -> bool:
-        """Whether a session is starting, or any live one is running a turn."""
-        return self._starting > 0 or any(h.busy or h.rebuilding for h in self._hosts.values())
+        """Whether a session is starting, or any live one is running a turn or
+        has jobs that would end with it."""
+        return self._starting > 0 or any(
+            h.busy or h.changing or h.holds_work for h in self._hosts.values()
+        )
 
-    async def close(self, session_id: str, *, require_idle: bool = False) -> bool:
+    async def close(
+        self, session_id: str, *, require_idle: bool = False, end_jobs: bool = False
+    ) -> bool:
         """Close and unregister a session; ``False`` if it was not registered.
 
         With ``require_idle`` set, refuse (raise ``SessionBusyError``) when a connection
-        is attached or a turn is still running, so a stray delete can't tear a kernel
-        down under live work. The check and the pop are one atomic step under the
-        lock, with no TOCTOU gap for a connection to attach in between.
+        is attached, a turn is still running or its jobs still run, so a stray delete
+        can't tear a kernel down under live work. ``end_jobs`` leaves the jobs out
+        of that: the user is ending the session, and they end with it. The check
+        and the pop are one atomic step under the lock, with no TOCTOU gap for a
+        connection to attach in between.
         """
         async with self._lock:
             host = self._hosts.get(session_id)
             if host is None:
                 return False
-            if require_idle and (host.attached or host.busy or host.rebuilding):
-                raise SessionBusyError(session_id)
+            if require_idle and (host.attached or host.busy or host.changing):
+                changing = host.changing and not host.attached
+                raise SessionBusyError(session_id, changing=changing)
+            if require_idle and not end_jobs and host.holds_work:
+                raise SessionBusyError(session_id, jobs=True)
             del self._hosts[session_id]
         await host.aclose()
         return True
+
+    async def stop(self, session_id: str, *, grace: float = 2.0) -> bool:
+        """Close a session someone asked to stop, its running turn and jobs included.
+
+        ``False`` if it is not live. The page that asks has just closed its own
+        connection, which the server may not have noticed yet, so an attached
+        session gets ``grace`` seconds to be let go. One a connection still holds
+        after that is someone else's: ``SessionBusyError``, with its turn untouched.
+        """
+        host = self._hosts.get(session_id)
+        if host is None:
+            return False
+        waited = 0.0
+        while host.attached and waited < grace:
+            await asyncio.sleep(0.05)
+            waited += 0.05
+        if host.attached:
+            raise SessionBusyError(session_id)
+        turn = host.active_turn
+        if turn is not None and not turn.done():
+            turn.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await turn
+        return await self.close(session_id, require_idle=True, end_jobs=True)
 
     async def aclose(self) -> None:
         """Close every running session (used on server shutdown).

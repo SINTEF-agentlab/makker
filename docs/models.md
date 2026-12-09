@@ -12,9 +12,10 @@ the model it last ran.
 
 In the web UI the current model is shown under the message box, beside the
 context ring. Its menu lists your pinned and recent models, the three newest
-models of each provider you have a key for, and your installed local models.
-**More models…** searches everything, pins a model to the top of the menu,
-and takes any `provider:model` typed in; **API keys…** sets a provider's key. `/model` opens the same menu, and
+models of each provider you have a key for (OpenRouter's are found by
+search), and your installed local models. **More models…** searches everything,
+pins a model to the top of the menu, and takes any `provider:model` typed in;
+**API keys…** sets a provider's key. `/model` opens the same menu, and
 `/model provider:model` switches directly. In the terminal, `/model` opens the
 same short list, and typing searches everything.
 
@@ -23,25 +24,26 @@ saved for the workspace, so the next session there starts on it.
 
 ## Settings
 
-Each model can be set to run differently, with only the settings it supports:
+Each model can be set to run differently, with only the settings it supports.
 
-- **Effort:** how hard a reasoning model thinks, from the levels the model
-  offers (the provider data lists them for cloud models; Ollama reports them for
-  local ones). Unset, a model runs at its own default, and OpenAI models at
-  medium.
-- **Context size:** for a local model, the context it is loaded with; each size
-  is listed with the memory it takes on this machine and whether it still fits
-  on the GPU. Unset, it is sized automatically (see
-  [local models](#local-models-ollama)). For a hosted model, a smaller size caps
-  the window Makker compacts against (nothing is sent to the provider), for a
-  cheaper session or to see compaction sooner. Any size from 16K up to the
-  model's maximum can be typed in.
-- **Output length:** the most the model may write in one reply, its reasoning
-  included. Left alone, a model may write up to its maximum (Anthropic models,
-  which need a limit, get 24K). Raise it if long replies are cut off, or lower it
-  to cap them. On a small context it is at most a quarter of the window, so the
-  conversation keeps room to work in. It is set in the config file only (`output` under the model, see
-  [configuration](configuration.md#user-config)).
+Effort is how hard a reasoning model thinks, from the levels the model offers
+(the provider data lists them for cloud models; Ollama reports them for local
+ones). Unset, a model runs at its own default, and OpenAI models at medium.
+
+Context size, for a local model, is the context it is loaded with; each size
+is listed with the memory it takes on this machine and whether it still fits
+on the GPU. Unset, it is sized automatically (see
+[local models](#local-models-ollama)). For a hosted model, a smaller size caps
+the window Makker compacts against (nothing is sent to the provider), for a
+cheaper session or to see compaction sooner. Any size from 16K up to the
+model's maximum can be typed in.
+
+Output length is the most the model may write in one reply, its reasoning
+included. Left alone, a model may write up to its maximum (Anthropic models,
+which need a limit, get 24K). Raise it if long replies are cut off, or lower it
+to cap them. On a small context it is at most a quarter of the window, so the
+conversation keeps room to work in. It is set in the config file only
+(`output` under the model, see [configuration](configuration.md#user-config)).
 
 Settings are saved per model in the user config and apply in every workspace.
 A change applies to the running session from its next turn. In the web UI the
@@ -64,7 +66,8 @@ makker key openrouter
 makker
 ```
 
-Then use `/model` to choose an OpenRouter model.
+Then search for an OpenRouter model in `/model` (**More models…** in the web
+UI), or name one as `openrouter:<vendor>/<model>`.
 
 ## Azure OpenAI
 
@@ -103,8 +106,8 @@ the server answers, takes the key and serves the model. See
 
 ## What the harness asks of a model
 
-The agent is tool-driven: every Julia evaluation, file edit, and plot is a
-tool call, often ten or more per task. Models therefore need solid tool
+The agent is tool-driven: every piece of code it runs, file edit, and plot is
+a tool call, often ten or more per task. Models therefore need solid tool
 calling, and weaker models fail in characteristic ways: skipping tools and
 answering from memory, or calling a tool with malformed arguments. The
 bench's trajectory scorers exist to catch exactly this, and the canary

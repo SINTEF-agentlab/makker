@@ -103,9 +103,10 @@ from makker.interfaces.tui.widgets import (
 )
 from makker.open_file import open_path, reveal_path
 from makker.paths import workspace_root
+from makker.plugins.base import collect_skill_dirs
 from makker.recent_models import record_recent_model
 from makker.session import Session
-from makker.session_host import SessionHost
+from makker.session_host import HostBusy, SessionHost
 from makker.tool_labels import tool_label
 from makker.trace import TraceLog, schema
 from makker.transcript import render_html, render_markdown
@@ -341,19 +342,19 @@ class TUIApp(App[None]):
 
     @property
     def _session_label(self) -> str:
-        """What to call this session: the application a capability declares, else the simulator."""
+        """What to call this session: the application a plugin declares, else its plugins."""
         branding = self._host.branding
-        return (branding.display_name if branding else "") or self._session.simulator.display_name
+        return (branding.display_name if branding else "") or self._session.display_name
 
     def compose(self) -> ComposeResult:
         yield StatusBar(
-            simulator_label=self._session_label,
+            label=self._session_label,
             session_id=self._session.session_id,
             model_label=self._model_label,
             id="status",
         )
         with ConversationLog(id="log"):
-            yield WelcomeBlock(simulator_label=self._session_label)
+            yield WelcomeBlock(label=self._session_label)
         with Vertical(id="input-panel"):
             yield PlanView(id="plan")
             yield LiveStatus(self._live_activity, id="live-status")
@@ -541,6 +542,7 @@ class TUIApp(App[None]):
             event
             for event in self._session.trace.iter_events()
             if event.kind in (schema.MESSAGE_USER, schema.MESSAGE_ASSISTANT)
+            and not event.payload.get("note")  # said to the agent for the user
         ]
         shown = events[-_REPLAY_MAX_MESSAGES:]
 
@@ -550,10 +552,17 @@ class TUIApp(App[None]):
                 f"Showing the last {len(shown)} of {len(events)} messages; "
                 "/transcript has the full record."
             )
-        note.append(
-            "The Julia REPL restarted with this session: variables and loaded "
-            "packages from earlier turns are gone (files on disk remain)."
-        )
+        repls = [
+            name
+            for name, repl in (("Julia", self._session.julia), ("Python", self._session.python))
+            if repl is not None
+        ]
+        if repls:
+            which = f"{' and '.join(repls)} REPL{'s' if len(repls) > 1 else ''}"
+            note.append(
+                f"The {which} restarted with this session: variables and loaded "
+                "packages from earlier turns are gone (files on disk remain)."
+            )
         blocks: list[MessageBlock] = [MessageBlock("System", "system", "\n".join(note))]
         for event in shown:
             content = str(event.payload.get("content") or "")
@@ -1018,7 +1027,7 @@ class TUIApp(App[None]):
 
         await self._note(
             f"Added `{entry.path}`. The agent reads, greps, writes, and edits it "
-            f"by its real absolute path in every tool (file tools, Julia, and shell)."
+            f"by its real absolute path in every tool."
         )
 
     async def _command_model(self, raw: str) -> None:
@@ -1316,6 +1325,7 @@ class TUIApp(App[None]):
 
     async def _apply_turn_result(self, result: TurnRunResult) -> None:
         await self._flush_stream()
+        await self._show_new_artifacts()  # the pictures the reply links
         self._refresh_context_status()
         self._pending_interrupts = result.interrupts
         if self._pending_interrupts:
@@ -1639,7 +1649,7 @@ class TUIApp(App[None]):
     async def _mount_welcome_if_empty(self) -> None:
         if self._log.children:
             return
-        await self._log.mount(WelcomeBlock(simulator_label=self._session_label))
+        await self._log.mount(WelcomeBlock(label=self._session_label))
         self._jump_to_latest()
 
     def _command_specs(self) -> list[SlashCommandSpec]:
@@ -1657,7 +1667,10 @@ class TUIApp(App[None]):
         cached = self._skills_cache
         now = time.monotonic()
         if cached is None or now - cached[0] > _SKILLS_FRESH_FOR:
-            skills = skill_index(self._session.simulator, user_skills=self._session.user_skills)
+            skills = skill_index(
+                plugins=collect_skill_dirs(self._host.session_plugins),
+                user_skills=self._session.user_skills,
+            )
             cached = self._skills_cache = (now, skills)
         return cached[1]
 
@@ -1678,9 +1691,67 @@ class TUIApp(App[None]):
         )
         self._jump_to_latest()
 
+    async def _command_plugins(self, arg: str) -> None:
+        action, _, target = arg.strip().partition(" ")
+        target = target.strip()
+        if action in ("add", "remove") and target:
+            # Preparing a plugin can take minutes: the chat goes on meanwhile.
+            await self._note(f"{'Adding' if action == 'add' else 'Removing'} {target}…")
+            self.run_worker(self._change_plugins(action, target), name="plugins")
+            return
+        await self._show_plugins([])
+
+    async def _change_plugins(self, action: str, target: str) -> None:
+        from makker.plugins.folder import PluginError
+
+        try:
+            await self._host.change_plugins(**{action: target})
+        except (PluginError, HostBusy) as exc:
+            lines = [f"{str(exc)[:1].upper()}{str(exc)[1:]}.", ""]
+        else:
+            lines = [f"{'Added' if action == 'add' else 'Removed'} {target}.", ""]
+        await self._show_plugins(lines)
+
+    async def _show_plugins(self, lines: list[str]) -> None:
+        from makker.plugins import listing
+
+        entries = self._host.plugin_entries
+        offers = {o.name: o for o in listing.offers(workspace_root(), entries)}
+
+        def line(name: str) -> str:
+            offer = offers.get(name)
+            about = f"{offer.label}. {offer.description}" if offer else "not found"
+            return f"- `{name}` {_clip(about, 100)}"
+
+        lines += [line(name) for name in entries] or ["None in this session."]
+        more = [name for name in offers if name not in entries]
+        if more:
+            lines += ["", "**Can be added**", *(line(name) for name in more)]
+        lines += ["", "`/plugins add <name or folder>` and `/plugins remove <name>` change them."]
+        await self._log.mount(MessageBlock("Plugins", "system", "\n".join(lines), markdown=True))
+        self._jump_to_latest()
+
+    async def _command_jobs(self, arg: str) -> None:
+        from makker.jobs.manager import describe, read_jobs, request_stop
+
+        workspace = workspace_root()
+        action, _, job_id = arg.strip().partition(" ")
+        if action == "stop" and job_id.strip():
+            found = request_stop(workspace, job_id.strip())
+            text = (
+                f"Stopping {job_id.strip()}." if found else f"There is no job `{job_id.strip()}`."
+            )
+        else:
+            jobs = read_jobs(workspace)
+            mine = self._session.session_id
+            shown = [job for job in jobs if job.running or job.session == mine]
+            text = "\n".join(f"- {describe(job, workspace)}" for job in shown) or "No jobs."
+        await self._log.mount(MessageBlock("Jobs", "system", text, markdown=True))
+        self._jump_to_latest()
+
     async def _command_skills(self, _arg: str) -> None:
         sources = skill_sources(
-            self._session.simulator,
+            plugins=collect_skill_dirs(self._host.session_plugins),
             workspace=workspace_root(),
             user_skills=self._session.user_skills,
         )

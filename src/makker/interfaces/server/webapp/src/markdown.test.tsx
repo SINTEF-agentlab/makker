@@ -1,5 +1,5 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { Markdown } from "./markdown";
 
@@ -32,6 +32,75 @@ describe("Markdown", () => {
     expect(a?.getAttribute("href")).toBe("https://example.com");
     expect(a?.getAttribute("target")).toBe("_blank");
     expect(a?.getAttribute("rel")).toContain("noopener");
+  });
+});
+
+describe("Markdown pictures", () => {
+  const src = (text: string, sessionId?: string) =>
+    render(<Markdown text={text} sessionId={sessionId} />).container.querySelector("img")?.getAttribute("src");
+
+  it("fetches a linked file through the session", () => {
+    expect(src("![rate](out/fopr.png)", "s1")).toBe("/sessions/s1/picture?path=out%2Ffopr.png");
+    expect(src("![rate](/tmp/run/fopr.png)", "s1")).toBe("/sessions/s1/picture?path=%2Ftmp%2Frun%2Ffopr.png");
+    expect(src("![rate](C:\\runs\\fopr.png)", "s1")).toBe("/sessions/s1/picture?path=C%3A%5Cruns%5Cfopr.png");
+    expect(src("![rate](file:///tmp/fopr.png)", "s1")).toBe(
+      "/sessions/s1/picture?path=file%3A%2F%2F%2Ftmp%2Ffopr.png",
+    );
+  });
+
+  it("leads a link to a file through the session, never to a missing page", () => {
+    const href = (text: string, sessionId: string | null = "s1") =>
+      render(<Markdown text={text} sessionId={sessionId} />).container.querySelector("a")?.getAttribute("href");
+    expect(href("[the fit](out/fit.png)")).toBe("/sessions/s1/picture?path=out%2Ffit.png");
+    expect(href("[the film](out/run.mp4)")).toBe("/sessions/s1/picture?path=out%2Frun.mp4");
+    expect(href("[the script](out/fit.py)")).toBe("/sessions/s1/file?path=out%2Ffit.py");
+    expect(href("[`fit.py`](/tmp/run/fit.py#L12)")).toBe("/sessions/s1/file?path=%2Ftmp%2Frun%2Ffit.py");
+    expect(href("[log](C:\\runs\\out.log)")).toBe("/sessions/s1/file?path=C%3A%5Cruns%5Cout.log");
+    expect(href("[log](file:///tmp/out.log)")).toBe("/sessions/s1/file?path=file%3A%2F%2F%2Ftmp%2Fout.log");
+    // What is not a file stays as it is.
+    expect(href("[site](https://example.com/fit.png)")).toBe("https://example.com/fit.png");
+    expect(href("[site](//example.com/a)")).toBe("//example.com/a");
+    expect(href("[mail](mailto:someone@example.com)")).toBe("mailto:someone@example.com");
+    expect(href("[above](#results)")).toBe("#results");
+    expect(href("[the script](out/fit.py)", null)).toBe("out/fit.py");
+  });
+
+  it("opens a file a link names where the session shows files", () => {
+    const open = vi.fn();
+    const { getByText } = render(
+      <Markdown text="[script](src/fit.py), [fit](out/fit%20one.png), [site](https://example.com)" sessionId="s1" onOpenFile={open} />,
+    );
+    expect(fireEvent.click(getByText("script"))).toBe(false); // taken: no new tab
+    fireEvent.click(getByText("fit"));
+    expect(open.mock.calls).toEqual([
+      ["/sessions/s1/file?path=src%2Ffit.py", "fit.py"],
+      ["/sessions/s1/picture?path=out%2Ffit%2520one.png", "fit one.png"],
+    ]);
+    // A web address, and a click that asks for a new tab, are the browser's.
+    expect(fireEvent.click(getByText("site"))).toBe(true);
+    expect(fireEvent.click(getByText("script"), { metaKey: true })).toBe(true);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a web address that ends like a session's file to the browser", () => {
+    const open = vi.fn();
+    const { getByText } = render(
+      <Markdown
+        text="[results](https://other.example/sessions/a/file?path=results.csv)"
+        sessionId="s1"
+        onOpenFile={open}
+      />,
+    );
+    expect(fireEvent.click(getByText("results"))).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("leaves a picture on the web as it is", () => {
+    expect(src("![logo](https://example.com/logo.png)", "s1")).toBe("https://example.com/logo.png");
+  });
+
+  it("leaves the link alone outside a session", () => {
+    expect(src("![rate](out/fopr.png)")).toBe("out/fopr.png");
   });
 });
 

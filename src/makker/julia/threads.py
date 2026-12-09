@@ -18,7 +18,7 @@ import os
 # A positive integer pins the count; ``auto`` uses every logical core. Unset
 # falls back to the conservative default (physical cores minus one). Julia always
 # also gets one interactive thread on top (the kernel's eval/interrupt thread);
-# see juliakernel._thread_flag.
+# see kernel._thread_flag.
 THREADS_ENV_VAR = "MAKKER_JULIA_THREADS"
 
 # HYPRE's BoomerAMG (JutulDarcy's CPR pressure preconditioner) is OpenMP-threaded
@@ -97,7 +97,7 @@ def resolve_hypre_threads() -> int:
     Defaults to physical cores minus one, capped at 8. This is enough to speed up the
     pressure solve without the slowdown HYPRE shows at high thread counts. A positive
     integer in ``MAKKER_HYPRE_THREADS`` overrides. Applied in Julia by
-    :data:`makker.simulators.warmup.HYPRE_THREADS_SETUP`.
+    :data:`makker.julia.warmup.HYPRE_THREADS_SETUP`.
     """
 
     raw = os.environ.get(HYPRE_THREADS_ENV_VAR, "").strip()

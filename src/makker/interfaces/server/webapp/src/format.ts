@@ -31,6 +31,20 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** Text as a sentence starts: its first letter capital. */
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A `%`-encoded name or path as it reads, or as written when it is not encoded. */
+export function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Round long floats to a few significant digits so a metrics grid stays readable. */
 export function fmtNum(v: unknown): string {
   return typeof v === "number" && Number.isFinite(v)

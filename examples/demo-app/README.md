@@ -8,9 +8,9 @@ agent in another application. The wire contract is documented in
 
 What it demonstrates:
 
-- **A custom simulator**, `DemoSim`, added as an adapter (not via the built-in
-  registry), with its own Julia environment.
-- **Capability composition**: a web `Capability` adds two tools and a prompt
+- **A custom simulator**, `DemoSim`, handed to each session as a `Plugin` made
+  in Python, with its own Julia environment.
+- **Plugin composition**: a web `Plugin` adds two tools and a prompt
   fragment through the extension seam.
 - **An interactive plot.** The `plot_response` tool renders a WGLMakie figure and
   exports it to self-contained interactive HTML with `Bonito.export_static`. The
@@ -36,14 +36,14 @@ and plot it"*. The interactive plot appears in the canvas on the right.
 
 - `DemoSim/` is a tiny Julia library: one function, `response(p)`, no physics.
 - `julia_env/` is the Julia environment (DemoSim, WGLMakie, Bonito).
-- `demo.py` is the whole example: the adapter, the web capability (the
+- `demo.py` is the whole example: the simulator's `Plugin`, the web plugin (the
   `plot_response` and `set_param` tools), and the server wiring.
 
 ## Extending it
 
-- Swap `DemoSim` for a real simulator: point the adapter at it and add it to the
-  Julia env.
-- Add tools, skills, or subagents by extending the `Capability` in `demo.py`, or
-  publish your own under the `makker.extensions` entry point.
+- Swap `DemoSim` for a real simulator: point the simulator's `Plugin` at it and
+  add it to the Julia env.
+- Add tools, skills, or subagents by extending the `Plugin` in `demo.py`, or
+  publish your own under the `makker.plugins` entry point.
 - Add a new canvas surface (a map, a custom chart) by registering a panel in the
   web UI; see [docs/web-ui.md](../../docs/web-ui.md).

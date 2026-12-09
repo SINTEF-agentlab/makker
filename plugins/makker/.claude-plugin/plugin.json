@@ -1,0 +1,16 @@
+{
+  "name": "makker",
+  "description": "Run simulations and other scientific computing in a Makker session: persistent Julia and Python, simulators with their guides, background jobs and live figures.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/mcp/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "scientific-computing",
+    "julia",
+    "python"
+  ]
+}

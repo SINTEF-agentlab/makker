@@ -1,0 +1,38 @@
+# The packages every Julia environment Makker makes starts with. An environment
+# without a plugin's packages is this list alone. `julia/prepared.py` resolves and
+# compiles it once on the machine and gives each project a copy; the place of
+# the Makker package is added there.
+#
+# What is on it, and why:
+# - Figures and Makker's own runtime, which the tools need. Makie is listed
+#   beside its three backends so that `using Makie` works too.
+# - The general packages the figure packages bring anyway (distributions,
+#   interpolation, quadrature, roots, special functions, static arrays,
+#   statistics, units, JSON), listed so that `using` works for them. They add
+#   nothing to install or compile.
+# - Tables (CSV, DataFrames) and automatic differentiation (ForwardDiff): 15
+#   small packages between them.
+#
+# The list stays short. A package for one kind of task (a transform, a fit, a
+# solver) is not on it: the agent adds it in the project that needs it, which
+# takes seconds.
+
+[deps]
+Bonito = "824d6782-a2ef-11e9-3a09-e5662e0c26f8"
+CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
+Interpolations = "a98d9a8b-a2ab-59e6-89dd-64a1c18fca59"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+Makker = "0d1d1ec9-c0b9-4de0-a260-d13dbbd400b2"
+QuadGK = "1fd47b50-473d-5c70-9696-f719f8f3bcdc"
+Roots = "f2b01f46-fcfa-551c-844a-d8ac1e96c665"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
+Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
+WGLMakie = "276b4fcb-3e11-5398-bf8b-a0c2d153d008"

@@ -8,16 +8,18 @@ state from one test cannot leak into the next.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
 
 from makker.julia.requirements import check_julia as _check_julia
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia, make_fake_plugin
 from makker.paths import set_state_home, set_workspace_root
+from makker.plugins.base import Plugin
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 
 load_dotenv()
 
@@ -43,6 +45,10 @@ def _reset_workspace_overrides(tmp_path: Path, monkeypatch):
     # layout use the ``workspace`` fixture which overrides these values.
     paths.set_workspace_root(tmp_path)
     paths.set_state_home(tmp_path / "state")
+    # What installed packages publish is read once per process.
+    from makker.plugins import base as plugins_base
+
+    plugins_base._published.cache_clear()
     # A command run in a test without --state-home resets the override to the
     # default, which must not be the user's own data folder.
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
@@ -55,6 +61,20 @@ def _reset_workspace_overrides(tmp_path: Path, monkeypatch):
     yield
     paths.set_workspace_root(None)
     paths.set_state_home(None)
+
+
+@pytest.fixture(scope="session")
+def matplotlib_ready() -> None:
+    """For a test that reads the output of a call that draws.
+
+    Matplotlib builds its font cache at its first import on a machine, and says
+    so on stderr when that takes long: a line such a test would find beside the
+    call's own. Built here first, with the interpreter the Python REPL of a test
+    runs on.
+    """
+    subprocess.run(
+        [sys.executable, "-c", "import matplotlib.pyplot"], capture_output=True, check=False
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -95,13 +115,13 @@ def fake_julia() -> FakeJulia:
 
 
 @pytest.fixture
-def fake_adapter(tmp_path: Path) -> SimulatorAdapter:
-    return make_fake_adapter(tmp_path)
+def fake_adapter(tmp_path: Path) -> Plugin:
+    return make_fake_plugin(tmp_path)
 
 
 @pytest.fixture
-def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: SimulatorAdapter) -> Session:
-    return Session.create(julia=fake_julia, state_root=tmp_path, simulator=fake_adapter)
+def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: Plugin) -> Session:
+    return Session.create(julia=fake_julia, state_root=tmp_path)
 
 
 @pytest.fixture
@@ -115,8 +135,7 @@ def session_with_pkg(tmp_path: Path) -> tuple[Session, FakeJulia]:
         pkgdir={"FakePkg": pkg_root},
         answers={"2 + 2": "4"},
     )
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
     return session, julia
 
 
@@ -130,3 +149,12 @@ def workspace(tmp_path: Path) -> Path:
     set_workspace_root(ws)
     set_state_home(state_home)
     return ws
+
+
+@pytest.fixture(autouse=True)
+def _no_julia_unless_asked(request: pytest.FixtureRequest, monkeypatch) -> None:
+    """A session without a simulator has a Julia REPL when the machine has
+    Julia. The default suite runs the same with and without one, so there it has
+    none unless a test asks (``julia=True``)."""
+    if "integration" not in request.keywords:
+        monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: False)

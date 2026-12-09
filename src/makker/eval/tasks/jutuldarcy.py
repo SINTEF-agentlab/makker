@@ -22,6 +22,10 @@ from makker.eval.solver import load_eval_credentials, makker_solver
 
 load_eval_credentials()
 
+# A whole case takes many calls, and every call carries the tools: 2M was
+# tight once the jobs, Python and plugin tools came (about 2k tokens a call).
+_TOKENS = 3_000_000
+
 
 @task
 def jutuldarcy() -> Task:
@@ -49,7 +53,7 @@ def jutuldarcy() -> Task:
     ]
     return Task(
         dataset=samples,
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             # A saturation is a fraction; goldens replace this once captured.
             numeric_answer(0.0, 1.0, keys=("saturation_min", "saturation_max")),
@@ -57,7 +61,7 @@ def jutuldarcy() -> Task:
             no_interpreters_via_execute(),
         ],
         time_limit=2400,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=80,
     )
 
@@ -88,7 +92,7 @@ def jutuldarcy_rate_change() -> Task:
     )
     return Task(
         dataset=[sample],
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             numeric_answer(
                 1.0, 1000.0, keys=("base_pressure", "halved_pressure"), order="decreasing"
@@ -98,7 +102,7 @@ def jutuldarcy_rate_change() -> Task:
             no_repeated_identical_calls(),
         ],
         time_limit=3000,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=100,
     )
 
@@ -140,7 +144,7 @@ def jutuldarcy_unit_conversion() -> Task:
     )
     return Task(
         dataset=[sample],
-        solver=makker_solver(simulator="jutuldarcy"),
+        solver=makker_solver(plugins=["jutuldarcy"]),
         scorer=[
             # Golden from a trusted 0.3.8 run; the tolerance absorbs solver noise but
             # is far tighter than the gap to any unconverted-permeability result.
@@ -149,7 +153,7 @@ def jutuldarcy_unit_conversion() -> Task:
             no_interpreters_via_execute(),
         ],
         time_limit=2400,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=120,
     )
 

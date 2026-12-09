@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "battmo",
+  "description": "Simulate battery cells with BattMo: cell parameters, cycling protocols, voltage and concentration curves.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "battery",
+    "julia"
+  ]
+}

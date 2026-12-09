@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from makker.agent import plot_julia_src as jl_src
+from makker.agent.job_tools import make_job_tools
 from makker.agent.plot_julia import (
     WEB_BACKENDS,
-    make_close_plots_tool,
+    make_close_julia_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
 )
+from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.julia.warmup import WarmPackage, load_statement
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
-from makker.simulators.warmup import load_statement
 from makker.trace import TraceLog
 
 
 def _session(tmp_path: Path, julia: FakeJulia) -> Session:
-    return Session.create(julia=julia, state_root=tmp_path, simulator=make_fake_adapter(tmp_path))
+    return Session.create(julia=julia, state_root=tmp_path)
 
 
 async def _call(tool, args: dict) -> str:
@@ -312,7 +315,7 @@ def _recording(tmp_path: Path) -> tuple[Session, list[str]]:
 
 async def _recapture(tool, args: dict) -> str:
     msg = await tool.ainvoke(
-        {"type": "tool_call", "name": "recapture_plot", "id": "c1", "args": args}
+        {"type": "tool_call", "name": "recapture_julia_plot", "id": "c1", "args": args}
     )
     return str(getattr(msg, "content", msg))
 
@@ -377,10 +380,7 @@ async def test_live_plot_records_its_route_as_most_recent(tmp_path: Path) -> Non
             (session.output_dir / "artifacts" / "pres.png").write_bytes(b"PNG")
         return EvalResult(output="")
 
-    adapter = make_fake_adapter(tmp_path, warm_package="MakkerFakeSim")
-    session = Session.create(
-        julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path, simulator=adapter
-    )
+    session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3, 1:3)", "slot": "pres"})
@@ -436,7 +436,43 @@ async def test_web_recapture_refusal_is_reported_without_a_backtrace(tmp_path: P
     assert jl_src.WEB_RECAPTURE_REFUSED not in result
 
 
-async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> None:
+async def test_a_plot_that_does_not_finish_answers_still_running(tmp_path: Path) -> None:
+    # A plot whose Julia does not return (a poster drawn from inside a 3D scene
+    # took more than 14 minutes) held the session until the user stopped it.
+    finish = asyncio.Event()
+
+    async def fake_eval(code: str) -> EvalResult:
+        if "CairoMakie.Makie === WGLMakie.Makie" in code:
+            return EvalResult(output="MAKKER_MAKIE_MATCH")
+        if "Bonito.Server" in code:
+            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret\n")
+        if "Bonito.route!" in code:
+            await finish.wait()
+            (session.output_dir / "artifacts" / "view.png").write_bytes(b"PNG")
+        return EvalResult(output="")
+
+    session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
+    session.jobs = Jobs(tmp_path, session_id=session.session_id, eval_wait=0.2)
+    tool = make_plot_julia_tool(session, surface="web")
+    wait = {t.name: t for t in make_job_tools(session)}["wait_job"]
+    try:
+        reply = await asyncio.wait_for(_call(tool, {"code": "viewer()", "slot": "view"}), 10)
+        assert reply.startswith("Still running after") and "eval-1: plot_julia" in reply
+        # The next Julia tool says so instead of waiting behind it.
+        assert (await _call(tool, {"code": "lines(1:3)"})).startswith(
+            "ERROR: Julia is still running eval-1"
+        )
+        finish.set()
+        done = await wait.ainvoke(
+            {"type": "tool_call", "name": "wait_job", "id": "c2", "args": {"job_id": "eval-1"}}
+        )
+        assert "served a live interactive plot" in str(done.content)
+    finally:
+        finish.set()
+        await session.jobs.aclose()
+
+
+async def test_close_julia_plots_on_web_releases_the_live_route(tmp_path: Path) -> None:
     """Closing must unroute the figure, which is what frees what it holds.
 
     The native path closes GLMakie windows, of which the web surface has none, so
@@ -444,10 +480,10 @@ async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> Non
     """
 
     session, seen = _recording(tmp_path)
-    tool = make_close_plots_tool(session, surface="web")
+    tool = make_close_julia_plots_tool(session, surface="web")
 
     await tool.ainvoke(
-        {"type": "tool_call", "name": "close_plots", "id": "c1", "args": {"slot": "pres"}}
+        {"type": "tool_call", "name": "close_julia_plots", "id": "c1", "args": {"slot": "pres"}}
     )
     call = seen[-1]
     assert "delete_route!" in call and "/viz/pres" in call
@@ -455,15 +491,15 @@ async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> Non
     assert "MakkerPlots.close_windows" not in call
 
     # Closing everything sweeps the registry rather than naming one route.
-    await tool.ainvoke({"type": "tool_call", "name": "close_plots", "id": "c2", "args": {}})
+    await tool.ainvoke({"type": "tool_call", "name": "close_julia_plots", "id": "c2", "args": {}})
     assert "keys(Main.__MAKKER_WEB_FIGS__)" in seen[-1]
 
 
-async def test_close_plots_on_tui_still_closes_native_windows(tmp_path: Path) -> None:
+async def test_close_julia_plots_on_tui_still_closes_native_windows(tmp_path: Path) -> None:
     session, seen = _recording(tmp_path)
-    tool = make_close_plots_tool(session)  # default surface = tui
+    tool = make_close_julia_plots_tool(session)  # default surface = tui
 
-    await tool.ainvoke({"type": "tool_call", "name": "close_plots", "id": "c1", "args": {}})
+    await tool.ainvoke({"type": "tool_call", "name": "close_julia_plots", "id": "c1", "args": {}})
     assert "MakkerPlots.close_windows" in seen[-1]
 
 
@@ -492,10 +528,8 @@ async def test_web_surface_loads_the_warm_package_before_it_serves(tmp_path: Pat
             return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
         return EvalResult(output="")
 
-    adapter = make_fake_adapter(tmp_path, warm_package="MakkerFakeSim")
-    session = Session.create(
-        julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path, simulator=adapter
-    )
+    session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
+    session.warm = WarmPackage("MakkerFakeSim", "FakePkg")  # as the start makes it
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3, 1:3)", "slot": "pres"})

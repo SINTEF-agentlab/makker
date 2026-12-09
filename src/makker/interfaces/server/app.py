@@ -18,18 +18,28 @@ from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from makker.interfaces.server import live, stream
 from makker.interfaces.server.access import OriginGuard, TokenGuard
 from makker.interfaces.server.deps import ServerDefaults
 from makker.interfaces.server.manager import SessionManager
-from makker.interfaces.server.routes import artifacts, models, sessions, skills, update
+from makker.interfaces.server.routes import (
+    artifacts,
+    jobs,
+    models,
+    plugins,
+    projects,
+    sessions,
+    skills,
+    update,
+)
 from makker.interfaces.server.routes import mcp as mcp_routes
 from makker.interfaces.server.updates import Updater
 from makker.interfaces.server.urls import normalize_base_path, public_url
+from makker.workspace import WorkspaceConfigError
 
 # The web UI ships pre-built next to this module: ``web_dist`` is the Vite build of
 # ``webapp/`` (the React app), committed and shipped so an install needs no Node.
@@ -65,7 +75,6 @@ def create_app(
     manager: SessionManager | None = None,
     *,
     ui: bool = True,
-    default_sim: str | None = None,
     default_approval_mode: str | None = None,
     default_model: str | None = None,
     julia_project: Path | None = None,
@@ -110,6 +119,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
+        # The server is leaving: a build that is still going leaves with it.
+        from makker.julia.run import stop_running
+
+        stop_running()
         await manager.aclose()
 
     app = FastAPI(
@@ -125,12 +138,7 @@ def create_app(
         # Embedded or under test: report updates, but never run one.
         updater = Updater(workspace_root(), local=False)
     app.state.updater = updater
-    app.state.defaults = ServerDefaults(
-        sim=default_sim,
-        model=default_model,
-        approval_mode=default_approval_mode,
-        julia_project=julia_project,
-    )
+    app.state.defaults = ServerDefaults(model=default_model, approval_mode=default_approval_mode)
     # Only those with the token, and only from this server's own pages, may drive
     # it; see interfaces/server/access.py. ``local_only`` (a server for this
     # computer only) also checks Host. Without a token (tests, an embedding host
@@ -149,7 +157,24 @@ def create_app(
         )
     app.add_middleware(OriginGuard, local_only=local_only, allowed_origins=allowed_origins)
 
-    for group in (models, update, sessions, artifacts, skills, mcp_routes, live, stream):
+    @app.exception_handler(WorkspaceConfigError)
+    async def unreadable_config(_request: Request, exc: WorkspaceConfigError) -> JSONResponse:
+        """A project's config that cannot be read: the line a command prints."""
+        return JSONResponse(status_code=400, content={"detail": f"{exc}."})
+
+    for group in (
+        models,
+        update,
+        sessions,
+        artifacts,
+        skills,
+        plugins,
+        projects,
+        mcp_routes,
+        jobs,
+        live,
+        stream,
+    ):
         app.include_router(group.router)
 
     # The bundled web UI is mounted last so the API routes above take precedence.

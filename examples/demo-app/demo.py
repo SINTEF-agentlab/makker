@@ -1,12 +1,12 @@
-"""A minimal Makker extension, end to end.
+"""A minimal Makker plugin, end to end.
 
-This example wires a custom simulator and tools into the agent to show the
-extension seam in one place: a toy library (``DemoSim``) added as a simulator, and
-a web ``Capability`` that adds two tools, an interactive WGLMakie plot served as
-self-contained HTML (the non-trivial bit) and a UI action. Everything is added
-through the extension seam rather than the built-in registry, so it doubles as a
-template for adding a simulator and tools of your own, or for embedding the agent
-in another application.
+This example wires a toy library and tools into the agent to show the
+extension seam in one place: a ``Plugin`` that brings the Julia package
+``DemoSim``, and a web ``Plugin`` that adds two tools, an interactive WGLMakie
+plot served as self-contained HTML (the non-trivial bit) and a UI action. Both
+are made here and handed to each session, so it doubles as a template for
+adding a package and tools of your own, or for embedding the agent in another
+application.
 
 It serves the bundled web UI, so the interactive plot lands in the canvas and the
 UI action shows as a note (a host app can consume it instead through
@@ -23,12 +23,10 @@ from uuid import uuid4
 
 from langchain_core.tools import tool
 
-from makker.agent.capabilities import Capability
+from makker.julia import prepared
+from makker.plugins.base import JuliaPackages, Plugin
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
-from makker.simulators.env_setup import prepare_workspace_env
 from makker.trace import schema
-from makker.workspace import resolve_julia_project
 
 DEMO_DIR = Path(__file__).resolve().parent
 JULIA_ENV = DEMO_DIR / "julia_env"
@@ -43,13 +41,11 @@ _PROMPT_FRAGMENT = (
     "user can also move that control themselves, which you will be told about."
 )
 
-DEMO_ADAPTER = SimulatorAdapter(
+DEMO_PLUGIN = Plugin(
     name="demo",
-    display_name="DemoSim",
-    module_dir=DEMO_DIR,
-    package_imports=("DemoSim",),
-    primary_package="DemoSim",
-    domain_hints="A toy example simulator exposing one function, DemoSim.response(p).",
+    title="DemoSim",
+    hints="A toy example simulator exposing one function, DemoSim.response(p).",
+    julia=JuliaPackages(env=JULIA_ENV, imports=("DemoSim",), package="DemoSim"),
 )
 
 
@@ -97,12 +93,12 @@ def _export_snippet(p: float, target: Path) -> str:
     )
 
 
-def demo_capability() -> Capability:
-    """The web capability for the demo: an interactive-plot tool and a UI control."""
-    return Capability(
+def demo_plugin() -> Plugin:
+    """The web plugin for the demo: an interactive-plot tool and a UI control."""
+    return Plugin(
         name="demosim-web",
         tools=(_make_set_param_tool, _make_plot_tool),
-        prompt_fragment=_PROMPT_FRAGMENT,
+        hints=_PROMPT_FRAGMENT,
         surfaces=("web",),
     )
 
@@ -119,39 +115,31 @@ def create_demo_app(token: str | None = None):
 
     WORKSPACE.mkdir(exist_ok=True)
 
-    async def host_factory(
-        *, sim, model, approval_mode, workspace=None, resume, session_id, extensions=()
-    ):
-        # The demo always runs DemoSim from its own prepared env, ignoring the
-        # requested simulator/workspace; a real deployment would honour them.
+    async def host_factory(*, model, approval_mode, workspace=None, resume, session_id, plugins=()):
+        # The demo always runs DemoSim in its own folder, ignoring the requested
+        # workspace; a real deployment would honour it.
         return await SessionHost.start(
-            simulator=DEMO_ADAPTER,
             model=model,
             approval_mode=approval_mode,
             workspace=WORKSPACE,
-            prepare_env=False,
             surface="web",
-            extensions=[demo_capability(), *extensions],
+            plugins=[DEMO_PLUGIN, demo_plugin(), *plugins],
             resume=resume,
             session_id=session_id,
         )
 
-    # Serve the bundled web UI; every session runs DemoSim, so the server is bound
-    # to a single "demo" simulator. The interactive plot the agent produces is
-    # pinned in the canvas, and a `set_param` UI action shows as a note.
-    return create_app(SessionManager(host_factory=host_factory), default_sim="demo", token=token)
+    # Serve the bundled web UI; every session has DemoSim. The interactive plot
+    # the agent produces is pinned in the canvas, and a `set_param` UI action
+    # shows as a note.
+    return create_app(SessionManager(host_factory=host_factory), token=token)
 
 
 def ensure_env() -> None:
-    """Prepare the demo's workspace Julia env without touching the template."""
+    """Make the demo's Julia environment: a copy of DemoSim's, prepared on this
+    machine the first time."""
 
     print("Preparing the demo Julia env (this can take a while)...")
-    prepare_workspace_env(
-        DEMO_ADAPTER,
-        workspace=WORKSPACE,
-        julia_project=resolve_julia_project(WORKSPACE),
-        sim_name=DEMO_ADAPTER.name,
-    )
+    prepared.project_env(WORKSPACE, [DEMO_PLUGIN])
 
 
 def main() -> int:

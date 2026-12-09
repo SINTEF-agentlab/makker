@@ -1,0 +1,46 @@
+{
+  "name": "makker",
+  "owner": {
+    "name": "SINTEF"
+  },
+  "metadata": {
+    "description": "Makker, an AI agent for computational science, as plugins for other agents."
+  },
+  "plugins": [
+    {
+      "name": "makker",
+      "source": "./plugins/makker",
+      "description": "Run simulations and other scientific computing in a Makker session: persistent Julia and Python, simulators with their guides, background jobs and live figures."
+    },
+    {
+      "name": "reservoir",
+      "source": "./src/makker/plugins/bundled/reservoir",
+      "description": "Reservoir simulation with JutulDarcy and OPM Flow together: Eclipse-format decks, and one case in both simulators."
+    },
+    {
+      "name": "jutuldarcy",
+      "source": "./src/makker/plugins/bundled/jutuldarcy",
+      "description": "Simulate flow in porous media with JutulDarcy: build or load a reservoir model, run it and show the results in 3D."
+    },
+    {
+      "name": "opm",
+      "source": "./src/makker/plugins/bundled/opm",
+      "description": "Run the OPM Flow reservoir simulator on Eclipse-format decks, read its results and show them in 3D."
+    },
+    {
+      "name": "battmo",
+      "source": "./src/makker/plugins/bundled/battmo",
+      "description": "Simulate battery cells with BattMo: cell parameters, cycling protocols, voltage and concentration curves."
+    },
+    {
+      "name": "fimbul",
+      "source": "./src/makker/plugins/bundled/fimbul",
+      "description": "Simulate geothermal systems with Fimbul: doublets, heat storage and borehole heat exchangers."
+    },
+    {
+      "name": "mocca",
+      "source": "./src/makker/plugins/bundled/mocca",
+      "description": "Simulate adsorption-based CO2 capture with Mocca: breakthrough columns and swing-adsorption cycles."
+    }
+  ]
+}

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 from collections.abc import Iterable
 from copy import deepcopy
 from enum import StrEnum
@@ -21,15 +20,17 @@ from typing import Any, Protocol
 from langchain.agents.middleware import InterruptOnConfig
 
 from makker.mcp_servers import safe_server_name, server_of, split_tool_name
-from makker.paths import resolve_in_workspace
+from makker.paths import resolve_in_workspace, write_json
 
 # Tools that require human approval. Action name → human-readable description
 # shown in the approval card. All entries use approve/reject only.
 _APPROVAL_TOOLS: dict[str, str] = {
     "execute": "Run a shell command in the workspace.",
+    "start_job": "Start a shell command as a background job.",
     "write_file": "Write a file.",
     "edit_file": "Edit a file.",
     "delete": "Delete a file or directory (directories go recursively).",
+    "add_plugin": "Add a plugin to this session and to the project.",
 }
 
 # The only calls "accept edits" and "always allow" wave through, and only when
@@ -218,9 +219,7 @@ class ApprovalPolicy:
             if not self._frozen:
                 self._store.unlink(missing_ok=True)
                 return
-            partial = self._store.with_name(self._store.name + ".tmp")
-            partial.write_text(json.dumps(self._frozen), encoding="utf-8")
-            os.replace(partial, self._store)
+            write_json(self._store, self._frozen)
 
     def approves(self, interrupts: Iterable[SupportsInterrupt]) -> bool:
         """Whether every action of these pending interrupts is now allowed.

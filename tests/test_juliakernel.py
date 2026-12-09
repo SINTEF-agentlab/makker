@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 
-from makker.juliakernel import JuliaKernel, KernelConfig, OutputChunk
-from makker.juliakernel.connection import KernelConnection
-from makker.juliakernel.kernel import (
+from makker.julia.session import FIGURES_JL
+from makker.kernel import JuliaKernel, KernelConfig, OutputChunk
+from makker.kernel.connection import KernelConnection
+from makker.kernel.kernel import (
     JuliaStartupError,
     _keep_previous_log,
     _thread_flag,
@@ -55,6 +56,13 @@ def test_build_launch_assembles_flags(tmp_path: Path) -> None:
     assert any(a.endswith("server.jl") for a in args)
     assert env["DISPLAY"] == ":7"
     assert "JK_TOKEN" in env
+
+
+def test_build_launch_names_the_files_the_session_starts_with(tmp_path: Path) -> None:
+    kernel = JuliaKernel(KernelConfig(load=(tmp_path / "one.jl", tmp_path / "two.jl")))
+    _command, args, _env = kernel._build_launch(54321)
+    # After the port, where the server reads them.
+    assert args[-3:] == ["54321", str(tmp_path / "one.jl"), str(tmp_path / "two.jl")]
 
 
 def test_build_launch_leaves_out_removed_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,13 +278,24 @@ async def test_connection_poisons_waiters_when_the_socket_closes() -> None:
 @pytest.mark.integration
 @needs_julia
 async def test_relative_include_resolves_in_workspace(tmp_path: Path) -> None:
-    # A file written to the workspace must be `include`-able by its relative name;
-    # without the rewrite, Julia resolves it next to the kernel's own source file.
+    # A file written to the workspace must be `include`-able by its relative name,
+    # not looked for next to the kernel's own source file: also from code the
+    # eval parses itself (as plot_julia's does), and a file included from another
+    # is looked for next to that one, as Julia does.
     (tmp_path / "snippet.jl").write_text('println("loaded snippet")\n')
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "outer.jl").write_text('include("inner.jl")\n')
+    (tmp_path / "sub" / "inner.jl").write_text('println("loaded inner")\n')
     async with JuliaKernel(KernelConfig(cwd=tmp_path)) as k:
         r = await k.eval('include("snippet.jl")')
         assert r.error is None, r.error
         assert "loaded snippet" in r.output
+        r = await k.eval('Core.eval(Main, Meta.parseall("include(\\"snippet.jl\\")"))')
+        assert r.error is None, r.error
+        assert "loaded snippet" in r.output
+        r = await k.eval('include("sub/outer.jl")')
+        assert r.error is None, r.error
+        assert "loaded inner" in r.output
 
 
 @pytest.mark.integration
@@ -316,6 +335,17 @@ async def test_eval_persistence_streaming_and_error() -> None:
         assert chunks, "expected live output chunks"
         assert any("tick" in c.text for c in chunks if c.stream == "stdout")
         assert r.output == "tick 1\ntick 2\ntick 3\ntick 4"
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_a_loop_at_top_level_assigns_to_the_sessions_variables() -> None:
+    """As at the Julia prompt; without it the loop below is an UndefVarError."""
+    async with JuliaKernel(KernelConfig()) as k:
+        r = await k.eval("total = 0\nfor i in 1:4\n    total += i\nend\ntotal")
+        assert r.error is None, r.error
+        assert r.output == "10"
+        assert (await k.eval("module M; x = 1; end; M.x")).output == "1"
 
 
 @pytest.mark.integration
@@ -625,7 +655,7 @@ async def test_an_interrupt_that_comes_early_or_late_is_handled() -> None:
 
 _ORPHAN_PARENT = """
 import asyncio, sys
-from makker.juliakernel import JuliaKernel, KernelConfig
+from makker.kernel import JuliaKernel, KernelConfig
 
 async def main():
     async with JuliaKernel(KernelConfig()) as k:
@@ -760,3 +790,108 @@ async def test_killed_process_surfaces_as_error_not_a_hang(tmp_path: Path) -> No
         with pytest.raises(RuntimeError) as later:
             await k.eval("1 + 1")
         assert ("SIGKILL" in str(later.value)) or ("exit code" in str(later.value))
+
+
+# ---- after an eval, and what the code displays ------------------------------
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_code_can_ask_to_be_called_after_each_eval() -> None:
+    async with JuliaKernel() as k:
+        await k.eval("seen = Any[]; push!(AFTER_EVAL, v -> push!(seen, v)); nothing")
+        await k.eval("x = 1")
+        await k.eval("x + 41")
+        await k.eval('error("no")')
+        # Each eval's hook is given its value, and nothing for one that threw.
+        assert (await k.eval("repr(seen[1:4])")).value_repr == '"Any[nothing, 1, 42, nothing]"'
+
+        # What a hook prints belongs to the eval it ran after, and one that
+        # fails says so there without ending the session.
+        await k.eval(
+            'empty!(AFTER_EVAL); push!(AFTER_EVAL, v -> println("after ", v), v -> error("broke"))'
+        )
+        r = await k.eval('println("in"); 7')
+        assert r.error is None and r.value_repr == "7"
+        assert r.stdout == "in\nafter 7" and "broke" in r.stderr
+        await k.eval("empty!(AFTER_EVAL)")
+        assert (await k.eval("x")).output == "1"
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_an_interrupt_reaches_a_hook_that_takes_long() -> None:
+    async with JuliaKernel() as k:
+        await k.eval("push!(AFTER_EVAL, v -> v == 1 && sleep(60)); nothing")
+        task = asyncio.create_task(k.eval("1"))
+        await asyncio.sleep(1.0)
+        await k.interrupt()
+        assert (await asyncio.wait_for(task, timeout=15)).interrupted
+        assert (await k.eval("21 * 2")).output == "42"  # the session lives on
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_what_the_code_displays_as_text_is_in_its_output() -> None:
+    async with JuliaKernel() as k:
+        r = await k.eval("display([1, 2]); 3")
+        assert "2-element Vector{Int64}" in r.stdout and r.value_repr == "3"
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_the_files_named_at_launch_are_in_every_fresh_session(tmp_path: Path) -> None:
+    start, broken, log = tmp_path / "start.jl", tmp_path / "broken.jl", tmp_path / "julia.log"
+    start.write_text("at_start = 41\n", encoding="utf-8")
+    broken.write_text('error("not this one")\n', encoding="utf-8")
+    async with JuliaKernel(KernelConfig(load=(broken, start), stderr_file=log)) as k:
+        assert (await k.eval("at_start + 1")).value_repr == "42"
+        # One that fails is left out, and the startup log says so.
+        assert "not this one" in log.read_text(encoding="utf-8")
+        await k.reset()
+        assert (await k.eval("at_start")).value_repr == "41"
+
+
+# What Makker's figures file needs of a value is that it can be written as a
+# PNG, so a type of our own stands in for a plotting package here.
+_PICTURE = """
+struct Picture end
+Base.show(io::IO, ::MIME"image/png", ::Picture) = write(io, "a picture")
+"""
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_a_picture_the_code_displays_or_ends_with_is_saved(tmp_path: Path) -> None:
+    figures = tmp_path / "figures"
+
+    def saved() -> list[Path]:
+        return sorted(figures.glob("*.png"))
+
+    config = KernelConfig(load=(FIGURES_JL,), env={"MAKKER_FIGURES": str(figures)})
+    async with JuliaKernel(config) as k:
+        assert (await k.eval(_PICTURE)).error is None and saved() == []
+        await k.eval("Picture()")
+        assert [file.read_bytes() for file in saved()] == [b"a picture"]
+        # Displayed, it is saved then; what is no picture is text as before.
+        r = await k.eval("display(Picture()); display([1, 2]); 3")
+        assert len(saved()) == 2 and "2-element Vector{Int64}" in r.stdout
+        # Displayed and then the call's value: one picture.
+        await k.eval("p = Picture(); display(p); p")
+        assert len(saved()) == 3
+        # Code that shows its own figure says so, for the eval it is in.
+        await k.eval("MakkerFigures.QUIET[] = true; display(Picture()); Picture()")
+        assert len(saved()) == 3
+        await k.eval("Picture()")
+        assert len(saved()) == 4
+        # In the order made, and nothing half written is among them.
+        assert saved() == sorted(saved(), key=lambda file: file.stat().st_mtime_ns)
+        assert list((figures / "part").iterdir()) == []
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_without_a_folder_for_figures_the_session_is_as_it_was() -> None:
+    async with JuliaKernel(KernelConfig(load=(FIGURES_JL,))) as k:
+        r = await k.eval("(length(AFTER_EVAL), length(Base.Multimedia.displays))")
+        assert r.value_repr == "(0, 1)"

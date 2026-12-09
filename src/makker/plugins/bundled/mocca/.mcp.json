@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "makker": {
+      "type": "stdio",
+      "command": "makker",
+      "args": [
+        "mcp",
+        "serve"
+      ]
+    }
+  }
+}

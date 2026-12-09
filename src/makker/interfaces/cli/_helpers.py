@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from makker.paths import set_state_home, set_workspace_root
-from makker.simulators import registry
+from makker.paths import set_state_home, set_workspace_root, workspace_root
+from makker.plugins import environments, listing
 
 
 def add_session_flags(parser: argparse.ArgumentParser) -> None:
@@ -18,7 +19,7 @@ def add_session_flags(parser: argparse.ArgumentParser) -> None:
     throwaway memory. They mean the same thing whether a session is launched by
     ``run``/``tui`` (one session) or ``web`` (the default for the server's
     sessions), so they live here once rather than being duplicated per command.
-    The simulator, resume/continue, and approval flags are command-specific and
+    The plugin, resume/continue, and approval flags are command-specific and
     stay with their parsers.
     """
     from makker.models import DEFAULT_MODEL, MODEL_ENV_VAR
@@ -108,8 +109,8 @@ def add_sysimage_flags(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         default=None,
         help=(
-            "Start from this folder's Julia system image, refusing to start if it "
-            "is missing or out of date. Precedence: this flag > the folder's "
+            "Start from this folder's Julia system image; Julia starts without it, "
+            "and says why, when it is missing or out of date. Precedence: this flag > the folder's "
             f"[julia] sysimage > ${SYSIMAGE_ENV_VAR} > off."
         ),
     )
@@ -169,65 +170,81 @@ def apply_workspace_flags(args: argparse.Namespace) -> None:
     load_user_credentials()
 
 
-def known_packages_map() -> dict[str, str]:
-    return {registry.get(name).primary_package: name for name in registry.names()}
+# What `--plugin` means, said the same on every command that takes it.
+PLUGIN_HELP = (
+    "A plugin to put on the project's list, as `makker plugins add` does (e.g. "
+    "jutuldarcy). Repeat it for more; `makker plugins` lists them."
+)
 
 
-def folder_simulator(name: str | None, ws: Path) -> str | None:
-    """The simulator for folder ``ws``: ``name`` if one is asked for, else the
-    folder's saved choice, else the one whose package its ``Project.toml`` uses."""
-    from makker.workspace import auto_detect_simulator, load_workspace_config
-
-    return (
-        name
-        or load_workspace_config(ws).simulator
-        or auto_detect_simulator(known_packages_map(), ws)
+def add_plugin_flags(parser: argparse.ArgumentParser, help: str = PLUGIN_HELP) -> None:
+    """``--plugin NAME``, repeatable, into ``args.plugins``; ``--sim`` is its
+    earlier name, kept working."""
+    parser.add_argument(
+        "--plugin", action="append", dest="plugins", default=None, metavar="NAME", help=help
     )
+    parser.add_argument("--sim", action="append", dest="plugins", help=argparse.SUPPRESS)
 
 
-def remember_simulator(name: str, ws: Path) -> None:
-    """Save ``name`` as folder ``ws``'s simulator, so a later launch there needs no flag."""
-    import contextlib
-    from dataclasses import replace
+def typed_plugin(typed: str, workspace: Path) -> str:
+    """A plugin as it was typed on a command line. A folder is named from the
+    shell's folder, not the workspace's, so it is given by its full path. A
+    name that can be used in the project stays a name, also beside a folder
+    called the same."""
+    from makker.plugins.folder import available, is_path
 
-    from makker.workspace import load_workspace_config, write_workspace_config
-
-    config = load_workspace_config(ws)
-    if config.simulator != name:
-        with contextlib.suppress(OSError):
-            write_workspace_config(replace(config, simulator=name), workspace=ws)
+    if is_path(typed) or (Path(typed).is_dir() and typed not in available(workspace)):
+        return str(Path(typed).expanduser().resolve())
+    return typed
 
 
-def env_versions_ok(adapter: Any, ws: Path, julia_project: Path | None, sim: str) -> bool:
-    """Refuse an outdated workspace env, offering to update it from a terminal.
+def named_plugins(args: argparse.Namespace) -> list[str]:
+    """The plugins ``--plugin`` named, each once, in order."""
+    named = getattr(args, "plugins", None) or ()
+    return list(dict.fromkeys(typed_plugin(n, workspace_root()) for n in named))
 
-    An env passed with ``--julia-project`` is the user's and is not checked. When
-    the launch is interactive the user can update it in place and carry on;
-    otherwise the error names the commands to run. An env newer than this install
-    was made for runs, with a note.
-    """
-    if julia_project is not None:
-        return True
-    from makker.interfaces.cli.upgrade import _ask, decide_sysimage, upgrade_workspace
-    from makker.simulators.env_setup import (
-        EnvSetupError,
-        check_env_versions,
-        newer_simulator_note,
-    )
-    from makker.workspace import resolve_julia_project
 
-    project = resolve_julia_project(ws)
+def put_named_plugins(args: argparse.Namespace, ws: Path) -> bool:
+    """Put the plugins ``--plugin`` named on the project's list. ``False``,
+    said on stderr, where one names nothing."""
+    from makker.plugins.folder import PluginError
+
     try:
-        check_env_versions(adapter, ws, project, sim)
-        note = newer_simulator_note(adapter, ws, project)
-        if note:
-            print(f"note: {note}", file=sys.stderr)
-        return True
-    except EnvSetupError as exc:
+        listing.put_on(ws, named_plugins(args))
+    except PluginError as exc:
         print(f"error: {exc}", file=sys.stderr)
-    if not (sys.stdin.isatty() and sys.stderr.isatty()):
         return False
-    if not _ask("Update it now? This takes several minutes. [Y/n] "):
-        return False
-    rebuild_image = decide_sysimage(ws, interactive=True)
-    return upgrade_workspace(adapter, ws, project, sim, sysimage=rebuild_image)
+    return True
+
+
+def not_a_project(ws: Path) -> str | None:
+    """Why no session starts in ``ws``, or ``None`` when one does.
+
+    Any folder starts a session, with or without a config. The home folder and
+    the root of a drive are the exception: a terminal opens there, and a session
+    there would have every file of the user as its workspace. One that was made
+    a project on purpose (it has a config) is used like any other.
+    """
+    from makker.workspace import workspace_config_path
+
+    folder = ws.resolve()
+    if folder not in (Path.home().resolve(), Path(folder.anchor)):
+        return None
+    if workspace_config_path(folder).exists():
+        return None
+    where = "your home folder" if folder == Path.home().resolve() else f"{folder}"
+    return (
+        f"Makker works in a project folder, and {where} is not used as one. Start it "
+        "in a folder of its own, or name one with `--workspace <folder>`."
+    )
+
+
+def env_plugins(ws: Path, entries: Sequence[str] | None = None) -> list:
+    """The plugins whose Julia packages the environment of the project in
+    ``ws`` is made with: the installed ones and those its list names
+    (``entries``, else the project's)."""
+    from makker.plugins.base import discover_plugins
+
+    if entries is None:
+        entries = listing.project_list(ws)
+    return environments.of_project(entries, ws, discover_plugins())

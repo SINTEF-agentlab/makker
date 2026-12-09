@@ -40,9 +40,9 @@ from makker.paths import state_home
 # model has no metered cost, so it is priced against a hosted reference (OpenRouter)
 # to keep the cost column comparable. Update deliberately when providers reprice, and
 # bump PRICES_AS_OF with it.
-PRICES_AS_OF = "2026-12-01"
+PRICES_AS_OF = "2026-12-08"
 PRICES: dict[str, dict[str, float]] = {
-    # OpenRouter's list prices on 2026-12-01.
+    # OpenRouter's list prices, the same on 2026-12-01 and 2026-12-08.
     "gpt-6-luna": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "gpt-6.2-sol": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
@@ -50,6 +50,9 @@ PRICES: dict[str, dict[str, float]] = {
     "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cache_read": 0.075, "cache_write": 0.0},
     "kimi-k3.1-pro": {"input": 0.253, "output": 8.80, "cache_read": 0.18, "cache_write": 0.0},
     "qwen4-max": {"input": 1.425, "output": 4.275, "cache_read": 0.071, "cache_write": 0.0},
+    "minimax-m4": {"input": 0.80, "output": 3.10, "cache_read": 0.05, "cache_write": 0.0},
+    # Self-hosted via Ollama, priced against OpenRouter's qwen/qwen4-35b-a3b.
+    "qwen4:35b-a3b": {"input": 0.06, "output": 0.36, "cache_read": 0.06, "cache_write": 0.0},
     # Self-hosted via Ollama, priced against OpenRouter's qwen/qwen3.8-27b.
     "qwen3.8:27b": {"input": 0.06, "output": 1.96, "cache_read": 0.06, "cache_write": 0.0},
     # Prices as of 2026-06-15, for the models of the earlier snapshot.
@@ -74,7 +77,7 @@ class SampleRecord:
     run: str  # log timestamp prefix, identifies the run batch
     task: str
     sample: str
-    simulator: str
+    plugins: str  # the plugins the sample names, comma-separated; "" for none
     model: str
     verdict: str  # pass | fail | infra
     category: str  # pass | answer | mechanism | budget | infra
@@ -153,11 +156,23 @@ def _dedupe(records: list[SampleRecord]) -> list[SampleRecord]:
 
 def load_records(path: Path) -> list[SampleRecord]:
     """Load records previously written with ``--json`` (one JSON object per line)."""
-    return [
-        SampleRecord(**json.loads(line))
-        for line in Path(path).read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    records = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            data = json.loads(line)
+            if "simulator" in data:  # written before plugins
+                data["plugins"] = data.pop("simulator")
+            records.append(SampleRecord(**data))
+    return records
+
+
+def _plugins_of(metadata: dict) -> str:
+    """The plugins a sample names, as a record keeps them, or the simulator of a
+    sample written before plugins."""
+    plugins = metadata.get("plugins")
+    if isinstance(plugins, list) and plugins:
+        return ", ".join(str(name) for name in plugins)
+    return str(metadata.get("simulator") or "")
 
 
 def collect(prefixes: str | list[str], log_dir: Path | None = None) -> list[SampleRecord]:
@@ -203,7 +218,7 @@ def collect(prefixes: str | list[str], log_dir: Path | None = None) -> list[Samp
                 run=run,
                 task=log.eval.task.split("/")[-1],
                 sample=str(s.id),
-                simulator=str((s.metadata or {}).get("simulator", "")),
+                plugins=_plugins_of(s.metadata or {}),
                 model=log.eval.model,
                 verdict=verdict,
                 category=category,
@@ -386,16 +401,16 @@ def render_markdown(records: list[SampleRecord]) -> str:
         )
     w("\n")
 
-    # Aggregations: by suite and by simulator.
+    # Aggregations: by suite and by plugins.
     w("## By suite\n\n")
     suites = sorted({_suite(r.task) for r in records})
     _matrix(w, records, models, short, lambda r: _suite(r.task), "Suite", suites)
 
-    w("## By simulator\n\n")
-    w("Cross-cut of the same samples by the simulator they exercise ")
-    w("(`general` = sim-agnostic tasks like canary, calibration, plotting).\n\n")
-    sims = sorted({(r.simulator or "general") for r in records})
-    _matrix(w, records, models, short, lambda r: r.simulator or "general", "Simulator", sims)
+    w("## By plugins\n\n")
+    w("Cross-cut of the same samples by the plugins they exercise ")
+    w("(`general` = tasks that name none, like canary, calibration, plotting).\n\n")
+    groups = sorted({(r.plugins or "general") for r in records})
+    _matrix(w, records, models, short, lambda r: r.plugins or "general", "Plugins", groups)
 
     # Full detail, folded away: one row per (sample, model) aggregated across
     # runs. markdown="1" lets md_in_html parse the table inside the raw
@@ -405,7 +420,7 @@ def render_markdown(records: list[SampleRecord]) -> str:
         "<summary>All samples (pass count, tool calls, tokens, cost, wall time)</summary>\n\n"
     )
     w(
-        "| Suite | Sample | Sim | Model | Passed | Failures | "
+        "| Suite | Sample | Plugins | Model | Passed | Failures | "
         "Tool calls | Input | Output | Cost | Wall |\n"
     )
     w("|---|---|---|---|---|---|---|---|---|---|---|\n")
@@ -438,7 +453,7 @@ def render_markdown(records: list[SampleRecord]) -> str:
         cost = f"${cost_run:.2f}" if cost_run is not None else "—"
         wall = f"{wall_run / 60:.0f} min" if wall_run else "—"
         w(
-            f"| {_suite(task)} | `{sample}` | {rs[0].simulator or 'general'} | "
+            f"| {_suite(task)} | `{sample}` | {rs[0].plugins or 'general'} | "
             f"{short[model]} | {_frac(passed, len(done))} | {notes} | "
             f"{calls} | {input_tok} | {output_tok} | {cost} | {wall} |\n"
         )

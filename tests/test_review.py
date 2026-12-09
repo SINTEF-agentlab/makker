@@ -43,13 +43,18 @@ def test_findings_store_round_trip():
                 "case-validation",
             )
         ],
+        plugins=["jutuldarcy", "opm"],
     )
     append_report(report)
     append_report(ReviewReport("s2", "", "m", "2026", "clean", []))
     loaded = load_reports()
     assert [r.session_id for r in loaded] == ["s1", "s2"]
     assert loaded[0].findings[0].category == "validation-gap"
+    assert loaded[0].plugins == ["jutuldarcy", "opm"]
     assert loaded[1].ok is True
+    # A report stored before plugins names a simulator.
+    older = ReviewReport.from_dict({"session_id": "s3", "simulator": "battmo"})
+    assert older.plugins == ["battmo"]
 
 
 def test_load_reports_skips_malformed_lines(_state_home):
@@ -377,29 +382,35 @@ def test_find_session_by_prefix(_state_home):
     assert find_session("nope") is None
 
 
-def test_session_simulator_and_ground_truth_read_from_trace(tmp_path):
-    from makker.review.discovery import session_ground_truth, session_simulator
+def test_session_plugins_and_ground_truth_read_from_trace(tmp_path):
+    from makker.review.discovery import session_ground_truth, session_plugins
     from makker.trace import TraceLog
 
     trace = tmp_path / "trace.sqlite"
     log = TraceLog(trace)
-    log.append("session_start", {"session_id": "s", "simulator": "battmo"})
+    log.append("session_start", {"session_id": "s", "plugins": ["battmo", "opm"]})
     log.append("eval_target", {"expected": "about 203.7 bar"})
-    assert session_simulator(trace) == "battmo"
+    assert session_plugins(trace) == ["battmo", "opm"]
     assert session_ground_truth(trace) == "about 203.7 bar"
-    assert session_simulator(tmp_path / "missing.sqlite") is None
-    # A session with no eval target has no ground truth.
+    # A plugin added during the session is one it worked with too.
+    log.append("plugins", {"plugins": ["battmo", "jutuldarcy"], "added": ["jutuldarcy"]})
+    assert session_plugins(trace) == ["battmo", "opm", "jutuldarcy"]
+    assert session_plugins(tmp_path / "missing.sqlite") == []
+    # A session with no eval target has no ground truth; one recorded before
+    # plugins names its simulator.
     plain = tmp_path / "plain.sqlite"
     TraceLog(plain).append("session_start", {"simulator": "jutuldarcy"})
     assert session_ground_truth(plain) is None
+    assert session_plugins(plain) == ["jutuldarcy"]
 
 
 def test_build_user_message_includes_ground_truth():
     from makker.review.prompt import build_user_message
 
-    msg = build_user_message("trace", simulator="jutuldarcy", ground_truth="about 203.7 bar")
+    msg = build_user_message("trace", plugins=["jutuldarcy"], ground_truth="about 203.7 bar")
     assert "EVAL run" in msg and "203.7 bar" in msg
-    assert "EVAL run" not in build_user_message("trace", simulator=None)
+    assert "The session's plugins were jutuldarcy." in msg
+    assert "EVAL run" not in build_user_message("trace")
 
 
 def test_eval_review_context_combines_expected_and_verdict(tmp_path):
@@ -453,24 +464,28 @@ def test_passed_ignores_non_grade_metric_scorers():
     assert _passed({"tool_call_count": g("3")}) is False  # nothing graded
 
 
-def test_critic_prompt_is_general_and_injects_only_active_simulator_hints():
+def test_critic_prompt_is_general_and_injects_only_the_sessions_plugin_hints():
     from makker.review.prompt import SYSTEM, full_prompt
 
     low = SYSTEM.lower()
     assert "permeability" not in low and "casevalidation" not in low and "voltage" not in low
-    jd = full_prompt("t", simulator="jutuldarcy").lower()
+    jd = full_prompt("t", plugins=["jutuldarcy"]).lower()
     assert "permeability" in jd and "purities" not in jd
-    mo = full_prompt("t", simulator="mocca").lower()
+    mo = full_prompt("t", plugins=["mocca"]).lower()
     assert "purities" in mo and "permeability" not in mo
-    assert "permeability" not in full_prompt("t", simulator=None).lower()
+    assert "permeability" not in full_prompt("t").lower()
+    # Each plugin the session had brings its own.
+    both = full_prompt("t", plugins=["jutuldarcy", "mocca", "no-such-plugin"]).lower()
+    assert "permeability" in both and "purities" in both
 
 
 def test_eval_sessions_state_root_is_discoverable(_state_home):
     from makker.paths import eval_sessions_state_root
     from makker.review.discovery import discover_sessions
 
-    root = eval_sessions_state_root("jutuldarcy")
+    root = eval_sessions_state_root(["jutuldarcy"])
     assert root == _state_home / "workspaces" / "eval-jutuldarcy"
+    assert eval_sessions_state_root([]).name == "eval-general"
     # A session written under that root is found by discovery like any other.
     d = root / "sessions" / "2026-06-17-0900-eval"
     d.mkdir(parents=True)
@@ -526,13 +541,13 @@ def test_server_answers_only_its_own_page_at_localhost(_state_home):
 # ---- dashboard + export -----------------------------------------------------
 
 
-def _seed_issue_and_report(state_home, sid, finding, *, simulator=""):
+def _seed_issue_and_report(state_home, sid, finding, *, plugins=()):
     """One discoverable session with a logged review and a matching curated issue."""
     from makker.review.issues import new_issue, save_issues
 
     _make_session(state_home, "ws1", sid, title="perm run")
     report = ReviewReport(
-        sid, "perm run", "coding-agent", now_iso(), "s", [finding], simulator=simulator
+        sid, "perm run", "coding-agent", now_iso(), "s", [finding], plugins=list(plugins)
     )
     append_report(report)
     issue = new_issue(finding, report, title=None, existing={})
@@ -540,17 +555,17 @@ def _seed_issue_and_report(state_home, sid, finding, *, simulator=""):
     return issue
 
 
-def test_build_data_ranks_by_priority_and_tags_simulator(_state_home):
+def test_build_data_ranks_by_priority_and_tags_plugins(_state_home):
     from makker.review.dashboard import build_data
 
     f = Finding("validation-gap", "high", "Perm in mD", "perm=500", "convert", "case-validation")
-    _seed_issue_and_report(_state_home, "2026-06-17-1000-aaaa", f, simulator="jutuldarcy")
+    _seed_issue_and_report(_state_home, "2026-06-17-1000-aaaa", f, plugins=["jutuldarcy"])
 
     data = build_data()
     row = data["issues"][0]
     assert row["title"] == "Perm in mD"
     assert row["priority"] > 0
-    assert data["stats"]["by_simulator"] == [{"name": "jutuldarcy", "count": 1}]
+    assert data["stats"]["by_plugin"] == [{"name": "jutuldarcy", "count": 1}]
     assert row["last_session"][:10] == "2026-06-17"  # from the session, not the review
 
 

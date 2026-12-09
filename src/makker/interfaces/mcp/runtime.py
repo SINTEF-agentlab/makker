@@ -1,15 +1,16 @@
 """The session behind the MCP server, and how its tools are called.
 
-One server process is one session: one Julia kernel, one trace, one workspace.
+One server process is one session: its REPLs, one trace, one workspace.
 A client starts a server for every one of its own sessions, in whatever folder
 that is, so nothing is started until Makker is first used: a session that never
 uses it costs no Julia process.
 
 A client also cuts a call off after a while (some after a minute), and tells the
 server with the same cancel a user's stop would send. So no call holds the client
-past ``wait`` seconds: one that needs longer answers "still running", keeps going
-as a job, and ``julia_wait`` collects it. A cancel therefore only stops the
-waiting, never the work; ``julia_interrupt`` stops the work.
+past ``wait`` seconds: one that needs longer answers "still running", keeps
+going, and ``julia_wait`` collects it. A cancel therefore only stops the
+waiting, never the work; ``julia_interrupt`` stops the work. The session's own
+jobs (``start_job``) are another thing: commands that run beside the calls.
 
 A call goes through the session's own tools (``session_tools``, the list the
 bundled agent is given) and is recorded in the trace as the agent's calls are,
@@ -19,32 +20,41 @@ so a transcript or report of an MCP session reads like any other.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib
 import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from makker.agent.skills import skill_index
-from makker.interfaces.cli._helpers import folder_simulator, remember_simulator
+from makker.agent.skills import skill_sources, skills_in_use
+from makker.interfaces.cli._helpers import not_a_project
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
-from makker.interfaces.mcp.specs import GUIDE, INTERRUPT, WAIT
-from makker.juliakernel.text import render_terminal_output
-from makker.simulators import registry
+from makker.interfaces.mcp.specs import FOLDER, GUIDE, INTERRUPT, WAIT
+from makker.jobs.manager import LiveOutput, interrupted
+from makker.plugins import listing
+from makker.plugins.base import collect_skill_dirs, select_for_surface
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
 
+    from makker.plugins.base import Plugin
     from makker.session_host import SessionHost
-    from makker.simulators.base import SimulatorAdapter
 
 SURFACE = "mcp"
+
+# Session tools the server treats in a way of its own.
+JOB_WAIT = "wait_job"
+PLUGIN_TOOLS = ("add_plugin", "remove_plugin")
+# These touch no REPL, so they take no turn: a job is listed and stopped while
+# code runs.
+JOB_TOOLS = ("start_job", "list_jobs", JOB_WAIT, "stop_job")
 
 # How long a call may hold the client before it answers "still running": under
 # the strictest tool time limit seen in a client (a minute).
@@ -56,11 +66,6 @@ DEFAULT_WAIT = 45.0
 TEXT_LIMIT = 16_000
 _TEXT_HEAD = 10_000
 _TEXT_TAIL = 4_000
-
-# How much of a running job's live output is kept, and how much of it a "still
-# running" answer shows.
-_OUTPUT_KEPT = 16_000
-_OUTPUT_SHOWN = 2_000
 
 # How many finished calls wait for a `julia_wait` that may never come.
 _RESULTS_KEPT = 20
@@ -75,7 +80,13 @@ class Launch:
     """What the server runs: a folder, and how its session is set up."""
 
     workspace: Path
-    simulator: str | None = None  # as asked for; the folder's own when None
+    # The server was started in a plugin's own folder, as some clients start a
+    # plugin's server: the folder to work in is the client's model's to name.
+    unplaced: bool = False
+    plugins: tuple[str, ...] = ()  # asked for at the launch, put on the folder's list
+    # The plugin whose folder named this server in the client: the folder the
+    # session works in gets it at the first call. ``None`` once it has.
+    plugin: str | None = None
     julia_project: Path | None = None
     threads: str | None = None
     sysimage: bool | None = None
@@ -101,27 +112,17 @@ class Outcome:
     notes: list[str] = field(default_factory=list)
 
 
-class Job:
+class Call(LiveOutput):
     """One call to a session tool, from when it is made until its result is collected."""
 
     def __init__(self, number: int, tool: str) -> None:
-        self.name = f"job-{number}"
+        super().__init__()
+        self.name = f"call-{number}"
         self.tool = tool
         self.task: asyncio.Task[Outcome]
         self.started = time.monotonic()
         self.running = False  # False while it waits its turn
-        self.listeners: list[Callable[[str], None]] = []  # one per call waiting on it
-        self._output = ""
-
-    def write(self, text: str) -> None:
-        """Take a fragment of live output: keep its tail, and pass it to whoever waits."""
-        self._output = (self._output + text)[-_OUTPUT_KEPT:]
-        for listener in self.listeners:
-            listener(text)
-
-    def output(self) -> str:
-        """The end of the output so far, as a terminal would show it."""
-        return render_terminal_output(self._output).strip()[-_OUTPUT_SHOWN:]
+        self.beside = tool in JOB_TOOLS  # it takes no turn
 
     def seconds(self) -> int:
         return round(time.monotonic() - self.started)
@@ -154,18 +155,68 @@ class McpRuntime:
         self.host: SessionHost | None = None
         self._tools: dict[str, BaseTool] = {}  # the session's, once it is up
         self._startup: asyncio.Task[SessionHost] | None = None
-        self._lock = asyncio.Lock()  # one call in the session at a time
-        self._jobs: dict[str, Job] = {}  # unfinished or uncollected, oldest first
+        self._lock = asyncio.Lock()  # one call in the session at a time, but for JOB_TOOLS
+        self._calls: dict[str, Call] = {}  # unfinished or uncollected, oldest first
         self._count = 0
         self._client: str | None = None  # what the client calls itself
         # Calls the server answered itself before there was a trace to record them in.
         self._unrecorded: list[tuple[datetime, str, dict[str, Any], Outcome]] = []
+        self._plugins_wait = False  # a change of plugins that could not be applied yet
         self._pages = Pages(lambda: self.host)
 
-    def simulator(self) -> SimulatorAdapter | None:
-        """The folder's simulator, asked afresh: the user may set it while connected."""
-        name = folder_simulator(self.launch.simulator, self.launch.workspace)
-        return registry.get(name) if name in registry.names() else None
+    def entries(self) -> tuple[str, ...]:
+        """The plugin list a session here starts with, asked afresh: the user may
+        change it while connected. Those asked for at the launch are on it."""
+        entries = listing.project_list(self.launch.workspace)
+        return (*entries, *(name for name in self.launch.plugins if name not in entries))
+
+    def layers(self) -> list[Plugin]:
+        """What the session works with, as the layers its own agent would be
+        built from. Before the session is up, they are what its list names."""
+        if self.host is None:
+            return listing.layers(self.launch.workspace, self.entries())
+        return select_for_surface(self.host.session_plugins, SURFACE)
+
+    def refusal(self) -> str | None:
+        """Why no session starts in this folder, for the client's model; ``None``
+        when one does. The home folder is not used as a project."""
+        if self.launch.unplaced:
+            return (
+                "Makker does not know which folder you are working in: it was started "
+                f"from a plugin's own folder. Call `{FOLDER}` with the full path of your "
+                "folder, and the other tools work from then on."
+            )
+        if not_a_project(self.launch.workspace) is None:
+            return None
+        return (
+            f"Makker works in a project folder, and {self.launch.workspace} is not used as "
+            f"one, so this server's tools start no session. Call `{FOLDER}` with the full "
+            "path of the folder to work in."
+        )
+
+    def _open_folder(self, path: Any) -> Outcome:
+        """Work in the folder the client's model names."""
+        from makker.paths import set_workspace_root
+
+        folder = Path(str(path or "")).expanduser()
+        if not folder.is_absolute() or not folder.is_dir():
+            return Outcome(f"`path` is not the full path of a folder: {path!r}.", failed=True)
+        folder = folder.resolve()
+        if not_a_project(folder) is not None:
+            return Outcome(
+                f"Makker works in a project folder, and {folder} is not used as one.", failed=True
+            )
+        if folder == self.launch.workspace and not self.launch.unplaced:
+            return Outcome(f"Makker works in {folder}.")
+        if self._startup is not None:
+            return Outcome(
+                f"This session works in {self.launch.workspace} and stays there. A new "
+                "session of your agent can work in another folder.",
+                failed=True,
+            )
+        self.launch = replace(self.launch, workspace=folder, unplaced=False)
+        set_workspace_root(folder)  # what `--workspace` would have set
+        return Outcome(f"Makker works in {folder}.")
 
     def note_client(self, name: str | None) -> None:
         """Name the session after the client: there is no first prompt to take a title from."""
@@ -179,39 +230,54 @@ class McpRuntime:
     def start(self) -> asyncio.Task[SessionHost]:
         """Begin starting the session, unless that has begun, without waiting for it."""
         if self._startup is None:
-            specs.tool_specs()  # imported here first, not in two threads at once
+            # Imported here first, not in two threads at once.
+            specs.tool_specs(self.launch.workspace)
             self._startup = asyncio.create_task(self._start_session())
         return self._startup
 
     async def _start_session(self) -> SessionHost:
         await asyncio.to_thread(_import_agent_stack)
-        from makker.agent.tools import session_tools
-
         host = await (self._start_host or self._start_real_host)()
         host.session.base_path = self._pages.prefix
-        self._tools = {tool.name: tool for tool in session_tools(host.session, surface=SURFACE)}
+        self._bind_tools(host)
         self.host = host
         for at, name, arguments, outcome in self._unrecorded:
             self._trace_answered(name, arguments, outcome, at)
         self._unrecorded.clear()
         self._title()
-        _note("Julia is up")
+        _note("the session is up")
         return host
+
+    def _bind_tools(self, host: SessionHost) -> None:
+        """Take the session's tools as they are now: a plugin can bring a REPL."""
+        from makker.agent.tools import session_tools
+
+        self._tools = {tool.name: tool for tool in session_tools(host.session, surface=SURFACE)}
+
+    async def _apply_plugins(self, host: SessionHost) -> str | None:
+        """Give the session its plugins as they are now. There is no turn to
+        end here, so a call does it. Where that fails the call is not lost: its
+        answer says what waits, and the next call tries again."""
+        try:
+            await host.apply_plugins()
+        except Exception as exc:
+            self._plugins_wait = True
+            return (
+                "The session's plugins changed, which its tools do not have yet: "
+                f"{exc}. The next call tries again."
+            )
+        self._plugins_wait = False
+        self._bind_tools(host)
+        return None
 
     async def _start_real_host(self) -> SessionHost:
         from makker.session_host import SessionHost
 
-        launch, adapter = self.launch, self.simulator()
-        if adapter is None:
-            raise StartupFailed(
-                f"no simulator is set for {launch.workspace}. Run `makker init --sim <name>` "
-                f"there, with one of: {', '.join(registry.names())}. If that is not the "
-                "folder to work in, the server's arguments need `--workspace <folder>`."
-            )
-        remember_simulator(adapter.name, launch.workspace)
-        _note(f"starting Julia for {adapter.display_name} in {launch.workspace}")
+        launch = self.launch
+        if launch.plugins:
+            await asyncio.to_thread(listing.put_on, launch.workspace, list(launch.plugins))
+        _note(f"starting a session in {launch.workspace}")
         return await SessionHost.start(
-            simulator=adapter,
             surface=SURFACE,
             workspace=launch.workspace,
             julia_project=launch.julia_project,
@@ -238,7 +304,7 @@ class McpRuntime:
                 self._startup = None
             if isinstance(exc, StartupFailed):
                 raise
-            raise StartupFailed(f"Makker could not start its Julia session: {exc}") from exc
+            raise StartupFailed(f"Makker could not start its session: {exc}") from exc
 
     async def call(
         self,
@@ -248,31 +314,67 @@ class McpRuntime:
         on_output: Callable[[str], None] | None = None,
     ) -> Outcome:
         """Make one call, waiting at most ``wait`` seconds; ``on_output`` gets live output."""
+        if name == FOLDER:
+            return self._record(name, arguments, self._open_folder(arguments.get("path")))
+        if (refusal := self.refusal()) is not None:
+            return Outcome(refusal, failed=True)
+        self._use_named_plugin()
         if name == GUIDE:
             return self._record(name, arguments, self._guide(arguments.get("name")))
         if name == INTERRUPT:
             return self._record(name, arguments, await self._interrupt())
         if name == WAIT:
             # The oldest call whose result has not been collected.
-            job = next(iter(self._jobs.values()), None)
-            if job is None:
+            call = next(iter(self._calls.values()), None)
+            if call is None:
                 return Outcome("No call is running, and every result has been collected.")
-        elif name in specs.session_tool_names():
+        elif name in specs.session_tool_names(self.launch.workspace):
+            if name == JOB_WAIT:
+                arguments = self._within_the_wait(arguments)
             # A result nobody collected goes once enough newer ones have come.
-            finished = [job.name for job in self._jobs.values() if job.task.done()]
+            finished = [call.name for call in self._calls.values() if call.task.done()]
             for stale in finished[:-_RESULTS_KEPT]:
-                del self._jobs[stale]
+                del self._calls[stale]
             self._count += 1
-            job = Job(self._count, name)
-            job.task = asyncio.create_task(self._run(job, arguments))
-            self._jobs[job.name] = job
+            call = Call(self._count, name)
+            call.task = asyncio.create_task(self._run(call, arguments))
+            self._calls[call.name] = call
         else:
             raise UnknownTool(name)
-        outcome = await self._attend(job, on_output)
-        if name == WAIT and job.name not in self._jobs:
+        outcome = await self._attend(call, on_output)
+        if name == WAIT and call.name not in self._calls:
             # Say whose result this is: it need not be the call made last.
-            outcome.heading = f"Result of {job.name} ({job.tool}):"
+            outcome.heading = f"Result of {call.name} ({call.tool}):"
         return outcome
+
+    def _use_named_plugin(self) -> None:
+        """Put the plugin that named this server on the folder's list, as
+        ``--plugin`` does: its user installed it in their agent to work with it.
+        At the first call, not when the client connects, so a folder where
+        Makker is never used is left as it is."""
+        from makker.plugins.folder import PluginError
+
+        name, workspace = self.launch.plugin, self.launch.workspace
+        if name is None or self._startup is not None:
+            return
+        self.launch = replace(self.launch, plugin=None)
+        try:
+            entries = listing.project_list(workspace)
+            if listing.put_on(workspace, [name]) != entries:
+                _note(f"added the plugin {name} to {workspace}")
+        except (PluginError, OSError, ValueError) as exc:
+            _note(f"could not add the plugin {name}: {exc}")
+
+    def _within_the_wait(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """``wait_job``'s arguments with its own wait cut to end before the
+        client's, so the reply is how far the job is, not "still running"."""
+        try:
+            asked = float(arguments.get("seconds", self.launch.wait))
+        except (TypeError, ValueError):
+            return arguments  # the tool says what is wrong with it
+        # The reply takes time too: at least a second, more on a slow machine.
+        spare = max(1.0, 0.2 * self.launch.wait)
+        return {**arguments, "seconds": min(asked, max(0.0, self.launch.wait - spare))}
 
     def _trace_call(
         self, call_id: str, name: str, arguments: dict[str, Any], at: datetime | None = None
@@ -314,58 +416,59 @@ class McpRuntime:
             self._trace_answered(name, arguments, outcome)
         return outcome
 
-    async def _attend(self, job: Job, on_output: Callable[[str], None] | None) -> Outcome:
-        """Wait on ``job`` for at most ``wait`` seconds; its result, or how far it is.
+    async def _attend(self, call: Call, on_output: Callable[[str], None] | None) -> Outcome:
+        """Wait on ``call`` for at most ``wait`` seconds; its result, or how far it is.
 
-        ``asyncio.wait`` leaves the job running when the wait ends, or when the
-        caller is cancelled: the job is then collected by a later ``julia_wait``.
+        ``asyncio.wait`` leaves the call running when the wait ends, or when the
+        caller is cancelled: the call is then collected by a later ``julia_wait``.
         """
         if on_output is not None:
-            job.listeners.append(on_output)
+            call.listeners.append(on_output)
         try:
-            done, _ = await asyncio.wait({job.task}, timeout=self.launch.wait)
+            done, _ = await asyncio.wait({call.task}, timeout=self.launch.wait)
         finally:
             if on_output is not None:
-                job.listeners.remove(on_output)
+                call.listeners.remove(on_output)
         if not done:
-            return Outcome(self._still_running(job))
-        if self._jobs.pop(job.name, None) is None:
+            return Outcome(self._still_running(call))
+        if self._calls.pop(call.name, None) is None:
             # Two calls waited on it, and the result goes to one.
-            return Outcome(f"{job.name} ({job.tool}) finished; its result went to the other call.")
+            return Outcome(f"{call.name} ({call.tool}) finished; another call got its result.")
         try:
-            outcome = job.task.result()
+            outcome = call.task.result()
         except asyncio.CancelledError:
-            outcome = Outcome(f"{job.name} ({job.tool}) was interrupted.", failed=True)
+            outcome = Outcome(f"{call.name} ({call.tool}) was interrupted.", failed=True)
         except Exception as exc:
             outcome = Outcome(f"ERROR: {type(exc).__name__}: {exc}", failed=True)
-        if waiting := ", ".join(f"{other.name} ({other.tool})" for other in self._jobs.values()):
+        if waiting := ", ".join(f"{other.name} ({other.tool})" for other in self._calls.values()):
             outcome.notes.append(f"Not yet collected: {waiting}. `{WAIT}` returns the next.")
         return outcome
 
-    def _still_running(self, job: Job) -> str:
+    def _still_running(self, call: Call) -> str:
         if self.host is None:
             state = (
-                "Makker is still starting its Julia session. The first time in a folder "
-                "it installs the Julia environment, which takes several minutes."
+                "Makker is still starting its session. In a folder used for the first "
+                "time that can include installing its Julia environment, which takes "
+                "several minutes."
             )
-        elif not job.running:
-            ahead = next((j for j in self._jobs.values() if j.running), None)
+        elif not call.running:
+            ahead = next((j for j in self._calls.values() if j.running and not j.beside), None)
             state = "Waiting for an earlier call to finish" + (
                 f" ({ahead.name}: {ahead.tool}, {ahead.seconds()} s so far)." if ahead else "."
             )
         else:
             state = ""
-        text = f"Still running after {job.seconds()} s ({job.name}: {job.tool}). {state}".strip()
-        if output := job.output():
+        text = f"Still running after {call.seconds()} s ({call.name}: {call.tool}). {state}".strip()
+        if output := call.output():
             text += f"\n\nOutput so far:\n{output}"
         return (
             f"{text}\n\nCall `{WAIT}` to keep waiting for the result, "
             f"or `{INTERRUPT}` to stop the running code."
         )
 
-    async def _run(self, job: Job, arguments: dict[str, Any]) -> Outcome:
-        """Run ``job`` when its turn comes, recorded in the trace."""
-        async with self._lock:
+    async def _run(self, call: Call, arguments: dict[str, Any]) -> Outcome:
+        """Run ``call`` when its turn comes (a job tool's at once), recorded in the trace."""
+        async with contextlib.nullcontext() if call.beside else self._lock:
             try:
                 host = await self._session()
             except StartupFailed as exc:
@@ -375,28 +478,44 @@ class McpRuntime:
             from makker.trace.messages import content_to_str
             from makker.trace.schema import ARTIFACT
 
-            tool = self._tools[job.tool]
-            job.running = True
+            waits = None
+            if self._plugins_wait and not call.beside:
+                waits = await self._apply_plugins(host)
+            tool = self._tools.get(call.tool)
+            if tool is None:
+                return self._record(call.tool, arguments, Outcome(_lacking(call.tool), True))
+            call.running = True
             trace, call_id = host.session.trace, _call_id()
             mark = trace.max_id()
-            self._trace_call(call_id, job.tool, arguments)
-            token = tool_output_writer.set(job.write)
+            self._trace_call(call_id, call.tool, arguments)
+            token = tool_output_writer.set(call.write)
             try:
                 content, failed = await _invoke(tool, call_id, arguments)
             except asyncio.CancelledError:
-                self._trace_result(call_id, job.tool, "Interrupted.", True)
+                self._trace_result(call_id, call.tool, "Interrupted.", True)
                 raise
             finally:
                 tool_output_writer.reset(token)
-            self._trace_result(call_id, job.tool, content, failed)  # the status, as the agent's
-            # Calls take turns, so whatever was saved meanwhile is this call's.
-            artifacts = [event.payload for event in trace.events_after(mark, kinds=(ARTIFACT,))]
+            self._trace_result(call_id, call.tool, content, failed)  # the status, as the agent's
+            if call.tool in PLUGIN_TOOLS:
+                waits = await self._apply_plugins(host)
+            # Calls take turns, so whatever was saved meanwhile is this call's; one
+            # that took no turn saves nothing.
+            saved_since = () if call.beside else trace.events_after(mark, kinds=(ARTIFACT,))
+            artifacts = [event.payload for event in saved_since]
             saved = host.session.output_dir / "tool-results" / f"{call_id}.txt"
+            notes = await self._links(host, artifacts)
+            # A job that ended is said once, with whichever call comes next.
+            jobs = getattr(host.session, "jobs", None)
+            if jobs is not None and (news := jobs.news_note()):
+                notes.append(news)
+            if waits:
+                notes.append(waits)
             return Outcome(
                 content=shorten(content, saved),
                 # The tools also report a failure as text that starts with "ERROR".
                 failed=failed or content_to_str(content).startswith("ERROR"),
-                notes=await self._links(host, artifacts),
+                notes=notes,
             )
 
     async def _links(self, host: SessionHost, artifacts: list[dict[str, Any]]) -> list[str]:
@@ -426,77 +545,90 @@ class McpRuntime:
         return links
 
     async def _interrupt(self) -> Outcome:
-        """Stop the call that is in Julia now.
+        """Stop the call that is running now.
 
-        Cancelling its task is enough: the kernel answers a cancelled eval by
-        interrupting Julia and waiting for the code to unwind, and restarts Julia
+        Cancelling its task is enough: a kernel answers a cancelled eval by
+        interrupting its code and waiting for it to unwind, and starts again
         only if the interrupt is ignored.
         """
-        job = next((j for j in self._jobs.values() if j.running and not j.task.done()), None)
-        if job is None:
+        call = next(
+            (j for j in self._calls.values() if j.running and not j.beside and not j.task.done()),
+            None,
+        )
+        if call is None:
             if self._startup is not None and not self._startup.done():
                 return Outcome(
-                    "Makker is still starting its Julia session (the first time in a folder "
-                    "it installs the Julia environment), which cannot be interrupted. "
+                    "Makker is still starting its session (in a folder used for the first "
+                    "time that can include installing its Julia environment), which cannot "
+                    "be interrupted. "
                     f"`{WAIT}` says when it is up."
                 )
-            return Outcome("No Julia code is running.")
-        output = job.output()
-        job.task.cancel()
-        done, _ = await asyncio.wait({job.task}, timeout=_INTERRUPT_GRACE)
+            return Outcome("No code is running.")
+        output = call.output()
+        call.task.cancel()
+        done, _ = await asyncio.wait({call.task}, timeout=_INTERRUPT_GRACE)
         if not done:
-            # Still the job that holds the session, so it stays where it can be collected.
+            # Still the call that holds the session, so it stays where it can be collected.
             return Outcome(
-                f"{job.name} ({job.tool}) has not stopped after {_INTERRUPT_GRACE:.0f} s. Julia "
-                f"is being restarted to stop it; `{WAIT}` says when that is done.",
+                f"{call.name} ({call.tool}) has not stopped after {_INTERRUPT_GRACE:.0f} s. Its "
+                f"REPL is being restarted to stop it; `{WAIT}` says when that is done.",
                 failed=True,
             )
-        self._jobs.pop(job.name, None)
-        julia = self.host.session.julia if self.host is not None else None
-        kept = getattr(julia, "cancel_preserved_state", True)
-        text = f"Interrupted {job.name} ({job.tool}) after {job.seconds()} s. " + (
-            "Variables and loaded packages are intact."
-            if kept
-            else "Julia had to be restarted to stop it, so the session is new: "
-            "load the packages and rebuild the state again."
-        )
-        return Outcome(text + (f"\n\nOutput before the interrupt:\n{output}" if output else ""))
+        self._calls.pop(call.name, None)
+        session = self.host.session if self.host is not None else None
+        python = "python" in call.tool and getattr(session, "python", None) is not None
+        repl = session.python.kernel if python else getattr(session, "julia", None)
+        kept = getattr(repl, "cancel_preserved_state", True)
+        return Outcome(interrupted(call.name, call.tool, call.seconds(), kept, output))
 
     def _guide(self, name: Any) -> Outcome:
-        """The guides for this folder's simulator: their list, or one of them in full."""
-        adapter = self.simulator()
-        if adapter is None:
-            return Outcome("This folder has no simulator set, so there are no guides yet.")
-        # An agent reads a guide before it writes code, so Julia starts now and is
-        # up, or nearly, when the code arrives.
+        """The guides for what the session works with: their list, or one of them in full."""
+        # An agent reads a guide before it writes code, so the session starts now
+        # and is up, or nearly, when the code arrives.
         self.start()
-        skills = skill_index(adapter)
+        skills = skills_in_use(
+            skill_sources(
+                plugins=collect_skill_dirs(self.layers()),
+                workspace=self.launch.workspace,
+            )
+        )
         skill = next((skill for skill in skills if skill.name == name), None)
         if skill is None:
             offered = [skill for skill in skills if skill.model_invocable]
-            listing = "\n".join(f"- {skill.name}: {skill.description}" for skill in offered)
+            listed = "\n".join(f"- {skill.name}: {skill.description}" for skill in offered)
             unknown = f"There is no guide named {name!r}. " if name else ""
-            return Outcome(f"{unknown}Guides for {adapter.display_name}:\n{listing}")
+            return Outcome(f"{unknown}Guides:\n{listed}")
         text = skill.path.read_text(encoding="utf-8")
         return Outcome(f"{text}\n\n(Files this guide refers to are under {skill.path.parent})")
 
     async def aclose(self) -> None:
         startup, self._startup = self._startup, None
-        jobs, self._jobs = list(self._jobs.values()), {}
-        pending = [job.task for job in jobs if not job.task.done()]
+        calls, self._calls = list(self._calls.values()), {}
+        pending = [call.task for call in calls if not call.task.done()]
         if startup is not None and not startup.done():
             pending.append(startup)
         for task in pending:
             task.cancel()
         if pending:
             await asyncio.wait(pending)
-        for task in (*[job.task for job in jobs], startup):
+        for task in (*[call.task for call in calls], startup):
             if task is not None and not task.cancelled():
                 task.exception()  # retrieved; whoever waited was told
         host, self.host = self.host, None
         if host is not None:
             await host.aclose()
         await self._pages.aclose()
+
+
+def _lacking(tool: str) -> str:
+    """Why the session has no ``tool``, which the client's list shows all the same."""
+    if "python" in tool:
+        why = "the Python REPL is turned off in this folder's config (`[python] enabled`)"
+    elif "job" in tool:
+        why = "jobs are turned off (`MAKKER_JOBS=0`)"
+    else:
+        why = "there is no Julia on this machine; `makker setup` fetches one"
+    return f"ERROR: this session has no `{tool}`: {why}."
 
 
 def _call_id() -> str:

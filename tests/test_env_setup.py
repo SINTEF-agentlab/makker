@@ -1,115 +1,36 @@
-"""Tests for the workspace Julia environment bootstrap."""
+"""The Julia ``Pkg`` steps behind a project's environment, and the local
+packages plugins ask for by path."""
 
 from __future__ import annotations
 
 import errno
 import subprocess
 import sys
-import threading
 import time
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from makker.simulators import env_setup
-from makker.simulators.base import SimulatorAdapter
-from makker.workspace import WARM_SOURCE_MARKER, workspace_julia_env
+from makker.julia import env_setup, prepared
 
 
-def _adapter(module_dir: Path) -> SimulatorAdapter:
-    return SimulatorAdapter(
-        name="test",
-        display_name="Test",
-        module_dir=module_dir,
-        package_imports=("Foo",),
-        primary_package="Foo",
-        domain_hints="",
-    )
-
-
-def test_prepare_workspace_env_serializes_same_workspace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    active = 0
-    peak = 0
-    guard = threading.Lock()
-
-    def prepare(*_args) -> None:
-        nonlocal active, peak
-        with guard:
-            active += 1
-            peak = max(peak, active)
-        time.sleep(0.05)
-        with guard:
-            active -= 1
-
-    monkeypatch.setattr(env_setup, "_prepare_workspace_env_unlocked", prepare)
-    workspace = tmp_path / "ws"
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [
-            pool.submit(
-                env_setup.prepare_workspace_env,
-                _adapter(tmp_path),
-                workspace=workspace,
-                julia_project=workspace,
-            )
-            for _ in range(2)
-        ]
-        for future in futures:
-            future.result()
-    assert peak == 1
-
-
-def test_bootstrap_and_prepare_share_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    active = 0
-    peak = 0
-    guard = threading.Lock()
-
-    def work(*_args, **_kwargs) -> None:
-        nonlocal active, peak
-        with guard:
-            active += 1
-            peak = max(peak, active)
-        time.sleep(0.05)
-        with guard:
-            active -= 1
-
-    monkeypatch.setattr(env_setup, "_bootstrap_workspace_unlocked", work)
-    monkeypatch.setattr(env_setup, "_prepare_workspace_env_unlocked", work)
-    workspace = tmp_path / "ws"
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [
-            pool.submit(env_setup.bootstrap_workspace, _adapter(tmp_path), workspace=workspace),
-            pool.submit(
-                env_setup.prepare_workspace_env,
-                _adapter(tmp_path),
-                workspace=workspace,
-                julia_project=workspace,
-            ),
-        ]
-        for future in futures:
-            future.result()
-    assert peak == 1
-
-
-def test_workspace_env_lock_serializes_processes(tmp_path: Path) -> None:
+def testworkspace_env_lock_serializes_processes(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     ready = tmp_path / "ready"
     acquired = tmp_path / "acquired"
     script = (
         "from pathlib import Path\n"
         "import sys\n"
-        "from makker.simulators.env_setup import _workspace_env_lock\n"
+        "from makker.julia.env_setup import workspace_env_lock\n"
         "Path(sys.argv[2]).touch()\n"
-        "with _workspace_env_lock(Path(sys.argv[1])):\n"
+        "with workspace_env_lock(Path(sys.argv[1])):\n"
         "    Path(sys.argv[3]).touch()\n"
     )
     process = None
     try:
-        with env_setup._workspace_env_lock(workspace):
+        with env_setup.workspace_env_lock(workspace):
             process = subprocess.Popen(
                 [sys.executable, "-c", script, str(workspace), str(ready), str(acquired)],
                 stdout=subprocess.DEVNULL,
@@ -131,6 +52,25 @@ def test_workspace_env_lock_serializes_processes(tmp_path: Path) -> None:
             process.wait()
 
 
+def test_a_lock_goes_on_in_the_thread_that_holds_it_and_waits_in_another(tmp_path: Path) -> None:
+    import threading
+
+    entered = threading.Event()
+
+    def other() -> None:
+        with env_setup.workspace_env_lock(tmp_path):
+            entered.set()
+
+    thread = threading.Thread(target=other)
+    with env_setup.workspace_env_lock(tmp_path):
+        with env_setup.workspace_env_lock(tmp_path):  # as making the environment stages
+            pass
+        thread.start()
+        assert not entered.wait(0.3)
+    assert entered.wait(5)
+    thread.join()
+
+
 @pytest.mark.parametrize("error", [errno.EACCES, errno.EAGAIN, errno.EBADF])
 def test_windows_lock_retries_only_contention(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: int
@@ -147,94 +87,14 @@ def test_windows_lock_retries_only_contention(
         sys.modules, "msvcrt", SimpleNamespace(LK_NBLCK=1, LK_UNLCK=2, locking=locking)
     )
     if error != errno.EACCES:
-        with pytest.raises(OSError, match="lock failed"), env_setup._workspace_env_lock(tmp_path):
+        with pytest.raises(OSError, match="lock failed"), env_setup.workspace_env_lock(tmp_path):
             pass
         assert calls == [1]
     else:
-        with env_setup._workspace_env_lock(tmp_path):
+        with env_setup.workspace_env_lock(tmp_path):
             pass
         assert calls == [1, 1, 2]
     assert (tmp_path / ".makker" / "env-prepare.lock").read_bytes() == b""
-
-
-def _make_template(tmp_path: Path) -> Path:
-    """Lay out a fake simulator module dir with a julia_env/ template."""
-
-    module_dir = tmp_path / "sim"
-    template = module_dir / "julia_env"
-    template.mkdir(parents=True)
-    (template / "Project.toml").write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
-    (template / "Manifest.toml").write_text("# manifest\n", encoding="utf-8")
-    return module_dir
-
-
-def test_bootstrap_copies_template_into_workspace(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-
-    project = env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-
-    assert project == workspace_julia_env(workspace)
-    assert (project / "Project.toml").read_text(encoding="utf-8").startswith("[deps]")
-    # The template's Manifest.toml is intentionally NOT carried over; the workspace
-    # resolves its own at instantiate (a stale template manifest would omit newly
-    # added deps like the per-sim warm package).
-    assert not (project / "Manifest.toml").exists()
-
-
-def test_bootstrap_finishes_a_copy_that_was_cut_short(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    partial = workspace_julia_env(workspace)
-    partial.mkdir(parents=True)  # an earlier first bootstrap, interrupted mid-copy
-
-    project = env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-
-    assert (project / "Project.toml").read_text(encoding="utf-8").startswith("[deps]")
-
-
-def test_bootstrap_uses_root_project_when_present(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "Project.toml").write_text("[deps]\n", encoding="utf-8")
-
-    project = env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-
-    assert project == workspace
-    assert not workspace_julia_env(workspace).exists()
-
-
-def test_bootstrap_force_recopies_template(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    template = module_dir / "julia_env"
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-    target = workspace_julia_env(workspace)
-    target.joinpath("stale-marker").write_text("old", encoding="utf-8")
-    (template / "fresh-marker").write_text("new", encoding="utf-8")
-
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, force=True)
-
-    assert target.joinpath("fresh-marker").exists()
-    assert not target.joinpath("stale-marker").exists()
-
-
-def test_bootstrap_is_idempotent(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-    target = workspace_julia_env(workspace)
-    target.joinpath("touched").write_text("x", encoding="utf-8")
-
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-    assert target.joinpath("touched").exists()  # not overwritten
 
 
 def test_manifest_has_package_format_2(tmp_path: Path) -> None:
@@ -253,91 +113,66 @@ def test_manifest_has_package_format_2(tmp_path: Path) -> None:
     assert env_setup.manifest_has_package(proj, "JutulDarcy") is False
 
 
-def test_manifest_has_package_format_1(tmp_path: Path) -> None:
-    proj = tmp_path / "env"
-    proj.mkdir()
-    (proj / "Manifest.toml").write_text(
-        '[[Jutul]]\nuuid = "x"\nversion = "1.0"\n',
-        encoding="utf-8",
-    )
-    assert env_setup.manifest_has_package(proj, "Jutul") is True
-    assert env_setup.manifest_has_package(proj, "BattMo") is False
-
-
 def test_manifest_has_package_missing_manifest(tmp_path: Path) -> None:
     proj = tmp_path / "env"
     proj.mkdir()
     assert env_setup.manifest_has_package(proj, "BattMo") is False
 
 
-def test_is_workspace_env_ready_reflects_project_toml(tmp_path: Path) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+def _env(tmp_path: Path, compat: str) -> Path:
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "Project.toml").write_text(
+        f'[deps]\nFoo = "uuid"\nJutul = "uuid-j"\nOther = "uuid-o"\n\n[compat]\n{compat}',
+        encoding="utf-8",
+    )
+    (env / "Manifest.toml").write_text("# original\n", encoding="utf-8")
+    return env
 
-    assert env_setup.is_workspace_env_ready(workspace) is False
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-    assert env_setup.is_workspace_env_ready(workspace) is True
 
-
-@pytest.mark.parametrize("root_project, fails", [(False, False), (True, False), (False, True)])
-def test_bootstrap_with_source_path_runs_pkg_develop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root_project: bool, fails: bool
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+def _checkout(tmp_path: Path, compat: str = "") -> Path:
     source = tmp_path / "FooSource"
     source.mkdir()
-
     (source / "Project.toml").write_text(
-        'name = "Foo"\nuuid = "uuid"\nversion = "0.2.0"\n', encoding="utf-8"
+        f'name = "Foo"\nuuid = "uuid"\nversion = "0.5.0-DEV"\n\n[compat]\n{compat}',
+        encoding="utf-8",
     )
-    template = module_dir / "julia_env" / "Project.toml"
-    template.write_text(
-        template.read_text() + '[compat]\nFoo = "0.1"\njulia = "1.10"\n', encoding="utf-8"
-    )
-    if root_project:
-        (workspace / "Project.toml").write_bytes(template.read_bytes())
+    return source
 
-    project = env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace)
-    before = (project / "Project.toml").read_bytes()
-    manifest = project / "Manifest.toml"
-    manifest.write_text("# original\n", encoding="utf-8")
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_checkout_is_developed_and_a_failure_leaves_the_environment_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    env = _env(tmp_path, 'Foo = "0.1"\njulia = "1.10"\n')
+    before = (env / "Project.toml").read_bytes()
+    source = _checkout(tmp_path)
     captured: dict[str, list[str]] = {}
 
-    class _Result:
-        returncode = 1 if fails else 0
-        stdout = None
-
     def _fake_run(argv, **_kwargs):
-        project = workspace if root_project else workspace_julia_env(workspace)
-        compat = tomllib.loads((project / "Project.toml").read_text())["compat"]
-        assert compat == ({"Foo": "0.1", "julia": "1.10"} if root_project else {"julia": "1.10"})
+        # The checkout's version is not held to the prepared bound.
+        compat = tomllib.loads((env / "Project.toml").read_text())["compat"]
+        assert compat == {"julia": "1.10"}
         captured["argv"] = argv
         if fails:
-            manifest.write_text("# partial resolve\n", encoding="utf-8")
-        return _Result()
+            (env / "Manifest.toml").write_text("# partial resolve\n", encoding="utf-8")
+        return SimpleNamespace(returncode=1 if fails else 0, stdout=None)
 
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/julia")
+    monkeypatch.setattr("makker.julia.run._run", _fake_run)
 
     if fails:
         with pytest.raises(env_setup.EnvSetupError):
-            env_setup.bootstrap_workspace(
-                _adapter(module_dir), workspace=workspace, source_path=source
-            )
-        assert (project / "Project.toml").read_bytes() == before
-        assert manifest.read_text() == "# original\n"
+            env_setup.develop_checkout(env, "Foo", source)
+        assert (env / "Project.toml").read_bytes() == before
+        assert (env / "Manifest.toml").read_text() == "# original\n"
     else:
-        env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, source_path=source)
+        env_setup.develop_checkout(env, "Foo", source)
 
     argv = captured["argv"]
     assert "/usr/bin/julia" in argv  # argv[0] may be `xvfb-run` on headless Linux
     assert any(arg.startswith("--project=") for arg in argv)
-    code = argv[-1]
-    assert "using Pkg" in code
-    assert f'Pkg.develop(path=raw"{source}")' in code
+    assert f'Pkg.develop(path=raw"{source}")' in argv[-1]
 
 
 def test_a_checkout_ahead_of_the_registry_brings_its_own_bounds(
@@ -345,646 +180,117 @@ def test_a_checkout_ahead_of_the_registry_brings_its_own_bounds(
 ) -> None:
     """An unreleased simulator that needs a newer shared package must resolve."""
 
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    template = module_dir / "julia_env" / "Project.toml"
-    template.write_text(
-        '[deps]\nFoo = "uuid"\nJutul = "uuid-j"\nOther = "uuid-o"\n\n'
-        '[compat]\nFoo = "0.4"\nJutul = "0.5.4"\nOther = "1"\njulia = "1.10"\n',
-        encoding="utf-8",
-    )
-    source = tmp_path / "FooSource"
-    source.mkdir()
-    (source / "Project.toml").write_text(
-        'name = "Foo"\nuuid = "uuid"\nversion = "0.5.0-DEV"\n\n'
-        '[compat]\nJutul = "0.6"\njulia = "1.11"\n',
-        encoding="utf-8",
-    )
+    env = _env(tmp_path, 'Foo = "0.4"\nJutul = "0.5.4"\nOther = "1"\njulia = "1.10"\n')
+    source = _checkout(tmp_path, 'Jutul = "0.6"\njulia = "1.11"\n')
     seen: list[dict] = []
 
-    class _Result:
-        returncode = 0
-
     def _fake_run(argv, **_kwargs):
-        project = workspace_julia_env(workspace) / "Project.toml"
-        seen.append(tomllib.loads(project.read_text())["compat"])
-        return _Result()
+        seen.append(tomllib.loads((env / "Project.toml").read_text())["compat"])
+        return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/julia")
+    monkeypatch.setattr("makker.julia.run._run", _fake_run)
 
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, source_path=source)
+    env_setup.develop_checkout(env, "Foo", source)
 
-    # Foo and Jutul follow the checkout; what it doesn't bound keeps the template's.
+    # Foo and Jutul follow the checkout; what it doesn't bound keeps the prepared one's.
     assert seen == [{"Other": "1", "julia": "1.10"}]
+
+
+def test_a_folder_that_is_not_the_package_is_refused(tmp_path: Path) -> None:
+    env = _env(tmp_path, "")
+    other = tmp_path / "Bar"
+    other.mkdir()
+    (other / "Project.toml").write_text('name = "Bar"\nuuid = "uuid-b"\n', encoding="utf-8")
+    with pytest.raises(env_setup.EnvSetupError, match="must be a Foo checkout"):
+        env_setup.develop_checkout(env, "Foo", other)
+
+
+def test_developing_says_when_julia_is_missing_or_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = _env(tmp_path, "")
+    source = _checkout(tmp_path)
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    with pytest.raises(env_setup.EnvSetupError, match="julia"):
+        env_setup.develop_checkout(env, "Foo", source)
+
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/julia")
+    monkeypatch.setattr(
+        "makker.julia.run._run", lambda *a, **kw: SimpleNamespace(returncode=17, stdout=None)
+    )
+    with pytest.raises(env_setup.EnvSetupError, match="code 17"):
+        env_setup.develop_checkout(env, "Foo", source)
 
 
 def test_precompile_runs_instantiate_and_precompile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    env = _env(tmp_path, "")
     captured: list[str] = []
-
-    class _Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
 
     def _fake_run(argv, **_kwargs):
         captured.append(argv[-1])
-        return _Result()
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/julia")
+    monkeypatch.setattr("makker.julia.run._run", _fake_run)
 
-    env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, precompile=True)
+    env_setup.precompile_env(env)
 
-    # Resolve/download then precompile; the plotting bake is the env's
-    # Makker @compile_workload (run by Pkg.precompile), not a separate
-    # GLMakie eval here.
+    # The plotting bake is the environment's Makker @compile_workload, which
+    # Pkg.precompile runs, not a separate GLMakie eval here.
     assert any("Pkg.instantiate()" in cmd for cmd in captured)
     assert any("Pkg.precompile()" in cmd for cmd in captured)
-    # The post-precompile boot probe still runs.
-    assert any("print(1 + 1)" in cmd for cmd in captured)
-    # Baked against no capability packages, as recorded, so a launch without any
-    # does not bake it all over again.
-    from makker.workspace import dependency_source_is_current
-
-    assert dependency_source_is_current(workspace_julia_env(workspace), None)
 
 
-def test_bootstrap_raises_when_julia_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir = _make_template(tmp_path)
+# ---------------------------------------------------------------------------
+# A folder with a Julia project of its own.
+
+
+@pytest.fixture
+def own_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder with a Julia project of its own, and a Julia that is not run."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    source = tmp_path / "FooSource"
-    source.mkdir()
-
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: None)
-    with pytest.raises(env_setup.EnvSetupError, match="julia"):
-        env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, source_path=source)
-
-
-def test_bootstrap_raises_on_nonzero_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    source = tmp_path / "FooSource"
-    source.mkdir()
-
-    class _Result:
-        returncode = 17
-        stdout = None
-
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
-    with pytest.raises(env_setup.EnvSetupError, match="code 17"):
-        env_setup.bootstrap_workspace(_adapter(module_dir), workspace=workspace, source_path=source)
-
-
-def test_bootstrap_skips_dev_when_workspace_is_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "Project.toml").write_text('name = "Foo"\n[deps]\n', encoding="utf-8")
-
-    called = False
-
-    def _should_not_be_called(*a, **kw):
-        nonlocal called
-        called = True
-
-    monkeypatch.setattr(subprocess, "run", _should_not_be_called)
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-
-    env_setup.bootstrap_workspace(
-        _adapter(module_dir), workspace=workspace, source_path=tmp_path / "elsewhere"
-    )
-    assert called is False
-
-
-def test_prepare_workspace_env_bootstraps_missing_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    installs: list[Path] = []
-    monkeypatch.setattr(
-        env_setup, "resolve_and_instantiate", lambda project, **kw: installs.append(project)
-    )
-
-    project = workspace_julia_env(workspace)
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir), workspace=workspace, julia_project=project
-    )
-
-    assert (project / "Project.toml").exists()
-    # The simulator was declared but never resolved, so it gets installed.
-    assert installs == [project]
-
-
-def test_prepare_workspace_env_rebuilds_foreign_managed_env(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A managed env built for another simulator is replaced from the template."""
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    env = workspace_julia_env(workspace)
-    env.mkdir(parents=True)
-    (env / "Project.toml").write_text('[deps]\nJutulDarcy = "uuid"\n', encoding="utf-8")
-    monkeypatch.setattr(env_setup, "_run_pkg", lambda *a, **k: None)
-    # The rebuild bootstraps with `precompile=True`, whose boot probe launches a
-    # real Julia. Stubbed, or this test waits on a subprocess it never asked for
-    # (it hung the Windows lane, where reading that pipe does not come back).
-    monkeypatch.setattr(env_setup, "verify_julia_runs", lambda _project: None)
-
-    env_setup.prepare_workspace_env(_adapter(module_dir), workspace=workspace, julia_project=env)
-
-    text = (env / "Project.toml").read_text(encoding="utf-8")
-    assert "Foo" in text
-    assert "JutulDarcy" not in text
-
-
-def _stamp(env: Path, template: Path, simulator: str) -> None:
-    """Stamp ``env`` as prepared for ``simulator`` from ``template``."""
-    import json
-
-    from makker.workspace import TEMPLATE_STAMP_FILENAME, template_fingerprint
-
-    payload = {"fingerprint": template_fingerprint(template), "simulator": simulator}
-    (env / TEMPLATE_STAMP_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
-
-
-def test_prepare_keeps_an_env_the_agent_added_another_simulator_to(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A package added in a session (``Pkg.add("JutulDarcy")``) is not a reason to rebuild."""
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    env = workspace_julia_env(workspace)
-    env.mkdir(parents=True)
-    (env / "Project.toml").write_text('[deps]\nFoo = "uuid"\nJutulDarcy = "u2"\n', encoding="utf-8")
-    (env / "Manifest.toml").write_text("[deps.Foo]\n", encoding="utf-8")
-    _stamp(env, module_dir / "julia_env", "test")
-    rebuilds: list[str] = []
-    monkeypatch.setattr(
-        env_setup, "_rebuild_managed_env", lambda *a, reason, **k: rebuilds.append(reason)
-    )
-    monkeypatch.setattr(env_setup, "resolve_and_instantiate", lambda *a, **k: None)
-
-    env_setup.prepare_workspace_env(_adapter(module_dir), workspace=workspace, julia_project=env)
-
-    assert rebuilds == []
-    assert "JutulDarcy" in (env / "Project.toml").read_text(encoding="utf-8")
-
-
-def test_foreign_env_is_judged_by_the_simulator_it_was_built_for(tmp_path: Path) -> None:
-    from makker.simulators import registry
-
-    env = tmp_path / "env"
-    env.mkdir()
-    (env / "Project.toml").write_text('[deps]\nFimbul = "u"\nJutulDarcy = "u2"\n', encoding="utf-8")
-    template = registry.get("jutuldarcy").julia_env_template_path
-    jutuldarcy, fimbul = registry.get("jutuldarcy"), registry.get("fimbul")
-
-    # Fimbul builds on JutulDarcy, so they share an env whichever built it.
-    _stamp(env, template, "fimbul")
-    assert env_setup._foreign_simulator(env, jutuldarcy) is None
-    _stamp(env, template, "jutuldarcy")
-    assert env_setup._foreign_simulator(env, fimbul) is None
-    # BattMo shares nothing with JutulDarcy.
-    _stamp(env, template, "battmo")
-    assert env_setup._foreign_simulator(env, jutuldarcy) == "BattMo"
-    # An env stamped before the stamp named its simulator: judged by its packages,
-    # either way round too.
-    (env / ".makker-template").unlink()
-    assert env_setup._foreign_simulator(env, jutuldarcy) is None
-    assert env_setup._foreign_simulator(env, registry.get("battmo")) == "Fimbul"
-
-
-def test_prepare_workspace_env_leaves_user_root_project_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    root = workspace / "Project.toml"
-    # A [sources] table of its own: the warm-source refresh acts on any project
-    # that has one, so a user-owned project must be kept out of that path.
-    original = '[deps]\nFoo = "uuid"\n\n[sources]\nFoo = {path = "Foo"}\n'
-    root.write_text(original, encoding="utf-8")
+    (workspace / "Project.toml").write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
     (workspace / "Manifest.toml").write_text("[deps.Foo]\n", encoding="utf-8")
-
-    installs: list[Path] = []
-    monkeypatch.setattr(
-        env_setup, "resolve_and_instantiate", lambda project, **kw: installs.append(project)
-    )
-
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir), workspace=workspace, julia_project=workspace
-    )
-
-    assert root.read_text(encoding="utf-8") == original
-    assert not workspace_julia_env(workspace).exists()
-    assert installs == []
-    assert not (workspace / WARM_SOURCE_MARKER).exists()
+    monkeypatch.setattr("makker.julia.requirements.require_julia", lambda: None)
+    monkeypatch.setattr(env_setup, "precompile_env", lambda project, **kw: None)
+    return workspace
 
 
-def test_prepare_workspace_env_does_not_resolve_user_project_missing_simulator(
+def test_a_folders_own_project_is_used_as_it_is(
+    own_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = (own_project / "Project.toml").read_text()
+    monkeypatch.setattr(env_setup, "resolve_and_instantiate", lambda *a, **kw: pytest.fail())
+    assert prepared.project_env(own_project, []) == prepared.Made(own_project)
+    assert (own_project / "Project.toml").read_text() == before
+    assert not (own_project / ".makker" / "julia-env").exists()
+
+
+def test_another_julia_than_the_environment_was_made_with_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A simulator checkout has no Manifest entry for itself; launch stays read-only."""
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    root = workspace / "Project.toml"
-    original = 'name = "Foo"\nuuid = "uuid"\n\n[deps]\nBar = "bar-uuid"\n'
-    root.write_text(original, encoding="utf-8")
-    (workspace / "Manifest.toml").write_text("[deps.Bar]\n", encoding="utf-8")
+    from makker.julia import requirements
+    from makker.julia.fetch import own_dir
+    from makker.workspace import workspace_julia_env
 
-    installs: list[Path] = []
-    monkeypatch.setattr(
-        env_setup, "resolve_and_instantiate", lambda project, **kw: installs.append(project)
-    )
-
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir), workspace=workspace, julia_project=workspace
-    )
-
-    assert installs == []
-    assert root.read_text(encoding="utf-8") == original
-
-
-def test_prepare_workspace_env_syncs_capability_dependencies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A managed env gets a capability's local package merged in and resolved."""
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    env = workspace_julia_env(workspace)
+    env = workspace_julia_env(tmp_path)
     env.mkdir(parents=True)
-    (env / "Project.toml").write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
+    (env / "Manifest.toml").write_text('julia_version = "1.13.4"\n', encoding="utf-8")
 
-    local_pkg = tmp_path / "FooCap"
-    local_pkg.mkdir()
-    (local_pkg / "Project.toml").write_text(
-        'name = "FooCap"\nuuid = "11111111-1111-1111-1111-111111111111"\n',
-        encoding="utf-8",
+    def julia(version: str, path: str) -> None:
+        found = requirements.JuliaCheck(True, path, (1, 0, 0), version)
+        monkeypatch.setattr(requirements, "check_julia", lambda: found)
+
+    julia("1.13.4", "/usr/bin/julia")
+    assert prepared.julia_changed(tmp_path) == ""
+    julia("1.12.6", "/usr/bin/julia")
+    assert prepared.julia_changed(tmp_path) == (
+        "Julia 1.12.6 (from PATH, /usr/bin/julia) runs here, and this project's Julia "
+        "environment was made with Julia 1.13.4, so it is made again for this one."
     )
-
-    installs: list[Path] = []
-    monkeypatch.setattr(
-        env_setup, "resolve_and_instantiate", lambda project, **kw: installs.append(project)
-    )
-
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir),
-        workspace=workspace,
-        julia_project=env,
-        dependencies=[local_pkg / "Project.toml"],
-    )
-
-    text = (env / "Project.toml").read_text(encoding="utf-8")
-    assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in text
-    assert installs  # resolve_and_instantiate ran after the capability dep was added
-
-
-def test_prepare_workspace_env_keeps_a_capability_package_on_a_later_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The dep is already declared and the warm sources are stale (post-upgrade).
-
-    The refresh then walks every [sources] entry, including the capability's
-    absolute path, so it must leave that package where it is.
-    """
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    env = workspace_julia_env(workspace)
-    env.mkdir(parents=True)
-
-    local_pkg = tmp_path / "FooCap"
-    (local_pkg / "src").mkdir(parents=True)
-    (local_pkg / "Project.toml").write_text(
-        'name = "FooCap"\nuuid = "11111111-1111-1111-1111-111111111111"\n',
-        encoding="utf-8",
-    )
-    (local_pkg / "src" / "FooCap.jl").write_text("module FooCap end\n", encoding="utf-8")
-
-    (env / "Project.toml").write_text(
-        "[deps]\n"
-        'Foo = "uuid"\n'
-        'FooCap = "11111111-1111-1111-1111-111111111111"\n'
-        "\n[sources]\n"
-        f'FooCap = {{path = "{local_pkg.as_posix()}"}}\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(env_setup, "resolve_and_instantiate", lambda project, **kw: None)
-
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir),
-        workspace=workspace,
-        julia_project=env,
-        dependencies=[local_pkg / "Project.toml"],
-    )
-
-    assert (local_pkg / "src" / "FooCap.jl").exists()
-
-
-def test_prepare_workspace_env_syncs_capability_dependencies_into_user_root_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Capability deps are merged even into a user-owned root Project.toml."""
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    root = workspace / "Project.toml"
-    root.write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
-    (workspace / "Manifest.toml").write_text("[deps.Foo]\n", encoding="utf-8")
-
-    local_pkg = tmp_path / "FooCap"
-    local_pkg.mkdir()
-    (local_pkg / "Project.toml").write_text(
-        'name = "FooCap"\nuuid = "11111111-1111-1111-1111-111111111111"\n',
-        encoding="utf-8",
-    )
-
-    installs: list[Path] = []
-    monkeypatch.setattr(
-        env_setup, "resolve_and_instantiate", lambda project, **kw: installs.append(project)
-    )
-
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir),
-        workspace=workspace,
-        julia_project=workspace,
-        dependencies=[local_pkg / "Project.toml"],
-    )
-
-    text = root.read_text(encoding="utf-8")
-    assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in text
-    assert not workspace_julia_env(workspace).exists()
-    assert installs == [workspace]
-    # The capability's own package is still there; syncing must not move or copy it.
-    assert (local_pkg / "Project.toml").exists()
-
-
-def test_prepare_workspace_env_warns_when_dependency_sync_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    root = workspace / "Project.toml"
-    root.write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
-    (workspace / "Manifest.toml").write_text("[deps.Foo]\n", encoding="utf-8")
-
-    def _boom(*a, **kw):
-        raise RuntimeError("bad Project.toml")
-
-    monkeypatch.setattr(env_setup, "sync_julia_project_with_dependencies", _boom)
-
-    # Must not raise: a broken dependency sync is best-effort, not fatal.
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir),
-        workspace=workspace,
-        julia_project=workspace,
-        dependencies=[tmp_path / "FooCap" / "Project.toml"],
-    )
-
-    assert "warning: capability dependency sync failed" in capsys.readouterr().err
-
-
-def test_prepare_workspace_env_warns_when_dependency_resolve_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    module_dir = _make_template(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    root = workspace / "Project.toml"
-    root.write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
-    (workspace / "Manifest.toml").write_text("[deps.Foo]\n", encoding="utf-8")
-
-    local_pkg = tmp_path / "FooCap"
-    local_pkg.mkdir()
-    (local_pkg / "Project.toml").write_text(
-        'name = "FooCap"\nuuid = "11111111-1111-1111-1111-111111111111"\n',
-        encoding="utf-8",
-    )
-
-    def _raise(*a, **kw):
-        raise env_setup.EnvSetupError("boom")
-
-    monkeypatch.setattr(env_setup, "resolve_and_instantiate", _raise)
-
-    # Must not raise: a failed resolve after adding capability deps is best-effort.
-    env_setup.prepare_workspace_env(
-        _adapter(module_dir),
-        workspace=workspace,
-        julia_project=workspace,
-        dependencies=[local_pkg / "Project.toml"],
-    )
-
-    err = capsys.readouterr().err
-    assert "could not resolve and instantiate the capability dependencies" in err
-    # The dep was still written even though the follow-up resolve failed.
-    assert 'FooCap = "11111111-1111-1111-1111-111111111111"' in root.read_text(encoding="utf-8")
-
-
-def _stale_env(tmp_path: Path, *, template_compat: str, manifest: str) -> tuple[Path, Path]:
-    """A template with ``[compat]`` and a managed workspace env with ``manifest``."""
-
-    module_dir = _make_template(tmp_path)
-    (module_dir / "julia_env" / "Project.toml").write_text(
-        f'[deps]\nFoo = "uuid"\n\n[compat]\n{template_compat}', encoding="utf-8"
-    )
-    workspace = tmp_path / "ws"
-    env = workspace_julia_env(workspace)
-    env.mkdir(parents=True)
-    (env / "Project.toml").write_text('[deps]\nFoo = "uuid"\n', encoding="utf-8")
-    (env / "Manifest.toml").write_text(manifest, encoding="utf-8")
-    return module_dir, workspace
-
-
-def test_compat_ranges_follow_julia_caret_semantics() -> None:
-    from makker.workspace import compat_ranges
-
-    assert compat_ranges("0.4") == [((0, 4, 0), (0, 5, 0))]
-    assert compat_ranges("^0.5.4") == [((0, 5, 4), (0, 6, 0))]
-    assert compat_ranges("1.2") == [((1, 2, 0), (2, 0, 0))]
-    assert compat_ranges("0.0.3") == [((0, 0, 3), (0, 0, 4))]
-    assert compat_ranges("0.3, 0.4") == [((0, 3, 0), (0, 4, 0)), ((0, 4, 0), (0, 5, 0))]
-    # Forms the templates do not use are not enforced rather than misread.
-    assert compat_ranges("~0.4") is None
-    assert compat_ranges(">= 1") is None
-
-
-def test_outdated_env_packages_reports_versions_outside_the_template(tmp_path: Path) -> None:
-    from makker.workspace import outdated_env_packages
-
-    module_dir, workspace = _stale_env(
-        tmp_path,
-        template_compat='Foo = "0.4"\nBar = "0.5.4"\nBaz = "1"\nDevd = "0.4"\njulia = "1.10"\n',
-        manifest='[[deps.Foo]]\nversion = "0.3.12"\n\n[[deps.Bar]]\nversion = "0.5.5"\n',
-    )
-    env = workspace_julia_env(workspace)
-    # Bar is in range; Baz and Devd are not resolved.
-    assert outdated_env_packages(env, module_dir / "julia_env") == [("Foo", "0.3.12", "0.4")]
-
-
-def test_a_dev_linked_package_leaves_the_versions_to_the_developer(tmp_path: Path) -> None:
-    """A local checkout's own bounds may differ from the template's on purpose."""
-    from makker.workspace import newer_env_packages, outdated_env_packages
-
-    module_dir, workspace = _stale_env(
-        tmp_path,
-        template_compat='Foo = "0.4"\nShared = "0.5.4"\n',
-        manifest=(
-            '[[deps.Foo]]\npath = "../Foo.jl"\nversion = "0.5.0-DEV"\n\n'
-            '[[deps.Shared]]\nversion = "0.5.2"\n'
-        ),
-    )
-    env, template = workspace_julia_env(workspace), module_dir / "julia_env"
-    assert outdated_env_packages(env, template) == []
-    assert newer_env_packages(env, template) == []
-    env_setup.check_env_versions(_adapter(module_dir), workspace, env, "test")  # no raise
-    assert env_setup.newer_simulator_note(_adapter(module_dir), workspace, env) is None
-
-
-def test_newer_packages_are_told_apart_from_outdated_ones(tmp_path: Path) -> None:
-    from makker.workspace import newer_env_packages, outdated_env_packages
-
-    module_dir, workspace = _stale_env(
-        tmp_path,
-        template_compat='Old = "0.4"\nNew = "0.4"\nGap = "0.3, 0.5"\nHigh = "0.3, 0.5"\n',
-        manifest=(
-            '[[deps.Old]]\nversion = "0.3.12"\n\n[[deps.New]]\nversion = "0.5.0-DEV"\n\n'
-            '[[deps.Gap]]\nversion = "0.4.2"\n\n[[deps.High]]\nversion = "0.6.0"\n'
-        ),
-    )
-    env, template = workspace_julia_env(workspace), module_dir / "julia_env"
-    # Between the ranges of a union is behind the newest one it allows.
-    assert outdated_env_packages(env, template) == [
-        ("Old", "0.3.12", "0.4"),
-        ("Gap", "0.4.2", "0.3, 0.5"),
-    ]
-    assert newer_env_packages(env, template) == [
-        ("New", "0.5.0-DEV", "0.4"),
-        ("High", "0.6.0", "0.3, 0.5"),
-    ]
-
-
-def test_a_newer_simulator_runs_with_a_note(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Trying an unreleased or just-released simulator must not be refused."""
-
-    module_dir, workspace = _stale_env(
-        tmp_path, template_compat='Foo = "0.4"\n', manifest='[[deps.Foo]]\nversion = "0.5.0"\n'
-    )
-    env = workspace_julia_env(workspace)
-    env_setup.check_env_versions(_adapter(module_dir), workspace, env, "test")  # no raise
-    note = env_setup.newer_simulator_note(_adapter(module_dir), workspace, env)
-    assert note is not None and "has Foo 0.5.0, newer than" in note and "Foo 0.4" in note
-
-
-def test_an_update_never_moves_a_newer_package_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir, workspace = _stale_env(
-        tmp_path,
-        template_compat='Foo = "0.4"\nBar = "0.5.4"\n',
-        manifest='[[deps.Foo]]\nversion = "0.3.12"\n\n[[deps.Bar]]\nversion = "0.6.1"\n',
-    )
-    env = workspace_julia_env(workspace)
-    (env / "Project.toml").write_text(
-        '[deps]\nFoo = "uuid"\nBar = "uuid3"\n\n[compat]\nFoo = "0.3"\nBar = "0.6"\n',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(env_setup, "update_env", lambda _project: None)
-
-    env_setup.upgrade_env(_adapter(module_dir), workspace, env, "test")
-
-    compat = tomllib.loads((env / "Project.toml").read_text(encoding="utf-8"))["compat"]
-    assert compat == {"Foo": "0.4", "Bar": "0.6"}  # the developer's newer bound stays
-
-
-def test_prepare_workspace_env_refuses_an_outdated_simulator(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An env resolved under an older template must not run with newer skills."""
-
-    module_dir, workspace = _stale_env(
-        tmp_path, template_compat='Foo = "0.4"\n', manifest='[[deps.Foo]]\nversion = "0.3.12"\n'
-    )
-    monkeypatch.setattr(env_setup, "_run_pkg", lambda *a, **k: pytest.fail("must not resolve"))
-
-    with pytest.raises(env_setup.EnvSetupError) as raised:
-        env_setup.prepare_workspace_env(
-            _adapter(module_dir),
-            workspace=workspace,
-            julia_project=workspace_julia_env(workspace),
-            sim_name="test",
-        )
-    message = str(raised.value)
-    assert "Foo 0.3.12" in message and "requires Foo 0.4" in message
-    assert "makker upgrade" in message
-    assert "makker init --force --sim test" in message
-
-
-def test_upgrade_env_raises_compat_and_updates_in_place(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The env keeps its own packages while taking the template's compat."""
-
-    module_dir, workspace = _stale_env(
-        tmp_path,
-        template_compat='Foo = "0.4"\nOther = "1"\n',
-        manifest='[[deps.Foo]]\nversion = "0.3.12"\n',
-    )
-    env = workspace_julia_env(workspace)
-    (env / "Project.toml").write_text(
-        '[deps]\nFoo = "uuid"\nAdded = "uuid2"\n\n[compat]\nFoo = "0.3.11"\n', encoding="utf-8"
-    )
-    updated: list[Path] = []
-    monkeypatch.setattr(env_setup, "update_env", updated.append)
-
-    env_setup.upgrade_env(_adapter(module_dir), workspace, env, "test")
-
-    project = tomllib.loads((env / "Project.toml").read_text(encoding="utf-8"))
-    assert project["compat"]["Foo"] == "0.4"
-    # Only what was behind is raised; a bound the env didn't have stays absent.
-    assert "Other" not in project["compat"]
-    assert "Added" in project["deps"]
-    assert updated == [env]
-
-
-def test_upgrade_env_restores_the_project_when_the_update_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module_dir, workspace = _stale_env(
-        tmp_path, template_compat='Foo = "0.4"\n', manifest='[[deps.Foo]]\nversion = "0.3.12"\n'
-    )
-    env = workspace_julia_env(workspace)
-    before = (env / "Project.toml").read_text(encoding="utf-8")
-
-    def conflict(_project: Path) -> None:
-        raise env_setup.EnvSetupError("Unsatisfiable requirements")
-
-    monkeypatch.setattr(env_setup, "update_env", conflict)
-
-    with pytest.raises(env_setup.EnvSetupError) as raised:
-        env_setup.upgrade_env(_adapter(module_dir), workspace, env, "test")
-    assert "makker init --force --sim test" in str(raised.value)
-    assert (env / "Project.toml").read_text(encoding="utf-8") == before
+    julia("1.14.0", str(own_dir() / "julia-1.14.0" / "bin" / "julia"))
+    assert prepared.julia_changed(tmp_path).startswith("Julia 1.14.0 (Makker's own) runs here")

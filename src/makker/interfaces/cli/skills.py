@@ -9,7 +9,6 @@ session that is already running too. ``test`` runs the tests in a skill's
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import sys
 from pathlib import Path
@@ -27,14 +26,12 @@ from makker.agent.skills import (
     skill_states,
     user_skills_dir,
 )
-from makker.interfaces.cli._helpers import add_workspace_flags, folder_simulator
-from makker.paths import workspace_root
-from makker.simulators import registry
+from makker.interfaces.cli._helpers import add_workspace_flags
+from makker.paths import tilde, workspace_root
+from makker.plugins import listing
+from makker.plugins.base import collect_skill_dirs
 
 ACTIONS = ("list", "add", "remove", "enable", "disable", "test")
-
-# The simulator a skill that belongs to none is tested on, when the folder names none.
-_EVAL_SIMULATOR = "jutuldarcy"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -107,9 +104,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _sources(ws: Path) -> list[tuple[str, str]]:
-    name = folder_simulator(None, ws)
-    adapter = registry.get(name) if name in registry.names() else None
-    return skill_sources(adapter, workspace=ws)
+    return skill_sources(plugins=collect_skill_dirs(listing.layers(ws)), workspace=ws)
 
 
 def _list(ws: Path) -> int:
@@ -118,7 +113,7 @@ def _list(ws: Path) -> int:
     width = max((len(state.skill.name) for state in states), default=0) + 2
     for folder, label in sources:
         here = [state for state in states if state.skill.source == label]
-        print(f"{label}  {_short(folder)}" + ("" if here else "  (none)"))
+        print(f"{label}  {tilde(folder)}" + ("" if here else "  (none)"))
         for state in here:
             skill = state.skill
             text = skill.description
@@ -136,7 +131,7 @@ def _list(ws: Path) -> int:
 def _add(source: Path, ws: Path, *, project: bool) -> int:
     dest = project_skills_dir(ws) if project else user_skills_dir()
     for skill in install_skills(source, dest):
-        print(f"Added {skill.name} to {_short(str(skill.path.parent))}.")
+        print(f"Added {skill.name} to {tilde(skill.path.parent)}.")
         for problem in skill.problems:
             print(f"  note: {problem}")
     if not project:
@@ -156,11 +151,11 @@ def _remove(name: str, ws: Path) -> int:
         if elsewhere is None:
             raise SkillInstallError(f"no skill named {name!r}") from None
         raise SkillInstallError(
-            f"{name!r} is a {elsewhere.source} skill ({_short(str(elsewhere.path.parent))}), "
+            f"{name!r} is a {elsewhere.source} skill ({tilde(elsewhere.path.parent)}), "
             f"which `makker skills` doesn't remove. Turn it off with "
             f"`makker skills disable {name}`."
         ) from None
-    print(f"Removed {name} ({_short(str(removed))}).")
+    print(f"Removed {name} ({tilde(removed)}).")
     return 0
 
 
@@ -208,7 +203,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         if skill is None:
             raise SkillInstallError(f"no skill named {target!r} here")
     folder = skill.path.parent.resolve()
-    simulator, bundled = _home_of(folder, ws)
+    plugins, bundled = _home_of(folder, ws)
     tests = load_skill_tests(folder)
     bench = bench_tasks(skill.name) if bundled and not args.triggers_only else []
     queries = tests.queries if not args.cases_only else ()
@@ -216,8 +211,8 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
     if not (queries or cases or bench):
         print(
             f"{skill.name} has no tests to run. Add trigger queries in "
-            f"{_short(str(folder / 'evals' / 'eval_queries.json'))} or cases in "
-            f"{_short(str(folder / 'evals' / 'evals.json'))}.",
+            f"{tilde(folder / 'evals' / 'eval_queries.json')} or cases in "
+            f"{tilde(folder / 'evals' / 'evals.json')}.",
             file=sys.stderr,
         )
         return 2
@@ -230,7 +225,10 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
     # A skill that comes with Makker is in every run, and turned off for the one
     # without; any other is added for the run with it.
     with_skill, without = skill_arms(skill.name if bundled else str(folder))
-    print(f"Testing {skill.name} ({_short(str(folder))}) on {models[0]}, simulator {simulator}.")
+    print(
+        f"Testing {skill.name} ({tilde(folder)}) on {models[0]}, "
+        f"with {', '.join(plugins) or 'no plugins'}."
+    )
     if skill.name in bundled_skill_names() and not bundled:
         print("It replaces the built-in skill of that name, which the run without it uses.")
 
@@ -239,7 +237,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
     if queries:
         with arm_environment(with_skill):
             run = run_eval(
-                [trigger_task(tests, simulator=simulator, runs=args.runs)],
+                [trigger_task(tests, plugins=plugins, runs=args.runs)],
                 models=models,
                 log_dir=log_dir,
             )
@@ -252,7 +250,7 @@ def _test(target: str, ws: Path, args: argparse.Namespace) -> int:
         for arm in (with_skill, without):
             # Built again for each arm: a task runs once.
             tasks = [
-                *case_tasks(tests, simulator=simulator, grader=grader),
+                *case_tasks(tests, plugins=plugins, grader=grader),
                 *(bench_tasks(skill.name) if bench else []),
             ]
             with arm_environment(arm):
@@ -277,17 +275,35 @@ def _in_use(ws: Path) -> list:
     return winning_skills(scan_skills(_sources(ws)))
 
 
-def _home_of(folder: Path, ws: Path) -> tuple[str, bool]:
-    """The simulator to test a skill on, and whether the skill comes with Makker:
-    the simulator it comes with, else the folder's, else the eval's default."""
+def _home_of(folder: Path, ws: Path) -> tuple[list[str], bool]:
+    """The plugins to test a skill on, and whether a session has the skill without
+    adding it: the plugin it comes with, else the folder's, else the eval's default."""
+    from makker.eval.solver import DEFAULT_PLUGINS
     from makker.paths import SHARED_SKILLS_DIR
+    from makker.plugins.folder import available
 
-    for name in registry.names():
-        if folder.is_relative_to(registry.get(name).skills_dir.resolve()):
-            return name, True
+    for name, plugin in available(ws).items():
+        if any(folder.is_relative_to(d.resolve()) for d in plugin.skill_dirs):
+            return _anywhere([name], ws), True
     bundled = folder.is_relative_to(SHARED_SKILLS_DIR.resolve())
-    name = folder_simulator(None, ws)
-    return (name if name in registry.names() else _EVAL_SIMULATOR), bundled
+    return _anywhere(list(listing.project_list(ws) or DEFAULT_PLUGINS), ws), bundled
+
+
+def _anywhere(entries: list[str], ws: Path) -> list[str]:
+    """``entries`` as a session in another folder finds them: the test runs in a
+    scratch folder, where the project's own plugins and a relative path are not."""
+    from makker.plugins.folder import ORIGIN_PATH, ORIGIN_PROJECT, PluginError, find
+
+    found = []
+    for entry in entries:
+        try:
+            plugin = find(entry, ws)
+        except PluginError:
+            found.append(entry)  # said where the session starts
+            continue
+        local = plugin.origin in (ORIGIN_PROJECT, ORIGIN_PATH)
+        found.append(str(plugin.path) if local else entry)
+    return found
 
 
 def _grader(model: str | None) -> str | None:
@@ -315,9 +331,3 @@ def _any_failed(logs: list) -> bool:
         return verdict == "fail" or sample.error is not None or ungraded
 
     return any(failed(s) for log in logs for s in log.samples or [])
-
-
-def _short(path: str) -> str:
-    with contextlib.suppress(ValueError):
-        return str(Path("~") / Path(path).relative_to(Path.home()))
-    return path

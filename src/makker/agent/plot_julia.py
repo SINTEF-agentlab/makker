@@ -35,11 +35,11 @@ from typing import Annotated, Any
 from langchain_core.tools import InjectedToolCallId
 
 from makker.agent import plot_julia_src as jl
+from makker.agent.job_tools import bounded, julia_busy
 from makker.agent.pictures import model_image_block
 from makker.agent.tool_output import error_reply_tool
 from makker.paths import workspace_root
 from makker.session import Session
-from makker.simulators.base import SimulatorAdapter
 from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, artifact_payload
 
@@ -67,7 +67,7 @@ def _truncate(text: str | None, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-async def _load_plot_backend(session: Session, adapter: SimulatorAdapter) -> str | None:
+async def _load_plot_backend(session: Session) -> str | None:
     """Load GLMakie and the capture helpers into the REPL once per session.
 
     Returns an error string, or ``None`` on success. The error is actionable when
@@ -82,11 +82,10 @@ async def _load_plot_backend(session: Session, adapter: SimulatorAdapter) -> str
     gl = await session.julia.eval("using GLMakie")
     if gl.error:
         return (
-            f"ERROR: GLMakie could not load in the {adapter.name} Julia environment, so "
+            "ERROR: GLMakie could not load in this session's Julia environment, so "
             "plotting is unavailable here. On a headless Linux server install xvfb "
-            "(Makker auto-detects it) or a GL driver; otherwise rebuild the env with "
-            f"`makker init --sim {adapter.name} --force`. "
-            f"Julia said: {_truncate(gl.error, 300)}"
+            "(Makker auto-detects it) or a GL driver; otherwise `makker doctor` checks "
+            f"the environment. Julia said: {_truncate(gl.error, 300)}"
         )
 
     return None
@@ -98,9 +97,9 @@ async def _load_agent_runtime(session: Session) -> str | None:
 
     They ship precompiled, so this only pays load latency, but the order the packages
     load in decides how much of that precompilation survives: a pkgimage is valid only
-    for the world it was baked in, and pulling the shared package in ahead of the
-    simulator's rebuilds the parts of the bake that were inferred through a method the
-    simulator brings. Warm-up normally gets here first; a plot requested before it
+    for the world it was baked in, and pulling the shared package in ahead of a
+    plugin's rebuilds the parts of the bake that were inferred through a method the
+    plugin's package brings. Warm-up normally gets here first; a plot requested before it
     finishes must not establish a different order.
 
     The warm package only makes this fast: when it cannot be loaded, ``session.warm``
@@ -117,11 +116,11 @@ async def _load_agent_runtime(session: Session) -> str | None:
 WEB_BACKENDS = "import CairoMakie, WGLMakie, Bonito; using WGLMakie"
 
 
-async def _load_web_plot_backend(session: Session, adapter: SimulatorAdapter) -> str | None:
+async def _load_web_plot_backend(session: Session) -> str | None:
     """Load the web plotting backends once: WGLMakie + Bonito, plus GLMakie.
 
     The web surface builds and renders figures with WGLMakie. The shared
-    runtime also loads GLMakie for native captures and other simulators whose
+    runtime also loads GLMakie for native captures and for packages whose
     plotters use GLMakie extensions. CairoMakie supplies the provisional PNG
     poster.
     """
@@ -138,12 +137,11 @@ async def _load_web_plot_backend(session: Session, adapter: SimulatorAdapter) ->
     loaded = await session.julia.eval(WEB_BACKENDS)
     if loaded.error:
         return (
-            f"ERROR: interactive web plots need WGLMakie + Bonito in the {adapter.name} "
-            f"env, which did not load. Rebuild the env with "
-            f"`makker init --sim {adapter.name} --force`. Julia said: "
-            f"{_truncate(loaded.error, 300)}"
+            "ERROR: interactive web plots need WGLMakie + Bonito in this session's Julia "
+            "environment, which did not load. `makker doctor` checks the environment. "
+            f"Julia said: {_truncate(loaded.error, 300)}"
         )
-    # Retain compatibility with other simulators that use GLMakie extensions.
+    # For packages whose plotters use GLMakie extensions.
     await session.julia.eval(jl.IMPORT_GLMAKIE)
     # Both guards patch over upstream bugs, once per session and before any figure is
     # built. Each reports whether it took: when the method it replaces moves upstream it
@@ -234,7 +232,7 @@ def _finalize(
 ) -> str | list[dict[str, Any]]:
     """Record the PNG artifact and build the reply (text, or text plus image when view).
 
-    Shared by plot_julia and recapture_plot. The PNG artifact is always recorded
+    Shared by plot_julia and recapture_julia_plot. The PNG artifact is always recorded
     for the transcript and report; the live Makie window or the TUI's open-artifact
     action is how the user actually sees it.
 
@@ -258,7 +256,7 @@ def _finalize(
         ),
     )
     try:
-        shown = abs_path.relative_to(workspace_root()).as_posix()
+        shown = abs_path.relative_to(session.workspace or workspace_root()).as_posix()
     except ValueError:
         shown = abs_path.as_posix()
     summary = "; ".join(p for p in [f"{lead} {shown}", *extra_parts] if p)
@@ -459,7 +457,7 @@ async def replot_web(
     code = str(payload.get("source_code") or "")
     if not code:
         return "this plot has no recorded code to re-run", None, None
-    err = await _load_web_plot_backend(session, session.simulator)
+    err = await _load_web_plot_backend(session)
     if err is not None:
         return err, None, None
     # Idempotent: an existing server answers with its real port, a fresh kernel
@@ -509,8 +507,6 @@ async def replot_web(
 
 
 def make_plot_julia_tool(session: Session, *, surface: str | None = None):
-    artifacts_dir = session.output_dir / "artifacts"
-    adapter = session.simulator
     web = renders_in_browser(surface or session.surface)
     backend_loaded = False  # one-shot memo: the backend loads once per session
     live_base: str | None = None  # the session's Bonito base URL once it's serving
@@ -536,11 +532,10 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
                 backend_loaded = False
             if flags is None or flags.group(2) != "true":
                 live_base = None
-                session.web_plot_port = session.web_plot_secret = None
-                session.live_routes = set()
+                session.forget_live_plots()
         if not backend_loaded:
             loader = _load_web_plot_backend if web else _load_plot_backend
-            err = await loader(session, adapter)
+            err = await loader(session)
             if err is not None:
                 return err  # don't latch: a fixable load failure can be retried
             backend_loaded = True
@@ -575,47 +570,45 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         view: bool = True,
         window: bool = True,
     ) -> str | list[dict[str, Any]]:
-        """Run Julia plotting code and turn the figure into something the user can see.
-
-        `plot_julia` is the bridge between a figure drawn in the REPL and a shareable
-        result: it saves the figure as a PNG artifact (recorded in the transcript and
-        report) and, in an interactive session, opens a live Makie window. Build
-        figures only here, never in `run_julia` (that draws a figure nobody can see).
-
-        Prefer your simulator's documented native plotters (the `plotting-basics` and
-        per-simulator skills name them); otherwise build a `Figure` inline. Just run
-        the code: you don't need to return a `Figure` or avoid `display`, since the
-        tool captures whatever figure your code produced. It selects WGLMakie for
-        the web interface and GLMakie for native capture; do not activate a backend
-        yourself. Keep native viewer controls unless the user requests a static
-        figure or a custom view.
-
-        Give related plots a stable `slot`: the same `slot` refreshes one window
-        in place (good for iterating), distinct slots get distinct windows, and
-        `recapture_plot(slot=...)` / `close_plots(slot=...)` address that window.
+        """Run Julia code that draws a figure, show the figure to the user, and return it to
+        you as a picture. The tool chooses the Makie backend, so the code does not activate
+        one, and it takes whatever figure the code makes or displays: call a package's own
+        plotting function or build a `Figure` as you normally would.
 
         Args:
-            code: Julia plotting code (a native plotter call or inline figure).
-            caption: Optional caption shown in the transcript.
-            size: Optional `(width, height)` in pixels. Leave it unset unless the
-                user asked for exact dimensions: in the browser the tool fits the
-                figure to the user's panel automatically, and an explicit size
-                turns that fit off.
-            dpi: Optional DPI for the PNG.
-            slot: Stable name (`artifacts/<slot>.png`) and window key; reuse it to
-                refresh the same plot/window.
-            view: Return the downscaled image so you can see the plot (default
-                true). Check it shows what you meant before you describe it.
-            window: Open a live window for the user (default true). Set false to
-                compute/inspect a plot without opening a window for them.
-
-        Returns:
-            A confirmation string, or, when `view`, a text+image content list.
+            code: The plotting code.
+            caption: One line that says what the figure shows.
+            slot: A name for this figure. Drawing with the same slot again updates it in
+                place; another slot is another figure.
+            size: (width, height) in pixels. Leave it unset unless the user asked for a
+                size, since the figure otherwise fits their panel.
+            dpi: The saved picture's DPI.
+            view: False when you do not need the picture back.
+            window: False to save the picture without showing the user a live figure.
         """
         if size is not None and (len(size) != 2 or not all(int(n) > 0 for n in size)):
             # A bad size used to raise IndexError further down, which ended the turn.
             return f"ERROR: size must be [width, height] in pixels, got {size!r}."
 
+        if busy := julia_busy(session):
+            return busy
+        return await bounded(
+            session,
+            "plot_julia",
+            lambda _write: draw(code, tool_call_id, caption, size, dpi, slot, view, window),
+        )
+
+    async def draw(
+        code: str,
+        tool_call_id: str,
+        caption: str,
+        size: list[int] | None,
+        dpi: int | None,
+        slot: str | None,
+        view: bool,
+        window: bool,
+    ) -> str | list[dict[str, Any]]:
+        """Make the plot `plot_julia` asked for; its reply."""
         err = await ensure_ready()
         if err is not None:
             return err
@@ -631,7 +624,7 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         rel_path = f"artifacts/{plot_id}.png"
 
         abs_path = session.output_dir / rel_path
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
 
         if web:
             html_rel = rel_path[:-4] + ".html"
@@ -696,7 +689,9 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
             extra.append(f"slot={safe_slot}")
         if size is not None:
             extra.append(f"size={size[0]}x{size[1]}")
-        if open_window:
+        if open_window and jl.NO_SCREEN_MARKER in result.output:
+            extra.append("no window: GLMakie cannot open a screen here")
+        elif open_window:
             extra.append("opened window")
         return _finalize(
             session,
@@ -717,43 +712,31 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
 
 
 def make_recapture_tool(session: Session, *, surface: str | None = None):
-    artifacts_dir = session.output_dir / "artifacts"
     web = renders_in_browser(surface or session.surface)
 
     @error_reply_tool
-    async def recapture_plot(
+    async def recapture_julia_plot(
         tool_call_id: Annotated[str, InjectedToolCallId],
         caption: str = "",
         view: bool = True,
         slot: str | None = None,
     ) -> str | list[dict[str, Any]]:
-        """Snapshot an open plot at its CURRENT view and show it to you.
-
-        Use this when the user has rotated/zoomed/stepped a live plot (a native
-        window, or a live view in the web canvas) and asks what it looks like now.
-        It captures that plot at its current camera/timestep and (by default)
-        returns the downscaled image so you can describe the new view.
-
-        `slot` selects **which** plot: the slot you gave it in `plot_julia`. Omit
-        it for the most recently opened/refreshed one. You can't drive the plot
-        (advance its timestep yourself) or resize it; you only snapshot what the
-        user currently has, at the size they have it. Errors if there's no such
-        open plot.
+        """Take a picture of a live Julia figure as the user has it now, with their rotation,
+        zoom and slider positions, and return it to you. It changes nothing.
 
         Args:
-            caption: Optional caption shown in the transcript.
-            view: Return the image so you can see it (default true; that's the point).
-            slot: Which plot to recapture (its slot); omit for the most recent.
-
-        Returns:
-            A confirmation string, or, when `view`, a text+image content list.
+            slot: The figure's slot. Empty means the latest figure.
+            caption: One line that says what it shows.
+            view: False when you do not need the picture back.
         """
+        if busy := julia_busy(session):
+            return busy
         safe_slot, slot_err = _resolve_slot(slot)
         if slot_err:
             return slot_err
         rel_path = f"artifacts/recapture-{uuid.uuid4().hex[:12]}.png"
         abs_path = session.output_dir / rel_path
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
 
         if web:
             # The browser owns the current view, so the snapshot comes from the plot's
@@ -781,33 +764,28 @@ def make_recapture_tool(session: Session, *, surface: str | None = None):
             size=None,
             dpi=None,
             slot=None,
-            source_code=f"recapture_plot(slot={slot!r})" if slot else "recapture_plot()",
+            source_code=f"recapture_julia_plot(slot={slot!r})"
+            if slot
+            else "recapture_julia_plot()",
             view=view,
             lead="recaptured view to",
             extra_parts=extra,
             kind="snapshot",
         )
 
-    return recapture_plot
+    return recapture_julia_plot
 
 
-def make_close_plots_tool(session: Session, *, surface: str | None = None):
+def make_close_julia_plots_tool(session: Session, *, surface: str | None = None):
     web = renders_in_browser(surface or session.surface)
 
     @error_reply_tool
-    async def close_plots(slot: str | None = None) -> str:
-        """Close interactive plots (native windows, or live views in the web canvas).
-
-        Pass a `slot` to close that one plot; omit to close all of them. Use it
-        when the user asks to close/clear plots, or to tidy up a long session
-        (each live plot holds its data in memory until closed or superseded).
-
-        Args:
-            slot: The plot to close (its slot); omit to close all.
-
-        Returns:
-            A short confirmation.
+    async def close_julia_plots(slot: str | None = None) -> str:
+        """Close a live Julia figure by its slot, or every one when the slot is empty. A live
+        figure keeps its data in memory until it is closed or drawn again.
         """
+        if busy := julia_busy(session):
+            return busy
         safe_slot, slot_err = _resolve_slot(slot)
         if slot_err:
             return slot_err
@@ -821,4 +799,4 @@ def make_close_plots_tool(session: Session, *, surface: str | None = None):
             return f"ERROR: {result.error}"
         return f"closed plot: {safe_slot}" if safe_slot else "closed all plots"
 
-    return close_plots
+    return close_julia_plots

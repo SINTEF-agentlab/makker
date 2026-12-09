@@ -1,13 +1,14 @@
-"""``makker upgrade``: bring the install and this folder's Julia env up to date.
+"""``makker upgrade``: bring the install and the Julia packages up to date.
 
-Two things can fall behind. The install: a newer Makker may be released. The
-workspace: its Julia environment keeps the simulator versions it resolved, so after
-an upgrade it can be older than the bundled skills expect. One command handles both,
-in order: upgrade Makker the right way for how it was installed, then update
-the current folder's Julia environment to what that version supports.
+Three things can fall behind. The install: a newer Makker may be released. The
+machine: the Julia packages prepared on it are for the Makker that prepared them.
+The folder: its Julia environment is a copy of one prepared on the machine, and
+follows it. One command handles them in order: upgrade Makker the right way for
+how it was installed, prepare again what the machine has prepared, then make the
+current folder's Julia environment follow.
 
-``--check`` reports both without changing anything; ``--env-only`` skips the first
-step (also how a freshly upgraded install is asked to do the second).
+``--check`` reports them without changing anything; ``--env-only`` skips the first
+step (also how a freshly upgraded install is asked to do the rest).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import sys
 from pathlib import Path
 
 from makker import __version__
-from makker.interfaces.cli._helpers import add_workspace_flags
+from makker.interfaces.cli._helpers import add_workspace_flags, env_plugins
 from makker.paths import workspace_root
 from makker.update_check import (
     install_info,
@@ -28,13 +29,14 @@ from makker.update_check import (
     refresh_cache,
     upgrade_command,
     uv_tool_name,
+    uv_upgrade,
 )
 
 # The Windows upgrade finishes after this process exits, so the new version updates
 # the workspace when it next launches there instead.
 _NEXT_LAUNCH_HINT = (
-    "A workspace whose Julia environment the new version needs updated offers to do "
-    "it the next time you launch there (or run `makker upgrade --env-only`)."
+    "A folder's Julia environment follows the new version the next time a session "
+    "starts there (or run `makker upgrade --env-only`)."
 )
 
 
@@ -42,8 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="makker upgrade",
         description=(
-            "Upgrade Makker to the latest release, then bring this folder's "
-            "Julia environment up to the simulator versions it supports."
+            "Upgrade Makker to the latest release, then bring the Julia packages "
+            "prepared on this machine, and this folder's Julia environment, up to "
+            "what it supports."
         ),
     )
     parser.add_argument(
@@ -57,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--env-only",
         action="store_true",
-        help="Only update this folder's Julia environment; don't upgrade Makker itself.",
+        help="Only update the Julia packages and environment; don't upgrade Makker itself.",
     )
     parser.add_argument(
         "--sysimage",
@@ -92,7 +95,7 @@ def run(args: argparse.Namespace) -> int:
 
     if newer and info.method not in {"editable", "unknown"}:
         # Upgrade the install, then let the *new* version update the environment:
-        # this process still runs the old code and the old simulator templates.
+        # this process still runs the old code and the old plugin lists.
         code = _run_uv_tool_upgrade()
         if code != 0 or os.name == "nt":
             return code
@@ -118,149 +121,172 @@ def run(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
-# The workspace's Julia environment.
+# What the machine has prepared.
 
 
-def workspace_env_status(ws: Path):
-    """``(adapter, project, sim, outdated)`` for a managed workspace env, else ``None``.
+def _outgrown() -> list:
+    """The prepared environments this Makker has outgrown: ``None`` for the
+    base, else the plugin. One the machine never prepared is not among them."""
+    from makker.julia import prepared
+    from makker.plugins import environments
 
-    ``outdated`` lists ``(package, resolved, required)`` for each package the env
-    resolved outside what the installed Makker supports. A folder that is not a
-    workspace, or whose Julia project the user owns, has nothing to update here.
+    had = [None, *environments.by_name().values()]
+    return [
+        each
+        for each in had
+        if prepared.env_dir(each.name if each else prepared.BASE).is_dir()
+        and not prepared.ready(each)
+    ]
+
+
+def _named(outgrown: list) -> str:
+    return ", ".join(each.label if each else "the base" for each in outgrown)
+
+
+def renew_prepared() -> bool:
+    """Prepare again what the machine has prepared and this Makker has outgrown.
+
+    Here, where waiting is expected, and not behind the first session after
+    the upgrade. Projects follow at their next session, in seconds.
     """
+    from makker.julia.env_setup import EnvSetupError
+    from makker.julia.requirements import JuliaRequirementError
 
-    from makker.interfaces.cli._helpers import folder_simulator
-    from makker.simulators import registry
-    from makker.workspace import (
-        outdated_env_packages,
-        resolve_julia_project,
-        user_owns_root_project,
-    )
-
-    project = resolve_julia_project(ws)
-    if user_owns_root_project(ws) or not (project / "Project.toml").exists():
-        return None
-    sim = folder_simulator(None, ws)
-    if sim is None:
-        return None
     try:
-        adapter = registry.get(sim)
-    except KeyError:
-        return None
-    return adapter, project, sim, outdated_env_packages(project, adapter.julia_env_template_path)
+        _prepare(_outgrown())
+    except (EnvSetupError, JuliaRequirementError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
-def _describe(outdated) -> tuple[str, str]:
-    found = ", ".join(f"{package} {version}" for package, version, _ in outdated)
-    needed = ", ".join(f"{package} {spec}" for package, _, spec in outdated)
-    return found, needed
+def _prepare(which: list) -> None:
+    """Prepare each of ``which`` (``None`` for the base) with its work shown,
+    saying first what it is and that it takes time."""
+    from makker.julia import prepared
+
+    if not which:
+        return
+    print(
+        f"Preparing this machine's Julia packages for this version of Makker "
+        f"({_named(which)}), which takes a few minutes.",
+        flush=True,
+    )
+    for each in which:
+        prepared.prepare(each)
 
 
-def _current_or_newer(adapter, ws: Path, project: Path) -> str:
-    """What to say about an env with nothing to update: current, or newer than this."""
-    from makker.simulators.env_setup import newer_simulator_note
-
-    note = newer_simulator_note(adapter, ws, project)
-    if note is None:
-        return "This folder's Julia environment is up to date."
-    return f"{note[0].upper()}{note[1:]} Nothing to update."
+# ---------------------------------------------------------------------------
+# The folder's Julia environment.
 
 
-_PENDING = {
-    "packages": "This folder's Julia environment needs updating for this version of Makker",
-    "bake": "This folder's Julia environment needs precompiling",
-}
+def env_behind(ws: Path) -> bool:
+    """Whether the Julia packages prepared on this machine, or this folder's
+    environment, are behind this version of Makker. Reads files only."""
+    from makker.julia import prepared
+
+    return bool(_outgrown()) or not prepared.current(ws, env_plugins(ws))
+
+
+def _has_env(ws: Path) -> bool:
+    """Whether this folder has a Julia environment Makker makes."""
+    from makker.workspace import user_owns_root_project, workspace_julia_env
+
+    return not user_owns_root_project(ws) and (workspace_julia_env(ws) / "Project.toml").is_file()
 
 
 def _report_workspace_env(ws: Path) -> None:
-    from makker.simulators.env_setup import pending_env_preparation
+    from makker.julia import prepared
 
-    status = workspace_env_status(ws)
-    if status is None:
-        return
-    adapter, project, _, outdated = status
-    if outdated:
-        found, needed = _describe(outdated)
+    if outgrown := _outgrown():
         print(
-            f"This folder's Julia environment has {found}; this version needs {needed}. "
-            "Update it with `makker upgrade`."
+            f"The Julia packages prepared on this machine ({_named(outgrown)}) are for "
+            "another version of Makker. Prepare them again with `makker upgrade --env-only`."
         )
+    if not _has_env(ws):
         return
-    pending = pending_env_preparation(adapter, ws, project)
-    if pending is not None:
-        print(f"{_PENDING[pending]}. Do it now with `makker upgrade --env-only`.")
+    if prepared.current(ws, env_plugins(ws)):
+        print("This folder's Julia environment is up to date.")
     else:
-        print(_current_or_newer(adapter, ws, project))
+        print(
+            "This folder's Julia environment is to be brought up to date for this "
+            "version of Makker. Do it now with `makker upgrade --env-only`."
+        )
 
 
 def update_workspace_env(ws: Path, *, sysimage: str | None = None) -> int:
-    """Update this folder's Julia environment to what the installed version supports.
+    """Bring this folder's Julia environment to what the installed version makes.
 
     ``sysimage`` (``"rebuild"`` or ``"off"``) answers the system image question in
-    advance; see ``decide_sysimage``.
+    advance; see ``decide_sysimage``. What the machine has prepared comes first:
+    the folder's environment is a copy that follows it.
     """
+    from makker.julia import prepared
+    from makker.julia.env_setup import EnvSetupError
+    from makker.julia.requirements import JuliaRequirementError
 
-    status = workspace_env_status(ws)
-    if status is None:
-        print("No Makker managed Julia environment in this folder, so nothing else to update.")
+    if not renew_prepared():
+        return 1
+    if not _has_env(ws):
+        print("No Julia environment Makker makes in this folder, so nothing else to update.")
         return 0
-    adapter, project, sim, outdated = status
-    if not outdated:
-        from makker.simulators.env_setup import pending_env_preparation
-
-        # Nothing to move forward, but the first session may still have minutes of
-        # work to do before it can start (a new Makker runtime to bake, above all).
-        # Do it here, with the update, where waiting is expected.
-        pending = pending_env_preparation(adapter, ws, project)
-        if pending is None:
-            print(_current_or_newer(adapter, ws, project))
-            return 0
-        print(f"{_PENDING[pending]}; doing it now, which takes a few minutes.", flush=True)
-        return _prepare_env_now(
-            adapter, ws, project, sim, sysimage, packages_change=pending == "packages"
-        )
-    found, needed = _describe(outdated)
-    # Flush before Julia writes to the same output, or a log shows this line last.
-    print(f"This folder's Julia environment has {found}; updating it to {needed}.", flush=True)
+    plugins = env_plugins(ws)
+    if prepared.current(ws, plugins):
+        print("This folder's Julia environment is up to date.")
+        return 0
+    # Asked first, before what can be minutes of work: the image is built from
+    # the packages as they are.
     rebuild_image = decide_sysimage(ws, interactive=sys.stdin.isatty(), choice=sysimage)
-    return 0 if upgrade_workspace(adapter, ws, project, sim, sysimage=rebuild_image) else 1
-
-
-def _prepare_env_now(
-    adapter, ws: Path, project: Path, sim: str, sysimage: str | None, *, packages_change: bool
-) -> int:
-    """Do the environment work a launch would do, keeping its versions.
-
-    A change to its packages makes a system image stale, so the image question is
-    asked first, before minutes of work, as for any other update.
-    """
-
-    from makker.interfaces.cli.init import _build_sysimage
-    from makker.simulators.env_setup import EnvSetupError, prepare_workspace_env
-    from makker.workspace import load_workspace_config
-
-    rebuild_image = packages_change and decide_sysimage(
-        ws, interactive=sys.stdin.isatty(), choice=sysimage
-    )
+    print("Bringing this folder's Julia environment up to date for this version of Makker.")
     try:
-        prepare_workspace_env(adapter, workspace=ws, julia_project=project, sim_name=sim)
-    except EnvSetupError as exc:
+        # What it is made from, where the machine has not prepared it yet (it
+        # has nothing, coming from a version before these were kept): here,
+        # with the work shown, and not in silence behind the folder's own.
+        base = [] if prepared.ready() else [None]
+        _prepare([*base, *prepared.unprepared(ws, plugins)])
+        made = prepared.project_env(ws, plugins)
+    except (EnvSetupError, JuliaRequirementError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"Updated the {adapter.display_name} environment at {project}.")
-    if rebuild_image and not _build_sysimage(adapter, ws, project, load_workspace_config(ws)):
-        return 1
-    return 0
+    print(made.note or f"Updated the Julia environment at {made.path}.")
+    return 0 if not rebuild_image or _build_sysimage(ws) else 1
+
+
+def _build_sysimage(ws: Path) -> bool:
+    """Build this folder's system image for the environment as it is now.
+
+    A failure is loud and fatal: the folder is set to start from an image it
+    does not have, and every later launch would refuse until someone noticed.
+    """
+
+    from makker import sysimage_build
+    from makker.interfaces.cli.sysimage import build_for_workspace
+    from makker.workspace import load_workspace_config
+
+    config = load_workspace_config(ws)
+    print(
+        f"\nBuilding the Julia system image (about {sysimage_build.TYPICAL_BUILD_MINUTES} "
+        "minutes; it compiles every package in the environment into one file)..."
+    )
+    if build_for_workspace(ws, config.plugins, config, skip_current=True):
+        return True
+    print(
+        "The environment is ready, but this folder is set to start from a "
+        "system image it does not have. Retry with `makker sysimage build`, "
+        "or drop the setting with `makker sysimage clear`.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def decide_sysimage(ws: Path, *, interactive: bool, choice: str | None = None) -> bool:
     """Whether to rebuild this folder's system image after updating its environment.
 
-    The image is built from the old packages, so every launch would refuse it until
-    it is rebuilt. Rebuilding takes a while, so the user chooses between that and
-    starting without an image: up front with ``choice`` (``"rebuild"`` or ``"off"``,
-    as the web UI does), or when asked in a terminal. Otherwise it is rebuilt, as
-    ``init`` would.
+    The image is built from the old packages, so every session would start without
+    it until it is rebuilt. Rebuilding takes a while, so the user chooses between
+    that and turning the image off: up front with ``choice`` (``"rebuild"`` or
+    ``"off"``, as the web UI does), or when asked in a terminal. Otherwise it is
+    rebuilt.
     """
 
     from makker import sysimage as sysimage_mod
@@ -302,22 +328,6 @@ def _ask(prompt: str) -> bool:
         return False
 
 
-def upgrade_workspace(adapter, ws: Path, project: Path, sim: str, *, sysimage: bool) -> bool:
-    """Update the workspace env in place, then rebuild its system image if asked to."""
-
-    from makker.interfaces.cli.init import _build_sysimage
-    from makker.simulators.env_setup import EnvSetupError, upgrade_env
-    from makker.workspace import load_workspace_config
-
-    try:
-        upgrade_env(adapter, ws, project, sim)
-    except EnvSetupError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return False
-    print(f"Updated the {adapter.display_name} environment at {project}.")
-    return not sysimage or _build_sysimage(adapter, ws, project, load_workspace_config(ws))
-
-
 def _env_step_with_new_install(ws: Path, args: argparse.Namespace) -> int:
     """Run the environment update with the newly installed Makker, passing on
     the flags that step reads."""
@@ -350,7 +360,7 @@ def _run_uv_tool_upgrade() -> int:
         )
         return 1
 
-    argv = ["uv", "tool", "upgrade", uv_tool_name()]
+    argv = uv_upgrade()
     if os.name == "nt":
         return _upgrade_detached_windows(argv)
 

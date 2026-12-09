@@ -86,7 +86,7 @@ def ensembles_jutuldarcy() -> Task:
             },
             "fixtures": {"waterflood_case.jl": _WATERFLOOD_CASE},
             "needs_env": True,
-            "simulator": "jutuldarcy",
+            "plugins": ["jutuldarcy"],
         },
     )
     return Task(
@@ -125,7 +125,7 @@ def ensembles_battmo() -> Task:
             "skills": ["ensembles"],
             "answer": {"capacities": "the three capacities in Ah, at 0.5, 1 and 2 C (a list)"},
             "needs_env": True,
-            "simulator": "battmo",
+            "plugins": ["battmo"],
         },
     )
     return Task(
@@ -167,7 +167,7 @@ def ensembles_fimbul() -> Task:
                 "temperatures": "the end temperatures in deg C, by injection temperature (a list)"
             },
             "needs_env": True,
-            "simulator": "fimbul",
+            "plugins": ["fimbul"],
         },
     )
     return Task(
@@ -206,7 +206,7 @@ def ensembles_mocca() -> Task:
                 "co2_fractions": "the three CO2 mole fractions, by increasing cycle count (a list)"
             },
             "needs_env": True,
-            "simulator": "mocca",
+            "plugins": ["mocca"],
         },
     )
     return Task(

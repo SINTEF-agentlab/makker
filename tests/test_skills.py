@@ -25,7 +25,7 @@ from makker.agent.skills import (
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
 from makker.agent.turns import TurnRunner
 from makker.interfaces.cli.main import main
-from makker.lab.fakes import FakeJulia, ScriptedChatModel, make_fake_adapter, scripted_final
+from makker.lab.fakes import FakeJulia, ScriptedChatModel, make_fake_plugin, scripted_final
 from makker.paths import SHARED_SKILLS_DIR
 from makker.session import Session
 from makker.trace.messages import content_to_str
@@ -47,20 +47,20 @@ def _good(name: str, description: str = "Does a thing. Use when asked.") -> str:
 
 
 def test_sources_run_from_bundled_to_project(tmp_path: Path) -> None:
-    adapter = make_fake_adapter(tmp_path)
+    plugin = make_fake_plugin(tmp_path)
     ext = (str(tmp_path / "ext"), "Ext")
 
-    sources = skill_sources(adapter, extensions=[ext], workspace=tmp_path / "ws")
+    sources = skill_sources(plugins=[*plugin.skill_dirs, ext], workspace=tmp_path / "ws")
 
     assert sources == [
         (str(SHARED_SKILLS_DIR), "Built-in"),
-        (str(adapter.skills_dir), adapter.display_name),
+        *plugin.skill_dirs,
         ext,
         (str(skills_mod.agents_skills_home()), "Agents"),
         (str(user_skills_dir()), "User"),
         (str(tmp_path / "ws" / ".agents" / "skills"), "Project"),
     ]
-    assert skill_sources(adapter, extensions=[ext], user_skills=False) == sources[:3]
+    assert skill_sources(plugins=[*plugin.skill_dirs, ext], user_skills=False) == sources[:3]
 
 
 def test_parsing_matches_deepagents(tmp_path: Path) -> None:
@@ -124,7 +124,7 @@ def test_loader_drops_turned_off_skills_and_quietly_skips_missing_folders(
     assert update["skills_load_errors"] == []
     # Nothing on the terminal every message: `makker skills` reports the broken one.
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
-    assert "drop" not in {s.name for s in skill_index(None)}
+    assert "drop" not in {s.name for s in skill_index()}
 
 
 class _RecordingModel(ScriptedChatModel):
@@ -143,8 +143,7 @@ _conversations: list[list[str]] = []
 
 async def test_a_session_uses_a_skill_from_the_message_after_it_is_added(tmp_path: Path) -> None:
     _seen.clear()
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = _RecordingModel(responses=[scripted_final(str(i)) for i in range(3)])
     agent, _ = build_agent(session, model=model, checkpointer=MemorySaver())
     runner = TurnRunner(agent, thread_id=session.session_id)
@@ -159,7 +158,7 @@ async def test_a_session_uses_a_skill_from_the_message_after_it_is_added(tmp_pat
     assert "fresh-skill" not in _seen[0]
     assert "fresh-skill" in _seen[1]
     # The subclass took the stock middleware's slot instead of running beside it.
-    assert _seen[1].count("## Skills System") == 1
+    assert _seen[1].count("## Skills") == 1 and "## Skills System" not in _seen[1]
     assert "fresh-skill" not in _seen[2]
     # The user's folders are named to the agent, which writes new skills there,
     # but one that doesn't exist yet raises no loading warning.
@@ -178,8 +177,7 @@ async def test_slash_name_pins_a_skill_even_one_the_model_is_not_offered(tmp_pat
         "---\nname: release-notes\ndescription: Draft release notes.\n"
         "disable-model-invocation: true\n---\nList user-facing changes only.\n",
     )
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = _RecordingModel(responses=[scripted_final(str(i)) for i in range(3)])
     agent, _ = build_agent(session, model=model, checkpointer=MemorySaver())
     runner = TurnRunner(agent, thread_id=session.session_id)
@@ -203,8 +201,7 @@ async def test_slash_name_pins_a_skill_even_one_the_model_is_not_offered(tmp_pat
 async def test_evals_leave_the_users_skills_out(tmp_path: Path) -> None:
     _seen.clear()
     _skill(user_skills_dir(), "mine", _good("mine"))
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     session.user_skills = False
     agent, _ = build_agent(session, model=_RecordingModel(responses=[scripted_final("ok")]))
 
@@ -254,7 +251,7 @@ def test_a_session_started_in_the_home_folder_lists_shared_skills_once(
     home = tmp_path / "home"
     monkeypatch.setattr(skills_mod, "agents_skills_home", lambda: home / ".agents" / "skills")
 
-    labels = [label for _, label in skill_sources(None, workspace=home)]
+    labels = [label for _, label in skill_sources(workspace=home)]
 
     assert labels == ["Built-in", "Agents", "User"]
 
@@ -291,6 +288,16 @@ def _cli(tmp_path: Path, *args: str) -> int:
     return main(
         ["skills", *args, "--workspace", str(tmp_path), "--state-home", str(tmp_path / "state")]
     )
+
+
+def test_cli_lists_the_guides_of_every_plugin_of_the_project(tmp_path: Path, capsys) -> None:
+    config = tmp_path / ".makker" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('plugins = ["opm"]\n', encoding="utf-8")
+
+    assert _cli(tmp_path, "list") == 0
+    listing = capsys.readouterr().out
+    assert "OPM Flow  " in listing and "opm-flow-running" in listing
 
 
 def test_cli_adds_lists_turns_off_and_removes(tmp_path: Path, capsys) -> None:
@@ -335,7 +342,7 @@ def test_another_agent_is_offered_the_users_skills_but_not_user_only_ones(tmp_pa
         "disable-model-invocation: true\n---\n",
     )
 
-    text = assemble_mcp_instructions(make_fake_adapter(tmp_path), workspace=tmp_path)
+    text = assemble_mcp_instructions(workspace=tmp_path, layers=[make_fake_plugin(tmp_path)])
 
     assert "- house-style:" in text
     assert "release-notes" not in text

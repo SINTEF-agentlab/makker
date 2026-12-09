@@ -12,10 +12,14 @@ ended up (see :data:`STORE_WORKSPACE`, :data:`STORE_TRACE_DB`).
 
 Sample metadata understood by the solver:
 
+- ``plugins``: the plugins the sample's folder lists, as a project's
+  ``plugins`` key does (by name or path), in place of the solver's. ``[]`` is a
+  session without any.
 - ``fixtures``: mapping of workspace-relative path -> file content, written
   before the turn starts.
-- ``needs_env``: instantiate the simulator's Julia environment in the
-  workspace first (slow on a cold depot; off by default).
+- ``needs_env``: make the project's Julia environment first, with the packages
+  its plugins bring (slow on a cold depot; off by default). Without it, Julia
+  runs on the base packages alone.
 - ``needs_display``: start a managed virtual display so GLMakie plotting
   works headless.
 - ``context_window``: run the agent as if its model had this many tokens of
@@ -43,7 +47,7 @@ import os
 import tempfile
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from itertools import chain
 from pathlib import Path
@@ -107,6 +111,10 @@ UNDER_TEST = "User"
 
 # Model calls a trigger test waits for the agent to read the skill.
 TRIGGER_CALLS = 4
+
+# The plugins a sample's folder lists when neither it nor its task names any: the
+# benchmark's, so its scores compare from one release to the next.
+DEFAULT_PLUGINS = ("jutuldarcy",)
 
 # Inspect's names for Makker's providers, where they differ.
 _INSPECT_PROVIDERS = {"google_genai": "google"}
@@ -243,100 +251,9 @@ class _SkillWatch:
         return self._skill in self.read or self.calls >= self._limit
 
 
-# Simulators whose golden env has been built or re-resolved by this process;
-# the alignment check runs once per run, not once per sample.
-_ALIGNED_ENVS: set[str] = set()
-
-
-def _golden_env(adapter: Any, simulator: str) -> Path:
-    """A prepared workspace env for this simulator, built once and kept aligned.
-
-    Instantiating a simulator env from scratch takes minutes; one prepared
-    copy lives under the Makker home (``eval-envs/<sim>``) and each
-    sample starts from a copy of it. Copying preserves mtimes, so the
-    precompile marker stays current and the per-sample env prep is a cheap
-    reconcile instead of a full instantiate.
-
-    Envs carry no version pins, so a cached copy freezes whatever upstream
-    served when it was built and would silently grade against old versions
-    after a new release. On its first use in a run, a cached env is therefore
-    re-resolved against the registry (``update_env``); if that fails, the run
-    fails rather than grade a misaligned environment.
-
-    The golden is then brought fully current once with ``prepare_workspace_env``
-    (the normal launch reconcile): the in-env Makker runtime is refreshed and
-    marked, and the env precompiled. Without this, a golden whose warm-source
-    marker is stale (e.g. cached before the runtime changed) makes *every*
-    per-sample copy re-copy the runtime and re-bake the env — turning a one-time
-    cost into a per-sample one. Aligning the golden lets each copy's reconcile be
-    the intended cheap no-op.
-    """
-    from makker.paths import state_home
-    from makker.simulators.env_setup import (
-        _workspace_env_lock,
-        bootstrap_workspace,
-        prepare_workspace_env,
-        update_env,
-    )
-    from makker.workspace import (
-        WARM_SOURCE_MARKER,
-        env_warm_source_fingerprint,
-        warm_source_fingerprint,
-    )
-
-    golden = state_home() / "eval-envs" / simulator
-    env = golden / ".makker" / "julia-env"
-    if not (env / "Manifest.toml").exists():
-        golden.mkdir(parents=True, exist_ok=True)
-        bootstrap_workspace(adapter, workspace=golden, precompile=True)
-    elif simulator not in _ALIGNED_ENVS:
-        with _workspace_env_lock(golden):
-            update_env(env)
-    if simulator not in _ALIGNED_ENVS:
-        # Samples share the golden's Makker packages (see _copy_golden_env), so a
-        # sample that edited one in place edited it here; without the marker they
-        # are copied afresh from the install.
-        template = adapter.julia_env_template_path
-        if env_warm_source_fingerprint(env) != warm_source_fingerprint(template):
-            (env / WARM_SOURCE_MARKER).unlink(missing_ok=True)
-        prepare_workspace_env(adapter, workspace=golden, julia_project=env, sim_name=simulator)
-    _ALIGNED_ENVS.add(simulator)
-    return env
-
-
-def _copy_golden_env(golden: Path, env: Path) -> None:
-    """Copy the golden env for one sample, with its Makker packages hard-linked.
-
-    Julia keeps a package's compiled cache only for the source file it was built
-    from, compared as a file, not as text. Copied, the in-env Makker packages were
-    new files in every sample, so each sample compiled them again, and each build
-    took one of the ten cache slots Julia keeps per package, pushing out the
-    golden's and the user's own. A hard link is the same file, so samples load the
-    golden's cache, and the env's own files are still the sample's to change. Where
-    a link is refused (the two folders on different volumes), the file is copied.
-    """
-    import shutil
-
-    def link_or_copy(src: str, dst: str) -> None:
-        try:
-            os.link(src, dst)
-        except OSError:
-            shutil.copy2(src, dst)
-
-    packages = {p.name for p in golden.glob("Makker*") if p.is_dir()}
-    shutil.copytree(
-        golden,
-        env,
-        dirs_exist_ok=True,
-        ignore=lambda folder, _: packages if Path(folder) == golden else (),
-    )
-    for name in packages:
-        shutil.copytree(golden / name, env / name, copy_function=link_or_copy, dirs_exist_ok=True)
-
-
 async def _run_makker_session(
     *,
-    simulator: str,
+    plugins: Sequence[str],
     prompt: str,
     fixtures: Mapping[str, str],
     needs_env: bool,
@@ -350,16 +267,19 @@ async def _run_makker_session(
     trigger: Mapping[str, Any] | None = None,
 ) -> tuple[str, list[Any]]:
     """Run the sample's turn on the Makker model ``target``; its final text and
-    the conversation."""
+    the conversation. ``plugins`` is the plugin list of the sample's folder."""
     import shutil
 
     from makker.paths import set_workspace_root
-    from makker.simulators import registry
+    from makker.plugins import environments
     from makker.trace.schema import EVAL_TARGET
+    from makker.workspace import WorkspaceConfig, write_workspace_config
 
-    adapter = registry.get(simulator)
     workspace = scratch / "workspace"
     workspace.mkdir(parents=True)
+    entries = tuple(dict.fromkeys(plugins))
+    if entries:
+        write_workspace_config(WorkspaceConfig(plugins=entries), workspace=workspace)
     for rel, content in fixtures.items():
         path = workspace / rel.lstrip("/")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -370,32 +290,32 @@ async def _run_makker_session(
         shutil.copyfile(source, path)
     set_workspace_root(workspace)
 
-    julia_project = None
-    if needs_env:
-        from makker.simulators.env_setup import prepare_workspace_env
-        from makker.workspace import resolve_julia_project
+    # A copy of what the machine has prepared, as for any project: with the
+    # plugins' packages where the sample needs them, else the base packages
+    # alone. Made here, it is not on the turn's clock. Where the machine has
+    # not prepared the base packages, a sample that needs none gets Julia
+    # alone, not minutes of compiling. A machine without Julia has sessions
+    # without it.
+    from makker.julia import prepared
+    from makker.julia.requirements import julia_on_machine
 
-        julia_project = resolve_julia_project(workspace)
-        if julia_project == workspace / ".makker" / "julia-env":
-            golden = await asyncio.to_thread(_golden_env, adapter, simulator)
-            await asyncio.to_thread(_copy_golden_env, golden, julia_project)
-        await asyncio.to_thread(
-            prepare_workspace_env,
-            adapter,
-            workspace=workspace,
-            julia_project=julia_project,
-            sim_name=simulator,
-        )
+    julia_project = None
+    if needs_env or (julia_on_machine() and prepared.ready()):
+        wanted = environments.wanted(entries, workspace) if needs_env else []
+        made = await asyncio.to_thread(prepared.project_env, workspace, wanted)
+        julia_project = made.path
+    elif julia_on_machine():
+        julia_project = scratch / "julia"
+        julia_project.mkdir()
+        (julia_project / "Project.toml").touch()
 
     surface = _surface()
     under_test = _copy_skills_under_test(scratch / "skills")
-    extensions = []
+    extra = []
     if under_test:
-        from makker.agent.capabilities import Capability
+        from makker.plugins.base import Plugin
 
-        extensions.append(
-            Capability(name=UNDER_TEST, skill_dirs=((str(scratch / "skills"), UNDER_TEST),))
-        )
+        extra.append(Plugin(name=UNDER_TEST, skill_dirs=((str(scratch / "skills"), UNDER_TEST),)))
 
     # Persist the session trace to a discoverable eval workspace under the state
     # home (not the temp scratch, which is cleaned up) so eval runs — where the
@@ -406,43 +326,42 @@ async def _run_makker_session(
     from makker.session_host import SessionHost
 
     # The shared bootstrap, parameterized for a hermetic run: the env was
-    # prepared above (golden copy), no ambient entry-point capabilities, no
-    # background warm-up competing with the sample's own Julia work, and a
-    # virtual display only when the task declares it needs one.
+    # prepared above, none of the machine's own plugins or MCP
+    # servers (the sample's folder lists its plugins), no background warm-up
+    # competing with the sample's own Julia work, and a virtual display only
+    # when the task declares it needs one.
     window = min(filter(None, (context_window, _target_window())), default=None)
     _use_sample_settings(scratch / "config.toml", target, window)
     try:
-        from makker.agent.capabilities import collect_skill_dirs
-        from makker.agent.skills import pinned_skill_names, skill_sources
+        from makker.agent.skills import pinned_skill_names
         from makker.eval.runconfig import build_runconfig
 
-        runconfig = build_runconfig(
-            adapter,
-            julia_project=julia_project,
-            surface=surface,
-            skill_sources=skill_sources(
-                adapter, extensions=collect_skill_dirs(extensions), user_skills=False
-            ),
-            skills_under_test=under_test,
-        )
-        store.set(STORE_RUNCONFIG, runconfig)
         host = await SessionHost.start(
-            simulator=adapter,
             surface=surface,
             model=target,
             approval_mode="auto",
             workspace=workspace,
-            state_root=eval_sessions_state_root(simulator),
+            state_root=eval_sessions_state_root(entries),
             julia_project=julia_project,
             ephemeral_memory=True,
             user_skills=False,
-            prepare_env=False,
-            discover=False,
+            entry_points=False,
+            mcp=False,
             warmup=False,
             virtual_display=needs_display,
-            extensions=extensions,
+            plugins=extra,
         )
         try:
+            if host.warmup_task is not None:
+                # Julia starts before the turn, as a sample's has always: off its clock.
+                await asyncio.wait([host.warmup_task])
+            runconfig = build_runconfig(
+                julia_project=julia_project,
+                surface=surface,
+                session=host,
+                skills_under_test=under_test,
+            )
+            store.set(STORE_RUNCONFIG, runconfig)
             store.set(STORE_WORKSPACE, str(workspace))
             store.set(STORE_TRACE_DB, str(host.session.state_dir / "trace.sqlite"))
             store.set(STORE_SESSION_ID, host.session.session_id)
@@ -607,16 +526,26 @@ def answer_instruction(keys: Mapping[str, str] | None) -> str:
     return answer.instruction(keys) if keys else ""
 
 
+def sample_plugins(metadata: Mapping[str, Any], default: Sequence[str]) -> Sequence[str]:
+    """The plugin list a sample names, else ``default``. A sample written before
+    plugins names one simulator, which is its list."""
+    if "plugins" in metadata:
+        return metadata["plugins"]
+    if metadata.get("simulator"):
+        return [str(metadata["simulator"])]
+    return default
+
+
 @solver
-def makker_solver(simulator: str = "jutuldarcy") -> Solver:
-    """Solve each sample by handing it to a fresh Makker session."""
+def makker_solver(plugins: Sequence[str] = DEFAULT_PLUGINS) -> Solver:
+    """Solve each sample by handing it to a fresh Makker session in a folder that
+    lists ``plugins``, unless the sample lists its own."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         fixtures = state.metadata.get("fixtures", {})
         fixture_files = state.metadata.get("fixture_files", {})
         needs_env = bool(state.metadata.get("needs_env", False))
         needs_display = bool(state.metadata.get("needs_display", False))
-        sim = state.metadata.get("simulator", simulator)
         scratch = Path(tempfile.gettempdir()) / "makker-eval" / uuid.uuid4().hex[:8]
         scratch.mkdir(parents=True)
 
@@ -625,7 +554,7 @@ def makker_solver(simulator: str = "jutuldarcy") -> Solver:
             raise ValueError(f"Makker has no provider for {get_model()}.")
         async with _SESSION_LOCK:
             final, messages = await _run_makker_session(
-                simulator=sim,
+                plugins=sample_plugins(state.metadata, plugins),
                 prompt=state.input_text + answer_instruction(state.metadata.get("answer")),
                 fixtures=fixtures,
                 needs_env=needs_env,

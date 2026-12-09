@@ -82,3 +82,22 @@ def test_render_artifact_with_provenance(snapshot) -> None:
         ),
     ]
     assert render_markdown(events) == snapshot
+
+
+def test_a_change_of_plugins_is_marked_and_the_header_names_the_list_at_the_end() -> None:
+    from makker.transcript import render_html
+
+    events = [
+        make_event(1, "session_start", {"session_id": "abc", "plugins": ["pybamm"]}),
+        make_event(2, "message_user", {"content": "run it in another simulator"}),
+        make_event(
+            3, "plugins", {"plugins": ["opm"], "added": "opm", "removed": None, "by": "user"}
+        ),
+    ]
+    md = render_markdown(events)
+    assert "- Plugins: `opm`" in md and "pybamm`" not in md
+    assert "_Plugins: added opm by the user; now opm" in md
+    html = render_html(events)
+    assert "Session <code>abc</code> · opm ·" in html
+    assert "Plugins: added opm by the user; now opm" in html
+    assert "Raw payload" not in html

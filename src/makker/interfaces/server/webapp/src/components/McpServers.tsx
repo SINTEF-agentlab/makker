@@ -8,11 +8,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { api, type McpListing, type McpServerInfo } from "../api";
 import { useController, useSel } from "../context";
-import { ChevronLeft, CloseIcon, PlusIcon, TrashIcon } from "../icons";
-import { Dialog } from "./Dialog";
-import { Switch } from "./Skills";
+import { AddForm, Empty, Group, ListDialog, ListHead, Row, Switch, type Scope } from "./Listing";
 
-type Scope = "user" | "project";
 type Change = (id: string) => Promise<McpListing>;
 
 // Grouped like the skills, the entry that wins a name first.
@@ -55,35 +52,33 @@ export function McpServers() {
   };
 
   return (
-    <Dialog className="skills-dialog mcp-dialog" label="MCP servers" onClose={close}>
-      <div className="skills-frame">
-        {adding ? (
-          <AddServer
-            busy={busy}
-            error={error}
-            onBack={() => {
-              setError(null);
-              setAdding(false);
-            }}
-            onClose={close}
-            onSave={async (server) => {
-              if (await run((id) => api.addMcpServer(id, server))) setAdding(false);
-            }}
-          />
-        ) : (
-          <ServerList
-            busy={busy}
-            error={error}
-            run={run}
-            onAdd={() => {
-              setError(null);
-              setAdding(true);
-            }}
-            onClose={close}
-          />
-        )}
-      </div>
-    </Dialog>
+    <ListDialog label="MCP servers" onClose={close}>
+      {adding ? (
+        <AddServer
+          busy={busy}
+          error={error}
+          onBack={() => {
+            setError(null);
+            setAdding(false);
+          }}
+          onClose={close}
+          onAdd={async (server) => {
+            if (await run((id) => api.addMcpServer(id, server))) setAdding(false);
+          }}
+        />
+      ) : (
+        <ServerList
+          busy={busy}
+          error={error}
+          run={run}
+          onAdd={() => {
+            setError(null);
+            setAdding(true);
+          }}
+          onClose={close}
+        />
+      )}
+    </ListDialog>
   );
 }
 
@@ -113,17 +108,7 @@ function ServerList({
 
   return (
     <>
-      <div className="modal-head">
-        <h2>MCP servers</h2>
-        <div className="modal-head-actions">
-          <button className="skills-add-btn" onClick={onAdd}>
-            <PlusIcon /> Add
-          </button>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        </div>
-      </div>
+      <ListHead title="MCP servers" onAdd={onAdd} onClose={onClose} />
       {listing?.off ? (
         <p className="mcp-note">
           This session started without MCP servers. Changes count from the next one.
@@ -131,8 +116,7 @@ function ServerList({
       ) : null}
       <div className="skills-list">
         {groups.map((group) => (
-          <div role="group" aria-label={group.title} key={group.origin}>
-            <div className="model-menu-title">{group.title}</div>
+          <Group title={group.title} key={group.origin}>
             {group.servers.map((server) => (
               <ServerRow
                 key={server.name}
@@ -142,13 +126,9 @@ function ServerList({
                 run={run}
               />
             ))}
-          </div>
+          </Group>
         ))}
-        {listing && !groups.length ? (
-          <p className="more-empty">
-            No MCP servers yet. Add one to give Makker another program's tools.
-          </p>
-        ) : null}
+        {listing && !groups.length ? <Empty>No MCP servers yet.</Empty> : null}
       </div>
       {listing?.problem ? <p className="skills-error">{listing.problem}</p> : null}
       {error ? <p className="skills-error">{error}</p> : null}
@@ -176,57 +156,34 @@ function ServerRow({
   onOpen: () => void;
   run: (change: Change) => Promise<boolean>;
 }) {
-  const [confirming, setConfirming] = useState(false);
   const [note, warn] = status(server);
   const own = server.origin === "user" || server.origin === "project";
-  const off = !server.enabled || !server.trusted;
 
   return (
-    <div className={`mcp-server${open ? " open" : ""}`}>
-      <div className={`skill-row${off ? " off" : ""}${confirming ? " confirming" : ""}`}>
-        <button className="skill-open" aria-expanded={open} onClick={onOpen} disabled={confirming}>
-          <span className="skill-name">{server.name}</span>
-          <span className="skill-desc">{confirming ? "Remove this server?" : server.target}</span>
-        </button>
-        {confirming ? (
-          <>
-            <button className="skill-text-btn" onClick={() => setConfirming(false)}>
-              Cancel
-            </button>
-            <button
-              className="skill-text-btn danger"
-              onClick={() =>
-                void run((id) => api.removeMcpServer(id, server.name, server.origin as Scope))
-              }
-            >
-              Remove
-            </button>
-          </>
-        ) : (
-          <>
-            {note ? <span className={`skill-note${warn ? " warn" : ""}`}>{note}</span> : null}
-            {own ? (
-              <button
-                className="skill-delete"
-                aria-label={`Remove ${server.name}`}
-                title="Remove"
-                onClick={() => setConfirming(true)}
-              >
-                <TrashIcon />
-              </button>
-            ) : null}
-            <Switch
-              checked={server.enabled}
-              label={`Use ${server.name}`}
-              onChange={(enabled) =>
-                void run((id) => api.changeMcpServer(id, server.name, { enabled }))
-              }
-            />
-          </>
-        )}
-      </div>
-      {open ? <ServerDetail server={server} run={run} /> : null}
-    </div>
+    <Row
+      name={server.name}
+      summary={server.target}
+      off={!server.enabled || !server.trusted}
+      note={note ? { text: note, warn } : null}
+      open={open}
+      onOpen={onOpen}
+      remove={
+        own
+          ? {
+              verb: "Remove",
+              ask: "Remove this server?",
+              run: () =>
+                void run((id) => api.removeMcpServer(id, server.name, server.origin as Scope)),
+            }
+          : undefined
+      }
+      toggle={{
+        checked: server.enabled,
+        onChange: (enabled) => void run((id) => api.changeMcpServer(id, server.name, { enabled })),
+      }}
+    >
+      <ServerDetail server={server} run={run} />
+    </Row>
   );
 }
 
@@ -238,7 +195,7 @@ function ServerDetail({
   run: (change: Change) => Promise<boolean>;
 }) {
   return (
-    <div className="mcp-detail">
+    <>
       {!server.trusted ? (
         <>
           <p>
@@ -285,7 +242,7 @@ function ServerDetail({
           />
         </label>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -312,7 +269,7 @@ export function status(server: McpServerInfo): [string | null, boolean] {
 
 // --- adding one ----------------------------------------------------------------
 
-export interface NewServer {
+interface NewServer {
   name: string;
   config: Record<string, unknown>;
   scope: Scope;
@@ -323,88 +280,64 @@ function AddServer({
   error,
   onBack,
   onClose,
-  onSave,
+  onAdd,
 }: {
   busy: boolean;
   error: string | null;
   onBack: () => void;
   onClose: () => void;
-  onSave: (server: NewServer) => void;
+  onAdd: (server: NewServer) => void;
 }) {
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
   const [scope, setScope] = useState<Scope>("user");
   const parsed = parseServer(name, target);
-  const ready = !("error" in parsed) && !busy;
 
   return (
-    <>
-      <div className="modal-head">
-        <div className="modal-head-title">
-          <button className="icon-btn" aria-label="Back" onClick={onBack}>
-            <ChevronLeft />
-          </button>
-          <h2>New MCP server</h2>
-        </div>
-        <button className="icon-btn" aria-label="Close" onClick={onClose}>
-          <CloseIcon />
-        </button>
-      </div>
-      <form
-        className="skill-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!("error" in parsed) && !busy) onSave({ ...parsed, scope });
-        }}
-      >
-        <label>
-          <span>Name</span>
-          <input
-            value={name}
-            placeholder="from the JSON, if you paste one"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => setName(e.target.value.trim())}
-          />
-        </label>
-        <label className="grow">
-          <span>Command, URL or JSON</span>
-          <textarea
-            className="mono"
-            value={target}
-            spellCheck={false}
-            placeholder={
-              "npx -y @modelcontextprotocol/server-everything\n" +
-              "https://example.org/mcp\n" +
-              '{"mcpServers": {"name": {"command": "…", "args": ["…"]}}}'
-            }
-            onChange={(e) => setTarget(e.target.value)}
-          />
-        </label>
-        {error ? (
-          <p className="skills-error">{error}</p>
-        ) : target.trim() && "error" in parsed ? (
-          <p className="mcp-note">{parsed.error}</p>
-        ) : (
-          <p className="mcp-note">A command runs as a program on the computer Makker runs on.</p>
-        )}
-        <div className="skill-form-foot">
-          <label className="skill-where">
-            Save to
-            <select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
-              <option value="user">Yours</option>
-              <option value="project">This folder</option>
-            </select>
-          </label>
-          <button className="btn" type="button" onClick={onBack}>
-            Cancel
-          </button>
-          <button className="btn primary" type="submit" disabled={!ready}>
-            {busy ? "Starting…" : "Add"}
-          </button>
-        </div>
-      </form>
-    </>
+    <AddForm
+      title="New MCP server"
+      scope={scope}
+      setScope={setScope}
+      ready={!("error" in parsed)}
+      busy={busy}
+      onBack={onBack}
+      onClose={onClose}
+      onAdd={() => {
+        if (!("error" in parsed)) onAdd({ ...parsed, scope });
+      }}
+    >
+      <label>
+        <span>Name</span>
+        <input
+          value={name}
+          placeholder="from the JSON, if you paste one"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => setName(e.target.value.trim())}
+        />
+      </label>
+      <label className="grow">
+        <span>Command, URL or JSON</span>
+        <textarea
+          className="mono"
+          value={target}
+          spellCheck={false}
+          placeholder={
+            "npx -y @modelcontextprotocol/server-everything\n" +
+            "https://example.org/mcp\n" +
+            '{"mcpServers": {"name": {"command": "…", "args": ["…"]}}}'
+          }
+          onChange={(e) => setTarget(e.target.value)}
+        />
+      </label>
+      {error ? (
+        <p className="skills-error">{error}</p>
+      ) : target.trim() && "error" in parsed ? (
+        <p className="mcp-note">{parsed.error}</p>
+      ) : (
+        <p className="mcp-note">A command runs as a program on the computer Makker runs on.</p>
+      )}
+    </AddForm>
   );
 }
 

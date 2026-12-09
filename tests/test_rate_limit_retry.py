@@ -10,7 +10,7 @@ import pytest
 from makker.agent import builder
 from makker.agent.builder import _rate_limited, build_agent
 from makker.agent.turns import TurnRunner
-from makker.lab.fakes import FakeJulia, ScriptedChatModel, make_fake_adapter, scripted_final
+from makker.lab.fakes import FakeJulia, ScriptedChatModel, scripted_final
 from makker.session import Session
 
 
@@ -49,8 +49,7 @@ def test_what_counts_as_a_rate_limit() -> None:
 
 
 def _session(tmp_path: Path) -> Session:
-    adapter = make_fake_adapter(tmp_path)
-    return Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    return Session.create(julia=FakeJulia(), state_root=tmp_path)
 
 
 @pytest.fixture(autouse=True)

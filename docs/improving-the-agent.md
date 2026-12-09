@@ -8,11 +8,12 @@ to verify the change did anything, is most of the work.
 | You want to change | Lever |
 |---|---|
 | A rule that must always hold | System prompt ground rules (`agent/prompts.py`) |
-| Domain knowledge for a kind of task | A skill (`simulators/*/skills/`, `shared_skills/`) |
-| Behavior that must be guaranteed, not requested | A tool that does the right thing (`agent/tools.py`) |
-| A separate context for a sub-task | A subagent (adapter `subagent_factories`) |
+| What a session in one field works with | A [plugin](plugins.md): its hints, skills, packages and programs (`plugin.toml`) |
+| Domain knowledge for a kind of task | A skill (`plugins/bundled/*/skills/`, `skills/`) |
+| Behavior that must be guaranteed, not requested | A tool that does the right thing (`agent/tools.py` and the modules beside it) |
+| A separate context for a sub-task | A subagent (a `Plugin`'s `subagents`) |
 | Facts about one user's setup or preferences | Workspace memory (the agent maintains it) |
-| The simulator's own ergonomics | Upstream change to the package |
+| A package's own ergonomics | Upstream change to the package |
 
 ## System prompt versus skills
 
@@ -25,8 +26,9 @@ never sees them.
 Always-on rules go in `prompts.py`. Everything else can be a skill.
 
 Writing skills: keep the description specific enough that the model knows
-when to open it, point at source to read (a package's `pkgdir`, its
-`examples/`) and probes to run (`@doc`, `methods`) rather than restating documentation,
+when to open it, point at source to read (a package's folder and its
+`examples/`) and probes to run (`@doc` and `methods` in Julia, `help()` and
+`inspect` in Python) rather than restating documentation,
 and prefer one worked example over prose. Keep frontmatter valid YAML.
 
 ## Tools over instructions
@@ -34,17 +36,17 @@ and prefer one worked example over prose. Keep frontmatter valid YAML.
 If a behavior matters, encode it in a tool instead of asking the model
 nicely. `plot_julia` rejects empty figures rather than instructing the model
 to check. `record_attempt` makes investigation structure a tool contract
-rather than a convention. Include rewriting in the kernel makes relative
-paths just work instead of documenting a workaround. Prompt text asking for
-discipline is the weakest version of every one of these.
+rather than a convention. Running code without a source path in the kernel
+makes relative paths just work instead of documenting a workaround. Prompt
+text asking for discipline is the weakest version of every one of these.
 
 ## Subagents
 
-An adapter can contribute subagents via `subagent_factories`: each factory
+A `Plugin` made in Python can contribute subagents via `subagents`: each factory
 takes the session and returns a deepagents subagent spec. Use one when a
 sub-task benefits from its own context window and toolset (a long literature
-lookup, a parameter sweep with noisy output). None of the bundled simulators
-ship one yet, but the seam exists.
+lookup, a parameter sweep with noisy output). None of the shipped plugins
+has one yet, but the seam exists.
 
 ## Memory
 
@@ -54,30 +56,30 @@ agent writes it through the `remember` tool and ordinary file edits. If the
 agent keeps re-learning something about your setup, ask it to remember the
 fact, and check what it wrote.
 
-## Making a simulator agent-friendly
+## Making a package agent-friendly
 
-The biggest improvements often live upstream, in the simulator package
+The biggest improvements often live upstream, in the simulator or library
 itself:
 
 - Discoverable APIs: meaningful docstrings on the entry points, a small
   number of canonical setup functions, consistent keyword names.
 - Runnable examples in the repository. The agent reads a package's
-  `examples/` (at its `pkgdir` path) and imitates them, so a missing example
+  `examples/` and imitates them, so a missing example
   is a missing capability.
 - Structured returns rather than printed tables. A `Dict` of vectors can be
   checked and plotted. A pretty-printed summary cannot.
 - Errors that say what to do: "expected a `ScalarField`, got `Matrix`" beats
   a deep stack trace.
-- A PrecompileTools workload, so the agent's warm package has something to
-  build on and first solves are fast.
+- For a Julia package, a PrecompileTools workload, so the plugin's warm
+  package has something to build on and first solves are fast.
 
 These changes help every user of the package. The agent is just an
 unusually systematic one.
 
 ## Verify with the bench
 
-Every lever above changes an input that makker-bench hashes (prompt, skills,
-manifest, code version). The workflow:
+Every lever above changes an input that the bench's RunConfig records (prompt,
+skills, plugins, Julia manifest, code version). The workflow:
 
 1. Run the relevant suite before the change.
 2. Change one thing.

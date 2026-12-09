@@ -1,0 +1,21 @@
+name = "reservoir"
+title = "Reservoir simulation"
+description = "Reservoir simulation with JutulDarcy and OPM Flow together: Eclipse-format decks, and one case in both simulators."
+plugins = ["jutuldarcy", "opm"]
+hints = """
+Two simulators are here for one field. JutulDarcy runs in the Julia REPL: it
+builds a model in code or reads an Eclipse-format deck, and its results stay
+in the session to work on. OPM Flow is a program that runs a deck to the end
+and writes result files. Use JutulDarcy for a model built in code, for a quick
+answer and for a case that is varied many times. Use Flow for a deck as it
+stands, and where a keyword JutulDarcy skips matters. Each supports its own
+part of the deck keywords and says in its log which it skipped, so for a deck,
+running both and comparing is a check on either. The skills `reservoir-decks`
+and `reservoir-two-simulators` hold what belongs to the field and to neither
+simulator.
+"""
+example_prompts = [
+    "Run the SPE1 deck that comes with JutulDarcy in both JutulDarcy and OPM Flow, and compare the field oil rate and the producer's bottom-hole pressure.",
+    "Explain the SPE1 deck that comes with JutulDarcy: its grid, fluids, wells and schedule.",
+    "Double the permeability in the SPE1 deck, run both versions in JutulDarcy and show how the oil production changes.",
+]

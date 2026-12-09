@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from makker.julia import requirements
-from makker.juliakernel import JuliaStartupError
+from makker.kernel import JuliaStartupError
 
 
 class _Proc:
@@ -31,7 +31,9 @@ def _fake_julia(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
         requirements.shutil, "which", lambda _: None if version is None else "julia"
     )
     if version is not None:
-        monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Proc(f"julia version {version}\n"))
+        monkeypatch.setattr(
+            "makker.julia.run._run", lambda *a, **kw: _Proc(f"julia version {version}\n")
+        )
 
 
 def test_check_julia_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -48,7 +50,7 @@ def test_check_julia_reports_a_timeout_instead_of_raising(monkeypatch: pytest.Mo
         raise subprocess.TimeoutExpired(cmd="julia", timeout=30)
 
     monkeypatch.setattr(requirements.shutil, "which", lambda _: "julia")
-    monkeypatch.setattr(subprocess, "run", stalled)
+    monkeypatch.setattr("makker.julia.run._run", stalled)
 
     check = requirements.check_julia()
     assert check.found
@@ -95,8 +97,8 @@ def test_require_julia_raises_when_missing(monkeypatch: pytest.MonkeyPatch) -> N
 def test_startup_error_surfaces_julia_stderr() -> None:
     err = JuliaStartupError(
         "the Julia process exited before responding",
-        julia_executable="julia",
-        julia_project=Path("/tmp/ws/.makker/julia-env"),
+        language="Julia",
+        details={"julia": "julia", "julia project": Path("/tmp/ws/.makker/julia-env")},
         stderr_tail="ERROR: ArgumentError: Package Jutul not found in current path.",
         log_file=Path("/tmp/ws/julia-startup.log"),
     )

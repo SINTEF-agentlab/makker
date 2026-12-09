@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia, make_fake_plugin
 from makker.lab.scenarios import Scenario, all_scenarios, get
 
 
@@ -98,7 +98,9 @@ async def _render(scenario: Scenario) -> tuple[str, str]:
     tmp = Path(tempfile.mkdtemp(prefix="makker-lab-"))
     # Keep session output (artifacts, gitignore) inside the scratch dir.
     set_workspace_root(tmp)
-    session = Session.create(julia=FakeJulia(), state_root=tmp, simulator=make_fake_adapter(tmp))
+    fake = make_fake_plugin(tmp)
+    session = Session.create(julia=FakeJulia(), state_root=tmp, plugins=[fake.name])
+    session.label = fake.label
     agent = scenario.build_agent() if scenario.build_agent else None
     app = TUIApp(agent=agent, session=session, model_label=scenario.model_label)
     async with app.run_test(size=scenario.size) as pilot:

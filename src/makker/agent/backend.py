@@ -10,7 +10,8 @@ drive-absolute glob patterns.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from dataclasses import replace
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from deepagents.backends import CompositeBackend, LocalShellBackend
@@ -23,8 +24,11 @@ from deepagents.backends.protocol import (
 )
 
 from makker.agent.real_paths import split_windows_glob
+from makker.jobs.runner import for_shell, line_break_refusal
 
 _BLOCKED_INTERPRETERS = frozenset({"julia"})
+# What the shell refuses when it is told to keep Python in the session's REPL.
+PYTHON_INTERPRETERS = frozenset({"python", "python3", "pip", "pip3"})
 
 
 def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]) -> str | None:
@@ -33,9 +37,8 @@ def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]
     Looks at the executable position of each pipeline/sequence segment, so
     ``julia -e ...`` and ``echo x | julia`` match while an interpreter name
     appearing as data (``ls ~/.julia/...``, ``grep julia src/``) does not.
-    Shared by the workspace backend's execute guard (which blocks only
-    ``julia``, the session kernel exists precisely for it) and the bench
-    scorers that audit recorded execute calls.
+    The bench scorers audit recorded execute calls with it; the backend's guard
+    refuses only the plain calls among them (:func:`plain_invocations`).
     """
     import re
 
@@ -46,18 +49,56 @@ def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]
     return None
 
 
+def plain_invocations(command: str) -> list[str]:
+    """The interpreters a shell command starts without naming an environment of
+    this project: ``julia`` with no ``--project``, or ``python`` and ``pip`` by
+    their bare names. ``julia --project=<folder>`` and a ``python`` by its path
+    name theirs."""
+    import re
+
+    found = []
+    for segment in re.split(r"[;|&]+|\$\(", command):
+        head = segment.strip().split()
+        if not head:
+            continue
+        # As either system writes a program: `julia`, `C:\Julia\bin\julia.exe`.
+        program = PureWindowsPath(head[0])
+        name = (program.stem if program.suffix.lower() == ".exe" else program.name).lower()
+        if name in _BLOCKED_INTERPRETERS and not any(
+            arg.startswith("--project") for arg in head[1:]
+        ):
+            found.append(name)
+        if name in PYTHON_INTERPRETERS and not re.search(r"[\\/]", head[0]):
+            found.append(name)
+    return found
+
+
 _NO_JULIA_SHELL_MSG = (
-    "Error: spawning `julia` through the shell is disabled. Julia code runs in "
-    "the persistent session via `run_julia`: shared state, streamed output, no "
-    'cold start. Use `run_julia` for code and `include("file.jl")` for scripts.'
+    "Error: a plain `julia` in the shell is refused: it is a cold Julia on none of "
+    "this project's environments. Julia code runs in the session via `run_julia`: "
+    'shared state, streamed output, no cold start; `include("file.jl")` there '
+    "runs a script."
 )
+
+_NO_PYTHON_SHELL_MSG = (
+    "Error: a plain `{name}` in the shell is refused: it is not the project's. "
+    "Python code runs in the session via `run_python`: shared state, streamed "
+    'output, the project\'s own environment; `runpy.run_path("file.py")` there '
+    "runs a script, a `%pip install <name>` line there adds a package."
+)
+# Said after either, in a session that keeps jobs.
+_LONG_RUN = " A long run goes to `start_job`."
 
 _READ_ONLY_MSG = (
     "Error: '{path}' is read-only installed package source in the shared Julia "
     "depot. Read and grep it freely (it's reference material), but don't edit "
     "it: the depot is shared across projects. Write your own code in the "
-    "workspace, or to change the package itself, `Pkg.develop` it "
-    "(makker init --source-path ...) and edit that checkout."
+    "workspace, or to change the package itself, `Pkg.develop` it and edit "
+    "that checkout."
+)
+_OWN_INSTALL_MSG = (
+    "Error: '{path}' is in Makker's own install (its plugins and skills). Read it "
+    "freely, but don't write there: your files go in the working directory, {cwd}."
 )
 
 
@@ -77,8 +118,17 @@ class WorkspaceCompositeBackend(CompositeBackend):
         return await super().aglob(pattern, path=path)
 
 
+# How the stock shell tool's reply starts when a command ran out of time.
+_TIMED_OUT = "Error: Command timed out"
+_JOB_HINT = (
+    " A command that needs longer can run as a background job (`start_job`), "
+    "which has no time limit."
+)
+
+
 class WorkspaceShellBackend(LocalShellBackend):
-    """Workspace default backend: real paths, with a guard against shell ``julia``.
+    """Workspace default backend: real paths, with a guard against a plain shell
+    ``julia``, ``python`` or ``pip``.
 
     Constructed with ``virtual_mode=False`` so the file tools speak the real
     filesystem: a relative path resolves against the workspace (the backend's
@@ -94,20 +144,39 @@ class WorkspaceShellBackend(LocalShellBackend):
     ``delete`` are blocked, so the agent can't corrupt the depot for other
     projects. A ``Pkg.develop`` checkout lives outside the depot and stays
     writable, so the registry-vs-dev distinction falls out of the path, with no
-    special-casing.
+    special-casing. ``install`` is Makker's own, refused the same way: a model
+    that reads a bundled skill by its path can take that folder for its own.
 
-    ``execute`` refuses to launch ``julia``: Julia belongs in the session
-    kernel, where state persists and output streams; a shell julia is a cold
-    process that shares nothing with the session. A prompt rule alone does not
-    reliably stop models from shelling out; the tool guaranteeing it does.
-    Other interpreters are deliberately not blocked: shell python and friends
-    are part of general competence, and scientific results are kept honest by
-    the bench's trace checks, not by a blanket ban.
+    ``execute`` refuses a plain ``julia`` (:func:`plain_invocations`): Julia
+    belongs in the session kernel, where state persists and output streams; a
+    shell julia is a cold process that shares nothing with the session. A
+    prompt rule alone does not reliably stop models from shelling out; the tool
+    guaranteeing it does. A call that names its environment goes through, and
+    so does any command in a job.
     """
 
-    def __init__(self, *args, readonly_roots: tuple[Path, ...] = (), **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        readonly_roots: tuple[Path, ...] = (),
+        install: Path | None = None,
+        refuse_python: bool = False,
+        refuse_julia: bool = True,
+        jobs: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
-        self._readonly_roots = tuple(Path(root).resolve() for root in readonly_roots)
+        self._readonly_roots = tuple(
+            (Path(root).resolve(), _READ_ONLY_MSG) for root in readonly_roots
+        )
+        if install is not None:
+            self._readonly_roots += ((Path(install).resolve(), _OWN_INSTALL_MSG),)
+        # For a session with a Python REPL: the shell's `python` is not the
+        # project's interpreter, so a script run there sees other packages.
+        self._refuse_python = refuse_python
+        # Off in a session without a Julia REPL, where the shell is the only way.
+        self._refuse_julia = refuse_julia
+        self._jobs = jobs
 
     def _readonly_reason(self, file_path: str) -> str | None:
         """Corrective message if ``file_path`` lands inside a read-only root, else ``None``."""
@@ -120,11 +189,15 @@ class WorkspaceShellBackend(LocalShellBackend):
         except OSError:
             return None
         # Compared by identity, not spelling: on a case-insensitive disk
-        # ``~/.julia/Packages/...`` is the depot too.
-        for root in self._readonly_roots:
+        # ``~/.julia/Packages/...`` is the depot too. A depot Julia has not
+        # made yet has nothing to compare by.
+        for root, message in self._readonly_roots:
+            there = root.exists()
             for candidate in (target, *target.parents):
-                if candidate == root or (candidate.exists() and os.path.samefile(candidate, root)):
-                    return _READ_ONLY_MSG.format(path=file_path)
+                if candidate == root or (
+                    there and candidate.exists() and os.path.samefile(candidate, root)
+                ):
+                    return message.format(path=file_path, cwd=self.cwd)
         return None
 
     def write(self, file_path: str, content: str) -> WriteResult:
@@ -159,6 +232,21 @@ class WorkspaceShellBackend(LocalShellBackend):
     # command's process group when ``execute`` is not overridden, and a stopped
     # turn must not leave its shell command running.
     def _execute(self, command: str, **kwargs: Any) -> ExecuteResponse:
-        if interpreter_invocation(command, _BLOCKED_INTERPRETERS) is not None:
-            return ExecuteResponse(output=_NO_JULIA_SHELL_MSG, exit_code=2)
-        return super()._execute(command, **kwargs)
+        # The stock tool runs the command with `shell=True`: `cmd.exe` on
+        # Windows, which would run only its first line.
+        if refusal := line_break_refusal(command):
+            return ExecuteResponse(output=refusal, exit_code=2)
+        command = for_shell(command)
+        for name in plain_invocations(command):
+            refusal = None
+            if name in _BLOCKED_INTERPRETERS and self._refuse_julia:
+                refusal = _NO_JULIA_SHELL_MSG
+            elif name in PYTHON_INTERPRETERS and self._refuse_python:
+                refusal = _NO_PYTHON_SHELL_MSG.format(name=name)
+            if refusal is not None:
+                hint = _LONG_RUN if self._jobs else ""
+                return ExecuteResponse(output=refusal + hint, exit_code=2)
+        response = super()._execute(command, **kwargs)
+        if self._jobs and response.output.startswith(_TIMED_OUT):
+            response = replace(response, output=response.output + _JOB_HINT)
+        return response

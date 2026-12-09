@@ -1,0 +1,133 @@
+-- A small water flood: oil and water in a 10 x 10 x 3 box, a water injector in
+-- one corner and a producer in the opposite one. Written for Makker's eval.
+
+RUNSPEC
+
+TITLE
+   Small water flood
+
+DIMENS
+   10 10 3 /
+
+OIL
+WATER
+
+METRIC
+
+START
+   1 'JAN' 2025 /
+
+WELLDIMS
+   2 3 1 2 /
+
+TABDIMS
+/
+
+UNIFOUT
+
+GRID
+
+DX
+   300*50 /
+DY
+   300*50 /
+DZ
+   300*5 /
+
+TOPS
+   100*2000 /
+
+PORO
+   300*0.25 /
+
+PERMX
+   100*200 100*100 100*50 /
+
+COPY
+   PERMX PERMY /
+   PERMX PERMZ /
+/
+
+MULTIPLY
+   PERMZ 0.1 /
+/
+
+PROPS
+
+SWOF
+-- Sw     krw     krow    Pcow
+   0.20   0.000   1.000   0.0
+   0.30   0.010   0.720   0.0
+   0.40   0.040   0.490   0.0
+   0.50   0.100   0.300   0.0
+   0.60   0.190   0.150   0.0
+   0.70   0.320   0.050   0.0
+   0.80   0.500   0.000   0.0
+   1.00   1.000   0.000   0.0 /
+
+PVTW
+-- Pref   Bw     Cw       visc
+   200    1.02   4.0E-5   0.4 /
+
+PVDO
+-- P      Bo      visc
+   50     1.050   1.9
+   200    1.030   2.0
+   400    1.010   2.1 /
+
+ROCK
+   200 5.0E-5 /
+
+DENSITY
+-- oil   water   gas
+   850   1020    1.0 /
+
+SOLUTION
+
+EQUIL
+-- datum  P     OWC   Pcow
+   2000   200   2100  0 /
+
+SUMMARY
+
+FOPR
+FOPT
+FWPR
+FWPT
+FWIT
+FWCT
+FPR
+WBHP
+/
+WOPR
+/
+WWCT
+/
+
+SCHEDULE
+
+RPTRST
+   BASIC=2 /
+
+WELSPECS
+   'INJ'   'G1'   1   1   2000   'WATER' /
+   'PROD'  'G1'   10  10  2000   'OIL' /
+/
+
+COMPDAT
+   'INJ'   1   1   1  3  'OPEN'  2*  0.2 /
+   'PROD'  10  10  1  3  'OPEN'  2*  0.2 /
+/
+
+WCONINJE
+   'INJ'  'WATER'  'OPEN'  'RATE'  300  1*  400 /
+/
+
+WCONPROD
+   'PROD'  'OPEN'  'BHP'  5*  150 /
+/
+
+TSTEP
+   24*30 /
+
+END

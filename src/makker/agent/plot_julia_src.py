@@ -20,7 +20,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-# Some simulators still expose plotters through GLMakie extensions. Importing
+# The session's Julia saves a still picture of what its code displays or ends a
+# call with (``julia_runtime/figures.jl``). A plot tool shows its own figure, so
+# its code says so for the eval it runs in.
+OWN_FIGURE = "    isdefined(Main, :MakkerFigures) && (Main.MakkerFigures.QUIET[] = true)\n"
+
+# Some packages still expose plotters through GLMakie extensions. Importing
 # loads those methods; web figures are constructed and rendered with WGLMakie.
 IMPORT_GLMAKIE = "try; @eval import GLMakie; catch; end"
 
@@ -304,6 +309,19 @@ def _optional_int(value: int | None) -> str:
     return str(int(value))
 
 
+# Printed by a native plot whose window could not be opened: GLMakie cannot open a
+# screen here, and the picture was drawn with CairoMakie.
+NO_SCREEN_MARKER = "__makker_no_screen__"
+
+
+def _in_main(user_code: str) -> str:
+    """Julia that runs ``user_code`` in Main a statement at a time, as at the
+    prompt, and gives its last value: a macro from a package the code loads
+    itself is defined by the time it is expanded."""
+    code = json.dumps(user_code, ensure_ascii=False).replace("$", "\\$")
+    return f"Core.eval(Main, Meta.parseall({code}))"
+
+
 def render_call(
     *,
     user_code: str,
@@ -324,16 +342,16 @@ def render_call(
     visible = "true" if open_window else "false"
     return (
         "begin\n"
-        f"    GLMakie.activate!(visible = {visible})\n"
+        + OWN_FIGURE
+        + f"    local _jap_window = Makker.MakkerPlots.activate_native!(visible = {visible})\n"
+        f'    {visible} && !_jap_window && println("{NO_SCREEN_MARKER}")\n'
         "    local _jap_prev = Makker.MakkerPlots._current_fig()\n"
-        "    local _jap_value = begin\n"
-        f"{user_code}\n"
-        "    end\n"
+        f"    local _jap_value = {_in_main(user_code)}\n"
         "    Makker.MakkerPlots.capture(_jap_value;\n"
         f'        path = raw"{abs_path.as_posix()}",\n'
         f"        size = {_size_tuple(size)},\n"
         f"        dpi = {_optional_int(dpi)},\n"
-        f"        open_window = {visible},\n"
+        "        open_window = _jap_window,\n"
         f'        window_key = raw"{window_key}",\n'
         "        prev_figure = _jap_prev,\n"
         "    )\n"
@@ -351,14 +369,12 @@ def _web_figure_block(user_code: str) -> str:
     """
 
     return (
-        "    import CairoMakie, WGLMakie, Bonito\n"
+        OWN_FIGURE + "    import CairoMakie, WGLMakie, Bonito\n"
         f"    {IMPORT_GLMAKIE}\n"
         "    local _M = WGLMakie.Makie\n"
         "    local _jap_display = Makker.MakkerPlots.start_web_capture()\n"
         "    local _fig = try\n"
-        "        local _val = Core.eval(Main, Meta.parseall("
-        + json.dumps(user_code, ensure_ascii=False).replace("$", "\\$")
-        + "))\n"
+        f"        local _val = {_in_main(user_code)}\n"
         "        Makker.MakkerPlots.web_figure(_jap_display, _val)\n"
         "    finally\n"
         "        Makker.MakkerPlots.stop_web_capture(_jap_display)\n"

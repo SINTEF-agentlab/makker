@@ -443,6 +443,112 @@ button.line:hover .line-chevron {
   color: var(--accent);
 }
 
+/* A line with the pictures its calls made at its end, small; the one under
+   the pointer shows larger. */
+.line-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.line-row .line {
+  flex: 1;
+  width: auto;
+}
+.thumbs {
+  flex: none;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.steps .thumbs {
+  margin-right: 0.8rem;
+}
+/* Taller than the line's text, without making the line taller. */
+.thumb {
+  width: 42px;
+  height: 30px;
+  margin-block: -5px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: #fff;
+  cursor: zoom-in;
+}
+.thumb:hover,
+.thumb:focus-visible {
+  border-color: var(--accent);
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.thumb.more {
+  width: auto;
+  padding: 0 0.4rem;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.thumb-peek {
+  position: fixed;
+  z-index: 40;
+  max-width: min(440px, 60vw);
+  max-height: 45vh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+/* The viewer: one picture large, the chat's others a step away. */
+.modal.viewer {
+  width: min(1100px, 94vw);
+  padding: 0.6rem 0.8rem 0.8rem;
+}
+.viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0 0 0.6rem 0.3rem;
+  font-size: 0.9rem;
+}
+.viewer-head .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viewer-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-stage {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.viewer-stage img {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(90vh - 5.5rem);
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+}
+.viewer-stage .icon-btn {
+  flex: none;
+}
+.viewer-stage .icon-btn:disabled {
+  visibility: hidden;
+}
+
 /* Static image artifact card (the saved PNG record). */
 .art-card {
   border: 1px solid var(--border);
@@ -468,6 +574,11 @@ button.line:hover .line-chevron {
   display: block;
   cursor: zoom-in;
   background: #fff;
+}
+.art-card video {
+  width: 100%;
+  display: block;
+  background: #000;
 }
 .art-card a.file {
   display: block;
@@ -577,6 +688,27 @@ button.line:hover .line-chevron {
   color: #b45309;
   background: #f59e0b1a;
   border-color: #f59e0b55;
+}
+/* A note with something the agent can do about it: the sentence, then its button. */
+.sys-note.asks,
+.skills-error.asks {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.sys-note.asks {
+  border-radius: 12px;
+  padding: 0.5rem 0.6rem 0.5rem 0.85rem;
+}
+.sys-note.asks > span,
+.skills-error.asks > span {
+  flex: 1;
+}
+.sys-note.asks .btn,
+.skills-error.asks .btn {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.8rem;
 }
 .help-card {
   border: 1px solid var(--border);
@@ -688,6 +820,29 @@ button.line:hover .line-chevron {
   align-items: center;
   gap: 0.15rem;
   min-height: 1.5rem;
+}
+
+/* The chat's project, at the left of the foot. */
+.project-chip {
+  margin-right: auto;
+  min-width: 0;
+}
+.project-chip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.15rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-chip-name svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* The model control: the current model, and its menu opening upwards. */
@@ -829,6 +984,33 @@ button.line:hover .line-chevron {
   margin: 0.2rem 0.8rem;
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+/* The approval mode, after the model: a short line sets the two apart. */
+.mode-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.mode-control::before {
+  content: "";
+  width: 1px;
+  height: 0.85rem;
+  background: var(--border);
+}
+/* A mode in its menu: the name, and under it what the mode does. */
+.mode-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mode-does {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.mode-check {
+  align-self: flex-start;
+  height: 1.25rem;
 }
 
 /* How full the context is, as a ring; amber, then red, as compaction nears. */

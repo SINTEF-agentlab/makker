@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api } from "./api";
+import { framePool } from "./canvas/framePool";
 import { Controller, preparePopoutDocument } from "./controller";
 import { createSessionStore } from "./store";
 
@@ -25,9 +26,7 @@ describe("model catalog refresh", () => {
       note: "API-listed · tool support unverified",
     };
     const spies = [
-      vi.spyOn(api, "simulators").mockResolvedValue({
-        simulators: ["jutuldarcy"], default: "jutuldarcy", details: {},
-      }),
+      vi.spyOn(api, "start").mockResolvedValue({}),
       vi.spyOn(api, "models").mockResolvedValue({
         default: staticModel.id, providers: ["openai"], models: [staticModel],
       }),
@@ -48,13 +47,38 @@ describe("model catalog refresh", () => {
   });
 });
 
+describe("a project's sessions", () => {
+  it("start with the project's list, named after its plugins", async () => {
+    const spies = [
+      vi.spyOn(api, "start").mockResolvedValue({
+        welcome: { display_name: "OPM Flow", examples: [] },
+      }),
+      vi.spyOn(api, "models").mockResolvedValue({ default: null, providers: [], models: [] }),
+      vi.spyOn(api, "credentials").mockResolvedValue([]),
+      vi.spyOn(api, "liveModels").mockResolvedValue({ models: [] }),
+    ];
+    const create = vi.spyOn(api, "createSession").mockRejectedValue(new ApiError(409, "stop"));
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    const history = vi.spyOn(controller, "refreshHistory").mockResolvedValue();
+
+    try {
+      await controller.init();
+      expect(store.getState().welcome?.display_name).toBe("OPM Flow");
+      expect(create.mock.calls[0][0].plugins).toBeUndefined();
+    } finally {
+      for (const spy of [...spies, create, history]) spy.mockRestore();
+    }
+  });
+});
+
 describe("session startup failures", () => {
   it("shows the server refusal and leaves the composer idle", async () => {
     const create = vi
       .spyOn(api, "createSession")
       .mockRejectedValue(new ApiError(409, "Rebuild it with: makker sysimage build"));
     const store = createSessionStore();
-    store.setState({ sim: "jutuldarcy", busy: true, working: true });
+    store.setState({ busy: true, working: true });
     const controller = new Controller(store);
 
     await controller.startSession();
@@ -75,7 +99,6 @@ describe("session startup failures", () => {
       .spyOn(api, "createSession")
       .mockRejectedValue(new ApiError(409, "The system image is stale."));
     const store = createSessionStore();
-    store.setState({ sim: "jutuldarcy" });
     const controller = new Controller(store);
     vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
 
@@ -133,7 +156,7 @@ describe("session lifecycle", () => {
     FakeSocket.all = [];
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.spyOn(api, "history").mockResolvedValue([]);
-    vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null, simulator: null });
+    vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -142,7 +165,6 @@ describe("session lifecycle", () => {
 
   function setup() {
     const store = createSessionStore();
-    store.setState({ sim: "jutuldarcy" });
     const controller = new Controller(store);
     vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
     return { store, controller };
@@ -172,7 +194,7 @@ describe("session lifecycle", () => {
 
     // Saved for the folder, shown, and the session starts on it.
     await vi.waitFor(() => expect(store.getState().sessionId).toBe("s1"));
-    expect(choose).toHaveBeenCalledWith("lab:small");
+    expect(choose).toHaveBeenCalledWith("lab:small", undefined);
     expect(store.getState().model).toBe("lab:small");
     expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ model: "lab:small" }));
   });
@@ -258,6 +280,84 @@ describe("session lifecycle", () => {
     expect(store.getState().items).toHaveLength(shown); // the control shows it; no note
   });
 
+  it("reads the REPLs again once Julia is warm, or the agent starts one on another environment", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive({ ...IDLE, warming: true });
+    const refresh = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    socket.receive({ type: "warm" });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    socket.receive({ type: "tool", event: "finished", name: "reset_julia" });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // A plot starts Julia too.
+    socket.receive({ type: "tool", event: "finished", name: "plot_julia" });
+    expect(refresh).toHaveBeenCalledTimes(3);
+    // A package a plugin needs may be installed in the shell.
+    socket.receive({ type: "tool", event: "finished", name: "execute" });
+    expect(refresh).toHaveBeenCalledTimes(4);
+  });
+
+  it("reads the plugins, skills and servers again when a change that waited is applied", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive(IDLE);
+    const plugins = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    const skills = vi.spyOn(controller, "refreshSkills").mockResolvedValue();
+    const mcp = vi.spyOn(controller, "refreshMcp").mockResolvedValue();
+    store.setState({ mcp: { servers: [], off: false, problem: null, files: { user: "", project: "" } } });
+
+    socket.receive({ type: "plugins_changed" });
+    expect([plugins, skills, mcp].map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+
+  it("is busy while a REPL restarts, so a message waits for its answer", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive(IDLE);
+    vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+
+    controller.restartRepl("Julia");
+    expect(socket.sent.at(-1)).toEqual({ type: "command", command: "restart_repl", arg: "julia" });
+    expect(store.getState().busy).toBe(true);
+    expect(controller.send("go on")).toBe(false);
+    // Refused, as while a call of it runs on as a job: said, and the page is free.
+    socket.receive({ type: "notice", text: "Julia is still running eval-1." });
+    expect(store.getState().busy).toBe(false);
+    expect(store.getState().items.at(-1)).toMatchObject({ kind: "sys-note", text: "Julia is still running eval-1." });
+  });
+
+  it("changes the approval mode under a running turn, and shows it once confirmed", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive({ ...IDLE, approval_mode: "ask" });
+    store.setState({ busy: true });
+    const shown = store.getState().items.length;
+
+    controller.setApproval("auto");
+    expect(socket.sent.at(-1)).toEqual({ type: "command", command: "set_approval", arg: "auto" });
+    expect(store.getState().approvalMode).toBe("ask");
+    socket.receive({ type: "approval_mode", mode: "auto" });
+    expect(store.getState().approvalMode).toBe("auto");
+    expect(store.getState().items).toHaveLength(shown); // the control shows it; no note
+
+    controller.setApproval("workspace", true); // typed as a command: said in the thread
+    expect(store.getState().items.at(-1)).toMatchObject({ kind: "sys-note" });
+    controller.setApproval("bogus");
+    expect(socket.sent.at(-1)).toEqual({ type: "command", command: "set_approval", arg: "workspace" });
+  });
+
   it("shows the model a reattached session runs", async () => {
     vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
     const { store, controller } = setup();
@@ -284,5 +384,51 @@ describe("session lifecycle", () => {
     expect(FakeSocket.all.map((s) => s.url)).toEqual([
       expect.stringContaining("/sessions/old/stream"),
     ]);
+  });
+});
+
+describe("live frames of a closed session", () => {
+  afterEach(() => {
+    framePool.clear();
+    vi.restoreAllMocks();
+  });
+
+  const entry = (id: string, live: boolean) => ({
+    id,
+    title: id,
+    started: "",
+    last_active: "",
+    plugins: [],
+    live,
+  });
+  const frame = (sessionId: string, viewId: string) => ({
+    sessionId,
+    viewId,
+    url: `/live/${sessionId}/${viewId}`,
+    title: viewId,
+    nonce: 0,
+  });
+
+  it("are let go when the chat list says the session is no longer live", async () => {
+    vi.spyOn(api, "history").mockResolvedValue([
+      entry("open", false),
+      entry("gone", false),
+      entry("kept", true),
+    ]);
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    const view = { id: "v", kind: "plot", title: "v", url: "/live/open/v", live: true, poster: "/p.png" };
+    store.setState({ sessionId: "open", views: { v: view } as never, viewOrder: ["v"] });
+    framePool.register(frame("open", "v"));
+    framePool.register(frame("gone", "w"));
+    framePool.register(frame("kept", "x"));
+
+    await controller.refreshHistory();
+
+    expect(framePool.viewsOf("gone")).toEqual([]);
+    expect(framePool.viewsOf("open")).toEqual([]);
+    expect(framePool.viewsOf("kept")).toEqual(["x"]);
+    // The open chat's view shows its poster instead.
+    expect(store.getState().views.v).toMatchObject({ live: false, url: "/p.png" });
   });
 });

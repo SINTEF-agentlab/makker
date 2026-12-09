@@ -19,6 +19,9 @@ src/makker/_version.py
 .env.*
 !.env.example
 .mcp.json
+# A plugin folder's own server file is part of the plugin.
+!plugins/**/.mcp.json
+!src/makker/plugins/bundled/**/.mcp.json
 
 # Project state
 .makker/
@@ -30,7 +33,7 @@ src/makker/**/Manifest.toml
 # The shared Makker package synced into a sim env template for in-place
 # instantiate (CI/tests). The canonical source lives in julia_runtime/ and the
 # per-sim Makker<Sim> packages are tracked; only these synced copies are not.
-src/makker/simulators/*/julia_env/Makker/
+src/makker/plugins/bundled/*/julia_env/Makker/
 
 # IDE
 .vscode/

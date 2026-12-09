@@ -16,13 +16,13 @@ theme:
   palette:
     - scheme: default
       primary: custom
-      accent: deep orange
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Dark mode
     - scheme: slate
       primary: custom
-      accent: deep orange
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Light mode
@@ -48,6 +48,8 @@ markdown_extensions:
   - pymdownx.emoji:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.tabbed:
+      alternate_style: true
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -58,28 +60,31 @@ nav:
   - Home: README.md
   - Usage:
       - Installation and usage: usage.md
+      - Plugins: plugins.md
+      - Skills: skills.md
+      - Jobs: jobs.md
       - Add MCP servers: mcp-servers.md
       - Use from another agent: mcp.md
-      - CLI reference: cli.md
-      - Configuration: configuration.md
       - Models: models.md
       - Your own model server: own-model-server.md
       - Approval and safety: approval.md
+      - Configuration: configuration.md
+      - CLI reference: cli.md
   - How it works:
-      - Architecture: architecture.md
+      - Overview: architecture.md
       - The server interface: server-interface.md
       - The web UI: web-ui.md
       - Turns: turns.md
-      - The Julia kernel: julia-kernel.md
+      - Pictures and views: pictures.md
+      - The REPL kernels: julia-kernel.md
       - The Julia system image: sysimage.md
       - Filesystem: filesystem.md
       - Memory: memory.md
-      - Skills: skills.md
       - Context handling: context.md
       - The trace database: trace.md
-  - Extending the agent:
+  - Extending:
+      - Making a plugin: adding-a-simulator.md
       - Building your application: extending-for-your-application.md
-      - Adding a simulator: adding-a-simulator.md
       - Improving the agent: improving-the-agent.md
   - Evaluation:
       - How evaluation works: evaluation.md

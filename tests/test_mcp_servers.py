@@ -21,7 +21,7 @@ from makker.agent.approval import (
     build_resume_payload,
     interrupt_on_config,
 )
-from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.mcp_servers import (
     CONNECTED,
     FAILED,
@@ -244,9 +244,7 @@ def _in_process(entry, config, log_file):
 
 
 def _session(tmp_path: Path) -> Session:
-    return Session.create(
-        julia=FakeJulia(), state_root=tmp_path / "state", simulator=make_fake_adapter(tmp_path)
-    )
+    return Session.create(julia=FakeJulia(), state_root=tmp_path / "state")
 
 
 async def _hub(tmp_path: Path, entries, transport=_in_process, budget: float = 30.0):
@@ -277,9 +275,9 @@ async def test_each_server_ends_up_with_a_state_of_its_own(tmp_path: Path) -> No
         assert states["unset"] == (NOT_CONFIGURED, "${NOT_SET_ANYWHERE} is not set")
         assert states["bad"] == (FAILED, "has both a command and a url")
         assert states["fixture."] == (FAILED, "its tool names would clash with fixture's")
-        [layer] = hub.capabilities()
+        [layer] = hub.plugins()
         assert layer.name == "mcp:fixture"
-        assert layer.prompt_fragment == "## fixture (MCP server)\n\nUse echo to repeat text."
+        assert layer.hints == "## fixture (MCP server)\n\nUse echo to repeat text."
         status = hub.statuses[0]
         assert "echo" in status.tools and status.server and status.server.startswith("fixture")
     finally:
@@ -294,7 +292,7 @@ async def test_results_are_shaped_for_every_model_and_surface(tmp_path: Path) ->
     hub = await _hub(tmp_path, [ServerEntry("fixture", {"command": "unused"})])
     session = _session(tmp_path)
     try:
-        tools = {t.name: t for t in (f(session) for f in hub.capabilities()[0].tools)}
+        tools = {t.name: t for t in (f(session) for f in hub.plugins()[0].tools)}
 
         text = await _call(tools["mcp__fixture__echo"], {"text": "hi"})
         assert (text.content, text.status) == ("hi", "success")  # a string, so it can move
@@ -314,7 +312,7 @@ async def test_results_are_shaped_for_every_model_and_surface(tmp_path: Path) ->
         shrunk = Image.open(io.BytesIO(base64.b64decode(image["base64"])))
         assert max(shrunk.size) == 1024  # the model's copy; the saved one is whole
         [artifact] = [e for e in session.trace.iter_events() if e.kind == schema.ARTIFACT]
-        assert artifact.payload["kind"] == "snapshot"
+        assert artifact.payload["kind"] == "step"  # beside its call
         assert artifact.payload["tool_call_id"] == "p1"
         assert artifact.payload["size_px"] == [2000, 1000]
         assert artifact.payload["caption"] == "fixture: picture"
@@ -334,7 +332,7 @@ async def test_a_server_can_offer_only_some_tools_and_reports_progress_live(
     try:
         [status] = hub.statuses
         assert status.tools == ("count",) and 0 < status.tokens < 200
-        [tool] = [factory(_session(tmp_path)) for factory in hub.capabilities()[0].tools]
+        [tool] = [factory(_session(tmp_path)) for factory in hub.plugins()[0].tools]
         lines: list[str] = []
         token = tool_output_writer.set(lines.append)
         try:
@@ -420,7 +418,7 @@ def _host(tmp_path: Path, hub, responses: list, mode: str = "ask") -> SessionHos
         model=make_scripted_model([*responses, scripted_final("done")]),
         checkpointer=saver,
         approval_mode=policy,
-        extensions=hub.capabilities(),
+        plugins=hub.plugins(),
     )
     return SessionHost(
         session=session,
@@ -559,7 +557,7 @@ async def test_a_program_runs_in_the_workspace_and_stops_with_the_session(tmp_pa
     hub = McpHub([_stdio("fixture", SEEN="yes")], workspace=tmp_path, log_dir=tmp_path / "logs")
     await hub.ready()
     session = _session(tmp_path)
-    tools = {t.name: t for t in (f(session) for f in hub.capabilities()[0].tools)}
+    tools = {t.name: t for t in (f(session) for f in hub.plugins()[0].tools)}
     try:
         assert Path((await _call(tools["mcp__fixture__workdir"], {})).content) == tmp_path
         assert (await _call(tools["mcp__fixture__env"], {"name": "SEEN"})).content == "yes"
@@ -586,7 +584,7 @@ async def test_a_call_can_be_stopped_and_the_server_answers_the_next(tmp_path: P
     hub = McpHub([_stdio("fixture")], workspace=tmp_path, log_dir=tmp_path / "logs")
     await hub.ready()
     session = _session(tmp_path)
-    tools = {t.name: t for t in (f(session) for f in hub.capabilities()[0].tools)}
+    tools = {t.name: t for t in (f(session) for f in hub.plugins()[0].tools)}
     try:
         call = asyncio.create_task(_call(tools["mcp__fixture__slow"], {"seconds": 30}))
         await asyncio.sleep(0.5)
@@ -622,7 +620,7 @@ async def test_a_session_starts_the_users_servers(tmp_path: Path, monkeypatch) -
         statuses = {s.name: s.state for s in await hub.ready()}
         assert statuses.pop("homeless") != CONNECTED
         assert statuses == {"fixture": CONNECTED, "missing": NOT_CONFIGURED}
-        assert [c.name for c in hub.capabilities()] == ["mcp:fixture"]
+        assert [c.name for c in hub.plugins()] == ["mcp:fixture"]
 
     project_config_file(tmp_path).unlink()
     for name in ("fixture", "missing", "homeless"):
@@ -646,7 +644,7 @@ async def test_a_server_added_while_the_session_runs_is_used_from_the_next_turn(
     from makker.session_host import HostBusy
 
     monkeypatch.setattr(mcp_tools, "_transport", _in_process)
-    host = _host(tmp_path, SimpleNamespace(capabilities=list), [], mode="auto")
+    host = _host(tmp_path, SimpleNamespace(plugins=list), [], mode="auto")
     host.workspace, host._mcp_launch = tmp_path, ()
     host._exit_stack = contextlib.AsyncExitStack()
     host._model = make_scripted_model(
@@ -678,7 +676,7 @@ async def test_a_server_added_while_the_session_runs_is_used_from_the_next_turn(
         with pytest.raises(HostBusy):
             await host.restart_mcp()
         assert [s.state for s in await restart] == [OFF]
-        assert not [c for c in host._extensions if c.name.startswith("mcp:")]
+        assert not [c for c in host.session_plugins if c.name.startswith("mcp:")]
         recorded = [e for e in host.session.trace.iter_events() if e.kind == schema.MCP_SERVERS]
         assert len(recorded) == 4
     finally:
@@ -733,9 +731,14 @@ async def test_a_server_behind_a_sign_in_waits_for_makker_mcp_login(
 
     opened: list[str] = []
 
+    def visit(url: str) -> None:
+        # The page the sign-in comes back to starts after the browser opens: keep trying it.
+        with httpx.Client(transport=httpx.HTTPTransport(retries=6), follow_redirects=True) as page:
+            page.get(url)
+
     def browser(url: str) -> bool:  # a browser that signs in as soon as it opens
         opened.append(url)
-        threading.Thread(target=httpx.get, args=(url,), kwargs={"follow_redirects": True}).start()
+        threading.Thread(target=visit, args=(url,)).start()
         return True
 
     monkeypatch.setattr("webbrowser.open", browser)

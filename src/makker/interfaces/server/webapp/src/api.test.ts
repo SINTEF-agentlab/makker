@@ -15,23 +15,23 @@ describe.each(["", "/restricted", "/nested/prefix"])("API under %j", (prefix) =>
     })));
     vi.stubGlobal("fetch", fetchMock);
 
-    await api.simulators();
+    await api.start();
     await api.models();
     await api.liveModels();
     await api.credentials();
     await api.history(10);
     await api.context("sid");
     await api.setCredential("provider", "test-key");
-    await api.createSession({ sim: "demo" });
-    await api.resumeSession("sid", { sim: "demo" });
-    await api.deleteSession("sid");
+    await api.createSession({ plugins: ["demo"] });
+    await api.resumeSession("sid", {});
+    await api.stopSession("sid");
     await api.uploadFile("sid", new File(["test"], "input.txt"));
 
     const requests = vi.mocked(fetch).mock.calls.map(([url, init]) => [
       url, init?.method ?? "GET",
     ]);
     expect(requests).toEqual([
-      ["/simulators", "GET"],
+      ["/start", "GET"],
       ["/models", "GET"],
       ["/models/live", "GET"],
       ["/credentials", "GET"],
@@ -40,7 +40,7 @@ describe.each(["", "/restricted", "/nested/prefix"])("API under %j", (prefix) =>
       ["/credentials", "POST"],
       ["/sessions", "POST"],
       ["/sessions/sid/resume", "POST"],
-      ["/sessions/sid", "DELETE"],
+      ["/sessions/sid?force=true", "DELETE"],
       ["/sessions/sid/upload", "POST"],
     ].map(([path, method]) => [prefix + path, method]));
 

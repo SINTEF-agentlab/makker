@@ -17,7 +17,6 @@ from makker.agent.builder import build_agent
 from makker.julia.session import EvalResult
 from makker.lab.fakes import (
     FakeJulia,
-    make_fake_adapter,
     make_scripted_model,
     scripted_final,
     scripted_tool_call,
@@ -29,8 +28,7 @@ async def test_large_tool_result_offloaded_to_backend(tmp_path: Path) -> None:
     # run_julia returns a result far above the ~80k-char eviction threshold.
     big = "x" * 120_000
     julia = FakeJulia(eval_handler=lambda code: EvalResult(output=big))
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
     model = make_scripted_model(
         [
             scripted_tool_call(tool_name="run_julia", args={"code": "big()"}, tool_call_id="t1"),

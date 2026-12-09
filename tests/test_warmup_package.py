@@ -6,7 +6,7 @@ The runtime is two kinds of package:
   the repo (``julia_runtime/``); env_setup copies it into each workspace env at
   bootstrap. There is no per-env copy to drift.
 * One per-simulator ``Makker<Sim>`` warm package per env (named by the
-  adapter's ``warm_package``), carrying that simulator's backend-aware solve/plot
+  plugin's ``warm_package``), carrying that simulator's backend-aware solve/plot
   bake.
 
 These guard the structure: the shared package exists once, every env declares both
@@ -21,7 +21,7 @@ import re
 import tomllib
 
 from makker.agent import plot_julia_src
-from makker.simulators import registry
+from makker.plugins import environments
 from makker.workspace import SHARED_JULIA_PACKAGE_DIRNAME, shared_julia_package_path
 
 _SHARED = "Makker"
@@ -58,8 +58,8 @@ def test_shared_package_has_single_source_with_core_files() -> None:
 def test_no_env_ships_a_copy_of_the_shared_package() -> None:
     # The shared package is copied in at bootstrap, not committed per env, so a
     # stale per-env copy can never drift from the single source.
-    for name in registry.names():
-        env = registry.get(name).julia_env_template_path
+    for name in environments.names():
+        env = environments.get(name).julia.env
         assert not (env / SHARED_JULIA_PACKAGE_DIRNAME).exists(), (
             f"{name}: env template still ships a copy of {_SHARED}; it must be "
             "synced from julia_runtime/ at bootstrap instead"
@@ -67,11 +67,11 @@ def test_no_env_ships_a_copy_of_the_shared_package() -> None:
 
 
 def test_every_env_has_its_warm_package() -> None:
-    for name in registry.names():
-        adapter = registry.get(name)
-        pkg_name = adapter.warm_package
-        assert pkg_name, f"{name}: adapter has no warm_package"
-        pkg = adapter.julia_env_template_path / pkg_name
+    for name in environments.names():
+        plugin = environments.get(name)
+        pkg_name = plugin.julia.warm_package
+        assert pkg_name, f"{name}: plugin has no warm_package"
+        pkg = plugin.julia.env / pkg_name
         assert (pkg / "Project.toml").exists(), f"{name}: missing {pkg_name}/Project.toml"
         assert (pkg / "src" / f"{pkg_name}.jl").exists(), f"{name}: missing {pkg_name}/src module"
 
@@ -79,10 +79,10 @@ def test_every_env_has_its_warm_package() -> None:
 def test_warm_packages_recompile_glmakie_invalidations() -> None:
     # The load-bearing trick: each warm package loads GLMakie under
     # @recompile_invalidations so the simulator's solver is recompiled GLMakie-aware.
-    for name in registry.names():
-        adapter = registry.get(name)
-        pkg = adapter.julia_env_template_path / adapter.warm_package
-        src = pkg / "src" / f"{adapter.warm_package}.jl"
+    for name in environments.names():
+        plugin = environments.get(name)
+        pkg = plugin.julia.env / plugin.julia.warm_package
+        src = pkg / "src" / f"{plugin.julia.warm_package}.jl"
         text = src.read_text(encoding="utf-8")
         assert "@recompile_invalidations" in text, f"{name}: no @recompile_invalidations"
         assert "using GLMakie" in text, f"{name}: warm package does not load GLMakie"
@@ -100,11 +100,9 @@ def test_warm_packages_load_every_backend_the_plot_path_does() -> None:
     assert backends, "no Makie backends found in the plot path; the regex has gone stale"
 
     projects = [("shared " + _SHARED, shared_julia_package_path() / "Project.toml")]
-    for name in registry.names():
-        adapter = registry.get(name)
-        projects.append(
-            (name, adapter.julia_env_template_path / adapter.warm_package / "Project.toml")
-        )
+    for name in environments.names():
+        plugin = environments.get(name)
+        projects.append((name, plugin.julia.env / plugin.julia.warm_package / "Project.toml"))
 
     for label, proj in projects:
         deps = tomllib.loads(proj.read_text(encoding="utf-8")).get("deps") or {}
@@ -120,10 +118,10 @@ def test_warm_packages_expose_the_workload_as_a_function() -> None:
     # out of step with its simulator bakes nothing and says nothing. `_warm()` is the
     # same workload without the swallow, and tests/test_simulators_smoke.py runs it
     # against a live env.
-    for name in registry.names():
-        adapter = registry.get(name)
-        pkg = adapter.julia_env_template_path / adapter.warm_package
-        text = (pkg / "src" / f"{adapter.warm_package}.jl").read_text(encoding="utf-8")
+    for name in environments.names():
+        plugin = environments.get(name)
+        pkg = plugin.julia.env / plugin.julia.warm_package
+        text = (pkg / "src" / f"{plugin.julia.warm_package}.jl").read_text(encoding="utf-8")
         assert "function _warm()" in text, f"{name}: warm package defines no _warm()"
         assert "_warm()\n        catch" in text, (
             f"{name}: @compile_workload should call _warm() so the baked workload and "
@@ -132,12 +130,12 @@ def test_warm_packages_expose_the_workload_as_a_function() -> None:
 
 
 def test_every_env_declares_both_runtime_packages() -> None:
-    for name in registry.names():
-        adapter = registry.get(name)
-        proj = adapter.julia_env_template_path / "Project.toml"
+    for name in environments.names():
+        plugin = environments.get(name)
+        proj = plugin.julia.env / "Project.toml"
         data = tomllib.loads(proj.read_text(encoding="utf-8"))
         deps = data.get("deps") or {}
         sources = data.get("sources") or {}
-        for pkg in (_SHARED, adapter.warm_package):
+        for pkg in (_SHARED, plugin.julia.warm_package):
             assert pkg in deps, f"{name}: {pkg} not in [deps]"
             assert pkg in sources, f"{name}: {pkg} not in [sources]"

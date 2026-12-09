@@ -1,152 +1,76 @@
-"""Tests for the init subcommand."""
+"""``makker init`` is gone, and ``makker setup --sim`` with it: each says what replaced it."""
 
 from __future__ import annotations
 
-import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from makker.interfaces.cli.main import main
-from makker.workspace import workspace_config_path, workspace_julia_env
 
 
-@pytest.fixture
-def _julia_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pretend Julia 1.12 is installed so init's ``require_julia()`` check passes.
-
-    These tests exercise the bootstrap (template copy + config), not the Julia
-    toolchain, so they must not depend on a real Julia being on PATH (the cross-OS
-    CI lane has none).
-    """
-    import shutil
-
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/julia" if name == "julia" else None)
-
-    class _Version:
-        returncode = 0
-        stdout = "julia version 1.12.0\n"
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Version())
-
-
-def test_init_bootstraps_workspace_and_writes_config(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], _julia_on_path: None
+def test_init_says_what_to_do_instead_and_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    state = tmp_path / "state"
-
-    code = main(
-        [
-            "init",
-            "--sim",
-            "jutuldarcy",
-            "--no-precompile",  # bootstrap only; precompile is exercised separately
-            "--workspace",
-            str(ws),
-            "--state-home",
-            str(state),
-        ]
-    )
-    captured = capsys.readouterr()
-    assert code == 0, captured.err
-    assert workspace_config_path(ws).exists()
-    assert (workspace_julia_env(ws) / "Project.toml").exists()
-    assert "Workspace ready" in captured.out
-    assert "skipped (--no-precompile)" in captured.out
+    # An error, so a script that still calls it stops there.
+    assert main(["init", "--sim", "jutuldarcy", "--workspace", str(tmp_path)]) == 2
+    said = capsys.readouterr().err
+    assert "makker plugins add jutuldarcy" in said
+    assert "makker setup --with jutuldarcy" in said
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_setup_alias_bootstraps_workspace(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], _julia_on_path: None
+def test_init_says_where_each_of_its_options_went(capsys: pytest.CaptureFixture[str]) -> None:
+    old = ["init", "--sim", "battmo", "--sysimage", "--force", "--source-path", "/src/BattMo.jl"]
+    assert main([*old, "--no-precompile"]) == 2
+    said = capsys.readouterr().err
+    assert "makker sysimage build" in said
+    assert "delete the folder's .makker/julia-env" in said
+    assert "[plugin.battmo]" in said and 'source_path = "/src/BattMo.jl"' in said
+
+    assert main(["init"]) == 2
+    assert "makker plugins add <name>" in capsys.readouterr().err
+
+
+def test_the_lines_init_prints_for_a_windows_checkout_can_be_pasted(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    ws = tmp_path / "ws2"
-    ws.mkdir()
-
-    code = main(["setup", "--sim", "jutuldarcy", "--no-precompile", "--workspace", str(ws)])
-    captured = capsys.readouterr()
-    assert code == 0, captured.err
-    assert (workspace_julia_env(ws) / "Project.toml").exists()
+    checkout = r"C:\Users\me\JutulDarcy.jl"
+    assert main(["init", "--sim", "jutuldarcy", "--source-path", checkout]) == 2
+    printed = capsys.readouterr().err
+    pasted = printed[printed.index("[plugin.jutuldarcy]") :]
+    assert tomllib.loads(pasted) == {"plugin": {"jutuldarcy": {"source_path": checkout}}}
 
 
-def test_instantiate_alias_runs_precompile_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_setup_with_sim_its_old_alias_says_the_same(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["setup", "--sim", "mocca"]) == 2
+    said = capsys.readouterr().err
+    assert "`makker setup --sim` is gone" in said
+    assert "makker setup --with mocca" in said
+
+
+def test_setup_says_when_a_plugins_package_did_not_compile(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ws = tmp_path / "ws3"
-    ws.mkdir()
-    captured_cmds: list[list[str]] = []
+    import argparse
 
-    class _Result:
-        returncode = 0
-        # init now runs `require_julia()` first, which parses `julia --version`.
-        stdout = "julia version 1.12.0\n"
+    from makker.interfaces.cli import setup
+    from makker.julia import env_setup, prepared
+    from makker.plugins.base import JuliaPackages, Plugin
 
-    def _fake_run(argv, check=False, **kwargs):
-        captured_cmds.append(argv)
-        return _Result()
+    plugin = Plugin(name="big", title="Big", julia=JuliaPackages(env=Path("."), package="Big"))
+    monkeypatch.setattr(prepared, "ready", lambda plugin=None: False)
+    monkeypatch.setattr(prepared, "prepare", lambda plugin, force=False: None)
+    monkeypatch.setattr(prepared, "base_left_out", lambda env: [])
+    args = argparse.Namespace(check=False, force=False)
 
-    import makker.simulators.env_setup as env_setup
+    # Pkg goes on past a package whose compile was killed.
+    monkeypatch.setattr(env_setup, "uncompiled", lambda env, names: list(names))
+    assert setup._prepare_plugins(args, [plugin]) == 1
+    out, err = capsys.readouterr()
+    assert "prepared" not in out and "warning: Big could not be compiled here" in err
 
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", _fake_run)
-
-    code = main(
-        [
-            "init",
-            "--sim",
-            "jutuldarcy",
-            "--instantiate",
-            "--workspace",
-            str(ws),
-        ]
-    )
-    captured = capsys.readouterr()
-    assert code == 0, captured.err
-    assert "precompile:    done" in captured.out
-    assert len(captured_cmds) >= 2
-    assert any("Pkg.instantiate()" in cmd[-1] for cmd in captured_cmds)
-
-
-def test_init_precompiles_by_default(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # No flags: the env (plotting backends included) is baked so the first
-    # session in any interface is fast out of the box.
-    ws = tmp_path / "ws-default"
-    ws.mkdir()
-
-    class _Result:
-        returncode = 0
-        stdout = "julia version 1.12.0\n"
-
-    import makker.simulators.env_setup as env_setup
-
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Result())
-
-    code = main(["init", "--sim", "jutuldarcy", "--workspace", str(ws)])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "precompile:    done" in out
-
-
-def test_init_no_precompile_skips_the_bake(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    ws = tmp_path / "ws-skip"
-    ws.mkdir()
-
-    import makker.simulators.env_setup as env_setup
-
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-
-    class _Version:
-        returncode = 0
-        stdout = "julia version 1.12.0\n"
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Version())
-
-    code = main(["init", "--sim", "jutuldarcy", "--no-precompile", "--workspace", str(ws)])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "skipped (--no-precompile)" in out
+    monkeypatch.setattr(env_setup, "uncompiled", lambda env, names: [])
+    assert setup._prepare_plugins(args, [plugin]) == 0
+    assert "Big's packages are prepared" in capsys.readouterr().out

@@ -127,6 +127,13 @@ def uv_tool_name() -> str:
     return names[0] if names else PACKAGE
 
 
+def uv_upgrade(uv: str = "uv") -> list[str]:
+    """The command that upgrades this uv tool. Its bytecode is compiled then, not
+    at the first start, which on Windows (a virus scan of each new file) took
+    long enough for an MCP client to give up on it."""
+    return [uv, "tool", "upgrade", "--compile-bytecode", uv_tool_name()]
+
+
 def upgrade_command(info: InstallInfo | None = None) -> str:
     """The shell command that upgrades this install, as a user-facing string."""
 

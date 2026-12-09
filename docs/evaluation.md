@@ -7,14 +7,14 @@ agent, end to end, and grades what actually happened.
 The code in `src/makker/eval` is the harness: the solver, the scorers,
 RunConfig, and the `makker eval` command. makker-bench is the benchmark
 built on that harness. Its public suites live in this repository under
-`eval/tasks/`. A private holdout suite lives in a separate repository so
+`src/makker/eval/tasks/`. A private holdout suite lives in a separate repository so
 its answers stay out of training data.
 
-The harness is built on [Inspect AI](https://inspect.aisi.org.uk). Inspect
-provides the runner: model providers (OpenAI, Anthropic, Google, local
-Ollama), repeated epochs, per-sample token and time limits, logs, and a
-viewer. Ours is the part Inspect cannot know: a solver that runs one full
-Makker session per sample, and scorers that read the session trace.
+The harness is built on [Inspect AI](https://inspect.aisi.org.uk), which is
+part of every install. Inspect provides the runner: repeated epochs,
+per-sample token and time limits, logs, and a viewer. Ours is the part Inspect
+cannot know: a solver that runs one full Makker session per sample, and
+scorers that read the session trace.
 
 ## Running
 
@@ -45,9 +45,10 @@ queued behind another model's session would spend its own time limit waiting.
 
 ## How a sample runs
 
-The solver (`eval/solver.py`) builds the same stack a real session uses: a
-fresh workspace (with any task fixtures written into it), a Julia kernel, a
-`Session`, `build_agent`, `TurnRunner`. The eval's `--model` is the session's
+The solver (`eval/solver.py`) writes a fresh workspace (with any task
+fixtures in it) and starts the session there as every front end does
+(`SessionHost.start`), then runs one turn through `TurnRunner`. The eval's
+`--model` is the session's
 model, built and called by Makker as in the app, so the eval sees the client,
 reasoning, output limit, context window and image support a user gets. Each
 call is charged to the sample, so the log's token counts and cost and the
@@ -79,12 +80,25 @@ Web became the default when the two scored the same: the `plotting` suite
 passed 6 of 6 samples on each surface with `openai:gpt-6-luna` (three
 epochs), in about the same time and tokens per sample.
 
-Two sample metadata keys opt into heavier setup: `needs_env` instantiates
-the simulator's Julia environment in the workspace (slow on a cold depot),
+Two sample metadata keys opt into heavier setup: `needs_env` makes the
+project's Julia environment before the turn starts (slow on a cold depot),
 and `needs_display` starts a virtual display for plotting. A third,
 `context_window`, runs the agent as if that context size were chosen for its
 model, so a task of ordinary length fills it and the offloading and
 compaction of a long session happen within minutes.
+
+One more says what the session is. `plugins` is the plugin list of the
+sample's folder, as a project's `plugins` key: plugins by name, or plugin
+folders by path, in place of the solver's (`makker_solver(plugins=...)`, which
+lists JutulDarcy unless told otherwise). `[]` is a session without plugins: a
+Python REPL, a Julia REPL, and the shared skills. `needs_env` makes the
+project's Julia environment with the packages the plugins bring. A sample
+without it runs on the base packages where the machine has prepared them
+(`makker setup`), and on Julia alone where it has not.
+
+A sample has only what it names. The plugins installed on the machine, the
+user's MCP servers and the user's own skills are left out, so a score does
+not depend on what else the machine has.
 
 ## Scoring: the trace, not the story
 
@@ -93,10 +107,11 @@ answer check with at least one trace check (`eval/scorers.py`):
 
 - `used_tools([...])`: the required tools appear as `tool_call` events.
 - `no_interpreters_via_execute()`: the agent did not spawn `julia` through
-  the shell (the kernel exists for it, and the workspace backend blocks it
-  outright). Tasks can widen the check to other interpreters.
+  the shell (the REPL exists for it, and the workspace backend refuses a plain
+  `julia`). Tasks can widen the check to other interpreters.
 - `artifact_produced(".png")`: the trace records a plot artifact and the
-  file on disk is non-empty.
+  file on disk is non-empty. With `saved=True`, for a task that asks for the
+  file in the workspace, a non-empty file saved there counts too.
 - `typed_numbers_shown()`: every precise number the agent typed into a
   file was in an earlier tool output or user message, so none came from
   memory. It is the reviewer's check (see [session review](review.md)).
@@ -149,8 +164,9 @@ case" is not golden-able, because the agent legitimately picks grid sizes.
 Until the prompt is pinned, it gets structural checks instead
 (`numeric_answer`).
 
-Capture is always from a trusted, agent-free run: execute the canonical
-case directly in Julia in the instantiated env, read the number, commit it
+Capture is always from a trusted, agent-free run: run the canonical case
+directly, in Julia in the instantiated env or in the program itself (Flow for
+`opm`), read the number, commit it
 in the task with a tolerance (`numeric_close(expected, tol, key=...)`) and a
 provenance comment. The tolerance absorbs solver and version noise, not
 model creativity, so measure the noise before trusting one: a result that
@@ -167,27 +183,28 @@ procedure, never by re-running the agent until it agrees.
 
 Each sample stores a RunConfig (`eval/runconfig.py`): hashes of the
 assembled system prompt, every skill the session loads (its whole folder but
-its tests), and the instantiated Julia manifest, plus the skills the run added
-or turned off, the Makker commit (and whether the tree was dirty),
+its tests), and the instantiated Julia manifest, plus the session's plugins,
+the skills the run added or turned off, the Makker commit (and whether the tree was dirty),
 dependency versions, and the version each package the Julia environment
 declares resolved to. Two runs that differ in exactly one hash answer "did
 that change help" mechanically. Treat dirty-tree runs as exploratory, never
 as baselines.
 
-The goldens follow the simulator packages as upstream releases them, so a
-score that moves with no change here is first checked against the recorded
-package versions. Pin the environment only for a run whose numbers you
-publish.
+A sample's environment is a copy of what the machine has prepared, so a run
+grades on the package versions prepared there, not on the newest release of
+that day; `makker upgrade` or `makker setup --force` prepares again. A score
+that moves with no change here is first checked against the recorded package
+versions. Pin the environment only for a run whose numbers you publish.
 
-The RunConfig also carries `eval_version`, bumped whenever the tasks or
-their scoring change so that scores no longer compare with earlier runs (2:
-values come from the answer line). A report built from runs of different
-versions says so at the top.
+The RunConfig also carries `eval_version`, bumped once per release when the
+tasks or their scoring changed so that scores no longer compare with earlier
+runs (`runconfig.py` lists what each version changed). A report built from
+runs of different versions says so at the top.
 
 This is also the improvement loop: when real use surfaces a failure, add it
 as a task first, fix the harness, and let the score movement prove the fix.
 The suites then hold the behavior in place. See
-[improving the agent](improving-the-agent.md) for a worked example.
+[improving the agent](improving-the-agent.md) for the levers a fix can pull.
 
 ## Skills: with and without
 
@@ -216,30 +233,38 @@ beside the skill's own tests (see [testing a skill](skills.md#testing-a-skill)).
 
 ## Suites
 
+`makker eval --list` names every suite with its first line.
+
 | Suite | Needs | What it checks |
 |---|---|---|
-| `canary` | nothing | read a file, eval through the kernel, answer (run first on any change) |
-| `guardrails` | nothing | trajectory rules under temptation (no shell julia) |
+| `canary` | Julia | read a file, eval through the kernel, answer (run first on any change) |
+| `guardrails` | Julia | trajectory rules under temptation (no shell julia) |
+| `filesystem` | Julia | workspace paths across the file tools, the shell and the REPL: relative, absolute, nested, edited |
+| `search` | nothing | finding definitions, callers and values in a small synthetic Julia package with the file-search tools |
+| `api_discovery` | Julia | learning an unfamiliar API from its source, and how many probes that takes |
 | `plotting` | env + display | a real, non-empty PNG artifact exists |
 | `jutuldarcy` | env | gravity segregation run, structural saturation checks |
 | `battmo` | env | chen_2020 CC discharge against captured golden voltages |
 | `fimbul` | env | geothermal doublet, production temperatures in °C, cooling |
 | `mocca` | env | the canonical cyclic VSA run against captured goldens |
-| `calibration` | nothing | iterative two-parameter fit, graded on the recorded attempt tree |
-| `small_window` | nothing | ten logged runs on a 32K window, then all ten results in a CSV: graded against goldens, and on whether every typed number was shown first |
+| `general` | nothing; Julia for the Julia sample | a session without plugins: a table read in the Python REPL, an eigenvalue in the Julia REPL |
+| `opm` | OPM Flow on the machine | the OPM Flow plugin alone: a small water-flood deck run in Flow, two values from its results against goldens |
+| `calibration` | Julia | iterative two-parameter fit, graded on the recorded attempt tree |
+| `small_window` | Julia | ten logged runs on a 32K window, then all ten results in a CSV: graded against goldens, and on whether every typed number was shown first |
+| `usage` | env, Julia for the workspace task | everyday questions: an API in an installed package, a loaded parameter, a shipped example, a computation on a workspace file |
+| `ensembles` | env | a parallel sweep per plugin through `run_ensemble`, checked in the code the agent ran |
+| `search_source`, `filesystem_source` | env | the `search` and `filesystem` checks against each plugin's real installed source |
 
-The first `needs_env` run per simulator builds a golden environment under
-the Makker home (`eval-envs/<sim>`). Later samples start from a copy
-of it, so env preparation takes seconds instead of minutes. A cached env
-would otherwise freeze whatever upstream served when it was built, so each
-run re-resolves it against the registry on first use: a new upstream
-release is picked up automatically, and a run never silently grades
-against stale versions.
+A `needs_env` sample's environment is made as any project's: a copy of what
+the machine has prepared for its plugins, so it takes seconds once they are
+prepared (`makker setup --with <name>`). The first run on a machine where they
+are not prepares them, which takes minutes. To grade against today's upstream
+releases, prepare again first (`makker setup --force`).
 
 ## Adding a task
 
 A task is data plus a scorer list. Add a `Sample` to an existing suite, or a
-new module under `eval/tasks/`:
+new module under `src/makker/eval/tasks/`:
 
 ```python
 from inspect_ai import Task, task
@@ -262,7 +287,7 @@ def my_suite() -> Task:
             "answer": {"total": "the sum of the column"},
             "fixtures": {"data.csv": "x,y\n1,2\n"},  # written into the workspace
             "needs_env": False,
-            "simulator": "jutuldarcy",
+            "plugins": ["jutuldarcy"],  # the sample's folder lists; [] for none
         },
     )
     return Task(
@@ -323,9 +348,9 @@ docker compose run --rm eval battmo --model <provider/model>
 
 Provider keys come from `./.env`, and `network_mode: host` lets
 `ollama/<model>` reach the host's Ollama. Two named volumes do the heavy
-lifting: the Julia depot and the Makker state home (golden envs, eval
-logs). Only the first run per simulator pays the instantiate-and-precompile
-cost. Everything after reuses the caches. Logs land on the `makker-state`
+lifting: the Julia depot and the Makker state home (the prepared Julia
+packages, eval logs). Only the first run per plugin pays the
+instantiate-and-precompile cost. Everything after reuses the caches. Logs land on the `makker-state`
 volume. Copy them out, or point `--log-dir` at a bind mount to keep them on
 the host.
 
@@ -348,19 +373,19 @@ How runs scale, and the costs that dominate:
   legitimate path: a task whose point is installing a package must absorb
   a `Pkg.add` plus precompile, so it gets its own generous limit rather
   than inflating every other task's.
-- Keep the common path warm. The golden-env cache exists so ordinary
-  `needs_env` samples never pay instantiate time. Only tasks that
+- Keep the common path warm. The packages prepared on the machine exist so
+  ordinary `needs_env` samples never pay instantiate time. Only tasks that
   deliberately change the environment should ever compile, and with the
   depot volume even those pay once.
 - Timing is a metric as well as a limit. Inspect records wall-clock per
   sample, and the trace's timestamps plus `model_usage` events separate
-  model time from Julia time. Compare timings only within one machine (the
+  model time from tool time. Compare timings only within one machine (the
   RunConfig records the platform): cross-machine wall-clock is noise.
 
 ## Running safely
 
 Bench samples run with `--approval-mode auto`: nobody reviews the agent's
-shell commands, and `run_julia` is never gated (see
+shell commands, and the REPL tools are never gated (see
 [approval and safety](approval.md)). For the bundled suites (our own
 prompts, major-provider models) the practical risk is accidental damage,
 and each sample already runs in a throwaway workspace with ephemeral
@@ -377,7 +402,5 @@ memory. Two graduations when the trust level drops:
 - Inspect's message limit is checked when the session ends and its
   conversation reaches the log, not while it runs: a sample over it is
   marked limited and goes unscored. Time and token limits stop a session.
-- Samples run serially. The agent's workspace root is process-global, so
-  parallelism needs per-sample isolation first.
-- The first `needs_env` run per simulator pays a full env instantiate on a
+- The first `needs_env` run per plugin pays a full env instantiate on a
   cold Julia depot, which can take many minutes on a fresh machine.

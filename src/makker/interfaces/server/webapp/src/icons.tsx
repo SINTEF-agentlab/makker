@@ -27,6 +27,23 @@ export function ReportIcon() {
   );
 }
 
+export function FileIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
+      <path d="M6 2h9l5 5v15H6z" />
+      <path d="M14 2v6h6" />
+    </svg>
+  );
+}
+
+export function FolderIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
+      <path d="M3 6h6l2 2.5h10V19H3z" />
+    </svg>
+  );
+}
+
 export function ImageIcon() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
@@ -38,8 +55,10 @@ export function ImageIcon() {
 }
 
 export function KindIcon({ kind }: { kind: ViewKind }) {
-  if (kind === "report") return <ReportIcon />;
+  if (kind === "report" || kind === "page") return <ReportIcon />;
   if (kind === "image") return <ImageIcon />;
+  if (kind === "file") return <FileIcon />;
+  if (kind === "files") return <FolderIcon />;
   return <PlotIcon />;
 }
 
@@ -48,6 +67,19 @@ export function SidebarIcon() {
     <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
       <rect x="3" y="4.5" width="18" height="15" rx="3" />
       <path d="M9.5 4.5v15" />
+    </svg>
+  );
+}
+
+/** The session panel: items, each a square and two lines, for an inspector of
+ *  what the session has and does. Not a pane's outline, which would read as the
+ *  canvas beside it. */
+export function SessionIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
+      <rect x="3" y="4" width="6" height="6" rx="1.5" />
+      <rect x="3" y="14" width="6" height="6" rx="1.5" />
+      <path d="M13 5.5h8M13 9h5M13 15.5h8M13 19h5" />
     </svg>
   );
 }
@@ -65,6 +97,14 @@ export function PlugIcon() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
       <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 01-12 0zM12 17v5" />
+    </svg>
+  );
+}
+
+export function PluginIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" />
     </svg>
   );
 }
@@ -180,6 +220,14 @@ export function RegenerateIcon() {
   );
 }
 
+export function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />
+    </svg>
+  );
+}
+
 export function CheckIcon() {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" {...stroke}>
@@ -193,6 +241,16 @@ export function StarIcon({ filled }: { filled: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" {...stroke} fill={filled ? "currentColor" : "none"}>
       <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1-4.5-4.2 6.1-.8z" />
+    </svg>
+  );
+}
+
+export function MoreIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+      <circle cx="5" cy="12" r="1.7" />
+      <circle cx="12" cy="12" r="1.7" />
+      <circle cx="19" cy="12" r="1.7" />
     </svg>
   );
 }

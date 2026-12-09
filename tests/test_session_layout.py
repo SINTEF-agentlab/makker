@@ -47,13 +47,12 @@ def test_a_new_session_never_reuses_a_taken_folder(tmp_path: Path, monkeypatch) 
     # Two sessions started the same minute whose random suffixes match: the second
     # gets a fresh id rather than writing into the first one's folder.
     import makker.session as session_mod
-    from makker.lab.fakes import FakeJulia, make_fake_adapter
+    from makker.lab.fakes import FakeJulia
 
     ids = iter(["2026-06-12-0905-aaaa", "2026-06-12-0905-aaaa", "2026-06-12-0905-bbbb"])
     monkeypatch.setattr(session_mod, "default_session_id", lambda: next(ids))
-    adapter = make_fake_adapter(tmp_path)
-    first = Session.create(julia=FakeJulia(), simulator=adapter, state_root=tmp_path)
-    second = Session.create(julia=FakeJulia(), simulator=adapter, state_root=tmp_path)
+    first = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    second = Session.create(julia=FakeJulia(), state_root=tmp_path)
     first.finalize()
     second.finalize()
 
@@ -104,7 +103,6 @@ def _title_session(tmp_path: Path):
         state_dir=state,
         output_dir=out,
         trace=trace,
-        simulator=None,
         session_id="2026-06-12-0101-abcd",
     )
 
@@ -221,7 +219,6 @@ def test_adopt_title_skips_rename_when_output_is_state_dir(tmp_path: Path) -> No
         state_dir=state,
         output_dir=state,
         trace=trace,
-        simulator=None,
         session_id="2026-06-12-0101-eeee",
     )
     session.adopt_title("Fallback layout")
@@ -274,17 +271,12 @@ def test_resolve_session_id_exact_and_prefix(tmp_path: Path) -> None:
 def test_session_resume_reopens_state_and_finds_titled_output(
     tmp_path: Path, fake_julia, fake_adapter
 ) -> None:
-    original = Session.create(julia=fake_julia, state_root=tmp_path, simulator=fake_adapter)
+    original = Session.create(julia=fake_julia, state_root=tmp_path)
     original.adopt_title("Resume me later please")
     titled_output = original.output_dir
     original.finalize()
 
-    resumed = Session.resume(
-        julia=fake_julia,
-        simulator=fake_adapter,
-        session_id=original.session_id,
-        state_root=tmp_path,
-    )
+    resumed = Session.resume(julia=fake_julia, session_id=original.session_id, state_root=tmp_path)
     assert resumed.resumed is True
     assert resumed.session_id == original.session_id
     assert resumed.state_dir == original.state_dir
@@ -300,16 +292,11 @@ def test_session_resume_requires_existing_trace(tmp_path: Path, fake_julia, fake
     import pytest
 
     with pytest.raises(FileNotFoundError):
-        Session.resume(
-            julia=fake_julia,
-            simulator=fake_adapter,
-            session_id="2026-01-01-0000-dead",
-            state_root=tmp_path,
-        )
+        Session.resume(julia=fake_julia, session_id="2026-01-01-0000-dead", state_root=tmp_path)
 
 
 def test_session_create_defaults_surface_to_tui(tmp_path: Path, fake_julia, fake_adapter) -> None:
-    session = Session.create(julia=fake_julia, state_root=tmp_path, simulator=fake_adapter)
+    session = Session.create(julia=fake_julia, state_root=tmp_path)
     assert session.surface == "tui"
     session.finalize()
 
@@ -317,15 +304,12 @@ def test_session_create_defaults_surface_to_tui(tmp_path: Path, fake_julia, fake
 def test_session_surface_round_trips_through_create_and_resume(
     tmp_path: Path, fake_julia, fake_adapter
 ) -> None:
-    original = Session.create(
-        julia=fake_julia, state_root=tmp_path, simulator=fake_adapter, surface="web"
-    )
+    original = Session.create(julia=fake_julia, state_root=tmp_path, surface="web")
     assert original.surface == "web"
     original.finalize()
 
     resumed = Session.resume(
         julia=fake_julia,
-        simulator=fake_adapter,
         session_id=original.session_id,
         state_root=tmp_path,
         surface="web",

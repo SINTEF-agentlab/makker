@@ -2,9 +2,9 @@
 
 Three roots, cleanly separated:
 
-- ``PACKAGE_ROOT``: computed from this file. Read-only at runtime; per-
-  simulator assets (julia envs, skills, adapter modules) live under
-  ``PACKAGE_ROOT / "simulators" / <name>``.
+- ``PACKAGE_ROOT``: computed from this file. Read-only at runtime; the
+  plugins Makker ships (their skills and Julia environments) live under
+  ``PACKAGE_ROOT / "plugins" / "bundled" / <name>``.
 - ``workspace_root()``: the user's working directory at invocation time
   (or an explicit override). Read/write; default for shell and file tools.
 - ``state_home()``: sessions, traces, per-workspace state. Defaults to
@@ -18,13 +18,17 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 PACKAGE_ROOT: Path = Path(__file__).resolve().parent
 
-SHARED_SKILLS_DIR: Path = PACKAGE_ROOT / "simulators" / "shared_skills"
+# The skills every session has, whatever its plugins.
+SHARED_SKILLS_DIR: Path = PACKAGE_ROOT / "skills"
 
 _workspace_root_override: Path | None = None
 _state_home_override: Path | None = None
@@ -175,14 +179,32 @@ def workspace_memory_dir(workspace: Path | None = None) -> Path:
     return workspace_state_dir(workspace) / "memory"
 
 
-def eval_sessions_state_root(simulator: str) -> Path:
+def eval_sessions_state_root(plugins: Sequence[str]) -> Path:
     """A stable, discoverable home for an eval run's sessions.
 
     The eval harness otherwise drops each session in a temp dir that is cleaned
     up, so eval runs (where a golden answer is known and silent failures matter
     most) could never be reviewed. Pointing an eval session's ``state_root``
-    here puts its trace under ``workspaces/eval-<sim>/sessions/``, which the
-    review tooling discovers like any other session. A state-home layout fact,
-    so it lives here rather than coupling the eval package to the review package.
+    here puts its trace under ``workspaces/eval-<plugins>/sessions/``, named by
+    the sample's plugins (``general`` for none), which the review tooling
+    discovers like any other session. A state-home layout fact, so it lives here
+    rather than coupling the eval package to the review package.
     """
-    return state_home() / "workspaces" / f"eval-{simulator}"
+    name = "-".join(Path(entry).name for entry in plugins) or "general"
+    return state_home() / "workspaces" / f"eval-{name}"
+
+
+def tilde(path: Path | str) -> str:
+    """``path`` with the home folder written ``~``, as a person writes it."""
+    try:
+        return "~/" + Path(path).relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
+    """Write ``data`` whole or not at all: a reader never sees half of it.
+    Standard library only: the job runner uses it."""
+    partial = path.with_name(path.name + ".tmp")
+    partial.write_text(json.dumps(data, indent=indent) + "\n", encoding="utf-8")
+    os.replace(partial, path)

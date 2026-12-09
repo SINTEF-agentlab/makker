@@ -134,12 +134,10 @@ def test_the_compaction_point_is_a_user_setting(monkeypatch) -> None:
 async def test_building_an_agent_records_the_model_and_sizes_the_summarizer(tmp_path) -> None:
     """A model with no known window runs on the assumed one, everywhere at once."""
     from makker.agent.builder import build_agent
-    from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+    from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
     from makker.session import Session
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = make_scripted_model([scripted_final("hi")])
     build_agent(session, model=model)
 
@@ -148,6 +146,10 @@ async def test_building_an_agent_records_the_model_and_sizes_the_summarizer(tmp_
     (event,) = [e.payload for e in session.trace.iter_events() if e.kind == "model"]
     assert event["window"] == ASSUMED_WINDOW and event["window_source"] == "assumed"
     assert event["compact_at"] == int(ASSUMED_WINDOW * 0.85)
+    # An agent built again on the same model (when Julia comes up, say) records
+    # nothing new.
+    build_agent(session, model=make_scripted_model([scripted_final("hi")]))
+    assert [e.kind for e in session.trace.iter_events()].count("model") == 1
     session.finalize()
 
 
@@ -160,7 +162,7 @@ async def test_an_assumed_window_that_is_too_large_recovers_by_compacting(tmp_pa
 
     from makker.agent.builder import build_agent
     from makker.agent.turns import TurnCompaction, TurnRunner
-    from makker.lab.fakes import FakeJulia, ScriptedChatModel, make_fake_adapter, scripted_final
+    from makker.lab.fakes import FakeJulia, ScriptedChatModel, scripted_final
     from makker.session import Session
 
     real_window = 60_000  # tokens; the session assumes 200k
@@ -174,9 +176,7 @@ async def test_an_assumed_window_that_is_too_large_recovers_by_compacting(tmp_pa
                 raise ContextOverflowError("prompt is too long")
             return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = SmallWindowModel(
         responses=[scripted_final(f"reply {i}: " + "detail " * 4_000) for i in range(40)]
     )

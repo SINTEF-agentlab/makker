@@ -33,7 +33,7 @@ def test_secret_names() -> None:
 
 
 def test_julia_launch_env_withholds_credentials(secrets: None) -> None:
-    from makker.juliakernel import JuliaKernel, KernelConfig
+    from makker.kernel import JuliaKernel, KernelConfig
 
     config = KernelConfig(env={"DISPLAY": ":99"}, env_remove=withheld_env_vars())
     _, _, env = JuliaKernel(config)._build_launch(12345)

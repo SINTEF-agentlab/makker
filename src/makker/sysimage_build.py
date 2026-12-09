@@ -34,6 +34,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from makker.julia.requirements import depot_paths
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.sysimage import (
     image_suffix,
@@ -42,6 +43,7 @@ from makker.sysimage import (
     sysimage_path,
     write_stamp,
 )
+from makker.workspace import project_deps
 
 BUILDER_ENV_DIRNAME = "sysimage-build"
 
@@ -92,7 +94,7 @@ def ensure_builder_env() -> Path:
     project = env / "Project.toml"
     if not project.exists():
         project.write_text("[deps]\n", encoding="utf-8")
-    if "PackageCompiler" in _project_deps(env):
+    if "PackageCompiler" in project_deps(env):
         _julia(["using Pkg", "Pkg.instantiate()"], project=env, what="preparing the build tools")
     else:
         _julia(
@@ -170,19 +172,10 @@ def baked_packages(julia_project: Path) -> tuple[str, ...]:
     stay under the OS's image size limit (:data:`WINDOWS_IMAGE_LIMIT`).
     """
 
-    deps = _project_deps(julia_project)
+    deps = set(project_deps(julia_project))
     if on_windows():
         deps -= WINDOWS_UNBAKED
     return tuple(sorted(deps))
-
-
-def _project_deps(julia_project: Path) -> set[str]:
-    try:
-        data = tomllib.loads((julia_project / "Project.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return set()
-    deps = data.get("deps")
-    return set(deps) if isinstance(deps, dict) else set()
 
 
 # The exact text HostCPUFeatures 0.1.x ships (src/cpu_info_aarch64.jl). Matched
@@ -210,17 +203,6 @@ else
 end"""
 
 
-def _depot_paths() -> list[Path]:
-    """The depots Julia loads packages from, in `JULIA_DEPOT_PATH` order."""
-
-    default = Path.home() / ".julia"
-    raw = os.environ.get("JULIA_DEPOT_PATH", "")
-    if not raw:
-        return [default]
-    # An empty entry in JULIA_DEPOT_PATH stands for the default depot list.
-    return [Path(entry).expanduser() if entry else default for entry in raw.split(os.pathsep)]
-
-
 def _guard_vscale_llvmcall(
     *,
     machine: str | None = None,
@@ -245,7 +227,7 @@ def _guard_vscale_llvmcall(
     if machine not in ("arm64", "aarch64"):
         return []
     patched: list[Path] = []
-    for depot in depots if depots is not None else _depot_paths():
+    for depot in depots if depots is not None else depot_paths():
         for source in sorted(depot.glob("packages/HostCPUFeatures/*/src/cpu_info_aarch64.jl")):
             try:
                 text = source.read_text(encoding="utf-8")
@@ -319,7 +301,7 @@ def build(
     doing the build, and unusable anywhere else. Passing a portable target trades
     some speed for an image that runs on other hardware.
 
-    ``warmup_code`` are Julia snippets (a capability's ``warm_code``, typically)
+    ``warmup_code`` are Julia snippets (a plugin's ``warm_code``, typically)
     run once during the build so their compilation lands in the image. The stamp
     does not describe them: a snippet that changes later affects how much the
     next image has pre-compiled, never whether the current one is safe to use.
@@ -327,10 +309,7 @@ def build(
 
     packages = baked_packages(julia_project)
     if not packages:
-        raise SysimageBuildError(
-            f"{julia_project} has no dependencies to build an image from. "
-            "Run `makker init --sim <name>` first."
-        )
+        raise SysimageBuildError(f"{julia_project} has no dependencies to build an image from.")
 
     for source in _guard_vscale_llvmcall():
         print(
@@ -480,7 +459,7 @@ def _check_loadable_size(candidate: Path) -> None:
         f"refuses to load a DLL over {WINDOWS_IMAGE_LIMIT / 2**30:.2f} GiB, so "
         f"it can never be used (it is {(size - WINDOWS_IMAGE_LIMIT) / 2**20:.0f} "
         "MiB over). The environment has too much to bake on this platform: trim "
-        "its dependencies or precompile workloads (capability packages "
+        "its dependencies or precompile workloads (plugin packages "
         "included), or run without a system image until Julia ships "
         "compressed images (planned for 1.13)."
     )
@@ -664,7 +643,7 @@ def verify_image(image: Path, julia_project: Path, packages: tuple[str, ...]) ->
     A failure here means the image is discarded, not installed and warned about.
     """
 
-    script = _verify_script(packages, deps=_project_deps(julia_project))
+    script = _verify_script(packages, deps=set(project_deps(julia_project)))
     result = _run_julia(f"--sysimage={image}", "-e", script, project=julia_project, capture=True)
     if result.returncode != 0 or "sysimage-verify: ok" not in (result.stdout or ""):
         tail = output_tail(result, 15)
@@ -784,7 +763,7 @@ def _julia(cmds: list[str], *, project: Path, what: str, crash_hint: str | None 
 def describe_exit(code: int | None) -> str:
     """How a Julia the build ran ended. The kernel's wording, so a crash reads the same."""
 
-    from makker.juliakernel.kernel import describe_exit as describe
+    from makker.kernel.kernel import describe_exit as describe
 
     return describe(code)
 

@@ -154,7 +154,7 @@ def _emit_prompt(args: argparse.Namespace) -> int:
         eval_review_context,
         find_session,
         render_trace,
-        session_simulator,
+        session_plugins,
     )
     from makker.review.prompt import full_prompt
 
@@ -167,7 +167,7 @@ def _emit_prompt(args: argparse.Namespace) -> int:
     print(
         full_prompt(
             render_trace(session.trace_path),
-            simulator=session_simulator(session.trace_path),
+            plugins=session_plugins(session.trace_path),
             ground_truth=eval_review_context(session.trace_path),
         )
     )
@@ -179,14 +179,14 @@ def _ingest(args: argparse.Namespace) -> int:
     import asyncio
     import json
 
-    from makker.review.discovery import find_session, session_simulator, trace_events
+    from makker.review.discovery import find_session, session_plugins, trace_events
     from makker.review.reviewer import ingest_findings
     from makker.review.settings import review_model
 
     found = find_session(args.arg or "")
     session_id = found.session_id if found else (args.arg or "")
     title = found.title or "" if found else ""
-    sim = session_simulator(found.trace_path) if found else None
+    plugins = session_plugins(found.trace_path) if found else []
     if not session_id:
         print("error: `review ingest` needs a session id.", file=sys.stderr)
         return 2
@@ -204,7 +204,7 @@ def _ingest(args: argparse.Namespace) -> int:
             title=title,
             model_id=args.model or review_model(),
             source="coding-agent",
-            simulator=sim,
+            plugins=plugins,
             curate=not args.no_curate,
             events=trace_events(found.trace_path) if found else (),
         )
@@ -262,7 +262,7 @@ def _mine(args: argparse.Namespace) -> int:
         discover_sessions,
         eval_review_context,
         render_trace,
-        session_simulator,
+        session_plugins,
         trace_events,
     )
     from makker.review.reviewer import review_transcript, store_report
@@ -297,7 +297,7 @@ def _mine(args: argparse.Namespace) -> int:
                     session_id=s.session_id,
                     title=s.title or "",
                     model_id=model_id,
-                    simulator=session_simulator(s.trace_path),
+                    plugins=session_plugins(s.trace_path),
                     ground_truth=eval_review_context(s.trace_path),
                     events=trace_events(s.trace_path),
                 )
@@ -489,7 +489,7 @@ def _review_one(session_arg: str, args: argparse.Namespace) -> int:
         eval_review_context,
         find_session,
         render_trace,
-        session_simulator,
+        session_plugins,
         trace_events,
     )
     from makker.review.findings import append_report
@@ -519,7 +519,7 @@ def _review_one(session_arg: str, args: argparse.Namespace) -> int:
             session_id=session_id,
             title=session.title or "",
             model_id=model_id,
-            simulator=session_simulator(session.trace_path),
+            plugins=session_plugins(session.trace_path),
             ground_truth=eval_review_context(session.trace_path),
             events=trace_events(session.trace_path),
         )

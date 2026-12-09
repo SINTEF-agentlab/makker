@@ -184,8 +184,8 @@ const bd = document.getElementById('breakdowns');
 bd.append(breakdown('By fix target', st.by_fix_target, v=>{filters.fix=v; syncControls(); render();}));
 bd.append(breakdown('By severity', st.by_severity, v=>{filters.sev=v; syncControls(); render();}));
 bd.append(breakdown('By category', st.by_category, v=>{filters.cat=v; syncControls(); render();}));
-if ((st.by_simulator||[]).length)
-  bd.append(breakdown('By simulator (findings)', st.by_simulator,
+if ((st.by_plugin||[]).length)
+  bd.append(breakdown('By plugin (findings)', st.by_plugin,
     ()=>{ document.querySelector('nav.tabs button[data-tab=reviews]').click(); }));
 
 // ---- filters ----
@@ -335,7 +335,7 @@ function renderReviews() {
   if (!DATA.reviews.length) { v.append(el('div','empty','No reviews logged yet.')); return; }
   DATA.reviews.forEach(r => {
     const card = el('div','bargroup'); card.style.marginBottom='12px';
-    const meta = [r.simulator, r.app_version && ('v'+r.app_version), r.model]
+    const meta = [(r.plugins||[]).join(', '), r.app_version && ('v'+r.app_version), r.model]
       .filter(Boolean).map(esc).join(' · ');
     const evalBadge = r.eval
       ? ` <span class="pill eval-${r.eval.toLowerCase()}">${r.eval}</span>` : '';

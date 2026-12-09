@@ -18,7 +18,7 @@ from makker.eval.scorers import (
     no_interpreters_via_execute,
     numeric_close,
     tool_call_matches,
-    used_tools,
+    used_any_tool,
 )
 from makker.eval.solver import load_eval_credentials, makker_solver
 
@@ -38,7 +38,12 @@ def plotting() -> Task:
     return Task(
         dataset=[sample],
         solver=makker_solver(),
-        scorer=[used_tools(["plot_julia"]), artifact_produced(".png")],
+        # The prompt names no tool or language, and asks for the file in the
+        # workspace: a picture from either REPL, shown or saved there, counts.
+        scorer=[
+            used_any_tool(["plot_julia", "run_julia", "run_python"]),
+            artifact_produced(".png", saved=True),
+        ],
         time_limit=1800,
         token_limit=2_000_000,
         message_limit=50,

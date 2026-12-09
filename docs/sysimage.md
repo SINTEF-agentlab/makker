@@ -46,42 +46,28 @@ So the case to know about is narrow: no display and no `xvfb`, which means eithe
 `MAKKER_NO_XVFB` is set or the image was copied somewhere `xvfb` is not
 installed. A machine that built its own image already has it, because the build
 needs one too. Rather than let Julia abort with a message that explains nothing,
-the guard checks this and says which fix applies:
-
-```console
-$ makker run "..."
-This workspace is set to run from a Julia system image, but it cannot be used:
-
-  the image contains GLMakie, whose OpenGL binding initialises as the process
-  starts, and this machine has no display for it
-
-Allow a virtual display by unsetting MAKKER_NO_XVFB:
-    unset MAKKER_NO_XVFB
-
-Or start without it, just for this run:
-    makker run --no-sysimage
-```
+the session checks this before Julia starts: it starts Julia without the image,
+and the first Julia call says why. `makker doctor` names the fix (unset
+`MAKKER_NO_XVFB`, or install Xvfb).
 
 ## Building one
 
 ```console
-$ makker init --sim jutuldarcy --sysimage   # environment, precompile, then image
-$ makker sysimage build                     # rebuild an initialised folder
-$ makker sysimage status                    # what it contains, and whether it still fits
-$ makker sysimage clear                     # remove it, and stop using it
+$ makker sysimage build     # the folder's environment, then the image
+$ makker sysimage status    # what it contains, and whether it still fits
+$ makker sysimage clear     # remove it, and stop using it
 ```
 
-`--sysimage` on `init` is remembered in the folder's config, so a later plain
-`makker init` here rebuilds the image without being asked again. A
-successful `sysimage build` turns the folder on the same way, and `clear` turns
-it off, so the setting and the file on disk cannot drift apart.
+A successful `sysimage build` is remembered in the folder's config, and
+`clear` turns it off, so the setting and the file on disk cannot drift apart.
 
 Everything in the environment is baked, path-tracked packages included. Those are
-usually the ones that matter: the shared `Makker` runtime, each
-`Makker<Sim>` warm package, and any Julia package an
-[extension](extending-for-your-application.md) contributes. Capabilities are
-composed before the build for exactly this reason, so an extended workspace gets
-an image of the environment it actually runs.
+usually the ones that matter: the shared `Makker` runtime, each plugin's warm
+package (`Makker<Sim>`), and any other Julia package a
+[plugin](plugins.md) brings. The build first makes the project's environment
+as a session would, from its plugin list, so the image is of the environment
+sessions actually run. `--plugin <name>` puts a plugin on the list before the
+build, as `makker plugins add` does.
 
 The image is compiled for the machine that builds it. Pass
 `--cpu-target generic` (or another target) to build one that will run on
@@ -107,8 +93,8 @@ Windows or a `SIGKILL` from the Linux OOM killer, that says nothing about the
 cause.
 
 So the count is capped by memory instead, at roughly one worker per 4 GiB of
-RAM, never above Julia's own default. The same cap applies when `init` prepares
-an environment, which precompiles the same packages. To override it — on a
+RAM, never above Julia's own default. The same cap applies when an environment
+is prepared, which precompiles the same packages. To override it — on a
 machine that still runs out, or one that can take more — set it yourself:
 
 ```console
@@ -149,7 +135,8 @@ environment, so it never follows a checkout elsewhere.
 
 Docstrings are kept: stripping metadata would fit too, but then every `@doc` in
 a session answers with nothing, which an agent that reads documentation cannot
-afford. Julia 1.13's compressed images should remove the need for any of this.
+afford. Compressed system images, planned for Julia, should remove the need for
+any of this.
 
 ## Staying in sync
 
@@ -165,8 +152,9 @@ enough to run on every launch and needs no Julia. It has two possible outcomes:
 
 - **Out of date.** A package in the image has changed version, been removed,
   switched between registry and path tracking, or had its path source edited;
-  a changed preference also counts. The session does not
-  start. What changed is printed, with the command that fixes it.
+  a changed preference also counts. The image is not used: Julia starts
+  without it, and the first Julia call says what changed and names
+  `makker sysimage build`.
 - **Incomplete.** The environment has a package the image does not, installed
   after it was built. Nothing is wrong: it loads the ordinary way. This is a
   note, not a refusal.
@@ -177,37 +165,26 @@ nothing in the manifest, so this is the one kind of staleness that would
 otherwise pass unnoticed. The file is compared by what it says rather than how it
 is written, so reformatting it is not mistaken for changing a setting.
 
-The refusal is deliberate. A system image that is silently skipped when it stops
-matching is the failure this feature exists to prevent, because nobody notices
-until the slow path is on screen in front of an audience.
+An image that runs old code without a word is the failure this feature exists
+to prevent, so a mismatch is never passed over in silence. It does not stop a
+session either: the session goes on the slow path and the agent is told why,
+so the next step is a rebuild rather than a launch that will not start.
 
-```console
-$ makker
-This workspace is set to run from a Julia system image, but it cannot be used:
-
-  edited since the image was built:
-    CapabilityPackage
-
-Rebuild it with:
-    makker sysimage build
-
-Or start without it, just for this run:
-    makker --no-sysimage
-```
-
-`--sysimage` and `--no-sysimage` work on the web UI, `tui` and `run`, and override the
-folder's setting for one launch. `makker doctor` reports the image and the
-same diagnosis without having to trigger it.
+`--sysimage` and `--no-sysimage` work on the web UI, `tui`, `run` and `mcp
+serve`, and override the folder's setting for one launch. `makker doctor` and
+`makker sysimage status` report the image and the same diagnosis before a
+session starts.
 
 ## What a build actually does
 
-1. The environment is prepared exactly as a session would prepare it,
-   capabilities included, so the image describes what sessions really load. Any
-   warm-up code the capabilities declare runs during the build, so what it
-   compiles is baked in and the first real call finds it ready. A snippet that
-   throws does not stop the build, but it is reported at the end: the image is
-   still good, it is only slower at whatever that snippet covered.
-2. `PackageCompiler` runs from an environment of its own under the state root,
+1. The environment is made exactly as a session would make it, from the
+   project's plugin list, so the image describes what sessions really load. Any
+   warm-up code an installed plugin declares (`warm_code`) runs during the
+   build, so what it compiles is baked in and the first real call finds it
+   ready. A snippet that throws does not stop the build, but it is reported at
+   the end: the image is still good, it is only slower at whatever that snippet
+   covered.
+2. `PackageCompiler` runs from an environment of its own in the state home,
    pointed at the workspace environment. It never becomes a dependency of the
    workspace, whose manifest is what the image is later checked against.
 3. The image is built under a temporary name and **verified before it is

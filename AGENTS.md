@@ -3,23 +3,28 @@
 ## Purpose
 
 Makker is an AI agent for computational science, built on Deep Agents.
-Simulators plug in as adapters. The ones it ships with today come from the Jutul
-ecosystem and run in Julia.
+What a session works with comes as plugins: folders with guides, what they
+need, and for a simulator that runs in Julia its Julia environment. The
+simulators it ships with today come from the Jutul ecosystem, with OPM Flow
+beside them.
 
 ## Working rules
 
-- Prefer the live Julia session and simulator source code over model memory.
-- Use the persistent Julia REPL incrementally. Run the smallest useful probe
-  first, inspect the result, then extend.
-- Treat the installed simulator packages as the source of truth for APIs and
-  examples.
+- Prefer the live REPLs (Julia and Python) and the installed packages' source
+  over model memory.
+- Use the persistent REPLs incrementally. Run the smallest useful probe first,
+  inspect the result, then extend.
+- Treat the installed packages and programs as the source of truth for APIs
+  and examples.
 - Keep Julia execution serialized unless the runtime explicitly supports
   concurrency.
-- Reuse a prepared Julia environment when its simulator and dependencies match;
-  pass it with `--julia-project` instead of setting up a new env for each task.
-  Refresh it when dependencies or the bundled Julia runtime change.
+- A new folder gets a copy of the Julia environment prepared on the machine;
+  `makker setup --with <plugin>` prepares one ahead, `--force` again with
+  today's versions. Use `--julia-project` only to run against another
+  environment.
 - Prefer Deep Agents memory and skills for reusable guidance; keep custom
-  Python focused on Julia execution, simulator inspection, and trace capture.
+  Python to what deepagents does not do: the REPLs, plugins, jobs, MCP,
+  pictures and the trace.
 
 ## Validation
 
@@ -27,7 +32,7 @@ ecosystem and run in Julia.
 - Integration suite (requires Julia + an instantiated env): `uv run pytest -q -m integration`.
   Envs instantiate from `Project.toml` + `[sources]`.
   `tests/test_simulators_smoke.py` loads each simulator with `using <Sim>`.
-- Live LLM (humans only, needs API key): `uv run pytest tests/live/`
+- Live LLM (humans only, needs an API key and Julia): `uv run pytest tests/live/`
 - Update transcript / report snapshots after renderer changes:
   `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py`
 - Python style (matches CI): `uv run ruff check .` then `uv run ruff format .`
@@ -43,7 +48,7 @@ ecosystem and run in Julia.
 
 GitHub Actions workflows:
 
-- `ci.yml`: every push/PR. `lint` (ruff); `test` across Linux/Windows/macOS
+- `ci.yml`: every PR and push to `main`. `lint` (ruff); `test` across Linux/Windows/macOS
   on Python 3.12, plus Linux on 3.14, the newest Python `uv tool install` tends
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
   `web-ui` (`npm ci`, typecheck, tests, build, then fails if the committed
@@ -52,15 +57,24 @@ GitHub Actions workflows:
   whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
-  JutulDarcy smoke job also runs real plot tests, and an eval sample plotting
+  JutulDarcy smoke job also runs real plot and ensemble tests, and an eval sample plotting
   on each surface. The weekly and manual runs add Julia 1.12 (kernel and smoke
   jobs) and 1.10, the oldest supported (kernel). Each smoke job instantiates
   its env from current upstream, precompiles, and runs `test_simulators_smoke.py`.
+  A fifth job, `julia-base`, prepares the base packages every project's
+  environment starts from and checks a project's copy of them
+  (`tests/integration/test_julia_base.py`). The weekly and manual runs also
+  build a JutulDarcy system image and start a kernel from it (`sysimage` job).
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.
 - `deps-canary.yml`: weekly and manual only. Resolves the newest stack,
   ignoring the pin, and reports to the run summary without ever marking a
   commit red. It is the early warning for when the pin can move.
+- `install.yml`: when an install script (`docs/install.sh`, `docs/install.ps1`)
+  or `makker setup` changes, and weekly. Runs the script on Linux, macOS and
+  Windows with Makker from the checkout (`MAKKER_PACKAGE`) and `--yes
+  --no-julia`. The scripts only install uv and Makker; all else is `makker
+  setup` (`interfaces/cli/setup.py`).
 - `docs.yml`: builds the MkDocs site on changes under `docs/`, publishing on
   `main`.
 - `release.yml`: on a published GitHub release tagged `vX.Y.Z`, builds and
@@ -79,9 +93,14 @@ and check on staged `.py` files. To verify the whole tree like CI:
   rule (`resolve_agent_path`: absolute as itself, relative under the
   workspace), the one place that maps agent-visible paths to real files.
 - `src/makker/workspace.py`: workspace config
-  (`.makker/config.toml`), simulator auto-detect, Julia-env bootstrap.
+  (`.makker/config.toml`: `plugins`, `[plugin.<name>]`, an older
+  `[simulator.<name>]` read), the paths of a project's Julia environment.
 - `src/makker/session.py`: `Session`, the unit of work for one
   invocation.
+- `src/makker/projects.py`: the folders Makker has had sessions in, which the
+  web UI lists as projects. A session works in its own folder
+  (`Session.workspace`), whatever folder the process was started in: code that
+  serves a session takes the folder from it, not from `workspace_root()`.
 - `src/makker/models.py`: provider metadata and the model catalog
   discovery. `src/makker/context_budget.py`: the context budget (a model's
   window, where it came from, its compaction point) that the agent build,
@@ -91,11 +110,16 @@ and check on staged `.py` files. To verify the whole tree like CI:
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, and `added_dirs.py`, which records `/add-dir` folders);
-  `tool_labels.py` holds the one friendly name per tool shared by the TUI,
+  `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
-  `julia_runtime/Makker` package. The full system prompt is assembled in
-  `prompts.py` (each rule stated once).
+  `julia_runtime/Makker` package, with `controls.jl`, which lists and sets a
+  figure's sliders, menus, buttons and 3D camera for the agent; `julia_runtime/figures.jl`, which the
+  session's Julia includes at its start, saves a still picture of what
+  `run_julia` code displays or ends with. The full system prompt is assembled in
+  `prompts.py`: one text for every session, from sections (how to work, where
+  it works, Julia, Python, what the user sees, then one section of the same
+  form per plugin; each rule stated once, there or in a tool's description).
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
@@ -106,38 +130,91 @@ and check on staged `.py` files. To verify the whole tree like CI:
   add/remove/enable/allow/trust edits behind `makker mcp`
   (`interfaces/cli/mcp.py`) and the web dialog (`server/routes/mcp.py`).
   `agent/mcp_tools.py` connects them for a session (`McpHub`: one FastMCP client
-  per server, one `Capability` named `mcp:<server>` each), shapes their results,
+  per server, one `Plugin` named `mcp:<server>` each), shapes their results,
   and signs in (`makker mcp login`). `trust.py` keeps what the user agreed a
   folder may start, in the state home. `agent/pictures.py` saves a picture a
   tool returns as an artifact and shrinks the model's copy (shared with
-  `plot_julia`).
+  `plot_julia`); `agent/show.py` is the `show` tool, which does the same for a
+  picture or a film any program wrote to a file, and pins an HTML page in the
+  web UI's side panel, served closed off (`docs/pictures.md` is the contract). `pictures.py` also shows the figures a `run_python` call made
+  and keeps a copy of the pictures a reply links.
 - `src/makker/eval/skill_tests.py`: a skill's own tests, the Agent Skills
   files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
   tasks, and runs with a skill and without (`makker skills test`,
   `makker eval --skill/--without-skill/--compare-skill`).
-- `src/makker/simulators/`: adapter dataclass, registry, env bootstrap +
-  launch-time preparation (`env_setup.prepare_workspace_env`), shared skills,
-  and one folder per simulator (see below).
+- `src/makker/skills/`: the skills every session has, whatever its plugins.
 - `src/makker/julia/`: the `JuliaSession` Protocol (`session.py`), the
-  Julia toolchain checks (`requirements.py`), and `run.py`, through which every
-  one-shot `julia` runs (version probe, `Pkg` steps, image build).
-- `src/makker/juliakernel/`: the backend, a self-contained, supervised
-  Julia runtime (`kernel.py` + stdlib-only `server.jl`) with live output and
-  SIGINT interrupt. Splittable into a standalone package.
+  Julia toolchain checks (`requirements.py`), the `Pkg` steps behind an
+  environment (`env_setup.py`), the warm-up package (`warmup.py`), and
+  `run.py`, through which every one-shot `julia` runs (version probe, `Pkg`
+  steps, image build). `fetch.py` is Makker's own Julia, which `makker setup`
+  downloads for a machine without one (the version and its checksums are
+  listed there) and which then comes first on the process's PATH.
+  `prepared.py` holds what is prepared once per machine in the state home (the
+  base packages of `base_env/Project.toml`, each plugin's Julia packages with
+  them, and the runtime and warm-up packages at one place each) and makes
+  every project's environment as a copy of it (`project_env`), with the Julia
+  packages of each plugin on the list; a plugin whose packages do not fit
+  gets one of its own at `.makker/julia-envs/<name>`. `repl.py` is the Julia
+  REPL: made at its first call, or begun behind the session when a plugin
+  brings Julia packages, and started again on another environment
+  (`reset_julia(environment=...)`). `makker setup`
+  (`interfaces/cli/setup.py`) fetches Julia where there is none and prepares
+  the base ahead.
+- `src/makker/kernel/`: the backend, a self-contained, supervised
+  runtime for a persistent code session (`kernel.py`, with a stdlib-only server
+  per language: `server.jl` and `server.py`, same frames) with live output and
+  SIGINT interrupt, and `lazy.py`, one started on its first call (what both
+  REPLs are). Splittable into a standalone package.
+- `src/makker/python/`: the Python REPL beside the Julia one: the project's
+  `.makker/python-env` (`env.py`) and the session on it (`session.py`).
+  `src/makker/python_runtime/` is on that session's import path, not Makker's:
+  `makker_figures.py`, the matplotlib backend that hands a session's figures
+  over (it runs in the project's Python, so standard library and matplotlib
+  only), and `makker_session.py`, which the session runs at its start so that
+  figures are handed over whatever backend the code picks.
+- `src/makker/jobs/`: work that outlives one tool call. `runner.py` (stdlib
+  only) supervises one command in a process of its own and records how it
+  ended under `.makker/jobs/<n>/`; `manager.py` starts, queues by cores, waits
+  and stops, and turns a long REPL call into a job. The tools are in
+  `agent/job_tools.py`, the overview in `makker jobs`. `MAKKER_JOBS=0` turns them off.
+- `src/makker/plugins/`: everything a session works with is a plugin, and a
+  plugin is a folder (`folder.py`): another agent's plugin as it is (the Agent
+  Plugins standard's `plugin.json` and `mcp.json`, or Claude Code's layout),
+  with a `plugin.toml` for what Makker adds; what each needs, its skills, its
+  MCP servers, the plugins it brings along, and for one with a `julia_env/` a
+  Julia environment of its own. `folder.load` reads a list of them one way,
+  and holds back the environment of a folder that came with the project until
+  the user agrees (`trust.py`). `environments.py` finds the plugins with an
+  environment, each as the `Plugin` the Julia code works with. `base.py` has
+  that class, one layer of a session (tools, skills, subagents, prompt text),
+  and what installed packages publish under the `makker.plugins` entry point:
+  a plugin folder's path, or a `Plugin` made in Python. `bundled/` holds the
+  ones Makker ships (see below). The project's list is the
+  `plugins` key of the workspace config (`makker plugins`, `--plugin`), where
+  a new session starts (`listing.project_list`). No plugin of a list is set
+  apart: each is a layer of the session, and the order only decides which
+  keeps the project's Julia environment when packages do not fit together. A
+  session keeps its own list (`listing.py`), which
+  `SessionHost.change_plugins` changes for the agent's `add_plugin` and
+  `remove_plugin` (`agent/plugin_tools.py`), the TUI's `/plugins` and the web
+  dialog (`server/routes/plugins.py`).
 - `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware.
 - `src/makker/transcript/`: renderers that consume a trace
   (HTML transcript, markdown transcript, investigation report).
 - `src/makker/approval_preview.py`: the approval card body every surface
   renders for a pending tool call.
 - `src/makker/session_host.py`: the one session bootstrap and turn-policy
-  loop behind every front end.
+  loop behind every front end. `SessionHost.start(plugins=[...])` takes
+  `Plugin` objects an application makes in Python, beside the installed ones
+  and the project's list.
 - `src/makker/interfaces/`: `cli`, the Textual `tui`, and the `server`
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
   the UI mount; `routes/` holds the REST routers by group (sessions, models,
-  update, artifacts, skills, mcp); `stream.py` is the per-session turn WebSocket; `live.py`
+  update, artifacts, skills, plugins, projects, mcp, jobs); `stream.py` is the per-session turn WebSocket; `live.py`
   the live-plot proxy and popout routes; `replay.py` reads a recorded session
-  back for the browser; `deps.py` holds the shared state routes read from
+  back for the browser; `archive.py` streams a project or a session as one zip; `deps.py` holds the shared state routes read from
   `app.state`, and `urls.py` the base-path URL helpers. The browser UI is a
   React + TypeScript app in `server/webapp/` (see its README), built into
   `server/web_dist/` (committed and shipped, so an install needs no Node).
@@ -147,39 +224,58 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/interfaces/mcp/`: `makker mcp serve`, the session's tools for another
   agent over MCP. `server.py` is the protocol side; `runtime.py` the session,
   and the calls that outlast a client's time limit; `pages.py` the port behind
-  the live-figure links; `specs.py` the tool list. A client gives a server
+  the live-figure links; `specs.py` the tool list, which is every tool a
+  session can have (both REPLs, jobs, the plugin tools) in every folder. A
+  session starts as Makker's own does there, whatever its plugins, and its
+  guides follow its plugins. A client gives a server
   seconds to answer, so the server starts without LangChain (`__main__.py`
   dispatches `mcp serve` before the CLI's commands load) and loads only the tools,
-  not the agent stack, to list them.
+  not the agent stack, to list them. Codex and Copilot CLI start a plugin's
+  server in the plugin's own folder and say nothing of the user's, so a server
+  started there asks the client's model for the folder (`open_folder`).
+- `plugins/makker/` and `.claude-plugin/marketplace.json` (repository root):
+  Makker as a plugin for other agents (the server and one skill), and the
+  catalogue that Claude Code, Codex and Copilot CLI all read. Each folder it
+  lists is written in both layouts (`plugin.json` and `mcp.json`;
+  `.claude-plugin/plugin.json` and `.mcp.json`), which
+  `tests/test_plugins_for_other_agents.py` keeps the same. Makker leaves its
+  own server out when it reads such a folder (`plugins/folder.py`).
 - `tests/`: end-to-end, chat, CLI, and tool coverage. `tests/integration/`
-  needs Julia; `tests/live/` needs an LLM provider key.
+  needs Julia; `tests/live/` needs an LLM provider key and Julia.
 
-## Per-simulator layout
+## Shipped plugins
 
-Each simulator lives under `src/makker/simulators/<name>/` and owns
-exactly three things:
+Each lives under `src/makker/plugins/bundled/<name>/`. JutulDarcy, BattMo,
+Fimbul and Mocca bring a Julia environment; OPM Flow is a program with guides;
+`reservoir` brings JutulDarcy and OPM Flow, with guides for the field. A
+plugin with an environment owns three things:
 
-- `adapter.py`: constructs the `SimulatorAdapter`. Set
-  `module_dir = Path(__file__).resolve().parent` so the base class can
-  derive `julia_env_template_path` and `skills_dir`.
+- `plugin.toml`: name, title, description, the hints that go into the prompt,
+  starter prompts, and under `[julia]` what a session loads (`imports`), the
+  plugin's own package (`package`) and its warm-up package (`warm_package`).
 - `julia_env/`: `Project.toml` declaring the deps the agent can `using`, plus a
-  per-simulator `Makker<Sim>/` warm package (a local `[sources]` path dep whose
+  `Makker<Sim>/` warm package (a local `[sources]` path dep whose
   `@recompile_invalidations` + `@compile_workload` bakes that simulator's
   GLMakie-aware solve/plot into the precompile cache, so the first solve is fast).
-  The shared, sim-agnostic `Makker` package (figure capture, ensemble helpers,
-  generic-Makie warm-up) has a single source in `src/makker/julia_runtime/` and
-  is copied into the env at bootstrap (also a relative `[sources]` dep). The
-  `Manifest.toml` is generated on instantiate (gitignored). The whole `julia_env/`
-  folder is copied into a workspace on bootstrap, so the relative `[sources]` paths
-  keep resolving. The warm package is an optimisation: when it cannot be
-  precompiled the env records it (`.makker-warm-failed`) and sessions load
-  without it (`simulators/warmup.py`, `WarmPackage`).
+  The shared `Makker` package (figure capture, ensemble helpers, generic-Makie
+  warm-up) has a single source in `src/makker/julia_runtime/` (also a
+  relative `[sources]` dep). `julia/prepared.py` resolves and compiles the
+  list once per machine with the base packages, and holds `Makker` and each
+  warm package at one place in the state home (`julia/runtime/Makker`, and
+  `julia/runtime/<name>-<digest>` for a plugin's), where
+  every prepared environment and every project's copy names it. No
+  `Manifest.toml` is committed (gitignored). The warm package is an
+  optimisation: when it cannot be precompiled the env records it
+  (`.makker-warm-failed`) and sessions load without it (`julia/warmup.py`,
+  `WarmPackage`).
 - `skills/<skill-name>/SKILL.md`: markdown skills surfaced via the
   deep-agents skill system.
 
-Add a simulator by creating that folder and one entry in
-`simulators/registry.py`. Custom subagent factories, when they land, go on
-the adapter's `subagent_factories` tuple.
+Each shipped folder is also written for other agents (`plugin.json`,
+`mcp.json` and Claude Code's layout beside them) and listed in the catalogue
+(see `plugins/makker/` above). Add one by creating the folder; nothing lists
+them in code. A folder of the same shape outside the repository works the
+same way (`docs/adding-a-simulator.md`).
 
 ## deepagents / langgraph private-surface contacts
 
@@ -189,7 +285,7 @@ each one still exists, so a bump fails at test time rather than degrading
 silently at runtime. The contacts:
 
 - `agent/tools.py`: reads `langgraph.pregel._tools._tool_call_writer`
-  (ContextVar) to stream live Julia output as tool-output deltas.
+  (ContextVar) to stream a REPL call's live output as tool-output deltas.
   Import-guarded: if it moves, streaming silently disables.
 - `agent/turns.py` + `makker/lab/fakes.py`: consume the v3
   `astream_events` typed projections (`run.messages` / `run.tool_calls` /
@@ -220,8 +316,9 @@ silently at runtime. The contacts:
   adds them up itself.
 - `agent/backend.py`: subclasses `CompositeBackend` (overriding `glob` for
   Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
-  `delete` to refuse depot writes, and the private `_execute` to refuse shell
-  `julia`, reading `cwd` to resolve relative paths). The guard is on `_execute`,
+  `delete` to refuse depot writes, and the private `_execute` to refuse a plain
+  `julia` (one without `--project`) and, in a session with a Python REPL, a
+  bare `python` or `pip`, reading `cwd` to resolve relative paths). The guard is on `_execute`,
   not `execute`, because upstream only kills a cancelled command when `execute`
   is not overridden; a canary checks both. A subclass breaks loudly if a base
   method's signature moves, but a narrowed override degrades quietly, which is
@@ -240,6 +337,11 @@ silently at runtime. The contacts:
   `modify_request` on a copy of the state. It also quiets the stock loader's
   logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
   `tests/test_skills.py` checks both against the real middleware.
+- `agent/builder.py`: builds `execute`'s description from deepagents'
+  `EXECUTE_TOOL_DESCRIPTION`, replacing its phrase "in an isolated sandbox"
+  (Makker's shell is the user's machine); a canary fails when the phrase moves.
+  The todo list is LangChain's `TodoListMiddleware` with its own tool text and
+  its prompt section left out (`wrap_model_call` passes the request through).
 - `tests/test_builder.py`: imports
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the
@@ -279,3 +381,9 @@ calls `WGLMakie.render_with_init` and `delete_wgl_robj!`, reads `Screen.session`
 and deletes the `:glyph_data` plot attribute. It runs on WGLMakie 0.13.13 up to
 0.14 and falls back to `WithConfig` elsewhere; `tests/integration/web_views.jl`
 asserts CI's resolved version is in that range.
+
+A film recorded while WGLMakie is active is drawn by CairoMakie:
+`julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each
+type in `Makie.FigureLike` that `invoke` Makie's own method for the whole
+union. Where that method is gone, they are not added and `record` is Makie's
+alone; `tests/integration/test_julia_plot_integration.py` records one.

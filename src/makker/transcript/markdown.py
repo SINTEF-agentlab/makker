@@ -50,6 +50,8 @@ def _count(payload: dict[str, Any], key: str) -> Any:
 def render_markdown(events: Iterable[Event]) -> str:
     lines: list[str] = []
     session_id: str | None = None
+    # Where the header names the plugins: what the session works with as it ends.
+    plugins_at: int | None = None
 
     for ev in events:
         payload = ev.payload
@@ -58,14 +60,19 @@ def render_markdown(events: Iterable[Event]) -> str:
 
         if kind == schema.SESSION_START:
             session_id = payload.get("session_id") or session_id
-            sim = payload.get("simulator") or "(none)"
+            sim = schema.started_with(payload) or "(none)"
             lines += [
                 f"# Session `{session_id}`",
                 "",
                 f"- Started: `{ts}`",
-                f"- Simulator: `{sim}`",
+                f"- Plugins: `{sim}`",
                 "",
             ]
+            plugins_at = len(lines) - 2
+        elif kind == schema.PLUGINS:
+            lines += [f"_Plugins: {schema.plugins_changed(payload)} · `{ts}`_", ""]
+            if plugins_at is not None:
+                lines[plugins_at] = f"- Plugins: `{schema.plugins_after(payload) or '(none)'}`"
         elif kind == schema.SESSION_END:
             lines += ["---", f"_Session ended: `{ts}`_", ""]
         elif kind == schema.SESSION_RESUME:

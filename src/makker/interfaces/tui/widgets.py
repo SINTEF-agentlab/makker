@@ -23,7 +23,7 @@ from makker.interfaces.tui.tool_display import (
     julia_code_section,
     step_note,
 )
-from makker.juliakernel.text import render_terminal_output
+from makker.kernel.text import render_terminal_output
 from makker.paths import is_dated_session_id
 from makker.preview import (
     TOOL_STREAM_RENDER_INTERVAL,
@@ -405,11 +405,11 @@ class ReasoningBlock(StepRow):
 class WelcomeBlock(MessageBlock):
     """Landing card shown when the TUI starts or the visible log is cleared."""
 
-    def __init__(self, *, simulator_label: str) -> None:
+    def __init__(self, *, label: str) -> None:
         super().__init__(
             "Welcome",
             "welcome",
-            _render_welcome_message(simulator_label=simulator_label),
+            _render_welcome_message(label=label),
             markdown=True,
         )
 
@@ -460,13 +460,14 @@ class ApprovalBlock(Vertical):
         self.refresh(layout=True)
 
 
-def _render_welcome_message(*, simulator_label: str) -> str:
+def _render_welcome_message(*, label: str) -> str:
     # Keep it short: the session id, model, and approval mode are all in the status
     # bar, the prompt placeholder already invites a question, and the footer lists
     # the keys. The card only adds the two non-obvious controls and points at /help.
+    # A session with no plugins is called Makker, which needs no second mention.
+    ready = "is ready." if label in ("", "Makker") else f"is ready for **{label}**."
     return (
-        f"**Makker** is ready for **{simulator_label}**.\n"
-        "**Ctrl+C** interrupts a turn (twice to exit) · `/help` for commands."
+        f"**Makker** {ready}\n**Ctrl+C** interrupts a turn (twice to exit) · `/help` for commands."
     )
 
 
@@ -525,13 +526,13 @@ class StatusBar(Static):
     def __init__(
         self,
         *,
-        simulator_label: str,
+        label: str,
         session_id: str,
         model_label: str | None = None,
         id: str | None = None,
     ) -> None:
         super().__init__(id=id, markup=False)
-        self._simulator_label = simulator_label
+        self._label = label
         self._session_id = session_id
         self._model_label = model_label
         self._pending_count = 0
@@ -578,7 +579,7 @@ class StatusBar(Static):
         text = Text()
         text.append("Makker", style="bold")
         text.append(" · ", style="dim")
-        text.append(self._simulator_label, style="bold cyan")
+        text.append(self._label, style="bold cyan")
 
         if self._model_label:
             text.append(" · ", style="dim")

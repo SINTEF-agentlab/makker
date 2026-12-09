@@ -27,6 +27,8 @@ _MD_CODE_BLOCK_RE = re.compile(
 )
 PLAIN_OUTPUT_TOOLS = frozenset({"grep", "glob", "ls"})
 SIMULATOR_TOOLS = frozenset({"run_julia", "plot_julia"})
+# The language of the ``code`` a tool is called with.
+TOOL_CODE_LANGUAGES = {"run_julia": "julia", "plot_julia": "julia", "run_python": "python"}
 
 
 def is_julia_source(text: str) -> bool:

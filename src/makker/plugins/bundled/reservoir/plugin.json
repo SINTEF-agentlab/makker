@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "reservoir",
+  "description": "Reservoir simulation with JutulDarcy and OPM Flow together: Eclipse-format decks, and one case in both simulators.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "reservoir",
+    "jutuldarcy",
+    "opm-flow"
+  ]
+}

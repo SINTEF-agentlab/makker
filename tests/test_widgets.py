@@ -28,7 +28,7 @@ def test_a_step_says_what_it_acted_on_and_how_it_went() -> None:
     )
     assert step_what({"code": '\n  include("a.jl")\nmore'}) == 'include("a.jl")'
     assert step_what({"pattern": "setup_well", "path": "/a/b/c"}) == "setup_well"
-    assert step_what({"file_path": "/Users/me/pkg/examples/wells.jl"}) == "examples/wells.jl"
+    assert step_what({"file_path": "/Users/me/pkg/examples/wells.jl"}) == "…/examples/wells.jl"
     assert step_what({"nested": {"a": 1}}) == ""
 
     assert step_note("read_file", {}, "@@ lines 1-74 of 74 @@\na") == "74 lines"
@@ -117,7 +117,7 @@ async def test_a_step_line_says_how_it_went_and_opens_on_what_it_did() -> None:
         await julia.set_result("DomainError with -1.0", is_error=True)
         await pilot.pause()
 
-        assert edit.line_content().plain == "▸ Edit  v/a.jl  +1 −1"
+        assert edit.line_content().plain == "▸ Edit  …/v/a.jl  +1 −1"
         assert julia.line_content().plain == "▸ Julia  sqrt(-1)  failed"
 
         # Opened, an edit shows its change and a failed run its code and error.

@@ -85,7 +85,8 @@ def short_path(path: str) -> str:
     """A path as its last two segments: enough to tell files apart, short enough
     for a line."""
     parts = [part for part in path.replace("\\", "/").split("/") if part]
-    return "/".join(parts[-2:]) if len(parts) > 2 else path
+    # Marked as cut, so that a path outside the project does not read as one in it.
+    return "…/" + "/".join(parts[-2:]) if len(parts) > 2 else path
 
 
 # The arguments that say what a call acts on, in the order they are looked for.

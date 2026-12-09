@@ -22,7 +22,8 @@ from mcp.server.lowlevel import Server
 
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.runtime import Launch, McpRuntime, Outcome, UnknownTool
-from makker.juliakernel.text import render_terminal_output
+from makker.kernel.text import render_terminal_output
+from makker.workspace import WorkspaceConfigError
 
 # How often live output is forwarded: often enough to watch a solve, not so often
 # that a chatty one floods the client.
@@ -37,9 +38,12 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
     from makker import __version__
     from makker.agent.prompts import assemble_mcp_instructions
 
-    instructions = assemble_mcp_instructions(
-        runtime.simulator(), workspace=runtime.launch.workspace
-    )
+    def orient() -> str:
+        return runtime.refusal() or assemble_mcp_instructions(
+            workspace=runtime.launch.workspace, layers=runtime.layers()
+        )
+
+    instructions = orient()
     # Some clients never show their model the instructions, so the first result
     # carries them too: by then the model is using Makker and reads it.
     first = True
@@ -49,6 +53,9 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
         try:
             yield runtime
         finally:
+            from makker.julia.run import stop_running
+
+            stop_running()  # a build of the environment that is still going
             # Shielded, so a shutdown that arrives as a cancellation still stops
             # Julia rather than orphaning it; bounded, as the kernel's close is.
             with anyio.move_on_after(_CLOSE_TIMEOUT, shield=True):
@@ -63,24 +70,30 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
                     description=spec["description"],
                     input_schema=spec["inputSchema"],
                 )
-                for spec in specs.tool_specs()
+                for spec in specs.tool_specs(runtime.launch.workspace)
             ]
         )
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
-        nonlocal first
+        nonlocal first, instructions
         if (client := ctx.session.client_params) is not None:
             runtime.note_client(client.client_info.title or client.client_info.name)
         relay = ProgressRelay(ctx.session.report_progress)
+        launch = runtime.launch
         try:
             outcome = await runtime.call(
                 params.name, dict(params.arguments or {}), on_output=relay.write
             )
+            if runtime.launch is not launch:  # the model named its folder
+                instructions, first = orient(), True
         except UnknownTool:
             outcome = Outcome(f"Unknown tool: {params.name}", failed=True)
+        except WorkspaceConfigError as exc:
+            # The folder's config cannot be read: the line a command prints.
+            return call_result(Outcome(f"ERROR: {exc}.", failed=True))
         finally:
             relay.close()
-        if first:
+        if first and runtime.refusal() is None:
             first = False
             outcome.notes.append(f"How to work with Makker (sent once):\n\n{instructions}")
         return call_result(outcome)

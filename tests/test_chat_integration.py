@@ -13,7 +13,6 @@ from makker.interfaces.tui.steps import StepGroup
 from makker.interfaces.tui.widgets import MessageBlock, ToolBlock
 from makker.lab.fakes import (
     FakeJulia,
-    make_fake_adapter,
     make_scripted_model,
     scripted_final,
     scripted_tool_call,
@@ -97,12 +96,7 @@ async def test_run_julia_output_streams_live_into_tool_card(
         "Progress 100%|########|\n",
     ]
     julia = FakeJulia(stream_chunks=chunks, answers={"solve()": "Progress 100%|########|"})
-    session = Session.create(
-        julia=julia,
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-        session_id="stream-e2e",
-    )
+    session = Session.create(julia=julia, state_root=tmp_path, session_id="stream-e2e")
 
     recorded: list[str] = []
     original = ToolBlock.append_output

@@ -34,8 +34,10 @@ this table is used.
 | This folder | `.mcp.json` in the workspace | `makker mcp add --scope project` |
 | This launch | the file given to `--mcp-config` | `makker --mcp-config servers.json` |
 
-`--no-mcp` starts a session without any. `makker mcp disable <name>` turns a
-server off wherever it is configured, and `enable` turns it back on.
+A [plugin](plugins.md#mcp-servers-a-plugin-brings) on the project's list can
+bring servers too. `--no-mcp` starts a session without any.
+`makker mcp disable <name>` turns a server off wherever it is configured, and
+`enable` turns it back on.
 
 ## An entry
 
@@ -99,7 +101,8 @@ programs that would run on your computer. So nothing in it starts until you
 trust it: `makker mcp trust <name>`, or **Trust** in the web UI, which shows the
 whole entry first. The answer is kept in Makker's data folder, never in the
 folder, and holds for that entry as it is: if the entry changes, Makker asks
-again. Trusting a server lets it start; its tools still ask before they run. A server you add to the folder
+again. `makker mcp untrust <name>` takes it back. Trusting a server lets it
+start; its tools still ask before they run. A server you add to the folder
 yourself is trusted as you add it. Adding a program from the web UI starts it on
 the computer Makker runs on, which anyone who can use that web UI could already
 do through the agent.

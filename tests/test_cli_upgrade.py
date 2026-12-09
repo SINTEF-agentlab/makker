@@ -47,7 +47,6 @@ def test_check_reports_up_to_date(monkeypatch, capsys) -> None:
 
 
 def test_editable_prints_git_pull(monkeypatch, capsys) -> None:
-    from pathlib import Path
 
     monkeypatch.setattr(upgrade_cmd, "install_info", lambda: InstallInfo("editable", Path("/repo")))
     monkeypatch.setattr(upgrade_cmd, "refresh_cache", lambda force=False: "9.9.9")
@@ -76,7 +75,7 @@ def test_registry_runs_uv_tool_upgrade(monkeypatch, capsys) -> None:
     assert code == 0
     # The new install, not this process, updates the environment: only it has
     # the new simulator templates.
-    assert calls[0] == ["uv", "tool", "upgrade", "makker"]
+    assert calls[0] == ["uv", "tool", "upgrade", "--compile-bytecode", "makker"]
     # Not started through the `makker` launcher here, so this environment's own
     # interpreter stands in for it.
     assert calls[1][:5] == [sys.executable, "-m", "makker", "upgrade", "--env-only"]
@@ -146,7 +145,7 @@ def test_registry_windows_runs_detached(monkeypatch, capsys) -> None:
 
     code = upgrade_cmd.run(_args(check=False))
     assert code == 0
-    assert popened == [["uv", "tool", "upgrade", "makker"]]
+    assert popened == [["uv", "tool", "upgrade", "--compile-bytecode", "makker"]]
     assert "new window" in capsys.readouterr().out
 
 
@@ -189,54 +188,43 @@ def test_env_only_skips_the_install(monkeypatch, capsys) -> None:
     assert "nothing else to update" in capsys.readouterr().out
 
 
-def _fake_status(monkeypatch, outdated, template=Path("/no/template")):
-    adapter = type("A", (), {"display_name": "JutulDarcy", "julia_env_template_path": template})()
+def _folder(monkeypatch, *, current: bool, unprepared: tuple = ()) -> list:
+    """A folder with a Julia environment Makker makes, ``current`` or not, and a
+    record of each time it is made, after what the machine prepares for it
+    (``unprepared``: what it has not yet, ``None`` for the base)."""
+    from makker.julia import prepared
+
+    made: list = []
+    monkeypatch.setattr(upgrade_cmd, "_has_env", lambda ws: True)
+    monkeypatch.setattr(upgrade_cmd, "renew_prepared", lambda: True)
+    monkeypatch.setattr(upgrade_cmd, "env_plugins", lambda ws: [])
+    monkeypatch.setattr(prepared, "current", lambda ws, plugins: current)
+    monkeypatch.setattr(prepared, "ready", lambda plugin=None: None not in unprepared)
     monkeypatch.setattr(
-        upgrade_cmd,
-        "workspace_env_status",
-        lambda ws: (adapter, ws / "env", "jutuldarcy", outdated),
+        prepared, "unprepared", lambda ws, plugins: [p for p in unprepared if p is not None]
+    )
+    monkeypatch.setattr(
+        prepared, "prepare", lambda which=None, *, quiet=False: made.append((which, quiet))
     )
 
+    def project_env(ws, plugins):
+        made.append(ws)
+        return prepared.Made(ws / "env", "Made this project's Julia environment again.")
 
-def test_env_step_updates_an_outdated_environment(monkeypatch, capsys) -> None:
-    _fake_status(monkeypatch, [("JutulDarcy", "0.3.12", "0.4")])
-    upgrades = []
-    monkeypatch.setattr(
-        upgrade_cmd, "upgrade_workspace", lambda *a, sysimage: upgrades.append(sysimage) or True
-    )
-
-    assert upgrade_cmd.run(_args(env_only=True)) == 0
-    assert "has JutulDarcy 0.3.12; updating it to JutulDarcy 0.4" in capsys.readouterr().out
-    assert upgrades == [False]  # this folder does not use a system image
+    monkeypatch.setattr(prepared, "project_env", project_env)
+    return made
 
 
 def test_env_step_leaves_a_current_environment(monkeypatch, capsys) -> None:
-    _fake_status(monkeypatch, [])
-    monkeypatch.setattr(upgrade_cmd, "upgrade_workspace", lambda *a, **k: pytest.fail("no update"))
+    made = _folder(monkeypatch, current=True)
+    monkeypatch.setattr(upgrade_cmd, "decide_sysimage", lambda *a, **k: pytest.fail("unchanged"))
     assert upgrade_cmd.run(_args(env_only=True)) == 0
     assert "up to date" in capsys.readouterr().out
+    assert made == []
 
 
-def _pending(monkeypatch, pending: str | None) -> list[Path]:
-    """Stub what a launch would still do, and record the preparations run."""
-    from makker.simulators import env_setup
-
-    monkeypatch.setattr(env_setup, "pending_env_preparation", lambda *_a: pending)
-    prepared: list[Path] = []
-    monkeypatch.setattr(
-        env_setup,
-        "prepare_workspace_env",
-        lambda adapter, *, workspace, julia_project, sim_name: prepared.append(julia_project),
-    )
-    return prepared
-
-
-def test_env_step_does_the_work_a_new_makker_runtime_leaves(monkeypatch, capsys) -> None:
-    # No package is behind, but the env holds the previous Makker's Julia runtime.
-    # Calling it current left a minutes-long re-copy and bake to the first session.
-    _fake_status(monkeypatch, [])
-    monkeypatch.setattr(upgrade_cmd, "upgrade_workspace", lambda *a, **k: pytest.fail("no bump"))
-    prepared = _pending(monkeypatch, "packages")
+def test_env_step_makes_the_environment_again(monkeypatch, capsys) -> None:
+    made = _folder(monkeypatch, current=False)
     images = []
     monkeypatch.setattr(
         upgrade_cmd, "decide_sysimage", lambda *a, **k: images.append(k["choice"]) or False
@@ -244,63 +232,44 @@ def test_env_step_does_the_work_a_new_makker_runtime_leaves(monkeypatch, capsys)
 
     assert upgrade_cmd.run(_args(env_only=True, sysimage="off")) == 0
     out = capsys.readouterr().out
-    assert "needs updating for this version of Makker; doing it now" in out
-    assert "Updated the JutulDarcy environment" in out
-    assert "up to date" not in out
-    assert len(prepared) == 1
+    assert "Made this project's Julia environment again." in out
+    assert len(made) == 1
     assert images == ["off"]  # new packages make an image stale, so it is asked about
 
 
-def test_env_step_bakes_without_asking_about_the_image(monkeypatch, capsys) -> None:
-    _fake_status(monkeypatch, [])
-    prepared = _pending(monkeypatch, "bake")
-    monkeypatch.setattr(upgrade_cmd, "decide_sysimage", lambda *a, **k: pytest.fail("unchanged"))
+def test_env_step_prepares_what_the_folder_is_made_from_where_it_shows(monkeypatch, capsys) -> None:
+    """A machine that comes from an older version has nothing prepared: the
+    minutes of compiling are announced and shown, not spent in silence."""
+    from makker.plugins import environments
+
+    plugin = environments.get("jutuldarcy")
+    made = _folder(monkeypatch, current=False, unprepared=(None, plugin))
+    monkeypatch.setattr(upgrade_cmd, "decide_sysimage", lambda *a, **k: False)
 
     assert upgrade_cmd.run(_args(env_only=True)) == 0
-    assert "needs precompiling; doing it now" in capsys.readouterr().out
-    assert len(prepared) == 1
+    # The base, then the plugin, each with its output shown, before the folder's.
+    assert made[:2] == [(None, False), (plugin, False)] and len(made) == 3
+    out = capsys.readouterr().out
+    assert "(the base, JutulDarcy), which takes a few minutes" in out
+
+
+def test_env_step_stops_where_the_machine_cannot_prepare(monkeypatch) -> None:
+    made = _folder(monkeypatch, current=False)
+    monkeypatch.setattr(upgrade_cmd, "renew_prepared", lambda: False)
+    assert upgrade_cmd.run(_args(env_only=True)) == 1
+    assert made == []
 
 
 def test_check_reports_work_left_for_the_first_session(monkeypatch, capsys) -> None:
     monkeypatch.setattr(upgrade_cmd, "install_info", lambda: InstallInfo("registry"))
     monkeypatch.setattr(upgrade_cmd, "refresh_cache", lambda force=False: "0.0.0")
-    _fake_status(monkeypatch, [])
-    prepared = _pending(monkeypatch, "packages")
+    made = _folder(monkeypatch, current=False)
 
     assert upgrade_cmd.run(_args(check=True)) == 0
     out = capsys.readouterr().out
-    assert "needs updating for this version of Makker" in out
+    assert "to be brought up to date for this version of Makker" in out
     assert "makker upgrade --env-only" in out
-    assert prepared == []  # a check changes nothing
-
-
-def test_a_newer_environment_is_left_alone(tmp_path, monkeypatch, capsys) -> None:
-    # A simulator developer trying an unreleased or just-released version: it runs,
-    # and nothing moves it back.
-    template = tmp_path / "template"
-    template.mkdir()
-    (template / "Project.toml").write_text('[compat]\nJutulDarcy = "0.4"\n', encoding="utf-8")
-    env = tmp_path / "env"
-    env.mkdir()
-    (env / "Manifest.toml").write_text(
-        'manifest_format = "2.0"\n\n[[deps.JutulDarcy]]\nversion = "0.5.0"\n', encoding="utf-8"
-    )
-    _fake_status(monkeypatch, [], template=template)
-    monkeypatch.setattr(upgrade_cmd, "upgrade_workspace", lambda *a, **k: pytest.fail("no update"))
-
-    assert upgrade_cmd.run(_args(env_only=True)) == 0
-    out = capsys.readouterr().out
-    assert "has JutulDarcy 0.5.0, newer than this version of Makker was made for" in out
-    assert "Nothing to update." in out
-
-
-def test_check_reports_an_outdated_environment(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(upgrade_cmd, "install_info", lambda: InstallInfo("registry"))
-    monkeypatch.setattr(upgrade_cmd, "refresh_cache", lambda force=False: "0.0.0")
-    _fake_status(monkeypatch, [("JutulDarcy", "0.3.12", "0.4")])
-    assert upgrade_cmd.run(_args(check=True)) == 0
-    out = capsys.readouterr().out
-    assert "has JutulDarcy 0.3.12; this version needs JutulDarcy 0.4" in out
+    assert made == []  # a check changes nothing
 
 
 @pytest.mark.parametrize(
@@ -318,7 +287,7 @@ def test_a_system_image_is_rebuilt_or_switched_off(
     )
 
     write_workspace_config(
-        WorkspaceConfig(simulator="jutuldarcy", sysimage=True), workspace=tmp_path
+        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=tmp_path
     )
     monkeypatch.setattr("builtins.input", lambda _prompt: answer)
 

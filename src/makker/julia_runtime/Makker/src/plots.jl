@@ -3,7 +3,7 @@
 A submodule of the Makker package (precompiled with it); the plot tool drives
 it as `Makker.MakkerPlots.capture(...)` after `using Makker`. Before
 each native plot it activates GLMakie (visible for an interactive window, offscreen
-otherwise), evaluates the user's expression, and hands the result to capture.
+otherwise; CairoMakie where GLMakie cannot open a screen), evaluates the user's expression, and hands the result to capture.
 
 capture resolves a Makie Figure from whatever the plotter produced: a returned
 Figure or FigureAxisPlot, a controller with a `fig` property, a (fig, ax, plot)
@@ -12,7 +12,7 @@ axis/screen/nothing, the figure Makie just drew (current_figure). It then saves
 that figure with GLMakie. The web path instead uses a scoped display to capture
 ordinary display(fig) calls while WGLMakie is active, without drawing a GL window
 or changing the plotter's transparency attributes. A file saved while WGLMakie is
-active is written by CairoMakie.
+active is written by CairoMakie, and so are the frames of a film recorded then.
 """
 
 module MakkerPlots
@@ -31,6 +31,19 @@ const SCREENS = Dict{String, Any}()   # key -> GLMakie screen
 const FIGURES = Dict{String, Any}()   # key -> Figure
 const LAST_KEY = Ref{String}("")      # most recently shown key (recapture default)
 
+"""Whether GLMakie can open a screen here. Before 0.13.17 it takes the process
+down when there is no monitor (a Mac whose display sleeps, a box with none),
+with a signal no `try` catches."""
+gl_screens() = pkgversion(GLMakie) >= v"0.13.17" || !isempty(GLMakie.GLFW.GetMonitors())
+
+"""Activate the backend a native plot is drawn with: GLMakie, or CairoMakie where
+GLMakie cannot open a screen. Whether a live window can be opened."""
+function activate_native!(; visible::Bool)
+    gl_screens() || (CairoMakie.activate!(); return false)
+    GLMakie.activate!(; visible)
+    return visible
+end
+
 """Return true if fig has no content blocks (axes, scenes, labels)."""
 is_empty_figure(fig::Makie.Figure) = isempty(fig.content)
 
@@ -45,6 +58,32 @@ function _current_fig()
     return f isa Makie.Figure ? f : nothing
 end
 
+"""The Figure a value is or carries, or nothing."""
+function _given_figure(x)
+    x isa Makie.Figure && return x
+    x isa Makie.FigureAxisPlot && return x.figure
+    # JutulDarcy's fancy reservoir plotter returns a controller with a `fig`.
+    if hasproperty(x, :fig)
+        fig = getproperty(x, :fig)
+        fig isa Makie.Figure && return fig
+    end
+    if x isa Tuple && length(x) >= 1 && x[1] isa Makie.Figure   # plot_cell_data / plot_mesh
+        return x[1]
+    end
+    return nothing
+end
+
+"""The figure a plot tool shows under `slot`, or nothing: a live web view's (kept
+by route, which ends in the slot; `plot_julia_src.viz_route`), else a window's."""
+function shown_figure(slot::AbstractString)
+    if isdefined(Main, :__MAKKER_WEB_FIGS__)
+        for (route, fig) in getglobal(Main, :__MAKKER_WEB_FIGS__)
+            endswith(route, "/viz/" * slot) && return fig
+        end
+    end
+    return get(FIGURES, String(slot), nothing)
+end
+
 """Resolve a Makie Figure from the value a plot expression evaluated to.
 
 A returned Figure, FigureAxisPlot, object with a `fig::Figure` property, or
@@ -56,16 +95,8 @@ nothing new was drawn (a non-figure return value, or a plotter that logged and d
 nothing), so we return nothing and the caller reports an honest error rather than
 saving a stale, unrelated figure under this slot."""
 function _as_figure(x, prev = nothing; displayed = nothing)
-    x isa Makie.Figure && return x
-    x isa Makie.FigureAxisPlot && return x.figure
-    # JutulDarcy's fancy reservoir plotter returns a controller with a `fig`.
-    if hasproperty(x, :fig)
-        fig = getproperty(x, :fig)
-        fig isa Makie.Figure && return fig
-    end
-    if x isa Tuple && length(x) >= 1 && x[1] isa Makie.Figure   # plot_cell_data / plot_mesh
-        return x[1]
-    end
+    given = _given_figure(x)
+    given === nothing || return given
     displayed isa Makie.Figure && return displayed
     cf = _current_fig()
     (cf === nothing || cf === prev) && return nothing
@@ -140,6 +171,19 @@ for M in (MIME"image/png", MIME"image/svg+xml", MIME"application/pdf", MIME"appl
             screen::WGLMakie.Screen, io::IO, mime::$M, scene::Makie.Scene, figure = nothing
         )
         return _save_with_cairo(screen, io, mime, scene, figure)
+    end
+end
+
+# A film has no browser either: `record` opens a video stream on the active backend
+# and asks its screen for every frame. CairoMakie draws them instead. These are
+# methods for the kinds of figure, beside Makie's own for all of them; where Makie
+# no longer has that one, there is no fallback and `record` is Makie's alone.
+if Makie.FigureLike isa Union && hasmethod(Makie.VideoStream, Tuple{Makie.FigureLike})
+    for T in Base.uniontypes(Makie.FigureLike)
+        @eval function Makie.VideoStream(fig::$T; backend = Makie.current_backend(), options...)
+            backend === WGLMakie && (backend = CairoMakie)
+            return invoke(Makie.VideoStream, Tuple{Makie.FigureLike}, fig; backend, options...)
+        end
     end
 end
 

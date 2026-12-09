@@ -2,13 +2,12 @@
 
 `makker`, run with no command, serves a browser interface for a session
 (`makker web` is the same command). It is the default way to work with the
-agent, and the surface most users and extensions build on. It speaks the same [server interface](server-interface.md) any
-front end would, and reuses the same agent core as the command line and the
-terminal UI.
+agent. It speaks the same [server interface](server-interface.md) any front end
+would, and runs the same session core as the command line and the terminal UI.
 
 ## Running it
 
-Start it from a simulator workspace:
+Start it from a project folder:
 
 ```sh
 makker
@@ -17,42 +16,149 @@ makker
 This serves the UI at `http://127.0.0.1:8742` by default and opens it in your
 browser. It also prints the link, which ends in `?token=…`, for another browser
 or a launch over SSH. The browser keeps the token after that, so the plain
-address works there too. The first session in a folder
-builds the simulator's Julia environment, which can take a few minutes; later
-sessions start in seconds. Use `--port` to change the port and `--sim` to pick
-the simulator; see the [CLI reference](cli.md) for the full set of options.
+address works there too. A session opens at once. Where a plugin's Julia
+packages were not prepared on this machine, the first session that uses them
+compiles them behind it, which can take a few minutes; later sessions start in
+seconds. Use `--port` to change the port and `--plugin` to put a plugin on the
+folder's list; see the [CLI reference](cli.md) for the full set of options.
 
 ## The layout
 
-The interface has two panes.
+The sidebar on the left lists your projects and their chats. The conversation
+is in the middle, the canvas on the right, and the overview, when you turn it
+on, between them.
 
-The conversation is on the left. You type a prompt, the agent runs the simulator,
-writes and runs Julia, and streams back what it says. Its work in between (the
-files it read, the code it ran, its reasoning) folds into one line, such as "Read
-4 files, ran Julia", marked when a step failed. Click the line for the steps, and
-a step for its code, diff and output.
+In the conversation you type a prompt, and the agent writes and runs code,
+runs programs, and streams back what it says.
+Its work in between (the files it read, the code it ran, its reasoning) folds
+into one line, such as "Read 4 files, ran Julia", marked when a step failed.
+Click the line for the steps, and a step for its code, diff and output. The pictures a step made are small at the
+end of its line: hover for a larger look, click for a viewer that steps through
+all the pictures of the chat with the arrow keys. The agent chooses which of
+them to show large, in its reply where it discusses them.
 
-While the agent works, a status line at the bottom says what it is doing and for
-how long, above it the plan when the agent has made one. A step that runs for a
-while shows the last lines it printed, so you can follow a simulation; click the
-status line for the full output.
+While the agent works, a status line under its steps says what it is doing now
+and for how long, below it the plan when the agent has made one. The steps it
+has finished fold into a line above, which opens to each of them. A step that
+runs for a while shows the last lines it printed, so you can follow a
+simulation; click the status line for the full output. While the reply is being
+written, the reply itself shows the progress.
 
-The canvas is on the right. Interactive plots and written reports are pinned here
-as tabs, so results stay visible while the conversation continues. The canvas opens
+The canvas is on the right. Interactive plots, written reports and pages the
+agent shows are pinned here as tabs, so results stay visible while the conversation continues. The canvas opens
 when the first view is produced. You can switch tabs, resize the split, pop a view
 out into its own browser tab, or close the panel and reopen it from the top bar.
+A picture the agent links in its reply shows in the reply, also one it saved to a
+file itself. A link to a file the agent names (a script it wrote, a result, a
+picture) opens that file in the canvas: a picture as a picture, Markdown as a
+reply shows it (with a button for its source), and other text as a step shows
+code, Python and Julia in colour. A web address opens in a new browser tab.
+
+A click on the project in the overview opens its folder as a tree in the canvas. A
+folder lists what is in it when you open it, a click on a file opens it as a
+link to it does, and a dot marks what was written since the session started.
+The tree is read again when the agent finishes a turn. Hidden files (a name
+that starts with a dot) are left out.
+
+Under the message box are the chat's project, its model and its
+[approval mode](approval.md#modes): what the agent does without asking you
+first. A click on the mode changes it, also while the agent works.
 
 Type `/` in the message box for commands (switch the model, set the approval
 policy, compact the conversation, download a transcript, and more) and for your
 skills: `/name` at the start of a message hands the agent that skill. Past
-sessions are listed in the left sidebar and reopen where you left off.
+sessions are listed in the left sidebar and reopen where you left off. Drag the
+sidebar's right edge to make it wider or narrower; a double click puts it back.
+
+**Projects** in the sidebar are the folders you have worked in: a project is
+a folder, and Makker keeps its settings in `.makker` inside it. Each has its
+chats under it, and a click on its name folds them away. The plus beside a
+project starts a chat there, with that folder's own plugins and
+model. **New chat** at the top starts one in the project of the chat you are
+in. The folder's name under the message box says where a chat works. Until
+the first message it is a menu that moves the chat to another project; after
+it, a click opens the folder's tree in the canvas. **Open
+folder** adds one: type the folder's path, and pick from the folders listed as
+you type (Tab goes on to the only one left). A folder that is not there yet is
+made when you choose **Create**. A project's menu has **Download**,
+the folder's files as one zip (without its Python environment, which is made
+again where it is needed, its `.git`, and its `.env`, where API keys may be), and
+takes the project off the list, where its chats and files stay. Started in a
+project, `makker` opens that project; started in your home folder, it opens the
+project you used last, or asks for a folder. Reloading the page brings back
+the chat it showed, a turn still running included.
+
+A chat goes on working when you open another one, so you can start a task in
+one and work in another meanwhile. A green dot marks a chat whose session is
+still live: it comes back as it was, a running turn included. Its dot blinks
+while the agent works in it, turns amber when the agent waits for your
+approval, and blue when the agent finished while you were elsewhere, until you
+open it.
+
+Each chat in the list has a menu (the three dots that show when you point at
+it). **Rename** edits the title in place. **Download** gives the chat as one
+zip: its transcript as it stands, as a page and as Markdown, with the figures,
+reports and other output it made. **Stop**, for a chat with a green dot,
+ends its session and frees its memory; the chat stays and its next message
+resumes it. **Delete** removes the chat for good, and leaves the files it wrote
+in the project folder.
+
+The names after "Makker" in the top bar are what the session works with. A
+click lists the plugins there are, and turns one on or off for
+this session. A plugin with Julia packages takes minutes the first time, and the
+chat goes on meanwhile; the top bar names the change while it runs, and one
+made during a turn joins when the turn ends. A plugin whose packages differ
+from those the session's Julia has loaded is not added by a click: adding it
+starts Julia again, so the note that says so has **Ask the agent**, which asks
+the agent to add it (it saves what it needs first). A new chat's welcome screen
+is named after the plugins the project lists, and offers their starter prompts.
+
+The **overview** button, at the right end of the chat's top row, turns on a
+panel with an overview of the chat, between the chat and the side panel. It
+stays off until you turn it on, the button stays where it is as the panel
+opens and closes, and while the panel is off the button counts the jobs that
+are going. Where the window leaves the chat too little room beside it, the
+panel steps aside and comes back when there is room; turned on there, it lies
+over the chat. The panel shows:
+
+- **Environment**: the project (a click opens its folder's tree), the plugins
+  that are on, Julia and Python with whether each runs (as it starts, during a
+  turn), and the MCP servers. A plugin that still needs something names it (a
+  program by name, packages counted), and a server that did not connect says
+  so; a click opens the plugins or MCP servers dialog, the plugins dialog with
+  that plugin open at what it needs and how to get it. What the agent installs
+  counts as soon as its call ends. The restart button beside a running REPL
+  starts it afresh between turns (the agent is told at its next turn that its
+  variables are gone), and is refused while the REPL runs a call that went on
+  as a job.
+- **Context**: how full it is, split by what fills it, how much is left before
+  it is compacted, and **Compact**. The tool results open to the largest of
+  them; the memory and the skills open where they are.
+- **Jobs**, once there is one: what runs or waits first, then what ended. A
+  click on one shows its command and the end of its output, which follows a job
+  that runs, and **Stop** ends a command that runs or waits.
+- **Outputs**: the transcript (a click reads it in the canvas as it stands; the
+  download button gives the chat as one zip, as the chat's Download in the
+  sidebar does), then what the chat made, newest first: its plots and pages,
+  pictures, and the files the agent wrote or linked in a reply.
+- **Skills used**: the skills the agent read in this chat, or you called up
+  with `/name` (a click opens the skill in the canvas), and how many there are.
+
+The panel stays beside the chat, so a job can be watched while you go on.
 
 **Skills** in the sidebar (or `/skills`) opens the skills dialog: every skill the
 agent can use in this folder, grouped by where it lives, with a switch to turn
-each off; a click opens one. **Add** uploads a `.zip` of a skill folder or a
-`SKILL.md` (dropping one on the dialog does too), opens a form to write one, or
-asks the agent to turn the chat into one. See
-[Skills](skills.md).
+each off; a click shows where one is, and **Open** the skill itself. **Add** is a
+form to write one, with buttons to upload a `.zip` of a skill folder or a
+`SKILL.md` instead (dropping one on the dialog does too), or to ask the agent to
+turn the chat into one. See [Skills](skills.md).
+
+**Plugins** in the sidebar (or `/plugins`) lists the [plugins](plugins.md) in two
+groups, **In this session** and **Can be added**, with a switch each. A click on
+one shows what it needs on this machine and the MCP servers it starts. **Add**
+takes a plugin's folder by its path. Switching on a plugin that came with the
+project agrees to the Julia packages and the MCP servers it brings. A plugin's
+"Julia packages" row names its package's version and where it is.
 
 **MCP servers** in the sidebar (or `/mcp`) lists the [MCP servers](mcp-servers.md)
 the session uses, each with its state and a switch to turn it off; a click shows
@@ -60,7 +166,7 @@ its tools, why it did not start, and whether its tools run without asking. **Add
 takes a command line, a URL or a pasted JSON entry, for you or for this folder.
 A server this folder's `.mcp.json` brings waits for **Trust**.
 
-The foot of the sidebar names the Makker and simulator versions. When a new
+The foot of the sidebar names Makker's version. When a new
 release or an environment update is due, a link there opens the update dialog,
 which runs the update and reloads the page when it is done (see
 [Upgrading](usage.md#upgrading)).
@@ -88,9 +194,10 @@ hot reload that proxies to a running backend.
 ## Extending the canvas
 
 The canvas is the main place to extend the UI. Each pinned view has a `kind`
-(`plot`, `report`, and so on), and the canvas looks up a panel component for that
-kind. The built-in kinds render in an iframe (live plots and reports) or as an
-image. A new surface registers its own panel:
+(`plot`, `report`, `page`, and so on), and the canvas looks up a panel component
+for that kind (`canvas/registry.tsx`). The built-in kinds render in an iframe
+(live plots, reports and pages) or as an image. A new surface registers its own
+panel:
 
 ```ts
 import { registerPanel } from "./canvas/registry";
@@ -105,17 +212,19 @@ For example, a MapLibre map that places geothermal wells for Fimbul would be a
 tool can drive the panel through `ui` actions), and the canvas mounts the
 registered panel. The canvas core does not change.
 
-This keeps an extension small and self-contained: a Julia or Python tool on the
+This keeps a plugin small and self-contained: a Julia or Python tool on the
 backend produces the data, a wire `kind` names the surface, and a registered panel
 draws it.
 
 ## Producing an interactive plot from a tool
 
 A view does not always need a custom panel. The simplest interactive plot is a tool
-that renders a Makie figure and writes it as self-contained HTML, which the canvas
-shows in an iframe. Getting the WGLMakie and Bonito wiring right is the fiddly part,
-so the demo example is the reference: its `plot_response` tool renders a WGLMakie
-figure and exports it with `Bonito.export_static`, then records it as an artifact
-that the canvas pins automatically. See `examples/demo-app`. The built-in
-`plot_julia` tool serves a live, fully interactive figure the same way, kept
-offscreen so no native window opens.
+that writes a figure as self-contained HTML, which the canvas shows in a frame.
+For a Makie figure, getting the WGLMakie and Bonito wiring right is the fiddly
+part, so the demo example is the reference: its `plot_response` tool renders a
+WGLMakie figure and exports it with `Bonito.export_static`, then records it as an
+artifact that the canvas pins. See `examples/demo-app`. Any other program that
+writes an interactive figure as one HTML file (plotly, Bokeh) needs no tool at
+all: the agent passes the file to `show` (see [pictures and views](pictures.md)).
+The built-in `plot_julia` tool goes further and serves its figure live from the
+session's Julia, so its widgets run.

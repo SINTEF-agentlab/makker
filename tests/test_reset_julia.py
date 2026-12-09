@@ -6,17 +6,12 @@ from pathlib import Path
 
 from makker.agent.tools import make_reset_julia_tool, make_run_julia_tool
 from makker.julia.session import EvalResult
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.session import Session
 
 
 def _session(julia: FakeJulia, tmp_path: Path, sid: str = "reset-test") -> Session:
-    return Session.create(
-        julia=julia,
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-        session_id=sid,
-    )
+    return Session.create(julia=julia, state_root=tmp_path, session_id=sid)
 
 
 async def _call(tool, name: str, **args) -> str:
@@ -87,6 +82,17 @@ async def test_run_julia_appends_pkg_update_hint_on_precompile_failure(tmp_path:
     out = await _call(tool, "run_julia", code='Pkg.add("GeoStats")')
     assert "Pkg.update()" in out
     assert err in out  # original error preserved
+
+
+async def test_run_julia_says_a_killed_compile_ran_out_of_memory(tmp_path: Path) -> None:
+    err = (
+        "ERROR: The following 1 package failed to precompile:\n\nBig\n"
+        'Failed to precompile Big [82210473] to "/depot/x" (ProcessSignaled(9)).'
+    )
+    julia = FakeJulia(eval_handler=lambda code: EvalResult(output="", error=err))
+    tool = make_run_julia_tool(_session(julia, tmp_path))
+    out = await _call(tool, "run_julia", code="using Big")
+    assert "memory runs out" in out and "Pkg.update()" not in out
 
 
 async def test_run_julia_appends_reset_hint_on_worker_module_desync(tmp_path: Path) -> None:

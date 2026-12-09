@@ -180,3 +180,18 @@ def test_transcript_no_id_and_no_marker_errors(tmp_path: Path, capsys) -> None:
     captured = capsys.readouterr()
     assert code == 2
     assert "no session id given" in captured.err
+
+
+def test_transcript_to_a_place_it_cannot_write_says_so_in_a_line(tmp_path: Path, capsys) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    state_home = tmp_path / "state"
+    _make_trace(workspace, state_home, "s1")
+    # A file where its folder would have to be.
+    (tmp_path / "taken").write_text("", encoding="utf-8")
+    target = tmp_path / "taken" / "t.html"
+
+    code = main(["transcript", "s1", "-o", str(target), *_cli_flags(workspace, state_home)])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: could not write {target}: ") and "Traceback" not in err

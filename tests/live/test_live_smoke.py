@@ -11,15 +11,17 @@ import pytest
 
 from makker.agent.builder import build_agent
 from makker.agent.turns import TurnRunner
-from makker.juliakernel import JuliaKernel, KernelConfig
+from makker.kernel import JuliaKernel, KernelConfig
 from makker.paths import set_workspace_root
+from makker.plugins import environments
 from makker.session import Session
-from makker.simulators.jutuldarcy import JUTULDARCY
 from makker.trace import TraceLog
+
+JUTULDARCY = environments.get("jutuldarcy")
 
 _PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 _LIVE_MODEL_ENV = "MAKKER_LIVE_MODEL"
-_DEFAULT_LIVE_MODEL = "openai:gpt-5.4-mini"
+_DEFAULT_LIVE_MODEL = "openai:gpt-6-luna"
 _EXPECTED_SUM = "105"
 
 
@@ -50,7 +52,7 @@ async def _attempt(tmp_path: Path) -> None:
 
     config = KernelConfig()
     async with JuliaKernel(config) as julia:
-        session = Session.create(julia=julia, state_root=tmp_path / "state", simulator=JUTULDARCY)
+        session = Session.create(julia=julia, state_root=tmp_path / "state")
         try:
             agent, _ = build_agent(session, model=model)
             runner = TurnRunner(agent, thread_id=session.session_id, trace=session.trace)

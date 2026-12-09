@@ -13,75 +13,99 @@ uv run pre-commit install
 ```
 
 `uv sync` creates `.venv/` from `pyproject.toml` + `uv.lock`. Re-run it
-when dependencies change. The `eval` extra adds Inspect AI for the bench.
-`uv run` also refreshes the checkout's installed version when its Git commit or
+when dependencies change. Inspect AI, which the bench runs on, is part of every
+install. `uv run` also refreshes the checkout's installed version when its Git commit or
 tags change; fetching a new release tag does not require a manual reinstall.
 
 ## Repository layout
 
 ```
 src/makker/
-  paths.py         install / workspace / state-home anchors, path-resolution policy
-  workspace.py     config loader, simulator auto-detect, env bootstrap helpers
+  paths.py         install / workspace / state-home anchors, path-resolution rule
+  workspace.py     workspace config (.makker/config.toml), the project's env paths
   session.py       Session: the unit of one invocation
+  session_host.py  the session bootstrap and turn loop behind every front end
+  projects.py      the folders Makker has had sessions in
   models.py        provider metadata, model catalog
   credentials.py   user-global API-key storage
+  mcp_servers.py   the MCP servers a user adds
   display.py       display detection, managed Xvfb for headless plotting
   agent/           deepagents wiring: builder, prompts, tools, turns, memory
-  simulators/      adapter base + registry, one data folder per simulator
-  julia/           JuliaSession protocol, Julia toolchain checks
-  juliakernel/     the supervised Julia runtime (kernel.py + server.jl)
-  julia_runtime/   the shared Makker Julia package, synced into envs
+  plugins/         the Plugin class, plugins as folders, the ones Makker ships (bundled/)
+  skills/          the skills every session has
+  julia/           Julia toolchain checks, Makker's own Julia, the environments
+                   prepared on the machine and a project's copy, the Julia REPL
+  python/          the Python REPL and the project's Python environment
+  kernel/          the supervised REPL runtime (kernel.py + server.jl, server.py)
+  julia_runtime/   the shared Makker Julia package, held once per machine
+  python_runtime/  the figure backend on the Python REPL's import path
+  jobs/            work that outlives one tool call
   trace/           append-only SQLite event log + recorder middleware
   transcript/      HTML / markdown / report renderers
+  review/          session review (makker review)
   eval/            makker-bench: solver, scorers, runconfig, task suites
-  interfaces/      cli/ and tui/
-tests/             unit suite (integration/ and live/ are opt-in)
+  lab/             fakes and the scripted-scenario lab
+  interfaces/      cli/, tui/, server/ (web UI) and mcp/ (makker mcp serve)
+tests/             default suite (integration/ needs Julia, live/ a provider key)
 docs/              this documentation
 ```
 
 ## Tests
 
 ```sh
-uv run pytest                    # unit tests (integration and live deselected)
-uv run pytest -m integration     # adds Julia-requiring tests
-uv run pytest tests/live/        # one real-LLM smoke (needs a provider key)
-uv run pytest --snapshot-update  # accept changed syrupy snapshots, deliberately
+uv run pytest -m "not integration"   # the default suite: no Julia, no keys
+uv run pytest -m integration         # the tests that need Julia
+uv run pytest tests/live/            # one real-LLM smoke (needs a provider key)
+uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py
 ```
+
+The last line accepts changed renderer snapshots, deliberately.
 
 How the tiers, gating, fakes, snapshots, and TUI pilot tests fit together
 is its own page: [testing](testing.md).
 
 ## CI
 
-Two test workflows:
+The workflows in `.github/workflows/`:
 
-- `ci.yml`, on every PR and push to main: lint (ruff check + format) and
-  the full non-integration suite on Linux/macOS/Windows. Two pytest workers
-  run test files in parallel; the workflow installs no Julia. A `web-ui` job
-  typechecks, tests and builds the web UI, and fails if the committed
-  `web_dist` is not what the source builds.
-- `simulators.yml`: runs the live JuliaKernel (Linux and Windows) and all four
-  simulator jobs on Julia 1.13 on every PR and push. The JutulDarcy job also
-  runs GLMakie plot integration tests, sharing its setup and precompile. Weekly
-  and manually dispatched runs check the same environments against the latest
-  compatible upstream releases, and add Julia 1.12 to the kernel and simulator
-  jobs and the oldest supported 1.10 to the kernel. Every run resolves from
-  `Project.toml` and `[sources]`, just like a new user workspace; no CI
-  lockfiles are maintained or cached.
+- `ci.yml`, on every PR and push to main: lint (ruff check + format) and the default
+  suite on Linux, macOS and Windows with Python 3.12, plus Linux on 3.14. Two
+  pytest workers run test files in parallel; the workflow installs no Julia. A
+  `web-ui` job typechecks, tests and builds the web UI, and fails if the
+  committed `web_dist` is not what the source builds.
+- `simulators.yml`, on every PR and push to main, weekly and by hand. A kernel
+  job runs the live Julia kernel and whole eval samples on scripted models on
+  Linux and Windows. A smoke job per plugin with a Julia environment
+  (JutulDarcy, BattMo, Fimbul, Mocca) loads its packages; the JutulDarcy one
+  also runs the plot and ensemble tests and an eval sample plotting on each
+  surface. A `julia-base` job prepares the base packages every project's
+  environment starts from and checks a project's copy of them. All run on
+  Julia 1.13; the weekly and manual runs add 1.12 (kernel and smoke) and the
+  oldest supported 1.10 (kernel), and build and test a sysimage. Every run
+  resolves from `Project.toml` and `[sources]`, as a new project does; no
+  Manifests are committed or cached.
+- `deps-canary.yml`, weekly and by hand: resolves the newest Python stack,
+  ignoring the `exclude-newer` pin, runs the default suite and reports to the
+  run summary without marking anything red.
+- `install.yml`, when an install script or `makker setup` changes, and weekly:
+  runs `docs/install.sh` and `docs/install.ps1` on Linux, macOS and Windows
+  machines without uv, with Makker from the checkout (`MAKKER_PACKAGE`) and
+  Julia left out.
+- `docs.yml` builds this site (below), and `release.yml` publishes a release
+  (see [Releasing](#releasing)).
 
-Each simulator job runs an explicit `Pkg.precompile()`, which throws if
+Each smoke job runs an explicit `Pkg.precompile()`, which throws if
 a direct dependency fails to precompile. A bare `Pkg.instantiate()` only
 auto-precompiles best-effort and exits 0, which can leave a lane green
 while every env on the runner is broken.
 
-Simulator jobs restore the latest Julia depot for their simulator, OS,
+Smoke jobs restore the latest Julia depot for their plugin, OS,
 architecture, and exact Julia version, then instantiate and precompile normally.
 `JULIA_CPU_TARGET=generic` makes compiled package images portable across runner
 CPUs. After successful precompilation, the depot is saved under a key that hashes the
 resolved Manifest and bundled Julia source. If that key was restored, nothing is
-uploaded. Ordinary Python/docs changes therefore reuse the same archive; a new
-upstream dependency or changed Julia source saves a new one. Main's caches are
+uploaded. Ordinary Python and docs changes therefore reuse the same archive; a
+new upstream dependency or changed Julia source saves a new one. Main's caches are
 available to PRs through GitHub's normal cache scoping.
 
 The cache contains installed packages and compiled code, not the env's Manifest.
@@ -121,8 +145,8 @@ shows up as a failing import:
   framework can change silently, so those tests build their input with the
   framework's own formatter rather than a hand-written sample.
 
-Then run the live smoke (`/compact`, a streamed tool, a HITL approve) and a TUI
-pilot pass.
+Then run the live smoke, and in a real session try `/compact`, a streamed tool
+and an approval.
 
 ## Releasing
 
@@ -172,12 +196,12 @@ mkdocs serve` also works without a prior `uv sync` if you prefer.
 The `Docs` workflow checks the strict build on docs-touching pull requests
 and deploys the site to GitHub Pages when docs change on main.
 
-The architecture diagram is TikZ source (`docs/assets/architecture.tex`)
-compiled offline to `architecture-light.svg` and `architecture-dark.svg`.
-To change it, edit the `.tex`, regenerate, preview on the built site in
-both palettes (`uv run mkdocs serve`), then commit the `.tex` and both SVGs.
-Requires `latex` and `dvisvgm` (Debian: `texlive-latex-base`, `dvisvgm`):
+The architecture diagram (`docs/assets/architecture-light.svg` and
+`architecture-dark.svg`) is drawn by a script, one layout in two palettes. To
+change it, edit `docs/assets/architecture.py`, run it, look at both pictures
+on the built site (`uv run mkdocs serve`), then commit the script and both
+SVGs:
 
 ```sh
-docs/assets/render-architecture.sh
+uv run python docs/assets/architecture.py
 ```

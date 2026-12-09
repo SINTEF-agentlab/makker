@@ -84,6 +84,8 @@ dev = [
     # Local end-to-end and screenshot testing of the web UI (uses the system Chrome
     # via channel="chrome"; needs >=1.48 for route_web_socket).
     "playwright>=1.48",
+    # The Python session's figure backend (python_runtime) is tested on the real thing.
+    "matplotlib>=3.8",
 ]
 docs = [
     "mkdocs-material>=9.7.6",
@@ -117,6 +119,9 @@ include = [
     "src/makker",
     "tests",
     "docs",
+    # Makker as a plugin for other agents, and the catalogue that lists it.
+    "plugins",
+    ".claude-plugin",
     "pyproject.toml",
     "README.md",
     "AGENTS.md",

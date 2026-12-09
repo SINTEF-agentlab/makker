@@ -248,7 +248,7 @@ async def test_an_agent_turn_measures_each_call_and_reports_it_as_it_goes(tmp_pa
     reports each call before the next tool runs."""
     from makker.agent.builder import build_agent
     from makker.agent.turns import TurnRunner, TurnToolEvent, TurnUsage
-    from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model
+    from makker.lab.fakes import FakeJulia, make_scripted_model
     from makker.session import Session
 
     data = tmp_path / "data.txt"
@@ -264,9 +264,7 @@ async def test_an_agent_turn_measures_each_call_and_reports_it_as_it_goes(tmp_pa
             AIMessage(content="done", usage_metadata={**usage, "input_tokens": 12_500}),
         ]
     )
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(session, model=model)
     seen: list[str] = []
 

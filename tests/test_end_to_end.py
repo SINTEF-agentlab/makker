@@ -10,7 +10,6 @@ from makker.agent.builder import build_agent
 from makker.agent.turns import TurnRunner, TurnTextDelta
 from makker.lab.fakes import (
     FakeJulia,
-    make_fake_adapter,
     make_scripted_model,
     scripted_final,
     scripted_tool_call,
@@ -26,8 +25,7 @@ async def _run_turn(agent, session: Session, prompt: str):
 
 async def test_agent_loop_drives_run_julia(tmp_path: Path) -> None:
     julia = FakeJulia(answers={"2 + 2": "4"})
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -68,8 +66,7 @@ async def test_tool_output_is_not_streamed_as_assistant_prose(tmp_path: Path) ->
 
     sentinel = "SENTINEL_TOOL_OUTPUT_42_do_not_echo"
     julia = FakeJulia(answers={"probe()": sentinel})
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -114,8 +111,7 @@ async def test_read_file_output_not_streamed_as_assistant_prose(tmp_path: Path) 
         f"# heading\nline a\n{sentinel}\n## section\nmore text\n", encoding="utf-8"
     )
     julia = FakeJulia()
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -148,8 +144,7 @@ async def test_read_file_output_not_streamed_as_assistant_prose(tmp_path: Path) 
 
 async def test_execute_tool_requires_approval(tmp_path: Path) -> None:
     julia = FakeJulia()
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -195,8 +190,7 @@ async def test_execute_tool_requires_approval(tmp_path: Path) -> None:
 
 async def test_write_file_requires_approval(tmp_path: Path) -> None:
     julia = FakeJulia()
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -239,8 +233,7 @@ async def test_write_file_requires_approval(tmp_path: Path) -> None:
 
 async def test_edit_file_requires_approval(tmp_path: Path) -> None:
     julia = FakeJulia()
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=julia, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=julia, state_root=tmp_path)
 
     model = make_scripted_model(
         [
@@ -302,8 +295,7 @@ async def test_resumed_thread_restores_conversation(tmp_path: Path) -> None:
     """Same checkpoint db + same thread id ⇒ the next process sees the turn."""
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     ckpt = session.state_dir / "checkpoints.sqlite"
     async with AsyncSqliteSaver.from_conn_string(str(ckpt)) as saver:
         agent, _ = build_agent(
@@ -312,12 +304,7 @@ async def test_resumed_thread_restores_conversation(tmp_path: Path) -> None:
         await _run_turn(agent, session, "Hi there")
     session.finalize()
 
-    resumed = Session.resume(
-        julia=FakeJulia(),
-        simulator=adapter,
-        session_id=session.session_id,
-        state_root=tmp_path,
-    )
+    resumed = Session.resume(julia=FakeJulia(), session_id=session.session_id, state_root=tmp_path)
     async with AsyncSqliteSaver.from_conn_string(str(ckpt)) as saver:
         agent2, _ = build_agent(
             resumed, model=make_scripted_model([scripted_final("Again")]), checkpointer=saver
@@ -330,8 +317,7 @@ async def test_resumed_thread_restores_conversation(tmp_path: Path) -> None:
 
 
 async def test_user_action_is_appended_to_real_checkpoint_state(tmp_path: Path) -> None:
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(
         session,
         model=make_scripted_model([scripted_final("The plot is ready.")]),
@@ -359,9 +345,7 @@ async def test_delete_is_interrupted_before_it_runs(tmp_path: Path) -> None:
     scratch.mkdir()
     (scratch / "run.jl").write_text("x = 1\n", encoding="utf-8")
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = make_scripted_model(
         [
             scripted_tool_call(

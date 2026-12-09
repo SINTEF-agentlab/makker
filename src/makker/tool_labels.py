@@ -13,9 +13,14 @@ from makker.mcp_servers import server_of, split_tool_name
 
 _TOOL_LABELS: dict[str, str] = {
     "run_julia": "Julia",
+    "run_python": "Python",
     "plot_julia": "Julia plot",
+    "recapture_julia_plot": "Recapture plot",
+    "close_julia_plots": "Close plots",
+    # Their names before 0.7.0, for sessions recorded then.
     "recapture_plot": "Recapture plot",
     "close_plots": "Close plots",
+    "show": "Show",
     "execute": "Shell",
     "read_file": "Read",
     "write_file": "Write",
@@ -29,7 +34,14 @@ _TOOL_LABELS: dict[str, str] = {
     "record_attempt": "Record attempt",
     "write_report": "Report",
     "reset_julia": "Reset Julia",
+    "reset_python": "Reset Python",
     "remember": "Remember",
+    "start_job": "Start job",
+    "list_jobs": "Jobs",
+    "wait_job": "Wait for job",
+    "stop_job": "Stop job",
+    "add_plugin": "Add plugin",
+    "remove_plugin": "Remove plugin",
 }
 
 
@@ -53,9 +65,13 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "glob": ("Looked for files", "Looked for files {n} times"),
     "ls": ("Listed a folder", "Listed {n} folders"),
     "run_julia": ("Ran Julia", "Ran Julia {n} times"),
+    "run_python": ("Ran Python", "Ran Python {n} times"),
     "plot_julia": ("Made a plot", "Made {n} plots"),
+    "recapture_julia_plot": ("Captured a plot", "Captured {n} plots"),
+    "close_julia_plots": ("Closed plots", "Closed plots {n} times"),
     "recapture_plot": ("Captured a plot", "Captured {n} plots"),
     "close_plots": ("Closed plots", "Closed plots {n} times"),
+    "show": ("Showed a file", "Showed {n} files"),
     "execute": ("Ran a command", "Ran {n} commands"),
     "write_file": ("Wrote a file", "Wrote {n} files"),
     "edit_file": ("Edited a file", "Made {n} edits"),
@@ -64,7 +80,14 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "record_attempt": ("Recorded an attempt", "Recorded {n} attempts"),
     "write_report": ("Wrote a report", "Wrote {n} reports"),
     "reset_julia": ("Restarted Julia", "Restarted Julia {n} times"),
+    "reset_python": ("Restarted Python", "Restarted Python {n} times"),
     "remember": ("Saved a note", "Saved {n} notes"),
+    "start_job": ("Started a job", "Started {n} jobs"),
+    "list_jobs": ("Checked the jobs", "Checked the jobs {n} times"),
+    "wait_job": ("Waited for a job", "Waited for jobs {n} times"),
+    "stop_job": ("Stopped a job", "Stopped {n} jobs"),
+    "add_plugin": ("Added a plugin", "Added {n} plugins"),
+    "remove_plugin": ("Removed a plugin", "Removed {n} plugins"),
 }
 
 

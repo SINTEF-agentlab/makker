@@ -1,14 +1,19 @@
 // The canvas renderer registry: the extension seam. A pinned view has a `kind`
 // ("plot", "report", "image", …); the canvas looks up a panel component for that
 // kind and mounts it. Built-in kinds render in an <iframe> (live/HTML views) or an
-// <img> (static images, and a resumed plot's poster). An extension adds a new
+// <img> (static images, and a resumed plot's poster). A plugin adds a new
 // surface — e.g. a MapLibre map to place geothermal wells — by calling
 // `registerPanel("map", MapPanel)`; no change to the canvas core is needed.
 
 import { useEffect, useRef, useState } from "react";
 
+import { CodeBlock } from "../components/messages";
 import { useSel } from "../context";
+import { decoded } from "../format";
+import { languageOf } from "../highlight";
+import { Markdown } from "../markdown";
 import type { View, ViewMode } from "../store";
+import { FilesPanel } from "./files";
 import { framePool } from "./framePool";
 
 export interface PanelProps {
@@ -35,6 +40,14 @@ export function isImageView(view: View): boolean {
   return view.kind === "image" || /\.(png|jpe?g|gif|svg|webp|bmp)(?:[?#]|$)/i.test(view.url || "");
 }
 
+const FILM = /\.(mp4|webm)$/i;
+
+/** The file an address serves: the path a session's `?path=` names, else the address. */
+function servedPath(url: string): string {
+  const named = /[?&]path=([^&]*)/.exec(url)?.[1];
+  return named === undefined ? url.split(/[?#]/)[0] : decoded(named);
+}
+
 function withToken(url: string, token: number): string {
   if (token <= 0) return url;
   return url + (url.includes("?") ? "&" : "?") + "_=" + token;
@@ -57,6 +70,19 @@ export function ImagePanel({ view, active, reloadToken, onLoaded }: PanelProps) 
   useEffect(() => {
     if (img.current?.complete) report.current();
   }, [src]);
+  // A film a reply links is opened here as a picture is, and plays.
+  if (FILM.test(servedPath(view.url))) {
+    return (
+      <video
+        className={active ? "active" : ""}
+        src={src}
+        controls
+        preload="metadata"
+        onLoadedMetadata={onLoaded}
+        onError={onLoaded}
+      />
+    );
+  }
   return (
     <img
       className={active ? "active" : ""}
@@ -267,13 +293,18 @@ export function StagedFrame({
     g && mode === "scale"
       ? { left: g.left, top: g.top, width: g.width, height: g.height }
       : { inset: 0, height: nudge ? `calc(100% - ${nudge}px)` : undefined };
+  const src = withToken(url, token);
   return (
     <div ref={stageRef} className={`canvas-stage${active ? " active" : ""}`}>
       <div className={`stage-frame${paper ? " paper" : ""}`} style={frameStyle}>
+        {/* A new address is a new frame. A frame whose page set itself apart
+            (a CSP sandbox, as reports do) and is then pointed elsewhere stays
+            blank: the browser never asks for the new page. */}
         <iframe
+          key={src}
           title={title}
           loading="lazy"
-          src={withToken(url, token)}
+          src={src}
           onLoad={handleLoad}
           onError={onLoaded}
           style={
@@ -286,6 +317,119 @@ export function StagedFrame({
                 }
               : undefined
           }
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A file a reply names, shown as the rest of the app shows text: Markdown as a
+ *  reply is, anything else as the code of a step is. */
+export function FilePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
+  const sessionId = useSel((s) => s.sessionId);
+  const openFile = useSel((s) => s.openFile);
+  const [text, setText] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [source, setSource] = useState(false);
+  const report = useRef(onLoaded);
+  report.current = onLoaded;
+  useEffect(() => {
+    let gone = false;
+    const show = (shown: string | null, wrong: string | null) => {
+      if (gone) return;
+      setText(shown);
+      setProblem(wrong);
+      report.current();
+    };
+    fetch(withToken(view.url, reloadToken))
+      .then(async (reply) => {
+        if (reply.ok) return show(await reply.text(), null);
+        const said = await reply.json().catch(() => null);
+        show(null, said?.detail || `The file could not be read (${reply.status}).`);
+      })
+      .catch(() => show(null, "The file could not be read."));
+    return () => {
+      gone = true;
+    };
+  }, [view.url, reloadToken]);
+  if (!active) return null;
+  if (problem !== null) {
+    return (
+      <div className="canvas-empty">
+        <span>{problem}</span>
+      </div>
+    );
+  }
+  if (text === null) return null;
+  const markdown = /\.(md|markdown)$/i.test(view.title);
+  return (
+    <div className="canvas-file">
+      {markdown ? (
+        <button className="ghost file-mode" onClick={() => setSource(!source)}>
+          {source ? "Rendered" : "Source"}
+        </button>
+      ) : null}
+      {markdown && !source ? (
+        <Markdown text={text} sessionId={sessionId} onOpenFile={openFile} />
+      ) : (
+        <CodeBlock text={text} language={languageOf(view.title)} />
+      )}
+    </div>
+  );
+}
+
+/** A page some program wrote, closed off: its scripts run, as a document of
+ *  no origin that reaches neither this app nor the session. The page is read
+ *  here and handed to the frame whole, so the frame itself asks the server for
+ *  nothing. */
+export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
+  const [html, setHtml] = useState<string | null>(null);
+  // Counts the readings: each gets a frame of its own, so a page read again
+  // loads again (and says so), also when its text is the same.
+  const [reading, setReading] = useState(0);
+  const [problem, setProblem] = useState(false);
+  const report = useRef(onLoaded);
+  report.current = onLoaded;
+  useEffect(() => {
+    let gone = false;
+    fetch(withToken(view.url, reloadToken))
+      .then((reply) => (reply.ok ? reply.text() : Promise.reject(new Error(String(reply.status)))))
+      .then((text) => {
+        if (gone) return;
+        setHtml(text);
+        setReading((n) => n + 1);
+        setProblem(false);
+      })
+      .catch(() => {
+        if (gone) return;
+        setProblem(true);
+        report.current();
+      });
+    return () => {
+      gone = true;
+    };
+  }, [view.url, reloadToken]);
+  // As a figure's frame: first shown when its tab is, then kept, so the page
+  // sizes itself to a real panel and keeps its state across a tab switch.
+  const wasActive = useRef(false);
+  if (active) wasActive.current = true;
+  if (problem) {
+    return active ? (
+      <div className="canvas-empty">
+        <span>{view.title} could not be read.</span>
+      </div>
+    ) : null;
+  }
+  if (html === null || !wasActive.current) return null;
+  return (
+    <div className={`canvas-stage${active ? " active" : ""}`}>
+      <div className="stage-frame paper" style={{ inset: 0 }}>
+        <iframe
+          key={reading}
+          title={view.title}
+          sandbox="allow-scripts"
+          srcDoc={html}
+          onLoad={onLoaded}
         />
       </div>
     </div>
@@ -355,5 +499,8 @@ export function IframePanel({ view, active, reloadToken, onLoaded }: PanelProps)
 export function panelFor(view: View): Panel {
   if (view.expired) return ExpiredPanel;
   if (isImageView(view)) return ImagePanel;
+  if (view.kind === "file") return FilePanel;
+  if (view.kind === "files") return FilesPanel;
+  if (view.kind === "page") return PagePanel;
   return registry[view.kind] ?? IframePanel;
 }

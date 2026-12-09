@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { View } from "../store";
 import { renderWithStore } from "../test/util";
 import { framePool } from "./framePool";
-import { ImagePanel, IframePanel, stageGeometry } from "./registry";
+import { FilePanel, ImagePanel, IframePanel, PagePanel, panelFor, stageGeometry } from "./registry";
 
 // A freshly-registered live plot's Bonito route can take a couple of seconds
 // to start answering (see the comment in registry.tsx). A failed iframe
@@ -15,6 +15,64 @@ import { ImagePanel, IframePanel, stageGeometry } from "./registry";
 const plotView: View = { id: "v1", url: "http://127.0.0.1:1/viz/abc", title: "plot", kind: "plot", nonce: 0 };
 const reportView: View = { id: "v2", url: "http://127.0.0.1:1/report", title: "report", kind: "report", nonce: 0 };
 const DELAYS = [400, 800, 1200, 2000, 3000];
+
+describe("FilePanel", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const file = (name: string): View => ({
+    id: name,
+    url: `/sessions/s1/file?path=${name}`,
+    title: name,
+    kind: "file",
+    nonce: 0,
+  });
+  const shown = async (name: string, text: string) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => text });
+    vi.stubGlobal("fetch", fetchMock);
+    const onLoaded = vi.fn();
+    const utils = renderWithStore(<FilePanel view={file(name)} active reloadToken={0} onLoaded={onLoaded} />);
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledWith(file(name).url);
+    expect(onLoaded).toHaveBeenCalled();
+    return utils;
+  };
+
+  it("shows a script as a step shows code, coloured in its language", async () => {
+    expect(panelFor(file("fit.py"))).toBe(FilePanel);
+    const { container } = await shown("fit.py", "def fit(x):\n    return '<b>x</b>'  # done");
+    const code = container.querySelector(".canvas-file pre.tool-code code");
+    expect(code?.textContent).toBe("def fit(x):\n    return '<b>x</b>'  # done");
+    expect(code?.querySelector(".tok-kw")?.textContent).toBe("def");
+    expect(code?.querySelector(".tok-str")?.textContent).toBe("'<b>x</b>'");
+    expect(container.querySelector("b")).toBeNull();
+  });
+
+  it("shows any other text plain", async () => {
+    const { container } = await shown("run.log", "step 1 # ok");
+    expect(container.querySelector("pre.tool-code")?.textContent).toContain("step 1 # ok");
+    expect(container.querySelector("[class^=tok-]")).toBeNull();
+  });
+
+  it("shows Markdown as a reply shows it, and its source when asked", async () => {
+    const { container, getByText, store } = await shown("notes.md", "# Fit\n\nSee [the script](fit.py).");
+    expect(container.querySelector(".markdown h1")?.textContent).toBe("Fit");
+    // A link in it opens through the session, as in a reply.
+    act(() => store.setState({ sessionId: "s1" }));
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/sessions/s1/file?path=fit.py");
+    act(() => getByText("Source").click());
+    expect(container.querySelector("pre.tool-code")?.textContent).toContain("# Fit");
+    expect(getByText("Rendered")).toBeInTheDocument();
+  });
+
+  it("says why a file cannot be shown", async () => {
+    const reply = { ok: false, status: 415, json: async () => ({ detail: "data.bin is not a text file." }) };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply));
+    const { container } = renderWithStore(
+      <FilePanel view={file("data.bin")} active reloadToken={0} onLoaded={() => {}} />,
+    );
+    await act(async () => {});
+    expect(container.textContent).toBe("data.bin is not a text file.");
+  });
+});
 
 describe("IframePanel live readiness", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -92,6 +150,19 @@ describe("IframePanel live readiness", () => {
     expect(container.querySelector("iframe")).not.toBeNull();
   });
 
+  it("loads a page again in a new frame, not by pointing the old one elsewhere", () => {
+    // A report's page sets itself apart (a CSP sandbox), and a frame that held
+    // such a page stays blank when its address changes.
+    const { container, rerender } = renderWithStore(
+      <IframePanel view={reportView} active reloadToken={0} onLoaded={vi.fn()} />,
+    );
+    const first = container.querySelector("iframe");
+    rerender(<IframePanel view={reportView} active reloadToken={1} onLoaded={vi.fn()} />);
+    const second = container.querySelector("iframe");
+    expect(second).not.toBe(first);
+    expect(second?.getAttribute("src")).toBe("http://127.0.0.1:1/report?_=1");
+  });
+
   it("skips the readiness ping for non-plot iframes (static reports)", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -100,6 +171,58 @@ describe("IframePanel live readiness", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
     expect(container.querySelector("iframe")).not.toBeNull();
+  });
+
+  it("loads a page afresh when it is read again, also after a read that failed", async () => {
+    const pageView: View = { ...reportView, id: "v3", kind: "page", title: "page" };
+    const fetched = vi.fn().mockResolvedValue({ ok: true, text: async () => "<p>same</p>" });
+    vi.stubGlobal("fetch", fetched);
+    const read = () =>
+      act(async () => {
+        for (let hop = 0; hop < 5; hop += 1) await Promise.resolve();
+      });
+    const panel = (token: number) => (
+      <PagePanel view={pageView} active reloadToken={token} onLoaded={vi.fn()} />
+    );
+    const page = renderWithStore(panel(0));
+    await read();
+    const first = page.container.querySelector("iframe")!;
+    // The same text again: a new frame, which loads and says so.
+    page.rerender(panel(1));
+    await read();
+    expect(page.container.querySelector("iframe")).not.toBe(first);
+
+    fetched.mockResolvedValueOnce({ ok: false, status: 500 });
+    page.rerender(panel(2));
+    await read();
+    expect(page.container.textContent).toContain("could not be read");
+    page.rerender(panel(3));
+    await read();
+    expect(page.container.querySelector("iframe")).not.toBeNull();
+  });
+
+  it("closes the frame of a page some program wrote, and no other", async () => {
+    // Its scripts run, as a document of no origin: it reaches neither this
+    // app nor the session. The page is handed to the frame whole, so the
+    // frame asks the server for nothing. A report is Makker's own page.
+    const pageView: View = { ...reportView, id: "v3", kind: "page", title: "page" };
+    const text = "<script>document.title = 'drawn'</script>";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: async () => text }));
+    const Page = panelFor(pageView);
+    expect(Page).toBe(PagePanel);
+    const page = renderWithStore(<Page view={pageView} active reloadToken={0} onLoaded={vi.fn()} />);
+    await act(async () => {
+      for (let hop = 0; hop < 5; hop += 1) await Promise.resolve(); // the page is read
+    });
+    const frame = page.container.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("srcdoc")).toBe(text);
+    expect(frame.hasAttribute("src")).toBe(false);
+
+    const report = renderWithStore(
+      <IframePanel view={reportView} active reloadToken={0} onLoaded={vi.fn()} />,
+    );
+    expect(report.container.querySelector("iframe")?.hasAttribute("sandbox")).toBe(false);
   });
 
   it("puts documents on paper and figures on the theme colour", async () => {
@@ -181,6 +304,15 @@ describe("ImagePanel", () => {
     });
     expect(onLoaded).toHaveBeenCalled();
     complete.mockRestore();
+  });
+
+  it("plays a film a reply links", () => {
+    const film: View = { id: "f", url: "/sessions/s1/picture?path=out%2Frun.mp4", title: "run.mp4", kind: "image", nonce: 0 };
+    const { container } = renderWithStore(<ImagePanel view={film} active reloadToken={0} onLoaded={vi.fn()} />);
+    const video = container.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe(film.url);
+    expect(video.controls).toBe(true);
+    expect(container.querySelector("img")).toBeNull();
   });
 });
 

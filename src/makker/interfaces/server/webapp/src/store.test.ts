@@ -181,6 +181,20 @@ describe("artifacts", () => {
     expect(Object.keys(state().views)).toHaveLength(0);
     expect(state().canvasOpen).toBe(false);
   });
+  it("a picture a call made on the way is only the picture on its step", () => {
+    // The agent shows large what it chooses: in its reply, or with `show`.
+    const made = { type: "artifact", url: "/f.png", mime: "image/png", caption: "Fig" } as const;
+    state().handle({ ...made, kind: "step", tool_call_id: "c1" });
+    expect(byKind("artifact-image")).toHaveLength(0);
+    expect(state().pictures).toEqual([{ url: "/f.png", title: "Fig", toolCallId: "c1" }]);
+    // Shown: the card comes, and the picture is not there twice.
+    state().handle({ ...made, kind: "snapshot", tool_call_id: "c2" });
+    expect(byKind("artifact-image")).toHaveLength(1);
+    expect(state().pictures).toHaveLength(1);
+    // With no call to stand beside, it is shown as any picture.
+    state().handle({ ...made, url: "/g.png", kind: "step" });
+    expect(byKind("artifact-image")).toHaveLength(2);
+  });
   it("opening an image registers its view on demand and shows it", () => {
     state().handle({ type: "artifact", url: "/p.png", mime: "image/png", caption: "Fig" });
     state().openImage("/p.png", "Fig");
@@ -190,6 +204,77 @@ describe("artifacts", () => {
     // Opening the same image again must not stack a duplicate tab.
     state().openImage("/p.png", "Fig");
     expect(state().viewOrder).toEqual(["url:/p.png"]);
+  });
+  it("a file a reply names opens in the side panel: a picture as one, another as text", () => {
+    state().openFile("/sessions/s1/file?path=src%2Ffit.py", "fit.py");
+    const id = state().activeView as string;
+    expect(state().views[id]).toMatchObject({ kind: "file", title: "fit.py" });
+    expect(state().canvasOpen).toBe(true);
+    state().openFile("/sessions/s1/picture?path=out%2Ffit.png", "fit.png");
+    expect(state().views[state().activeView as string].kind).toBe("image");
+    // The same file again is the same tab.
+    state().openFile("/sessions/s1/file?path=src%2Ffit.py", "fit.py");
+    expect(state().viewOrder).toHaveLength(2);
+    expect(state().activeView).toBe(id);
+  });
+  it("a file whose address does not decode opens as the file it names", () => {
+    state().openFile("/sessions/s1/file?path=%E0%A4%A", "notes");
+    expect(state().views[state().activeView as string]).toMatchObject({ kind: "file", title: "notes" });
+  });
+  it("a link to a plot's still opens the plot, not a second tab with the picture", () => {
+    state().setSession("2026-01-02-0304-ab12", "");
+    state().handle({
+      type: "viz",
+      url: "/live/2026-01-02-0304-ab12/s/viz/1",
+      poster: "/sessions/2026-01-02-0304-ab12/artifacts/pressure.png",
+      title: "Pressure",
+      kind: "plot",
+      slot: "pressure",
+      live: true,
+    });
+    state().closeCanvas();
+    const still = "makker-output/sessions/2026-01-02-0304-ab12-a-title/artifacts/pressure.png";
+    state().openFile(`/sessions/2026-01-02-0304-ab12/picture?path=${encodeURIComponent(still)}`, "pressure.png");
+    expect(state().activeView).toBe("slot:pressure");
+    expect(state().canvasOpen).toBe(true);
+    expect(state().viewOrder).toEqual(["slot:pressure"]);
+    // So does the name the plot tool gave it.
+    state().openView("slot:pressure");
+    state().openFile("/sessions/2026-01-02-0304-ab12/picture?path=artifacts%2Fpressure.png", "pressure.png");
+    expect(state().viewOrder).toEqual(["slot:pressure"]);
+    // A picture of that name elsewhere is a picture of its own.
+    state().openFile("/sessions/2026-01-02-0304-ab12/picture?path=old%2Fartifacts%2Fpressure.png", "pressure.png");
+    expect(state().views[state().activeView as string].kind).toBe("image");
+  });
+  it("a link to the file a page was copied from opens the page, not its text", () => {
+    store.setState({ project: "/home/me/project" });
+    state().handle({
+      type: "viz",
+      url: "/sessions/s1/artifacts/pages/grid-0a1b2c3d.html",
+      title: "Grid",
+      kind: "page",
+      file: "/home/me/project/faulted/grid.html",
+    });
+    state().closeCanvas();
+    for (const named of ["faulted%2Fgrid.html", "%2Fhome%2Fme%2Fproject%2Ffaulted%2Fgrid.html", ".%2Ffaulted%2Fgrid.html"]) {
+      state().openFile(`/sessions/s1/file?path=${named}`, "grid.html");
+      expect(state().activeView).toBe("url:/sessions/s1/artifacts/pages/grid-0a1b2c3d.html");
+      expect(state().viewOrder).toHaveLength(1);
+    }
+    // Another file of that name is a file of its own, the one at the project's
+    // root too.
+    for (const named of ["other%2Fgrid.html", "grid.html"]) {
+      state().openFile(`/sessions/s1/file?path=${named}`, "grid.html");
+      expect(state().views[state().activeView as string]).toMatchObject({
+        kind: "file",
+        url: `/sessions/s1/file?path=${named}`,
+      });
+    }
+  });
+  it("a film artifact plays in the thread", () => {
+    state().handle({ type: "artifact", url: "/run.mp4", mime: "video/mp4", caption: "Run" });
+    expect(byKind("artifact-video")[0]).toMatchObject({ url: "/run.mp4", title: "Run" });
+    expect(Object.keys(state().views)).toHaveLength(0);
   });
   it("a non-image artifact is just a file link, no view", () => {
     state().handle({ type: "artifact", url: "/f.csv", mime: "text/csv", caption: "Data" });
@@ -259,6 +344,18 @@ describe("context meter", () => {
     expect(state().context).toEqual(meter);
     state().handle({ type: "snapshot", messages: [], turn: [], busy: false, model: null });
     expect(state().context).toBeNull();
+  });
+  it("takes the approval mode from the snapshot, and a change while the agent works", () => {
+    state().handle({
+      type: "snapshot", messages: [], turn: [], busy: false, model: null, approval_mode: "ask",
+    });
+    expect(state().approvalMode).toBe("ask");
+    state().beginWorking();
+    state().handle({ type: "approval_mode", mode: "auto" });
+    expect(state().approvalMode).toBe("auto");
+    expect(state().working).toBe(true); // the turn goes on
+    state().handle({ type: "snapshot", messages: [], turn: [], busy: false, model: null });
+    expect(state().approvalMode).toBeNull();
   });
 });
 
@@ -412,19 +509,25 @@ describe("snapshot", () => {
     state().handle({ type: "warm" });
     expect(state().warming).toBe(false);
     expect(state().busy).toBe(true);
+
+    // A warm-up that starts with the packages being compiled says so until it ends.
+    state().handle({ ...snapshot, busy: false, warming: true, building: true });
+    expect(state().building).toBe(true);
+    state().handle({ type: "warm" });
+    expect(state().building).toBe(false);
   });
 });
 
 describe("reset", () => {
   it("clears the thread and canvas but keeps config", () => {
-    state().setConfig({ sim: "battmo", model: "anthropic:claude" });
+    state().setConfig({ welcome: { display_name: "BattMo", examples: [] }, model: "anthropic:claude" });
     state().startTurn("hi");
     state().handle({ type: "viz", url: "/a", kind: "plot" });
     state().reset();
     expect(state().items).toHaveLength(0);
     expect(state().canvasOpen).toBe(false);
     expect(Object.keys(state().views)).toHaveLength(0);
-    expect(state().sim).toBe("battmo");
+    expect(state().welcome?.display_name).toBe("BattMo");
     expect(state().model).toBe("anthropic:claude");
   });
 

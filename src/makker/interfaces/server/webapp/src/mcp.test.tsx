@@ -149,6 +149,11 @@ describe("the MCP servers dialog", () => {
     open({ ...listing, off: true });
     expect(screen.getByText(/started without MCP servers/)).toBeTruthy();
   });
+
+  it("says so when there are none", () => {
+    open({ ...listing, servers: [] });
+    expect(screen.getByText("No MCP servers yet.")).toBeTruthy();
+  });
 });
 
 describe("reading a new server", () => {

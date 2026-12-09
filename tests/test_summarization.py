@@ -12,7 +12,7 @@ from pathlib import Path
 from makker.agent.builder import build_agent
 from makker.agent.summarization import compact_thread
 from makker.agent.turns import TurnRunner
-from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 
 
@@ -20,8 +20,7 @@ async def test_compact_thread_round_trip(tmp_path: Path) -> None:
     """/compact records a summarization event without rewriting the raw log."""
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     # Substantial replies so the summary is meaningfully smaller than the turns
     # it replaces (a few words would summarize to something larger).
     finals = [scripted_final(f"answer {i}: " + "detail " * 80) for i in range(8)]
@@ -99,8 +98,7 @@ async def test_auto_compaction_is_announced_once_and_kept_out_of_the_chat(
 
     from makker.agent.turns import TurnCompaction, TurnTextDelta
 
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     replies = [scripted_final(f"reply-{i}: " + "detail " * 600) for i in range(30)]
     model = make_scripted_model(replies)
     # A small window, so a few long replies cross the summarizer's trigger.

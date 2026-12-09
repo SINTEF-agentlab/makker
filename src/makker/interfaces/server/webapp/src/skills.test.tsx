@@ -30,7 +30,7 @@ function skill(name: string, source: string, extra: Partial<SkillInfo> = {}): Sk
 
 const listing: SkillsListing = {
   folders: [
-    { label: "Built-in", path: "/pkg/shared_skills", scope: "bundled" },
+    { label: "Built-in", path: "/pkg/skills", scope: "bundled" },
     { label: "JutulDarcy", path: "/pkg/jutuldarcy/skills", scope: "bundled" },
     { label: "Agents", path: "/home/.agents/skills", scope: "agents" },
     { label: "User", path: "/state/skills", scope: "user" },
@@ -132,10 +132,26 @@ describe("the Skills dialog", () => {
     ]);
     expect(screen.getByText("Not loaded")).toBeTruthy();
     expect(screen.getByText("Overrides built-in")).toBeTruthy();
-    expect(screen.getByText("Replaced").getAttribute("title")).toBe("Yours is used instead");
+    expect(screen.getByText("Replaced").getAttribute("title")).toBe("Yours is used instead.");
     expect(screen.getByText("On request")).toBeTruthy();
     // A replaced or broken skill has no switch: it is not the one in use.
     expect(screen.getAllByRole("switch")).toHaveLength(7);
+  });
+
+  it("opens a skill in place: where it is, and the way to its page", () => {
+    const { controller } = open();
+    const view = vi.spyOn(controller, "viewSkill").mockImplementation(() => {});
+    const row = screen.getByText("ensembles").closest(".skill-row") as HTMLElement;
+    const opener = within(row).getAllByRole("button")[0];
+    expect(opener.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(opener);
+    expect(opener.getAttribute("aria-expanded")).toBe("true");
+    const detail = row.parentElement!.querySelector(".mcp-detail") as HTMLElement;
+    const shown = listing.skills.find((s) => s.name === "ensembles")!;
+    expect(within(detail).getByText(shown.path)).toBeTruthy();
+    fireEvent.click(within(detail).getByRole("button", { name: "Open" }));
+    expect(view).toHaveBeenCalledWith(shown);
   });
 
   it("finds a skill by name or description", () => {
@@ -195,12 +211,10 @@ describe("the Skills dialog", () => {
     };
     const create = vi.spyOn(api, "createSkill").mockResolvedValue(added);
 
-    fireEvent.click(screen.getByRole("button", { name: /Add/ }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "This folder" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Write one…" }));
-    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Save to"), { target: { value: "project" } });
+    const save = screen.getByRole("button", { name: "Add" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    expect((screen.getByLabelText("Save to") as HTMLSelectElement).value).toBe("project");
     fireEvent.change(screen.getByPlaceholderText("calibrate-permeability"), {
       target: { value: "Calibrate Permeability" },
     });
@@ -223,13 +237,15 @@ describe("the Skills dialog", () => {
     expect(row?.className).toContain("new");
   });
 
-  it("closes only the Add menu on Escape", () => {
-    const { store } = open();
-    fireEvent.click(screen.getByRole("button", { name: /Add/ }));
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Write one…" }), { key: "Escape" });
+  it("offers the other ways to add one from the same form, for where it is saved", () => {
+    const { controller } = open();
+    const ask = vi.spyOn(controller, "askForSkill").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(store.getState().skillsOpen).toBe(true);
+    expect(screen.getByRole("button", { name: "Upload a .zip or SKILL.md…" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Save to"), { target: { value: "project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Makker to write one" }));
+    expect(ask).toHaveBeenCalledWith("project");
   });
 
   it("adds a skill dropped on the dialog, and says why one was refused", async () => {

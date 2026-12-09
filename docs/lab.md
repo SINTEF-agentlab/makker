@@ -1,15 +1,16 @@
 # The lab: testing and improving the app without a live session
 
-The agent's UI and runtime are normally driven by a real model and a real Julia
-process, which makes iterating on them slow: you have to start a session and try
+The agent's UI and runtime are normally driven by a real model and real REPL
+processes, which makes iterating on them slow: you have to start a session and try
 each thing by hand. The lab (`makker.lab`) drives the same stack
 headlessly with test doubles, so an agent or a developer can render every UI state,
 look at it, change something, and re-render, and can profile cold start, all without
 a live session.
 
 It is built on the shared doubles in `makker.lab.fakes`: a scripted model
-and agent, a fake Julia session, and a fake simulator adapter. The test suite uses
-the same doubles.
+and agent, a fake Julia session, and a fake plugin with Julia packages. The test
+suite uses the same doubles. The lab covers the terminal UI; the web UI has its
+own tests (`npm test` in `src/makker/interfaces/server/webapp`).
 
 ## The TUI lab
 
@@ -55,7 +56,7 @@ that returns a scripted agent and a tuple of steps. A step is a prompt string to
 submit, or an async callable taking the Textual pilot for key presses. Keep scenarios
 small and deterministic.
 
-## Live mode (real model, real Julia)
+## Live mode (real model, real REPLs)
 
 The scripted scenarios are fast and deterministic but cannot show what a live model
 and a live solve actually render. Live mode runs one prompt through the full stack
@@ -63,12 +64,16 @@ and captures the screen:
 
 ```bash
 python -m makker.lab.live "compute the mean of [1.0, 2.0, 3.0] in Julia" \
-    --workspace testbed/jutuldarcy --model openai:gpt-5.4 --png
+    --workspace ./my-project --png
 ```
 
-It costs API and needs a workspace with an instantiated Julia env. A cold first turn
-pays Julia compilation, so it can be slow; raise `--timeout` (and the settle window)
-for heavier prompts, or warm the env first. Everything is wrapped in an overall
+It runs on Makker's default model unless `--model` names another. The session
+starts in the folder as the TUI's does, with approval mode `auto`,
+throwaway memory and state, and none of the user's own skills or MCP servers;
+`--plugin <name>` (repeatable) puts a plugin on the folder's list before it
+starts. It costs API, and the folder's Julia environment is made as for any
+session. A cold first turn pays Julia compilation, so it can be slow; raise
+`--timeout` (and `--settle`) for heavier prompts, or warm the environment first. Everything is wrapped in an overall
 timeout so a hung kernel cannot stall a run.
 
 ## Robustness
@@ -92,8 +97,9 @@ python -m makker.lab.profile_startup --module makker.interfaces.tui
 
 It runs a fresh interpreter under `-X importtime` (heaviest imports, rolled up per
 top-level package) and times the post-import phases (creating a session, building the
-agent graph) with the fakes. The cold-start cost is dominated by third-party imports,
-chiefly the Anthropic SDK (pulled eagerly by deepagents), then Textual and LangSmith.
+agent graph) with the fakes. Most of the cold-start cost is third-party imports:
+LangSmith and the LangChain stack, and Textual for the terminal UI. The profiler
+names the heaviest.
 A guard test (`tests/test_cli_startup.py`) keeps the CLI entry from importing the
 agent stack, so light commands like `--version` stay fast.
 

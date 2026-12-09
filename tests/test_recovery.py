@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from makker.agent.builder import build_agent
 from makker.agent.recovery import _recover
 from makker.agent.turns import TurnNote, TurnRunner, ended_without_reply
-from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 from makker.trace.schema import NO_REPLY_NOTE, TURN_NO_REPLY
 
@@ -125,8 +125,7 @@ def test_recover_gives_up_after_consecutive_empty_turns() -> None:
 
 async def test_agent_recovers_from_empty_turn(tmp_path: Path) -> None:
     """End to end: an empty reasoning-only turn is nudged into an answer."""
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = make_scripted_model([AIMessage(content=""), scripted_final("now answered")])
 
     agent, _ = build_agent(session, model=model)
@@ -141,8 +140,7 @@ async def test_agent_recovers_from_empty_turn(tmp_path: Path) -> None:
 
 async def test_a_turn_that_ends_with_no_reply_says_so(tmp_path: Path) -> None:
     """End to end: reasoning-only replies outlast the nudges, the turn ends, and says so."""
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     thinking = [{"type": "reasoning", "reasoning": "Next I call a tool."}]
     replies = [AIMessage(content=thinking) for _ in range(3)]
     model = make_scripted_model([*replies, scripted_final("never reached")])
@@ -177,8 +175,7 @@ def test_what_counts_as_ending_without_a_reply() -> None:
 
 async def test_agent_recovers_from_invalid_tool_call(tmp_path: Path) -> None:
     """End to end: a malformed tool call costs one round-trip, not the turn."""
-    adapter = make_fake_adapter(tmp_path)
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     model = make_scripted_model([_invalid_message(), scripted_final("recovered and done")])
 
     agent, _ = build_agent(session, model=model)

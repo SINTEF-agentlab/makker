@@ -15,7 +15,7 @@ another agent run here, and the other way round:
   workspace.
 
 A case may also carry a ``makker`` object, which other agents ignore:
-``simulator``, ``needs_env``, ``needs_display``, ``time_limit``, ``answer`` and
+``plugins``, ``needs_env``, ``needs_display``, ``time_limit``, ``answer`` and
 ``expect`` (values read from the final ``ANSWER:`` line and checked within a
 tolerance: ``{"rate": [1.8, 0.1]}``), and ``checks`` (bench scorers by name:
 ``{"used_tools": ["run_julia"]}``).
@@ -196,6 +196,9 @@ def _check_makker(makker: Mapping[str, Any], where: str) -> None:
         raise SkillTestError(f'{where}: "expect" should map names to [value, tolerance]')
     if not isinstance(answer, dict) or not all(isinstance(v, str) for v in answer.values()):
         raise SkillTestError(f'{where}: "answer" should map names to what each value is')
+    plugins = makker.get("plugins", [])
+    if not isinstance(plugins, list) or not all(isinstance(p, str) for p in plugins):
+        raise SkillTestError(f'{where}: "plugins" should be a list of plugin names')
     limit = makker.get("time_limit")
     if limit is not None and not (number(limit) and limit > 0):
         raise SkillTestError(f'{where}: "time_limit" should be a number of seconds')
@@ -245,8 +248,9 @@ _CASE_TIME = 1800
 _CASE_TOKENS = 20_000_000
 
 
-def trigger_task(tests: SkillTests, *, simulator: str, runs: int) -> Any:
-    """One sample per trigger query, each run ``runs`` times."""
+def trigger_task(tests: SkillTests, *, plugins: Sequence[str], runs: int) -> Any:
+    """One sample per trigger query, each run ``runs`` times in a folder that
+    lists ``plugins``."""
     from inspect_ai import Epochs, Task
     from inspect_ai.dataset import Sample
 
@@ -258,7 +262,7 @@ def trigger_task(tests: SkillTests, *, simulator: str, runs: int) -> Any:
             id=f"query-{i}",
             input=query.query,
             metadata={
-                "simulator": simulator,
+                "plugins": list(plugins),
                 "should_trigger": query.should_trigger,
                 "trigger": {"skill": tests.name},
             },
@@ -268,7 +272,7 @@ def trigger_task(tests: SkillTests, *, simulator: str, runs: int) -> Any:
     return Task(
         name=f"{tests.name}-triggers",
         dataset=samples,
-        solver=makker_solver(simulator),
+        solver=makker_solver(plugins),
         scorer=skill_triggered(tests.name),
         epochs=Epochs(runs),
         time_limit=_TRIGGER_TIME,
@@ -276,12 +280,15 @@ def trigger_task(tests: SkillTests, *, simulator: str, runs: int) -> Any:
     )
 
 
-def case_tasks(tests: SkillTests, *, simulator: str, grader: str | None = None) -> list[Any]:
-    """One task per case: each may name its own checks."""
-    return [_case_task(tests, case, simulator, grader) for case in tests.cases]
+def case_tasks(
+    tests: SkillTests, *, plugins: Sequence[str], grader: str | None = None
+) -> list[Any]:
+    """One task per case, in a folder that lists ``plugins`` unless the case
+    names its own: each may name its own checks."""
+    return [_case_task(tests, case, plugins, grader) for case in tests.cases]
 
 
-def _case_task(tests: SkillTests, case: Case, simulator: str, grader: str | None) -> Any:
+def _case_task(tests: SkillTests, case: Case, plugins: Sequence[str], grader: str | None) -> Any:
     from inspect_ai import Task
     from inspect_ai.dataset import Sample
 
@@ -299,9 +306,12 @@ def _case_task(tests: SkillTests, case: Case, simulator: str, grader: str | None
     answer = {**{key: key for key in expect}, **(makker.get("answer") or {})}
     files = {_workspace_name(tests.folder, path): str(path) for path in case.files}
     prompt = case.prompt + (f"\n\nInput files: {', '.join(files)}" if files else "")
-    simulator = makker.get("simulator") or simulator
+    if "plugins" in makker:
+        plugins = makker["plugins"]
+    elif makker.get("simulator"):  # as tests written before plugins name it
+        plugins = [str(makker["simulator"])]
     metadata: dict[str, Any] = {
-        "simulator": simulator,
+        "plugins": list(plugins),
         "needs_env": bool(makker.get("needs_env")),
         "needs_display": bool(makker.get("needs_display")),
         "fixture_files": files,
@@ -319,7 +329,7 @@ def _case_task(tests: SkillTests, case: Case, simulator: str, grader: str | None
     return Task(
         name=f"{tests.name}-{case.id}",
         dataset=[Sample(id=case.id, input=prompt, metadata=metadata)],
-        solver=makker_solver(simulator),
+        solver=makker_solver(plugins),
         scorer=[*checks, skill_read(tests.name), tool_call_count(), julia_probe_count()],
         time_limit=int(makker.get("time_limit") or _CASE_TIME),
         token_limit=_CASE_TOKENS,
@@ -386,12 +396,21 @@ def _set_env(key: str, value: str | None) -> None:
 
 
 def bundled_skill_names() -> set[str]:
-    """The names of the skills that come with Makker and its simulators."""
+    """The names of the skills that come with Makker and the plugins it ships."""
     from makker.agent.skills import scan_skills
     from makker.paths import SHARED_SKILLS_DIR
-    from makker.simulators import registry
+    from makker.plugins import folder as plugin_folder
 
-    folders = [SHARED_SKILLS_DIR, *(registry.get(name).skills_dir for name in registry.names())]
+    shipped = plugin_folder.available().values()
+    folders = [
+        SHARED_SKILLS_DIR,
+        *(
+            path
+            for item in shipped
+            if item.origin == plugin_folder.ORIGIN_BUNDLED
+            for path in item.skill_dirs
+        ),
+    ]
     return {skill.name for skill in scan_skills((str(folder), "") for folder in folders)}
 
 

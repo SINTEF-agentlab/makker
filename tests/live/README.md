@@ -15,7 +15,7 @@ pytest tests/live/
 Override the model (optional):
 
 ```bash
-MAKKER_LIVE_MODEL=anthropic:claude-sonnet-4-5 pytest tests/live/
+MAKKER_LIVE_MODEL=anthropic:claude-sonnet-5-5 pytest tests/live/
 ```
 
 ## Requirements
@@ -38,7 +38,7 @@ guessed without reading the file and running Julia.
 
 ## Cost and reliability
 
-- Bounded cost: one short turn at temperature 0 (~$0.01 with the default mini model).
+- Bounded cost: one short turn at temperature 0 (about $0.01 with the default model).
 - One automatic retry on assertion failure (LLM non-determinism).
 - For deterministic wiring coverage without API cost, use
   [`tests/test_end_to_end.py`](../test_end_to_end.py) instead.

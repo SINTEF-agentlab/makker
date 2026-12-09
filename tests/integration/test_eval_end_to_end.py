@@ -28,8 +28,10 @@ from makker.eval.solver import (
     SURFACE_ENV,
     makker_solver,
 )
-from makker.simulators.jutuldarcy import JUTULDARCY
+from makker.plugins import environments
 from makker.surfaces import EVAL_SURFACES
+
+JUTULDARCY = environments.get("jutuldarcy")
 
 pytestmark = [
     pytest.mark.integration,
@@ -159,19 +161,19 @@ def test_the_token_limit_stops_a_session(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 # A prepared JutulDarcy env, as the plot integration tests take it.
-_PLOT_ENV = Path(os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia_env_template_path))
+_PLOT_ENV = Path(os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia.env))
 
 
 @pytest.mark.parametrize("surface", EVAL_SURFACES)
 def test_a_sample_plots_the_way_its_surface_does(
     surface: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from makker.eval import solver
-    from makker.simulators.env_setup import manifest_has_package
+    from makker.julia import prepared
+    from makker.julia.env_setup import manifest_has_package
 
     if not manifest_has_package(_PLOT_ENV, "WGLMakie"):
         pytest.skip("needs an instantiated JutulDarcy env (MAKKER_TEST_JULIA_PROJECT)")
-    monkeypatch.setattr(solver, "_golden_env", lambda *_: _PLOT_ENV)
+    monkeypatch.setattr(prepared, "project_env", lambda *_: prepared.Made(_PLOT_ENV))
     monkeypatch.setenv(SURFACE_ENV, surface)
     _built(
         monkeypatch,
@@ -243,7 +245,7 @@ def test_a_trigger_query_stops_once_the_skill_is_read(
         _reply(tool="read_file", file_path="/anywhere/sum-rates/SKILL.md"),
         _reply("not reached"),
     )
-    task = trigger_task(load_skill_tests(folder), simulator="jutuldarcy", runs=2)
+    task = trigger_task(load_skill_tests(folder), plugins=["jutuldarcy"], runs=2)
     with arm_environment(Arm("with skill", (str(folder),))):
         log = _run(task, "mockllm/model", tmp_path, monkeypatch)
 
@@ -275,7 +277,7 @@ def test_a_trigger_query_the_agent_answers_without_the_skill(
 
     folder = _skill_folder(tmp_path)
     _built(monkeypatch, _reply("They add up to 3."))
-    task = trigger_task(load_skill_tests(folder), simulator="jutuldarcy", runs=1)
+    task = trigger_task(load_skill_tests(folder), plugins=["jutuldarcy"], runs=1)
     with arm_environment(Arm("with skill", (str(folder),))):
         log = _run(task, "mockllm/model", tmp_path, monkeypatch)
 
@@ -321,7 +323,7 @@ def test_a_case_runs_with_the_skill_and_without(
     for arm in skill_arms(str(folder)):
         with arm_environment(arm):
             [log] = inspect_eval(
-                case_tasks(tests, simulator="jutuldarcy", grader=grader),
+                case_tasks(tests, plugins=["jutuldarcy"], grader=grader),
                 model="mockllm/model",
                 log_dir=str(tmp_path / "logs"),
                 display="none",
@@ -363,3 +365,30 @@ def test_a_run_without_a_bundled_skill(tmp_path: Path, monkeypatch: pytest.Monke
     [prompt] = prompts
     assert "plotting-basics/SKILL.md" in prompt
     assert "ensembles/SKILL.md" not in prompt
+
+
+def test_a_sample_has_the_plugins_its_folder_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from inspect_ai.scorer import includes
+
+    prompts = _built_recording(
+        monkeypatch, _reply(tool="read_file", file_path="note.txt"), _reply("42")
+    )
+    sample = Sample(
+        input="What does note.txt say?",
+        target="42",
+        metadata={"plugins": ["opm"], "fixtures": {"note.txt": "42\n"}},
+    )
+    task = Task(dataset=[sample], solver=makker_solver(), scorer=includes())
+    [ran] = _run(task, "mockllm/model", tmp_path, monkeypatch).samples
+
+    assert [score.value for score in ran.scores.values()] == ["C"]
+    runconfig = ran.store[STORE_RUNCONFIG]
+    assert runconfig["plugins"] == ["opm"]
+    # The plugin's skills and its part of the prompt are the session's, and the
+    # solver's default plugin's are not.
+    assert "opm-flow-results" in runconfig["skills_sha256"]
+    assert "jutuldarcy-overview" not in runconfig["skills_sha256"]
+    assert "## OPM Flow" in prompts[0] and "Active simulator" not in prompts[0]
+    assert "eval-opm" in ran.store[STORE_TRACE_DB]

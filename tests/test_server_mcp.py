@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 import mcp_fixture_server
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
-from makker.lab.fakes import FakeJulia, make_fake_adapter
+from makker.lab.fakes import FakeJulia
 from makker.mcp_servers import read_servers, user_config_file
 from makker.session import Session
 from makker.session_host import SessionHost
@@ -31,7 +32,6 @@ def _client(tmp_path: Path) -> tuple[TestClient, SessionManager]:
     async def host_factory(**kwargs) -> SessionHost:
         session = Session.create(
             julia=FakeJulia(),
-            simulator=make_fake_adapter(tmp_path),
             session_id=kwargs.get("session_id"),
             state_root=tmp_path / "state",
         )
@@ -53,7 +53,7 @@ def _servers(listing: dict) -> dict[str, dict]:
 def test_the_dialog_adds_trusts_turns_off_allows_and_removes(tmp_path: Path) -> None:
     client, manager = _client(tmp_path)
     with client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         url = f"/sessions/{sid}/mcp"
         assert client.get(url).json()["servers"] == []
 
@@ -109,33 +109,45 @@ def test_the_dialog_adds_trusts_turns_off_allows_and_removes(tmp_path: Path) -> 
         assert refused.status_code == 400 and "letters, digits" in refused.json()["detail"]
 
         # A change waits for the turn in progress, and saves nothing until then.
-        manager.get(sid).set_busy(True)
+        manager.get(sid)._driving = 1  # a turn under way
         assert client.post(f"{url}/restart").status_code == 409
         assert client.patch(f"{url}/mine", json={"enabled": True}).status_code == 409
         assert client.delete(f"{url}/brought", params={"scope": "project"}).status_code == 409
-        manager.get(sid).set_busy(False)
+        manager.get(sid)._driving = 0
         listing = client.get(url).json()
         assert not _servers(listing)["mine"]["enabled"] and "brought" in _servers(listing)
 
 
-async def test_a_prompt_sent_while_the_servers_restart_is_refused_out_loud(
-    tmp_path: Path,
+async def test_a_prompt_sent_while_the_agent_is_rebuilt_waits_for_it_or_hears_why(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The host would refuse the turn without a word; the page hears why."""
-    from makker.interfaces.server.stream import _SessionStream
+    """A rebuild takes moments, which a prompt waits out; one that takes longer
+    is refused out loud (the host would refuse the turn without a word)."""
+    from makker.interfaces.server import stream as stream_mod
 
-    session = Session.create(
-        julia=FakeJulia(), simulator=make_fake_adapter(tmp_path), state_root=tmp_path / "state"
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path / "state")
     host = SessionHost(session=session, agent=None, workspace=tmp_path)
-    host._rebuilding = True
-    stream = _SessionStream(host)
+    stream = stream_mod._SessionStream(host)
     sent: list[dict] = []
 
     async def send(message: dict) -> None:
         sent.append(message)
 
     stream._send = send  # type: ignore[method-assign]
+    host._rebuilding = True
+
+    async def rebuilt() -> None:
+        await asyncio.sleep(0.2)
+        host._rebuilding = False
+
+    done = asyncio.ensure_future(rebuilt())
+    assert not await stream._refused_while_rebuilding()
+    await done
+    assert host._rebuilding is False and sent == []
+
+    monkeypatch.setattr(stream_mod, "REBUILD_WAIT_S", 0.2)
+    host._rebuilding = True
     await stream._start_prompt("hello")
-    assert sent[-1]["type"] == "error" and "MCP servers" in sent[-1]["message"]
+    assert sent[-1]["type"] == "error"
+    assert sent[-1]["message"].startswith("the session is changing its plugins or tools")
     assert stream._turn is None

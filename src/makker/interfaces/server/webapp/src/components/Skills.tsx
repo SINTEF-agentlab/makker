@@ -1,17 +1,15 @@
 // The Skills dialog: the skills the agent can use in this folder, grouped by where
-// they live, each with a switch to turn it off; a click opens one. Add puts a new
-// one in your skills or this folder's: upload a .zip or a SKILL.md (or drop it on
-// the dialog), write one, or ask the agent to write one from the chat. Changes
-// count from the agent's next message.
+// they live, each with a switch to turn it off; a click opens one's details. Add
+// puts a new one in your skills or this folder's: upload a .zip or a SKILL.md (or
+// drop it on the dialog), ask the agent to write one from the chat, or write one.
+// Changes count from the agent's next message.
 
 import { useEffect, useRef, useState } from "react";
 
 import { api, type SkillInfo, type SkillsListing } from "../api";
 import { useController, useSel } from "../context";
-import { CheckIcon, ChevronLeft, CloseIcon, PlusIcon, TrashIcon } from "../icons";
-import { Dialog } from "./Dialog";
-
-type Scope = "user" | "project";
+import { capitalize } from "../format";
+import { AddForm, Empty, Group, ListDialog, ListHead, Row, type Scope } from "./Listing";
 
 const GROUP_TITLES: Record<string, string> = {
   project: "This folder",
@@ -19,9 +17,7 @@ const GROUP_TITLES: Record<string, string> = {
   agents: "Shared with other agents",
 };
 
-const SCOPE_NAMES: Record<Scope, string> = { user: "Yours", project: "This folder" };
-
-// Who a replaced skill gives way to, for its tooltip.
+// Who a replaced skill gives way to, in its details.
 const OWNERS: Record<string, string> = {
   Project: "This folder's",
   User: "Yours",
@@ -124,57 +120,49 @@ export function Skills() {
   onFile.current = upload;
 
   return (
-    <Dialog className="skills-dialog" label="Skills" onClose={close}>
-      <div className="skills-frame">
-        {writing ? (
-          <WriteSkill
-            scope={scope}
-            setScope={setScope}
-            busy={busy}
-            error={error}
-            onBack={() => setWriting(false)}
-            onClose={close}
-            onSave={async (skill) => {
-              if (await run((id) => api.createSkill(id, { ...skill, scope }))) setWriting(false);
-            }}
-          />
-        ) : (
-          <SkillList
-            added={added}
-            error={error}
-            onError={setError}
-            onClose={close}
-            menu={
-              <AddMenu
-                scope={scope}
-                setScope={setScope}
-                onUpload={() => fileInput.current?.click()}
-                onWrite={() => {
-                  setError(null);
-                  setWriting(true);
-                }}
-                onAsk={() => controller.askForSkill(scope)}
-              />
-            }
-          />
-        )}
-        {dragging ? (
-          <div className="skills-drop">
-            Drop to add to {scope === "user" ? "your skills" : "this folder"}
-          </div>
-        ) : null}
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".zip,.md"
-          hidden
-          onChange={(e) => {
-            upload(e.target.files?.[0]);
-            e.target.value = "";
+    <ListDialog label="Skills" onClose={close}>
+      {writing ? (
+        <WriteSkill
+          scope={scope}
+          setScope={setScope}
+          busy={busy}
+          error={error}
+          onBack={() => setWriting(false)}
+          onClose={close}
+          onUpload={() => fileInput.current?.click()}
+          onAsk={() => controller.askForSkill(scope)}
+          onAdd={async (skill) => {
+            if (await run((id) => api.createSkill(id, { ...skill, scope }))) setWriting(false);
           }}
         />
-      </div>
-    </Dialog>
+      ) : (
+        <SkillList
+          added={added}
+          error={error}
+          onError={setError}
+          onClose={close}
+          onAdd={() => {
+            setError(null);
+            setWriting(true);
+          }}
+        />
+      )}
+      {dragging ? (
+        <div className="skills-drop">
+          Drop to add to {scope === "user" ? "your skills" : "this folder"}
+        </div>
+      ) : null}
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".zip,.md"
+        hidden
+        onChange={(e) => {
+          upload(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+    </ListDialog>
   );
 }
 
@@ -185,16 +173,18 @@ function SkillList({
   error,
   onError,
   onClose,
-  menu,
+  onAdd,
 }: {
   added: string[];
   error: string | null;
   onError: (error: string | null) => void;
   onClose: () => void;
-  menu: React.ReactNode;
+  onAdd: () => void;
 }) {
   const listing = useSel((s) => s.skills);
+  const controller = useController();
   const [query, setQuery] = useState("");
+  const [opened, setOpened] = useState<string | null>(null);
   const firstAdded = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -202,18 +192,13 @@ function SkillList({
   }, [added]);
 
   const groups = listing ? grouped(listing, query) : [];
+  const change = async (run: (id: string) => Promise<SkillsListing>) => {
+    onError(await controller.changeSkills(run));
+  };
 
   return (
     <>
-      <div className="modal-head">
-        <h2>Skills</h2>
-        <div className="modal-head-actions">
-          {menu}
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
-            <CloseIcon />
-          </button>
-        </div>
-      </div>
+      <ListHead title="Skills" onAdd={onAdd} onClose={onClose} />
       <input
         className="more-search"
         placeholder="Search skills"
@@ -223,146 +208,77 @@ function SkillList({
       />
       <div className="skills-list">
         {groups.map((group) => (
-          <div role="group" aria-label={group.title} key={group.key}>
-            <div className="model-menu-title">{group.title}</div>
+          <Group title={group.title} key={group.key}>
             {group.skills.map((skill) => {
               const isNew = added.includes(skill.name) && isOwn(skill);
+              const inUse = !skill.error && !skill.replaced_by;
+              const [note, why] = status(skill);
               return (
-                <SkillRow
+                <Row
                   key={skill.path}
-                  skill={skill}
+                  name={skill.name}
+                  summary={skill.error ? capitalize(skill.error) : skill.description}
+                  off={!inUse || !skill.enabled}
                   isNew={isNew}
                   rowRef={isNew && skill.name === added[0] ? firstAdded : undefined}
-                  onError={onError}
-                />
+                  note={note ? { text: note, warn: !!skill.error, title: why } : null}
+                  open={opened === skill.path}
+                  onOpen={() => setOpened(opened === skill.path ? null : skill.path)}
+                  remove={
+                    isOwn(skill)
+                      ? {
+                          verb: "Delete",
+                          ask: "Delete this skill and its folder?",
+                          run: () =>
+                            void change((id) =>
+                              api.removeSkill(id, skill.name, skill.scope as Scope),
+                            ),
+                        }
+                      : undefined
+                  }
+                  toggle={
+                    inUse
+                      ? {
+                          checked: skill.enabled,
+                          onChange: (enabled) =>
+                            void change((id) => api.setSkillEnabled(id, skill.name, enabled)),
+                        }
+                      : undefined
+                  }
+                >
+                  {why ? <p>{why}</p> : null}
+                  {skill.problems.map((problem) => (
+                    <p key={problem}>{capitalize(problem)}</p>
+                  ))}
+                  <p className="mcp-reason">{skill.path}</p>
+                  <div className="mcp-foot">
+                    <button className="skill-text-btn" onClick={() => controller.viewSkill(skill)}>
+                      Open
+                    </button>
+                  </div>
+                </Row>
               );
             })}
-          </div>
+          </Group>
         ))}
-        {listing && !groups.length ? <p className="more-empty">No skills match.</p> : null}
+        {listing && !groups.length ? (
+          <Empty>{query.trim() ? "No skills match." : "No skills yet."}</Empty>
+        ) : null}
       </div>
       {error ? <p className="skills-error">{error}</p> : null}
     </>
   );
 }
 
-function SkillRow({
-  skill,
-  isNew,
-  rowRef,
-  onError,
-}: {
-  skill: SkillInfo;
-  isNew: boolean;
-  rowRef?: React.Ref<HTMLDivElement>;
-  onError: (error: string | null) => void;
-}) {
-  const controller = useController();
-  const [confirming, setConfirming] = useState(false);
-  const inUse = !skill.error && !skill.replaced_by;
-  const off = !inUse || !skill.enabled;
-  const [note, noteTitle] = status(skill);
-
-  const change = async (run: (id: string) => Promise<SkillsListing>) => {
-    onError(await controller.changeSkills(run));
-  };
-
-  return (
-    <div
-      ref={rowRef}
-      className={`skill-row${off ? " off" : ""}${isNew ? " new" : ""}${confirming ? " confirming" : ""}`}
-    >
-      <button
-        className="skill-open"
-        title={skill.path}
-        onClick={() => controller.viewSkill(skill)}
-        disabled={confirming}
-      >
-        <span className="skill-name">{skill.name}</span>
-        <span className="skill-desc">
-          {confirming
-            ? "Delete this skill and its folder?"
-            : skill.error
-              ? capitalize(skill.error)
-              : skill.description}
-        </span>
-      </button>
-      {confirming ? (
-        <>
-          <button className="skill-text-btn" onClick={() => setConfirming(false)}>
-            Cancel
-          </button>
-          <button
-            className="skill-text-btn danger"
-            onClick={() =>
-              void change((id) => api.removeSkill(id, skill.name, skill.scope as Scope))
-            }
-          >
-            Delete
-          </button>
-        </>
-      ) : (
-        <>
-          {note ? (
-            <span className={`skill-note${skill.error ? " warn" : ""}`} title={noteTitle}>
-              {note}
-            </span>
-          ) : null}
-          {isOwn(skill) ? (
-            <button
-              className="skill-delete"
-              aria-label={`Delete ${skill.name}`}
-              title="Delete"
-              onClick={() => setConfirming(true)}
-            >
-              <TrashIcon />
-            </button>
-          ) : null}
-          {inUse ? (
-            <Switch
-              checked={skill.enabled}
-              label={`Use ${skill.name}`}
-              onChange={(enabled) =>
-                void change((id) => api.setSkillEnabled(id, skill.name, enabled))
-              }
-            />
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-export function Switch({
-  checked,
-  label,
-  onChange,
-}: {
-  checked: boolean;
-  label: string;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className={`switch${checked ? " on" : ""}`}
-      onClick={() => onChange(!checked)}
-    >
-      <span className="knob" />
-    </button>
-  );
-}
-
-/** A row's state in a word, with its tooltip, or nothing for a skill simply in use. */
+/** A row's state in a word, and the sentence its details add; nothing for a skill
+ *  simply in use. */
 function status(skill: SkillInfo): [string | null, string | undefined] {
   if (skill.error) return ["Not loaded", undefined];
   if (skill.replaced_by)
-    return ["Replaced", `${OWNERS[skill.replaced_by] ?? skill.replaced_by} is used instead`];
+    return ["Replaced", `${OWNERS[skill.replaced_by] ?? skill.replaced_by} is used instead.`];
   if (skill.replaces.length)
     return [`Overrides ${skill.replaces.map((l) => OVERRIDDEN[l] ?? l).join(", ")}`, undefined];
-  if (!skill.model_invocable) return ["On request", `Used when you type /${skill.name}`];
+  if (!skill.model_invocable) return ["On request", `Used when you type /${skill.name}.`];
   return [null, undefined];
 }
 
@@ -385,98 +301,7 @@ function isOwn(skill: SkillInfo): boolean {
   return skill.scope === "user" || skill.scope === "project";
 }
 
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 // --- adding one ----------------------------------------------------------------
-
-function AddMenu({
-  scope,
-  setScope,
-  onUpload,
-  onWrite,
-  onAsk,
-}: {
-  scope: Scope;
-  setScope: (scope: Scope) => void;
-  onUpload: () => void;
-  onWrite: () => void;
-  onAsk: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-
-  const act = (then: () => void) => () => {
-    setOpen(false);
-    then();
-  };
-
-  return (
-    <div
-      className="skills-add"
-      ref={ref}
-      onKeyDown={(e) => {
-        // Escape closes the menu, not the dialog around it.
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-          ref.current?.querySelector<HTMLElement>(".skills-add-btn")?.focus();
-        }
-      }}
-    >
-      <button
-        className="skills-add-btn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <PlusIcon /> Add
-      </button>
-      {open ? (
-        <div className="model-menu skills-add-menu" role="menu" aria-label="Add a skill">
-          <div className="model-menu-title">Add to</div>
-          {(["user", "project"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="menuitemradio"
-              aria-checked={scope === value}
-              className="model-row"
-              onClick={() => setScope(value)}
-            >
-              <span className="model-check">{scope === value ? <CheckIcon /> : null}</span>
-              <span className="model-name">{SCOPE_NAMES[value]}</span>
-            </button>
-          ))}
-          <div className="model-menu-tail">
-            <MenuAction onClick={act(onUpload)}>Upload a .zip or SKILL.md…</MenuAction>
-            <MenuAction onClick={act(onWrite)}>Write one…</MenuAction>
-            <MenuAction onClick={act(onAsk)}>Ask Makker to write one</MenuAction>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function MenuAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" role="menuitem" className="model-row" onClick={onClick}>
-      <span className="model-check" />
-      <span className="model-name">{children}</span>
-    </button>
-  );
-}
 
 function WriteSkill({
   scope,
@@ -485,7 +310,9 @@ function WriteSkill({
   error,
   onBack,
   onClose,
-  onSave,
+  onUpload,
+  onAsk,
+  onAdd,
 }: {
   scope: Scope;
   setScope: (scope: Scope) => void;
@@ -493,79 +320,64 @@ function WriteSkill({
   error: string | null;
   onBack: () => void;
   onClose: () => void;
-  onSave: (skill: { name: string; description: string; body: string }) => void;
+  onUpload: () => void;
+  onAsk: () => void;
+  onAdd: (skill: { name: string; description: string; body: string }) => void;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [body, setBody] = useState("");
-  const ready = NAME_RULE.test(name) && description.trim() !== "" && !busy;
 
   return (
-    <>
-      <div className="modal-head">
-        <div className="modal-head-title">
-          <button className="icon-btn" aria-label="Back" onClick={onBack}>
-            <ChevronLeft />
-          </button>
-          <h2>New skill</h2>
-        </div>
-        <button className="icon-btn" aria-label="Close" onClick={onClose}>
-          <CloseIcon />
+    <AddForm
+      title="New skill"
+      scope={scope}
+      setScope={setScope}
+      ready={NAME_RULE.test(name) && description.trim() !== ""}
+      busy={busy}
+      onBack={onBack}
+      onClose={onClose}
+      onAdd={() => onAdd({ name, description, body })}
+    >
+      <div className="add-ways">
+        <button className="btn" type="button" onClick={onUpload}>
+          Upload a .zip or SKILL.md…
         </button>
+        <button className="btn" type="button" onClick={onAsk}>
+          Ask Makker to write one
+        </button>
+        <span>or write one:</span>
       </div>
-      <form
-        className="skill-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) onSave({ name, description, body });
-        }}
-      >
-        <label>
-          <span>Name</span>
-          <input
-            value={name}
-            placeholder="calibrate-permeability"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => setName(slug(e.target.value))}
-          />
-        </label>
-        <label>
-          <span>Description</span>
-          <textarea
-            rows={2}
-            value={description}
-            placeholder="What it does and when to use it"
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
-        <label className="grow">
-          <span>Instructions</span>
-          <textarea
-            className="mono"
-            value={body}
-            placeholder="Markdown"
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </label>
-        {error ? <p className="skills-error">{error}</p> : null}
-        <div className="skill-form-foot">
-          <label className="skill-where">
-            Save to
-            <select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
-              <option value="user">{SCOPE_NAMES.user}</option>
-              <option value="project">{SCOPE_NAMES.project}</option>
-            </select>
-          </label>
-          <button className="btn" type="button" onClick={onBack}>
-            Cancel
-          </button>
-          <button className="btn primary" type="submit" disabled={!ready}>
-            {busy ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </form>
-    </>
+      <label>
+        <span>Name</span>
+        <input
+          value={name}
+          placeholder="calibrate-permeability"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => setName(slug(e.target.value))}
+        />
+      </label>
+      <label>
+        <span>Description</span>
+        <textarea
+          rows={2}
+          value={description}
+          placeholder="What it does and when to use it"
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </label>
+      <label className="grow">
+        <span>Instructions</span>
+        <textarea
+          className="mono"
+          value={body}
+          placeholder="Markdown"
+          onChange={(e) => setBody(e.target.value)}
+        />
+      </label>
+      {error ? <p className="skills-error">{error}</p> : null}
+    </AddForm>
   );
 }
 

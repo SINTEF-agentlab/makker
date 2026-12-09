@@ -48,7 +48,8 @@ const PREVIEW_KEYS = [
 /** A path as its last two segments: enough to tell files apart, short enough for a line. */
 export function shortPath(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
-  return parts.length > 2 ? parts.slice(-2).join("/") : path;
+  // Marked as cut, so that a path outside the project does not read as one in it.
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path;
 }
 
 /** What a tool call is acting on, in one line. */

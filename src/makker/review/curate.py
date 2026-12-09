@@ -23,7 +23,7 @@ from makker.review.reviewer import _coerce_text, _extract_json
 
 _SYSTEM = """\
 You maintain a deduplicated list of recurring issues found while reviewing an AI \
-agent that drives Julia scientific simulators. For each NEW finding, decide \
+agent for computational science. For each NEW finding, decide \
 whether it is the SAME underlying issue as one already tracked (merge) or a new, \
 distinct issue (create). Match on root cause, not wording — e.g. "permeability in \
 millidarcy" and "permeability not converted to SI" are the same issue. Reply with \

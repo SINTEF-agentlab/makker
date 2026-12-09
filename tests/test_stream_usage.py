@@ -78,14 +78,12 @@ def test_build_agent_installs_the_summed_usage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from makker.agent.builder import build_agent
-    from makker.lab.fakes import FakeJulia, make_fake_adapter, make_scripted_model, scripted_final
+    from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
     from makker.session import Session
 
     stock = getattr(_compat_bridge._accumulate_usage, "__wrapped__", None)
     if stock is not None:
         monkeypatch.setattr(_compat_bridge, "_accumulate_usage", stock)
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     build_agent(session, model=make_scripted_model([scripted_final("done")]))
     assert _usage(list(chunks_to_events(_chunks()))) == SUMMED

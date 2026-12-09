@@ -8,24 +8,23 @@ it, nothing tries it twice, and the user is told instead of reading "done".
 from __future__ import annotations
 
 import asyncio
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from makker.agent.plot_julia import make_plot_julia_tool
 from makker.interfaces.cli import doctor
-from makker.interfaces.cli.main import main
-from makker.julia import requirements
+from makker.julia import env_setup, requirements
 from makker.julia.session import EvalResult
-from makker.lab.fakes import make_fake_adapter
+from makker.julia.warmup import (
+    WarmPackage,
+    fallback_load_statement,
+    load_statement,
+    start_warmup,
+)
 from makker.session import Session
-from makker.simulators import env_setup
-from makker.simulators.warmup import fallback_load_statement, load_statement, start_warmup
 from makker.workspace import (
     WARM_FAILURE_MARKER,
-    mark_dependency_source,
-    mark_env_precompiled,
     record_warm_failure,
     warm_failure_is_current,
     workspace_julia_env,
@@ -80,8 +79,10 @@ class _Kernel:
 
 
 def _session(tmp_path: Path, kernel: _Kernel) -> Session:
-    adapter = make_fake_adapter(tmp_path, warm_package=WARM)
-    return Session.create(julia=kernel, state_root=tmp_path, simulator=adapter)
+    session = Session.create(julia=kernel, state_root=tmp_path)
+    # The warm package of the session's plugin, as the start makes it its own.
+    session.warm = WarmPackage(WARM, "FakePkg")
+    return session
 
 
 async def _plot(session: Session, slot: str = "a") -> str:
@@ -93,7 +94,7 @@ async def _plot(session: Session, slot: str = "a") -> str:
 
 
 def test_fallback_loads_the_simulator_then_the_shared_package() -> None:
-    # The order the warm package brings things up in itself; capabilities last.
+    # The order the warm package brings things up in itself; plugins last.
     assert fallback_load_statement("FakePkg", ("Cap",)) == (
         "try; @eval import FakePkg; catch; end\nusing Makker, Cap"
     )
@@ -225,20 +226,19 @@ def test_julias_report_records_a_failure_or_clears_one(
     assert capsys.readouterr().err == ""
 
 
-@pytest.mark.parametrize(("installed", "retried"), [("1.12.6", False), ("1.12.7", True)])
-def test_launch_retries_a_failed_package_only_after_a_change(
-    env: Path, monkeypatch: pytest.MonkeyPatch, julia, installed: str, retried: bool
-) -> None:
-    record_warm_failure(env)
-    mark_env_precompiled(env)
-    mark_dependency_source(env, None)
-    precompiled: list[Path] = []
-    monkeypatch.setattr(env_setup, "precompile_env", precompiled.append)
+def test_a_project_copy_carries_the_record_of_a_failed_warm_package(tmp_path: Path) -> None:
+    from makker.julia import prepared
 
-    julia(installed)
-    env_setup._ensure_env_warmed(env.parent.parent, env, "fakesim")
-
-    assert precompiled == ([env] if retried else [])
+    # What was prepared on the machine is tried again once Julia, the versions
+    # or the package change (they make up what it was prepared from); a copy
+    # takes over what was found there.
+    source = prepared.env_dir("fakesim")
+    source.mkdir(parents=True)
+    for name in ("Project.toml", "Manifest.toml", WARM_FAILURE_MARKER):
+        (source / name).write_text(f"# {name}\n", encoding="utf-8")
+    target = tmp_path / "env"
+    prepared._copy("fakesim", target)
+    assert (target / WARM_FAILURE_MARKER).read_text() == f"# {WARM_FAILURE_MARKER}\n"
 
 
 def test_a_session_records_only_a_failed_build(env: Path) -> None:
@@ -252,32 +252,24 @@ def test_a_session_records_only_a_failed_build(env: Path) -> None:
 
 
 @pytest.mark.parametrize("report", ["failed", "ready"])
-def test_init_only_calls_the_precompile_done_when_the_warm_package_built(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], report: str
+def test_a_precompile_says_when_the_warm_package_did_not_build(
+    env: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], report: str
 ) -> None:
-    class _Result:
-        returncode = 0
-        stdout = "julia version 1.12.6\n"
-        stderr = ""
+    from types import SimpleNamespace
 
     def _fake_run(argv, **_kwargs):
         if env_setup.WARM_REPORT_FILENAME in argv[-1]:
-            project = next(arg for arg in argv if arg.startswith("--project=")).partition("=")[2]
-            Path(project, env_setup.WARM_REPORT_FILENAME).write_text(report, encoding="utf-8")
-        return _Result()
+            (env / env_setup.WARM_REPORT_FILENAME).write_text(report, encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(env_setup.shutil, "which", lambda _: "/usr/bin/julia")
-    monkeypatch.setattr(subprocess, "run", _fake_run)
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    code = main(["init", "--sim", "jutuldarcy", "--workspace", str(ws), "--state-home", str(ws)])
-    out, err = capsys.readouterr()
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/julia")
+    monkeypatch.setattr("makker.julia.run._run", _fake_run)
+    # The environment is usable either way.
+    env_setup.precompile_env(env)
 
-    assert code == 0, err  # the workspace is usable either way
     failed = report == "failed"
-    assert ("precompile:    done (" in out) is not failed
-    assert ("done, except the fast start-up" in out) is failed
-    assert ("fast start-up could not be prepared" in err) is failed
+    assert warm_failure_is_current(env) is failed
+    assert ("fast start-up could not be prepared" in capsys.readouterr().err) is failed
 
 
 def test_doctor_shows_a_warm_package_on_record_as_not_building(env: Path) -> None:

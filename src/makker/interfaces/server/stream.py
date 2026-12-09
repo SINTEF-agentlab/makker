@@ -26,7 +26,7 @@ from makker.interfaces.server.manager import SessionManager
 from makker.interfaces.server.replay import artifact_wire_events, replay_events
 from makker.interfaces.server.urls import public_url
 from makker.preview import TOOL_STREAM_RENDER_INTERVAL, TOOL_STREAM_TAIL_CAP
-from makker.session_host import SessionHost
+from makker.session_host import CHANGING, HostBusy, SessionHost
 from makker.trace import schema
 
 router = APIRouter()
@@ -84,6 +84,7 @@ def _stream_of(host: SessionHost) -> _SessionStream:
     """The session's stream, made on its first connection and kept with the host."""
     if host.turn_stream is None:
         host.turn_stream = _SessionStream(host)
+        host.on_plugins_applied = host.turn_stream.plugins_applied
     return host.turn_stream
 
 
@@ -95,6 +96,10 @@ def _measuring_note(model_id: str) -> str:
 
 
 _TURN_CONTENT = frozenset({"text", "reasoning", "tool", "viz", "artifact", "ui"})
+
+# How long a message waits for the agent to be rebuilt around a change of its
+# plugins or MCP servers (moments: what takes long is made beside the turns).
+REBUILD_WAIT_S = 30.0
 
 
 class _SessionStream:
@@ -250,13 +255,17 @@ class _SessionStream:
         Rebuilds the agent in place — the kernel, the conversation history, and the
         live Julia state all survive — so a front end can offer these as commands.
         """
-        if self._busy():
-            await self._send(
-                protocol.error_to_wire("finish the current turn before changing settings"),
-            )
-            return
         command = message.get("command")
         arg = str(message.get("arg") or "")
+        # The approval mode is read at each tool call, so it changes under a
+        # running turn too. The rest rebuild the agent, rewrite the conversation
+        # or restart a REPL, none of which may happen under a turn or a rebuild.
+        if command != "set_approval" and (self._busy() or self._host.rebuilding):
+            reason = (
+                "finish the current turn before changing settings" if self._busy() else CHANGING
+            )
+            await self._send(protocol.error_to_wire(reason))
+            return
         try:
             if command == "set_model":
                 # A model switch under a paused approval would rebuild the agent
@@ -317,11 +326,14 @@ class _SessionStream:
                 await self._send_context()
             elif command == "set_approval":
                 self._host.set_approval_mode(arg)
+                await self._send(protocol.approval_mode_to_wire(self._host.approval_mode))
                 # A pending approval the new policy already allows resumes now
                 # instead of waiting for a decision that is a foregone conclusion.
                 await self._auto_resolve_pending()
             elif command == "add_dir":
                 await self._send(protocol.notice_to_wire(self._host.add_dir(arg)))
+            elif command == "restart_repl":
+                await self._send(protocol.notice_to_wire(await self._host.restart_repl(arg)))
             elif command == "compact":
                 # Compacting rewrites the conversation, which drops the paused
                 # call along with the decision about to be given for it.
@@ -336,6 +348,10 @@ class _SessionStream:
             else:
                 await self._send(protocol.error_to_wire(f"unknown command {command!r}"))
                 return
+        except HostBusy as exc:
+            # Not a failure to retry: a note of what is in the way, as a sentence.
+            said = str(exc)
+            await self._send(protocol.notice_to_wire(f"{said[:1].upper()}{said[1:]}."))
         except Exception as exc:  # surface a bad model/mode, keep the session alive
             await self._send(protocol.error_to_wire(f"could not apply {command}: {exc}"))
 
@@ -349,8 +365,11 @@ class _SessionStream:
         # well in the history list. Idempotent (only the first prompt sets it).
         with contextlib.suppress(Exception):
             self._host.session.adopt_title(text)
-        runner = self._host.runner
-        self._spawn(lambda: runner.run_prompt(text, on_message=self._on_message), prompt=text)
+        # The runner is read when the turn starts: a plugin change the host
+        # applies first builds a new one.
+        self._spawn(
+            lambda: self._host.runner.run_prompt(text, on_message=self._on_message), prompt=text
+        )
 
     async def _start_decision(self, message: dict[str, Any]) -> None:
         if self._busy():
@@ -398,8 +417,12 @@ class _SessionStream:
         target = str(message.get("target") or "revive")
         if not record:
             return
-        if self._busy():
-            reason = "finish the current turn before regenerating a plot"
+        # Refused here, with a word: the host would not let the replay start, and
+        # the page, which waits for its end, would wait for good.
+        if self._busy() or self._host.rebuilding:
+            reason = (
+                "finish the current turn before regenerating a plot" if self._busy() else CHANGING
+            )
             if target == "popout":
                 await self._send(protocol.popout_ready_to_wire(record, None, error=reason))
             else:
@@ -596,14 +619,27 @@ class _SessionStream:
     def _busy(self) -> bool:
         return self._host.busy or (self._turn is not None and not self._turn.done())
 
+    @property
+    def working(self) -> bool:
+        """A turn runs, with a page attached or not."""
+        return self._busy()
+
+    @property
+    def waiting(self) -> bool:
+        """The turn stopped at an approval nobody has answered yet."""
+        return bool(self._pending) and not self._busy()
+
     async def _refused_while_rebuilding(self) -> bool:
-        """The MCP servers are starting again, with the agent rebuilt around them: a
-        turn cannot start meanwhile (the host would refuse it without a word)."""
+        """The agent is being rebuilt around a change of plugins or MCP servers,
+        which takes moments: the message waits for it. One that would wait longer
+        than ``REBUILD_WAIT_S`` is refused with a word (the host would refuse its
+        turn without one)."""
+        deadline = time.monotonic() + REBUILD_WAIT_S
+        while self._host.rebuilding and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
         if not self._host.rebuilding:
             return False
-        await self._send(
-            protocol.error_to_wire("wait for the MCP servers to start, then try again")
-        )
+        await self._send(protocol.error_to_wire(CHANGING))
         return True
 
     async def attach(self, websocket: WebSocket) -> None:
@@ -636,6 +672,11 @@ class _SessionStream:
         task = self._host.warmup_task
         return task is not None and not task.done()
 
+    def _building(self) -> bool:
+        """Whether the warm-up is at Julia's packages being compiled."""
+        waits = getattr(self._host.session.julia, "waits_for", None)
+        return self._warming() and bool(waits and waits())
+
     async def _tell_when_warm(self) -> None:
         """Send ``warm`` once Julia's warm-up has ended, however it ended.
 
@@ -645,6 +686,11 @@ class _SessionStream:
         while self._warming():
             await asyncio.wait([self._host.warmup_task])
         await self._send(protocol.warm_to_wire())
+
+    async def plugins_applied(self) -> None:
+        """A change of plugins was applied where no request answers for it: at a
+        turn's end, or once a stopped turn has ended."""
+        await self._send(protocol.plugins_changed_to_wire())
 
     def _snapshot(self) -> dict[str, Any]:
         """The session as a newly attached socket should show it.
@@ -675,9 +721,11 @@ class _SessionStream:
             self._turn_log if busy else [],
             busy=busy,
             model=self._host.model,
+            approval_mode=self._host.approval_mode,
             context=context_meter(session.trace),
             started_at=self._turn_started_at,
             warming=self._warming(),
+            building=self._building(),
         )
 
     async def _send_context(self) -> None:
@@ -716,7 +764,11 @@ class _SessionStream:
 
     async def _send_interrupt(self, interrupt: Any) -> None:
         offer = self._host.approval.always_allow_offer(interrupt.value)
-        await self._send(protocol.interrupt_to_wire(interrupt, always_allow=offer))
+        await self._send(
+            protocol.interrupt_to_wire(
+                interrupt, always_allow=offer, workspace=self._host.workspace
+            )
+        )
 
     async def _auto_resolve_pending(self) -> None:
         """Resume a paused approval the (changed) policy now auto-allows."""
@@ -926,7 +978,7 @@ class _SessionStream:
     async def _flush_tool_stream(self, cid: str) -> None:
         import time
 
-        from makker.juliakernel.text import render_terminal_output
+        from makker.kernel.text import render_terminal_output
 
         buf = self._tool_streams.get(cid)
         if buf is None:

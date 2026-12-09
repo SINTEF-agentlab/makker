@@ -104,17 +104,26 @@ def _render_card_body(
 
 
 def _tool_sections(tool_name: str, tool_args: dict[str, Any], *, workspace_root: Path) -> list[str]:
-    if tool_name == "execute":
+    if tool_name in ("execute", "start_job"):
         command = str(tool_args.get("command") or "").strip()
         if not command:
             return []
-        return [fenced_block(truncate_preview(command), language="sh")]
+        lines = [fenced_block(truncate_preview(command), language="sh")]
+        if tool_args.get("keep"):
+            lines.append("Keeps running after this session ends.")
+        return lines
 
     if tool_name == "write_file":
         return _write_file_sections(tool_args, workspace_root=workspace_root)
 
     if tool_name == "edit_file":
         return _edit_file_sections(tool_args, workspace_root=workspace_root)
+
+    if tool_name == "add_plugin":
+        lines = _plugin_sections(str(tool_args.get("name") or ""), workspace_root)
+        if tool_args.get("restart"):
+            lines += ["", "Starts Julia again: what the REPL holds is lost."]
+        return lines
 
     if not tool_args:
         return []
@@ -235,6 +244,28 @@ def compute_unified_diff(before: str, after: str, display_path: str) -> str | No
     if not diff_lines:
         return None
     return "\n".join(diff_lines)
+
+
+def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
+    """What the plugin is and what it starts, which is what the approval is for."""
+    from makker.plugins import folder as plugin_folder
+    from makker.plugins import listing
+
+    entry = listing.entry_for(name, workspace_root)
+    offer = next((o for o in listing.offers(workspace_root, (entry,)) if o.name == entry), None)
+    if offer is None:
+        return [f"There is no plugin named {_inline_code(name)}."]
+    lines = [f"**{offer.label}**" + (f": {offer.description}" if offer.description else "")]
+    folder = plugin_folder.find(entry, workspace_root)
+    lines += ["", f"From {_inline_code(str(folder.path))}."]
+    if (folder.path / plugin_folder.JULIA_ENV / "Project.toml").is_file():
+        lines.append("Its Julia packages are installed in the project, and compiled.")
+    for server, config in folder.servers.items():
+        command = " ".join([str(config.get("command", "")), *map(str, config.get("args") or ())])
+        lines.append(
+            f"Starts the MCP server {server}: {_inline_code(str(config.get('url') or command))}"
+        )
+    return lines
 
 
 def _tool_target(tool_name: str, tool_args: dict[str, Any]) -> str | None:

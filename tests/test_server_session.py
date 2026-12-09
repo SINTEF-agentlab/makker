@@ -20,17 +20,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 from _server import open_stream
-from makker.agent.capabilities import Branding, Capability
 from makker.interfaces.server.app import create_app
-from makker.interfaces.server.manager import SessionBusyError, SessionManager
+from makker.interfaces.server.manager import SessionBusyError, SessionManager, busy_detail
 from makker.interfaces.server.replay import artifact_wire_events
 from makker.lab.fakes import (
     FakeJulia,
     echo_agent,
     interrupt_agent,
-    make_fake_adapter,
+    make_fake_plugin,
     streaming_agent,
 )
+from makker.plugins.base import Branding, JuliaPackages, Plugin
 from makker.session import Session, default_session_id
 from makker.session_host import SessionHost
 
@@ -41,12 +41,9 @@ def _manager(
     """A manager whose sessions wrap a fresh fake agent and a real (fake-kernel) Session."""
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
-        adapter = make_fake_adapter(tmp_path)
-        session = Session.create(
-            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=agent_factory())
 
     return SessionManager(host_factory=host_factory, max_live=max_live)
@@ -157,6 +154,15 @@ def test_model_menu_endpoint_returns_the_short_list(tmp_path: Path, monkeypatch)
     assert body["pinned"] == ["openrouter:vendor/model"]
 
 
+def test_the_jobs_of_a_session_over_http(tmp_path: Path) -> None:
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        # These test sessions keep no jobs; `tests/test_jobs.py` covers one that does.
+        assert client.get(f"/sessions/{sid}/jobs").json() == {"enabled": False, "jobs": []}
+        assert client.get(f"/sessions/{sid}/jobs/job-1").status_code == 404
+        assert client.get("/sessions/nobody/jobs").status_code == 404
+
+
 def test_pinning_a_model_over_http(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
         pinned = client.post("/models/pinned", json={"model": "openai:x", "pinned": True})
@@ -197,7 +203,6 @@ def test_a_new_session_counts_as_a_recent_use_of_its_model(tmp_path: Path) -> No
     async def factory(**kw: Any) -> SessionHost:
         session = Session.create(
             julia=FakeJulia(),
-            simulator=make_fake_adapter(tmp_path),
             session_id=default_session_id(),
             state_root=tmp_path,
         )
@@ -205,7 +210,7 @@ def test_a_new_session_counts_as_a_recent_use_of_its_model(tmp_path: Path) -> No
 
     app = create_app(SessionManager(host_factory=factory), default_model="openai:gpt-6-luna")
     with TestClient(app) as client:
-        client.post("/sessions", json={"sim": "jutuldarcy"})
+        client.post("/sessions", json={})
     assert load_recent_models() == ["openai:gpt-6-luna"]
 
 
@@ -224,7 +229,6 @@ def test_a_session_resumed_from_disk_runs_the_model_it_last_ran(tmp_path: Path) 
         asked.append(kw["model"])
         session = Session.create(
             julia=FakeJulia(),
-            simulator=make_fake_adapter(tmp_path),
             session_id=kw["session_id"] or default_session_id(),
             state_root=tmp_path,
         )
@@ -233,7 +237,7 @@ def test_a_session_resumed_from_disk_runs_the_model_it_last_ran(tmp_path: Path) 
     app = create_app(SessionManager(host_factory=factory), default_model="openai:launch")
     with TestClient(app) as client:
         for resumed in (sid, _on_disk(default_session_id())):
-            r = client.post(f"/sessions/{resumed}/resume", json={"sim": "jutuldarcy"})
+            r = client.post(f"/sessions/{resumed}/resume", json={})
             assert r.status_code == 200, r.text
     # The recorded model beats the launch default; a session with none gets it.
     assert asked == ["anthropic:recorded", "openai:launch"]
@@ -265,17 +269,14 @@ def test_a_model_chosen_before_any_session_is_the_one_new_sessions_start_on(
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(model)
-        adapter = make_fake_adapter(tmp_path)
-        session = Session.create(
-            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=echo_agent())
 
     manager = SessionManager(host_factory=host_factory, max_live=16)
-    with TestClient(create_app(manager, default_sim="demo")) as client:
+    with TestClient(create_app(manager)) as client:
         refused = client.post("/sessions", json={})
         assert refused.json()["detail"]["error"] == "credential_required"
         assert client.post("/models/current", json={"model": "no-prefix"}).status_code == 400
@@ -331,7 +332,7 @@ def test_create_session_requires_credential(
     # A new session on a model whose key is missing is refused with a structured error
     # (the UI shows a key prompt on it), before any kernel is stood up.
     monkeypatch.delenv(env_var, raising=False)
-    app = create_app(_manager(echo_agent, tmp_path), default_sim="demo", default_model=model)
+    app = create_app(_manager(echo_agent, tmp_path), default_model=model)
     with TestClient(app) as client:
         resp = client.post("/sessions", json={})
         assert resp.status_code == 400
@@ -341,67 +342,16 @@ def test_create_session_requires_credential(
         assert client.post("/sessions", json={"model": "ollama:qwen3"}).status_code == 200
 
 
-def test_disk_resume_reports_stale_sysimage_as_conflict(tmp_path: Path) -> None:
-    from makker import sysimage
-
-    async def unavailable_factory(**_kwargs) -> SessionHost:
-        raise sysimage.SysimageUnavailable(
-            sysimage.Decision(
-                status=sysimage.DIVERGENT,
-                reason="  edited since the image was built:\n    MakkerJutulDarcy",
-            ),
-            command="makker web",
-        )
-
-    manager = SessionManager(host_factory=unavailable_factory)
-    with TestClient(create_app(manager)) as client:
-        response = client.post(
-            f"/sessions/{_on_disk(default_session_id())}/resume",
-            json={"sim": "jutuldarcy"},
-        )
-
-    assert response.status_code == 409
-    assert "MakkerJutulDarcy" in response.json()["detail"]
-    assert "--no-sysimage" in response.json()["detail"]
-
-
-@pytest.mark.parametrize("endpoint", ["create", "resume"])
-def test_outdated_environment_is_a_conflict_not_a_server_error(
-    tmp_path: Path, endpoint: str
-) -> None:
-    """The page shows the explanation instead of waiting on a failed request."""
-    from makker.simulators.env_setup import EnvSetupError
-
-    async def outdated_factory(**_kwargs) -> SessionHost:
-        raise EnvSetupError("has JutulDarcy 0.3.12, but requires JutulDarcy 0.4")
-
-    manager = SessionManager(host_factory=outdated_factory)
-    app = create_app(manager, default_sim="jutuldarcy", default_model="ollama:qwen3")
-    with TestClient(app) as client:
-        if endpoint == "create":
-            response = client.post("/sessions", json={})
-        else:
-            response = client.post(f"/sessions/{_on_disk(default_session_id())}/resume", json={})
-
-    assert response.status_code == 409
-    assert "requires JutulDarcy 0.4" in response.json()["detail"]
-
-
-def test_version_reports_the_install_and_the_simulator(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_version_reports_the_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from makker import update_check
 
-    env = tmp_path / "env"
-    env.mkdir()
-    (env / "Manifest.toml").write_text('[[deps.JutulDarcy]]\nversion = "0.4.0"\n', encoding="utf-8")
     monkeypatch.setattr(update_check, "refresh_if_stale", lambda: None)
     monkeypatch.setattr(update_check, "pending_update", lambda: "9.9.9")
-    app = create_app(_manager(echo_agent, tmp_path), default_sim="jutuldarcy", julia_project=env)
+    app = create_app(_manager(echo_agent, tmp_path))
     with TestClient(app) as client:
         info = client.get("/version").json()
     assert info["makker"] and "+" not in info["makker"]
-    assert info["simulator"] == {"package": "JutulDarcy", "version": "0.4.0"}
+    assert "simulator" not in info
     assert info["update"] == "9.9.9"
     monkeypatch.setenv(update_check.DISABLE_ENV_VAR, "1")
     with TestClient(app) as client:
@@ -420,78 +370,92 @@ def test_set_model_prompts_for_missing_key_over_ws(
 ) -> None:
     monkeypatch.delenv(env_var, raising=False)
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-            "session_id"
-        ]
+        sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "command", "command": "set_model", "arg": model})
             msg = ws.receive_json()
     assert msg["type"] == "credential_required" and msg["env_var"] == env_var
 
 
-def test_simulators_endpoint(tmp_path: Path) -> None:
-    with _client(echo_agent, tmp_path) as client:
-        body = client.get("/simulators").json()
-    assert "jutuldarcy" in body["simulators"]
-    # Each simulator carries its display name and starter prompts for a welcome screen.
-    detail = body["details"]["jutuldarcy"]
-    assert detail["display_name"] == "JutulDarcy"
-    assert detail["examples"] and all(isinstance(e, str) for e in detail["examples"])
+def test_the_welcome_names_what_the_projects_list_names(tmp_path: Path, monkeypatch) -> None:
+    from makker.interfaces.server.routes.models import GENERAL_EXAMPLES
+    from makker.paths import workspace_root
+    from makker.plugins import environments
+    from makker.workspace import WorkspaceConfig, write_workspace_config
+
+    def start(*plugins: str) -> dict:
+        write_workspace_config(WorkspaceConfig(plugins=plugins), workspace=workspace_root())
+        with _client(echo_agent, tmp_path) as client:
+            return client.get("/start").json()
+
+    # No plugins: the general welcome.
+    body = start()
+    assert "default" not in body and body["branding"] is None
+    assert body["welcome"] == {"display_name": "", "examples": list(GENERAL_EXAMPLES)}
+
+    # One plugin: its title and its starter prompts.
+    jutuldarcy = environments.get("jutuldarcy")
+    body = start("jutuldarcy")
+    assert body["welcome"]["display_name"] == "JutulDarcy"
+    assert body["welcome"]["examples"] == list(jutuldarcy.example_prompts)
+
+    # Two: both named, their prompts in turn.
+    welcome = start("jutuldarcy", "opm")["welcome"]
+    assert welcome["display_name"] == "JutulDarcy and OPM Flow"
+    assert welcome["examples"][0] == jutuldarcy.example_prompts[0]
+    assert welcome["examples"][1].startswith("Run this deck in OPM Flow")
+    assert len(welcome["examples"]) == 4
+
+    # A plugin that brings others speaks for them.
+    body = start("reservoir")
+    assert body["welcome"]["display_name"] == "Reservoir simulation"
+    assert all("SPE1" in prompt for prompt in body["welcome"]["examples"])
 
 
-def test_simulators_endpoint_reports_no_branding_when_nothing_declares_it(
-    tmp_path: Path,
-) -> None:
-    with _client(echo_agent, tmp_path) as client:
-        assert client.get("/simulators").json()["branding"] is None
-
-
-def test_simulators_endpoint_carries_installed_branding(tmp_path: Path, monkeypatch) -> None:
-    # An installed capability names the welcome screen and supplies its starter
+def test_start_endpoint_carries_installed_branding(tmp_path: Path, monkeypatch) -> None:
+    # An installed plugin names the welcome screen and supplies its starter
     # prompts, so a demo built on Makker introduces itself, not the simulator.
-    from makker.agent import capabilities as capabilities_mod
+    from makker.plugins import base as plugins_mod
 
-    branded = Capability(
+    branded = Plugin(
         name="demo",
         surfaces=("web",),
         branding=Branding(
             display_name="Demo", tagline="Build a thing.", example_prompts=("Do a thing.",)
         ),
     )
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [branded])
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [branded])
     with _client(echo_agent, tmp_path) as client:
-        body = client.get("/simulators").json()
+        body = client.get("/start").json()
     assert body["branding"] == {
         "display_name": "Demo",
         "tagline": "Build a thing.",
         "examples": ["Do a thing."],
     }
-    # The simulator details are untouched; the front end falls back to them.
-    assert body["details"]["jutuldarcy"]["display_name"] == "JutulDarcy"
 
 
-def test_simulators_endpoint_ignores_branding_from_another_surface(
-    tmp_path: Path, monkeypatch
-) -> None:
-    from makker.agent import capabilities as capabilities_mod
+def test_start_endpoint_ignores_branding_from_another_surface(tmp_path: Path, monkeypatch) -> None:
+    from makker.plugins import base as plugins_mod
 
-    tui_only = Capability(name="demo", surfaces=("tui",), branding=Branding(display_name="Demo"))
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [tui_only])
+    tui_only = Plugin(name="demo", surfaces=("tui",), branding=Branding(display_name="Demo"))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [tui_only])
     with _client(echo_agent, tmp_path) as client:
-        assert client.get("/simulators").json()["branding"] is None
+        assert client.get("/start").json()["branding"] is None
 
 
-def test_bound_simulator_uses_one_and_rejects_mismatch(tmp_path: Path) -> None:
-    # A server bound to a simulator (the `web` case) uses it for every session
-    # and refuses a request for a different one — one folder, one simulator, no
-    # in-place switching. Without a bound simulator the caller's choice is honoured.
-    manager = _manager(echo_agent, tmp_path)
-    with TestClient(create_app(manager, default_sim="jutuldarcy")) as client:
-        assert client.get("/simulators").json()["default"] == "jutuldarcy"
-        assert client.post("/sessions", json={"sim": "jutuldarcy"}).status_code == 200
-        assert client.post("/sessions", json={}).status_code == 200  # omitted → the bound one
-        mismatch = client.post("/sessions", json={"sim": "battmo"})
-        assert mismatch.status_code == 409 and "bound" in mismatch.json()["detail"]
+def test_the_plugins_a_new_session_names_go_on_the_projects_list(
+    tmp_path: Path, workspace: Path
+) -> None:
+    from makker.workspace import load_workspace_config
+
+    with TestClient(create_app(_manager(echo_agent, tmp_path))) as client:
+        assert client.post("/sessions", json={"plugins": ["opm"]}).status_code == 200
+        assert load_workspace_config(workspace).plugins == ("opm",)
+        refused = client.post("/sessions", json={"plugins": ["nothing"]})
+        assert refused.status_code == 400 and "nothing" in refused.json()["detail"]
+        # Without any, the project's list is as it was.
+        assert client.post("/sessions", json={}).status_code == 200
+        assert load_workspace_config(workspace).plugins == ("opm",)
 
 
 def test_default_approval_mode_applies_when_request_omits_it(tmp_path: Path) -> None:
@@ -500,22 +464,16 @@ def test_default_approval_mode_applies_when_request_omits_it(tmp_path: Path) -> 
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(approval_mode)
-        adapter = make_fake_adapter(tmp_path)
-        session = Session.create(
-            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=echo_agent())
 
     manager = SessionManager(host_factory=host_factory, max_live=16)
     with TestClient(create_app(manager, default_approval_mode="auto")) as client:
-        assert client.post("/sessions", json={"sim": "demo"}).status_code == 200
-        assert (
-            client.post("/sessions", json={"sim": "demo", "approval_mode": "ask"}).status_code
-            == 200
-        )
+        assert client.post("/sessions", json={}).status_code == 200
+        assert client.post("/sessions", json={"approval_mode": "ask"}).status_code == 200
     assert seen == ["auto", "ask"]  # omitted → the launch default; explicit → the request
 
 
@@ -525,22 +483,16 @@ def test_default_model_applies_when_request_omits_it(tmp_path: Path) -> None:
     seen: list[str | None] = []
 
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
         seen.append(model)
-        adapter = make_fake_adapter(tmp_path)
-        session = Session.create(
-            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=echo_agent())
 
     manager = SessionManager(host_factory=host_factory, max_live=16)
     with TestClient(create_app(manager, default_model="prov:base")) as client:
-        assert client.post("/sessions", json={"sim": "demo"}).status_code == 200
-        assert (
-            client.post("/sessions", json={"sim": "demo", "model": "prov:override"}).status_code
-            == 200
-        )
+        assert client.post("/sessions", json={}).status_code == 200
+        assert client.post("/sessions", json={"model": "prov:override"}).status_code == 200
     assert seen == ["prov:base", "prov:override"]
 
 
@@ -558,7 +510,6 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         return SimpleNamespace(session=SimpleNamespace())
 
     monkeypatch.setattr(manager_mod.SessionHost, "start", staticmethod(fake_start))
-    monkeypatch.setattr("makker.simulators.registry.get", lambda name: f"adapter:{name}")
 
     factory = make_host_factory(
         SessionLaunchDefaults(
@@ -570,55 +521,50 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         )
     )
     host = await factory(
-        sim="demo",
         model=None,
         approval_mode=None,
         workspace=None,
         resume=False,
         session_id=None,
-        extensions=(),
+        plugins=(),
     )
     assert captured["threads"] == "3"
     assert captured["ephemeral_memory"] is True
     assert captured["add_dirs"] == (tmp_path / "extra",)
     assert captured["julia_project"] == tmp_path / "proj"
-    assert captured["prepare_env"] is False
     assert host.session.base_path == "/restricted"
 
     await make_host_factory()(
-        sim="demo",
         model=None,
         approval_mode=None,
         workspace=None,
         resume=False,
         session_id=None,
-        extensions=(),
+        plugins=(),
     )
-    assert captured["prepare_env"] is True
+    assert captured["julia_project"] is None
 
 
 @pytest.mark.parametrize("surface", ["tui", "web"])
-async def test_start_wires_surface_and_capability_dependencies(
+async def test_start_wires_surface_and_plugin_dependencies(
     monkeypatch, tmp_path: Path, surface: str
 ) -> None:
     """``SessionHost.start`` threads ``surface`` into the ``Session`` it creates,
-    and merges discovered + passed-in capabilities' dependency paths into the
-    ``prepare_workspace_env`` call — both added in this branch alongside the
-    capability-dependencies feature.
-    """
-    import makker.juliakernel as juliakernel_mod
+    and makes the project's environment with the local packages of discovered
+    and passed-in plugins."""
+    import makker.kernel as kernel_mod
     from makker.agent import builder as builder_mod
-    from makker.agent import capabilities as capabilities_mod
+    from makker.julia import prepared
     from makker.julia import requirements as requirements_mod
-    from makker.simulators import env_setup as env_setup_mod
-    from makker.simulators import warmup as warmup_mod
+    from makker.julia import warmup as warmup_mod
+    from makker.plugins import base as plugins_mod
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    adapter = make_fake_adapter(tmp_path)
+    plugin = make_fake_plugin(tmp_path)
 
     monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
-    monkeypatch.setattr(juliakernel_mod, "JuliaKernel", lambda config: FakeJulia())
+    monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: FakeJulia())
     warmup_calls = {}
 
     def _fake_warmup(*args, **kwargs):
@@ -627,42 +573,46 @@ async def test_start_wires_surface_and_capability_dependencies(
     monkeypatch.setattr(warmup_mod, "start_warmup", _fake_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
 
-    discovered_dep = tmp_path / "DiscoveredCap" / "Project.toml"
-    passed_dep = tmp_path / "PassedCap" / "Project.toml"
-    discovered_cap = Capability(name="discovered", dependencies=(discovered_dep,))
-    passed_cap = Capability(name="passed", dependencies=(passed_dep,))
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [discovered_cap])
+    discovered_cap = Plugin(name="discovered", julia=JuliaPackages(package="DiscoveredCap"))
+    passed_cap = Plugin(name="passed", julia=JuliaPackages(package="PassedCap"))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [discovered_cap])
 
     prepare_calls: dict[str, Any] = {}
 
-    def _fake_prepare(simulator, *, workspace, julia_project, sim_name, dependencies):
-        prepare_calls["dependencies"] = dependencies
+    def _fake_prepare(ws, plugins):
+        prepare_calls["names"] = [p.name for p in plugins]
+        return prepared.Made(ws)
 
-    monkeypatch.setattr(env_setup_mod, "prepare_workspace_env", _fake_prepare)
+    monkeypatch.setattr(prepared, "project_env", _fake_prepare)
+    # Its packages are compiled: the start waits for Julia, as it does then.
+    monkeypatch.setattr(prepared, "due", lambda *args: False)
 
     build_calls: dict[str, Any] = {}
 
     def _fake_build_agent(session, **kwargs):
         build_calls["surface"] = kwargs.get("surface")
-        build_calls["extensions"] = kwargs.get("extensions")
-        return object(), object()
+        build_calls["plugins"] = kwargs.get("plugins")
+        return object(), None
 
     monkeypatch.setattr(builder_mod, "build_agent", _fake_build_agent)
 
     host = await SessionHost.start(
-        simulator=adapter,
         workspace=workspace,
         state_root=tmp_path,
         surface=surface,
-        extensions=[passed_cap],
+        plugins=[plugin, passed_cap],
+        julia=True,
     )
     try:
-        assert prepare_calls["dependencies"] == [discovered_dep, passed_dep]
+        # A plugin brings Julia packages: Julia starts behind the session.
+        await asyncio.wait([host.warmup_task])
+        assert {"discovered", "passed"} <= set(prepare_calls["names"])
         assert host.session.surface == surface
         assert build_calls["surface"] == surface
         assert warmup_calls["native_plotting"] is (surface != "web")
-        assert discovered_cap in build_calls["extensions"]
-        assert passed_cap in build_calls["extensions"]
+        assert discovered_cap in build_calls["plugins"]
+        assert passed_cap in build_calls["plugins"]
+        assert plugin in build_calls["plugins"]
     finally:
         await host.aclose()
 
@@ -671,11 +621,11 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     """A restart warms the fresh process again, so the warm-up the host reports, and
     stops before the kernel closes, is whichever is current, not the first. And
     a restart that stopping it causes starts no warm-up of its own."""
-    import makker.juliakernel as juliakernel_mod
+    import makker.kernel as kernel_mod
     from makker.agent import builder as builder_mod
-    from makker.agent import capabilities as capabilities_mod
     from makker.julia import requirements as requirements_mod
-    from makker.simulators import warmup as warmup_mod
+    from makker.julia import warmup as warmup_mod
+    from makker.plugins import base as plugins_mod
 
     kernel = FakeJulia()
     warmups: list[asyncio.Task[None]] = []
@@ -689,24 +639,27 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
                 await kernel.restart()
             raise
 
-    def _start_warmup(*_args: Any, **_kwargs: Any) -> asyncio.Task[None]:
+    def _start_warmup(*_args: Any, abandonable: Any = None, **_kwargs: Any) -> asyncio.Task[None]:
+        abandonable.set()  # past loading, in what it warms after that
         warmups.append(asyncio.create_task(_warm()))
         return warmups[-1]
 
     monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
-    monkeypatch.setattr(juliakernel_mod, "JuliaKernel", lambda config: kernel)
+    monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: kernel)
     monkeypatch.setattr(warmup_mod, "start_warmup", _start_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
-    monkeypatch.setattr(capabilities_mod, "discover_extensions", lambda: [])
-    monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), object()))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
+    monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
 
     host = await SessionHost.start(
-        simulator=make_fake_adapter(tmp_path),
         workspace=tmp_path,
         state_root=tmp_path,
         surface="web",
-        prepare_env=False,
+        plugins=[make_fake_plugin(tmp_path)],
+        julia=True,
+        julia_project=tmp_path,
     )
+    await host.warmup_task  # Julia starts behind the session, then is warmed
     assert host.warmup_task is warmups[0]
     await host.session.julia.reset()
     assert host.warmup_task is warmups[1]
@@ -721,18 +674,19 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
 async def test_a_session_that_fails_to_start_leaves_nothing_to_resume(
     monkeypatch, tmp_path: Path
 ) -> None:
-    import makker.juliakernel as juliakernel_mod
+    import makker.kernel as kernel_mod
     from makker.agent import builder as builder_mod
+    from makker.julia import prepared
     from makker.julia import requirements as requirements_mod
     from makker.session import list_sessions
-    from makker.simulators import env_setup as env_setup_mod
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
     monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
-    monkeypatch.setattr(juliakernel_mod, "JuliaKernel", lambda config: FakeJulia())
+    monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: FakeJulia())
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
-    monkeypatch.setattr(env_setup_mod, "prepare_workspace_env", lambda *a, **kw: None)
+    monkeypatch.setattr(prepared, "project_env", lambda ws, plugins: prepared.Made(ws))
+    monkeypatch.setattr(prepared, "due", lambda *args: False)
 
     def _broken_build(session, **kwargs):
         raise RuntimeError("the model could not be built")
@@ -741,10 +695,11 @@ async def test_a_session_that_fails_to_start_leaves_nothing_to_resume(
 
     with pytest.raises(RuntimeError, match="could not be built"):
         await SessionHost.start(
-            simulator=make_fake_adapter(tmp_path),
             workspace=workspace,
             state_root=tmp_path,
             surface="tui",
+            plugins=[make_fake_plugin(tmp_path)],
+            julia=True,
             warmup=False,
         )
     assert list_sessions(tmp_path) == []
@@ -759,39 +714,49 @@ async def test_session_start_checks_julia_and_the_image_off_the_event_loop(
     import threading
 
     from makker import sysimage as sysimage_mod
-    from makker.julia import requirements as requirements_mod
+    from makker.julia import prepared
 
     on_loop: list[bool] = []
 
     def _check(*args: Any, **kwargs: Any) -> None:
         on_loop.append(threading.current_thread() is threading.main_thread())
 
+    def _make(ws: Path, plugins: Any) -> prepared.Made:
+        _check()  # where `julia --version` is asked
+        return prepared.Made(ws)
+
     def _decide(*args: Any, **kwargs: Any) -> None:
         _check()
         raise RuntimeError("stop here")
 
-    monkeypatch.setattr(requirements_mod, "require_julia", _check)
+    monkeypatch.setattr(prepared, "project_env", _make)
+    monkeypatch.setattr(prepared, "due", lambda *args: False)
     monkeypatch.setattr(sysimage_mod, "decide", _decide)
     workspace = tmp_path / "ws"
     workspace.mkdir()
 
-    with pytest.raises(RuntimeError, match="stop here"):
-        await SessionHost.start(
-            simulator=make_fake_adapter(tmp_path),
-            workspace=workspace,
-            state_root=tmp_path,
-            surface="web",
-            prepare_env=False,
-            warmup=False,
-        )
+    host = await SessionHost.start(
+        workspace=workspace,
+        state_root=tmp_path,
+        surface="web",
+        plugins=[make_fake_plugin(tmp_path)],
+        julia=True,
+        warmup=False,
+        with_agent=False,
+    )
+    try:
+        # Julia starts behind the session, and its first call hears how that went.
+        with pytest.raises(RuntimeError, match="stop here"):
+            await host.session.julia.eval("1")
+    finally:
+        await host.aclose()
     assert on_loop == [False, False]
 
 
-def test_unbound_server_requires_a_simulator(tmp_path: Path) -> None:
-    # No bound simulator (tests / a future multi-folder launcher): the caller must
-    # name one, and an omitted simulator is a clear 400 rather than a crash.
+def test_unbound_server_starts_a_session_without_a_simulator(tmp_path: Path) -> None:
+    # No bound simulator: a session that names none is a general one.
     with _client(echo_agent, tmp_path) as client:
-        assert client.post("/sessions", json={}).status_code == 400
+        assert client.post("/sessions", json={}).status_code == 200
 
 
 def test_manager_caps_live_sessions(tmp_path: Path) -> None:
@@ -799,9 +764,7 @@ def test_manager_caps_live_sessions(tmp_path: Path) -> None:
     # recent ``max_live`` and closes the rest (they stay resumable on disk).
     manager = _manager(echo_agent, tmp_path, max_live=2)
     with TestClient(create_app(manager)) as client:
-        ids = [
-            client.post("/sessions", json={"sim": "demo"}).json()["session_id"] for _ in range(3)
-        ]
+        ids = [client.post("/sessions", json={}).json()["session_id"] for _ in range(3)]
         live = client.get("/sessions").json()["sessions"]
     assert set(live) == {ids[1], ids[2]}  # the oldest was evicted
 
@@ -811,21 +774,28 @@ async def test_eviction_skips_attached_sessions(tmp_path: Path) -> None:
     # skips attached hosts and takes the oldest idle one instead, even when the
     # attached host is the oldest.
     manager = _manager(echo_agent, tmp_path, max_live=2)
-    a = await manager.create(sim="demo")
+    a = await manager.create()
     a.attach()  # a live connection now holds the oldest session
-    b = await manager.create(sim="demo")
-    c = await manager.create(sim="demo")  # over cap → evict the oldest *idle* host (b)
+    b = await manager.create()
+    c = await manager.create()  # over cap → evict the oldest *idle* host (b)
     live = set(manager.list_ids())
     assert a.session_id in live  # attached, so kept despite being oldest
     assert c.session_id in live
     assert b.session_id not in live
+
+    # One left at an approval is kept too: its turn goes on in its Julia.
+    a.detach()
+    a.turn_stream = SimpleNamespace(working=False, waiting=True)
+    await manager.create()
+    assert a.session_id in manager.list_ids()
+    assert c.session_id not in manager.list_ids()
 
 
 def test_second_connection_to_a_session_is_refused(tmp_path: Path) -> None:
     # Two live sockets on one session would run turns on one kernel concurrently;
     # the second is refused, and once the first closes a new one can attach.
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with (
             open_stream(client, sid),  # first holds the session
             client.websocket_connect(f"/sessions/{sid}/stream") as ws2,
@@ -847,7 +817,7 @@ def test_web_ui_is_served(tmp_path: Path) -> None:
 
 def test_create_list_delete(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         assert sid in client.get("/sessions").json()["sessions"]
         assert client.delete(f"/sessions/{sid}").json() == {"ok": True}
         assert client.get("/sessions").json()["sessions"] == []
@@ -891,23 +861,20 @@ def test_reattach_leaves_the_live_host_as_is(tmp_path: Path) -> None:
     # name and never sends the approval mode, so honouring the request here would
     # revert the user's in-session choice on every reconnect.
     async def host_factory(
-        *, sim, model, approval_mode, workspace, resume, session_id, extensions=()
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
     ) -> SessionHost:
-        adapter = make_fake_adapter(tmp_path)
-        session = Session.create(
-            julia=FakeJulia(), simulator=adapter, session_id=session_id, state_root=tmp_path
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=echo_agent(), model=model)
 
     manager = SessionManager(host_factory=host_factory, max_live=16)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "demo", "model": "prov:b"}).json()["session_id"]
+        sid = client.post("/sessions", json={"model": "prov:b"}).json()["session_id"]
         host = manager.get(sid)
         calls: list[dict] = []
         host.reconfigure = lambda **kw: calls.append(kw)  # type: ignore[method-assign]
 
         # Even a resume request naming a different model leaves the live host untouched.
-        resp = client.post(f"/sessions/{sid}/resume", json={"sim": "demo", "model": "prov:c"})
+        resp = client.post(f"/sessions/{sid}/resume", json={"model": "prov:c"})
         assert resp.json()["kernel_restarted"] is False
         assert calls == []
 
@@ -919,9 +886,8 @@ def test_reconfigure_keeps_state_consistent_when_build_fails(tmp_path: Path, mon
     # desync. An unknown approval mode is refused the same way, with no rebuild.
     import pytest
 
-    adapter = make_fake_adapter(tmp_path)
     session = Session.create(
-        julia=FakeJulia(), simulator=adapter, session_id=default_session_id(), state_root=tmp_path
+        julia=FakeJulia(), session_id=default_session_id(), state_root=tmp_path
     )
     host = SessionHost(
         session=session, agent="AGENT-0", backend=None, model="prov:a", approval_mode="ask"
@@ -943,7 +909,7 @@ def test_reconfigure_keeps_state_consistent_when_build_fails(tmp_path: Path, mon
 
 def test_ws_streaming_prompt(tmp_path: Path) -> None:
     with _client(streaming_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "hi"})
             events = _drain_turn(ws)
@@ -1000,7 +966,7 @@ async def test_stream_delta_renders_terminal_output_and_trailing_flushes() -> No
 
 def test_ws_echo_prompt(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "hi"})
             events = _drain_turn(ws)
@@ -1010,7 +976,7 @@ def test_ws_echo_prompt(tmp_path: Path) -> None:
 
 def test_ws_interrupt_then_approve(tmp_path: Path) -> None:
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "please run"})
             paused = _drain_turn(ws)
@@ -1029,7 +995,7 @@ def test_ws_decision_must_name_a_decision(tmp_path: Path) -> None:
     # A message with no decision (or a misspelt one) is refused, never read as an
     # approval, and the approval stays pending to be answered properly.
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "please run"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
@@ -1048,7 +1014,7 @@ def test_artifact_route_answers_head(tmp_path: Path) -> None:
     # 405 there made every such plot wait out the probe's retries (about 7 s).
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         artifacts = manager.get(sid).session.output_dir / "artifacts"  # type: ignore[union-attr]
         artifacts.mkdir(parents=True, exist_ok=True)
         (artifacts / "scene.html").write_text("<p>plot</p>", encoding="utf-8")
@@ -1060,12 +1026,193 @@ def test_artifact_route_answers_head(tmp_path: Path) -> None:
         assert head.content == b""
 
 
+def test_a_shown_page_is_served_closed_off(tmp_path: Path) -> None:
+    # A page some program wrote runs its scripts without this server's origin:
+    # in the side panel's frame, and when it is opened in a tab of its own.
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        artifacts = manager.get(sid).session.output_dir / "artifacts"  # type: ignore[union-attr]
+        (artifacts / "pages").mkdir(parents=True, exist_ok=True)
+        (artifacts / "pages" / "fig-1234.html").write_text("<p>page</p>", encoding="utf-8")
+        (artifacts / "report.html").write_text("<p>report</p>", encoding="utf-8")
+
+        page = client.get(f"/sessions/{sid}/artifacts/pages/fig-1234.html")
+        assert page.text == "<p>page</p>" and page.headers["content-type"].startswith("text/html")
+        assert page.headers["content-security-policy"] == "sandbox allow-scripts"
+        # What Makker writes itself is served as before.
+        report = client.get(f"/sessions/{sid}/artifacts/report.html")
+        assert "content-security-policy" not in report.headers
+
+
+def test_a_picture_a_reply_links_to_is_served(tmp_path: Path) -> None:
+    # A reply names a picture the way the agent names any file: under the
+    # workspace (the test's folder), or by its full path. Only pictures are served.
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "oil rate.png").write_bytes(b"png")
+    (tmp_path / "notes.txt").write_text("not a picture", encoding="utf-8")
+    elsewhere = tmp_path / "fig.svg"
+    elsewhere.write_text("<svg/>", encoding="utf-8")
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+
+        def get(path: str):
+            return client.get(f"/sessions/{sid}/picture", params={"path": path})
+
+        assert get("out/oil rate.png").content == b"png"
+        assert get("out/oil%20rate.png").content == b"png"
+        assert get(elsewhere.as_uri()).text == "<svg/>"
+        own = get(str(elsewhere))
+        assert own.text == "<svg/>"
+        assert own.headers["content-security-policy"] == "sandbox"
+        assert get("notes.txt").status_code == 404
+        assert get("out/missing.png").status_code == 404
+
+
+def test_a_file_a_reply_links_to_is_served_as_text(tmp_path: Path) -> None:
+    # A link in a reply names a file as the agent names any file. Its text is
+    # sent, never a page: what the agent wrote is read in the browser, not run.
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "fit model.py").write_bytes("print('æ')\n".encode())
+    page = tmp_path / "page.html"
+    page.write_text("<script>alert(1)</script>", encoding="utf-8")
+    (tmp_path / "data.bin").write_bytes(b"\xff\xfe\x00")
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+
+        def get(path: str):
+            return client.get(f"/sessions/{sid}/file", params={"path": path})
+
+        script = get("src/fit model.py")
+        assert script.text == "print('æ')\n" and get("src/fit%20model.py").text == script.text
+        own = get(str(page))
+        assert own.text == "<script>alert(1)</script>" and get(page.as_uri()).text == own.text
+        assert own.headers["content-type"].startswith("text/plain")
+        assert own.headers["content-security-policy"] == "sandbox"
+        assert own.headers["x-content-type-options"] == "nosniff"
+        # What cannot be shown says why, for the panel to say in turn.
+        assert get("src/missing.py").json() == {"detail": "There is no file src/missing.py."}
+        assert get("src").status_code == 404
+        binary = get("data.bin")
+        assert (binary.status_code, binary.json()["detail"]) == (
+            415,
+            "data.bin is not a text file.",
+        )
+
+
+def test_the_file_tree_lists_one_folder_of_the_project(tmp_path: Path) -> None:
+    import os
+
+    work = tmp_path / "work"
+    (work / "src").mkdir(parents=True)
+    (work / "src" / "fit.py").write_text("1\n", encoding="utf-8")
+    (work / "Notes.md").write_text("# Notes\n", encoding="utf-8")
+    (work / "old.csv").write_text("a\n", encoding="utf-8")
+    os.utime(work / "old.csv", (0, 0))  # from before the session
+    (work / ".hidden").write_text("", encoding="utf-8")
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+
+        def listed(folder: str | None = None):
+            params = {} if folder is None else {"dir": folder}
+            return client.get(f"/sessions/{sid}/files", params=params)
+
+        assert {"name": "work", "dir": True, "changed": True} in listed().json()["entries"]
+        # Folders first, then files by name whatever their case; nothing hidden.
+        assert listed("work").json() == {
+            "entries": [
+                {"name": "src", "dir": True, "changed": True},
+                {"name": "Notes.md", "dir": False, "changed": True},
+                {"name": "old.csv", "dir": False, "changed": False},
+            ],
+            "more": 0,
+        }
+        assert [e["name"] for e in listed("work/src").json()["entries"]] == ["fit.py"]
+        # The project folder and nothing above it.
+        assert listed("..").json() == {"detail": "There is no folder ..."}
+        assert listed(str(tmp_path.parent)).status_code == 404
+        assert listed("work/Notes.md").status_code == 404
+        # A session the server does not know has no folder, not the server's own.
+        assert client.get("/sessions/20250101-000000-nothere/files").status_code == 404
+
+
+def test_the_file_tree_opens_a_folder_linked_into_the_project(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    shared = tmp_path_factory.mktemp("shared")
+    (shared / "grid.dat").write_text("1\n", encoding="utf-8")
+    try:
+        (tmp_path / "data").symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system makes no links")
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+
+        def listed(folder: str):
+            return client.get(f"/sessions/{sid}/files", params={"dir": folder})
+
+        assert {"name": "data", "dir": True, "changed": True} in listed("").json()["entries"]
+        assert [e["name"] for e in listed("data").json()["entries"]] == ["grid.dat"]
+        # The way up from it is the project's own, not that of where it leads.
+        assert listed("data/..").json() == listed("").json()
+        assert listed("data/../..").status_code == 404
+
+
+def test_a_linked_picture_that_is_gone_is_served_from_the_sessions_copy(tmp_path: Path) -> None:
+    from makker.agent.pictures import keep_linked_pictures
+    from makker.trace import TraceLog
+
+    picture = tmp_path / "fit.png"
+    picture.write_bytes(b"png")
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        session = manager.get(sid).session  # type: ignore[union-attr]
+        # As the end of a turn does it, on a connection this thread may use.
+        with TraceLog(session.state_dir / "trace.sqlite") as log:
+            kept = SimpleNamespace(trace=log, output_dir=session.output_dir, workspace=None)
+            keep_linked_pictures(kept, "![The fit](fit.png)")
+        picture.unlink()
+
+        assert client.get(f"/sessions/{sid}/picture", params={"path": "fit.png"}).content == b"png"
+        other = client.get(f"/sessions/{sid}/picture", params={"path": "other.png"})
+        assert other.status_code == 404
+
+
+def test_a_picture_is_served_by_the_name_the_sessions_tools_give_it(tmp_path: Path) -> None:
+    # A plot tool names its picture `artifacts/<name>`, in the session's output
+    # folder; a reply that links it by that name shows it. A project file of
+    # that name is the project's.
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        output = manager.get(sid).session.output_dir  # type: ignore[union-attr]
+        (output / "artifacts").mkdir(parents=True, exist_ok=True)
+        (output / "artifacts" / "rate.png").write_bytes(b"plot")
+
+        def get(path: str, route: str = "picture"):
+            return client.get(f"/sessions/{sid}/{route}", params={"path": path})
+
+        assert get("artifacts/rate.png").content == b"plot"
+        # A film is served as itself too; another file is not.
+        (tmp_path / "run.mp4").write_bytes(b"film")
+        film = get("run.mp4")
+        assert film.content == b"film" and film.headers["content-type"] == "video/mp4"
+        (tmp_path / "run.csv").write_text("a\n", encoding="utf-8")
+        assert get("run.csv").status_code == 404
+        assert get("artifacts/rate.png", "file").text == "plot"
+        assert get("artifacts/../../rate.png").status_code == 404
+        (tmp_path / "artifacts").mkdir()
+        (tmp_path / "artifacts" / "rate.png").write_bytes(b"project")
+        assert get("artifacts/rate.png").content == b"project"
+
+
 def test_ws_reconnect_resurfaces_a_pending_approval(tmp_path: Path) -> None:
     # If the connection drops while an approval is pending, a fresh connection to the
     # same live session re-surfaces the interrupt (read from the persisted graph state)
     # so the user can still answer it, instead of the paused turn being orphaned.
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "please run"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
@@ -1091,7 +1238,7 @@ def test_ws_always_allow_auto_approves_future_interrupts(tmp_path: Path) -> None
         )
 
     with _client(agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "edit a file"})
             interrupt = _drain_turn(ws)[-1]
@@ -1109,6 +1256,37 @@ def test_ws_always_allow_auto_approves_future_interrupts(tmp_path: Path) -> None
             assert not any(e["type"] == "interrupt" for e in second)
 
 
+def test_a_prompt_runs_on_the_agent_a_waiting_plugin_change_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The agent changed the plugins in a turn that was stopped: the change is
+    # applied as the next turn starts, and that turn runs on what it built.
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        host = manager.get(sid)
+        old, ran = host.runner, []
+
+        class Rebuilt:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(old, name)
+
+            async def run_prompt(self, text: str, **kwargs: Any) -> Any:
+                ran.append(text)
+                return await old.run_prompt(text, **kwargs)
+
+        async def apply_plugins() -> None:
+            host.plugins_waiting = False
+            host._runner = Rebuilt()
+
+        monkeypatch.setattr(host, "apply_plugins", apply_plugins)
+        host.plugins_waiting = True
+        with open_stream(client, sid) as ws:
+            ws.send_json({"type": "prompt", "text": "go on"})
+            assert _drain_turn(ws)[-1]["type"] == "turn_end"
+        assert ran == ["go on"]
+
+
 def test_ws_always_allow_never_allows_shell(tmp_path: Path) -> None:
     # A shell card offers no "always allow"; a client that sends it anyway gets a
     # one-off approval, and the next shell command asks again.
@@ -1116,7 +1294,7 @@ def test_ws_always_allow_never_allows_shell(tmp_path: Path) -> None:
         return interrupt_agent(tool_name="execute", allowed_decisions=["approve", "reject"])
 
     with _client(agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "run ls"})
             interrupt = _drain_turn(ws)[-1]
@@ -1153,7 +1331,7 @@ def test_resuming_a_session_with_no_record_starts_nothing(tmp_path: Path) -> Non
 
 def test_a_frame_that_is_not_a_json_object_keeps_the_connection(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_bytes(b"\x00\x01")
             ws.send_text("[1, 2]")
@@ -1166,7 +1344,7 @@ def test_a_frame_that_is_not_a_json_object_keeps_the_connection(tmp_path: Path) 
 
 def test_ws_decision_without_pending_is_error(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "decision", "decision": "approve"})
             event = ws.receive_json()
@@ -1177,15 +1355,13 @@ def test_ws_decision_without_pending_is_error(tmp_path: Path) -> None:
 async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) -> None:
     """Both directions of the user-interface channel meet at the trace.
 
-    A capability's tool drives the front end by appending a ``ui`` event; the
+    A plugin's tool drives the front end by appending a ``ui`` event; the
     flush turns it into a ``ui`` wire message. The kinds are read back from the
     trace, so a writer and this reader agreeing is the whole contract.
     """
     from makker.trace import schema
 
-    session = Session.create(
-        julia=FakeJulia(), state_root=tmp_path, simulator=make_fake_adapter(tmp_path)
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     host = SessionHost(session=session, agent=None)
     ws = _FakeWS()
     st = _stream(ws, host)
@@ -1214,6 +1390,7 @@ def test_artifact_wire_events_png_and_html() -> None:
             "kind": "plot",
             "poster": "artifacts/scene.png",
             "slot": "scene",
+            "tool_call_id": "call-2",
         },
         {
             "path": "artifacts/report.html",
@@ -1228,11 +1405,15 @@ def test_artifact_wire_events_png_and_html() -> None:
         "type": "artifact",
         "url": "/sessions/sid/artifacts/plot.png",
         "mime": "image/png",
+        "kind": None,
+        "source": None,
         "caption": "fig",
         "slot": None,
         "format": None,
+        "tool_call_id": None,
     }
-    # An interactive plot becomes a viz carrying its kind, slot, and poster URL.
+    # An interactive plot becomes a viz carrying its kind, slot, poster URL and
+    # the call that made it.
     assert events[1] == {
         "type": "viz",
         "url": "/sessions/sid/artifacts/scene.html",
@@ -1244,6 +1425,7 @@ def test_artifact_wire_events_png_and_html() -> None:
         "record": None,
         "width": None,
         "height": None,
+        "tool_call_id": "call-2",
     }
     # A written report is a viz too, of kind "report" and with no poster.
     assert events[2] == {
@@ -1257,6 +1439,7 @@ def test_artifact_wire_events_png_and_html() -> None:
         "record": None,
         "width": None,
         "height": None,
+        "tool_call_id": None,
     }
 
 
@@ -1292,6 +1475,7 @@ def test_artifact_wire_events_live_plot_uses_live_url() -> None:
         "record": "artifacts/reservoir.png",
         "width": 1600,
         "height": 900,
+        "tool_call_id": None,
     }
 
 
@@ -1326,6 +1510,7 @@ def test_artifact_wire_events_replay_falls_back_to_poster() -> None:
         "record": "artifacts/reservoir.png",
         "width": 1600,
         "height": 900,
+        "tool_call_id": None,
     }
 
 
@@ -1389,11 +1574,7 @@ def _plot_state(tmp_path: Path):
     """A stream state over a session whose trace holds one replayable plot."""
     from makker.trace import schema
 
-    session = Session.create(
-        julia=FakeJulia(eval_handler=_plot_eval_handler),
-        state_root=tmp_path,
-        simulator=make_fake_adapter(tmp_path),
-    )
+    session = Session.create(julia=FakeJulia(eval_handler=_plot_eval_handler), state_root=tmp_path)
     session.trace.append(
         schema.ARTIFACT,
         schema.artifact_payload(
@@ -1763,6 +1944,28 @@ async def test_canvas_size_hint_lands_on_the_session(tmp_path: Path) -> None:
     assert session.web_canvas_hint == (810, 930)
 
 
+async def test_the_approval_mode_changes_under_a_running_turn(tmp_path: Path) -> None:
+    # It is read at each tool call, so the next call of the turn runs in it. A
+    # model switch rebuilds the agent, and waits for the turn.
+    st, ws, _session = _plot_state(tmp_path)
+
+    async def _hang() -> None:
+        await asyncio.sleep(30)
+
+    st._turn = asyncio.create_task(_hang())
+    try:
+        await st.handle({"type": "command", "command": "set_approval", "arg": "auto"})
+        assert ws.sent[-1] == {"type": "approval_mode", "mode": "auto"}
+        assert st._host.approval_mode == "auto"
+        assert st._snapshot()["approval_mode"] == "auto"
+        await st.handle({"type": "command", "command": "set_model", "arg": "anthropic:c"})
+        assert "finish the current turn" in ws.sent[-1]["message"]
+    finally:
+        st._turn.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await st._turn
+
+
 async def test_replot_refused_while_busy(tmp_path: Path) -> None:
     st, ws, _session = _plot_state(tmp_path)
 
@@ -1792,7 +1995,7 @@ def test_command_reconfigures_session(tmp_path: Path) -> None:
     # unknown command, whose error we read, proves the first were processed in order.
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         host = manager.get(sid)
         calls: list[dict] = []
 
@@ -1807,12 +2010,14 @@ def test_command_reconfigures_session(tmp_path: Path) -> None:
             ws.send_json({"type": "command", "command": "bogus"})
             switched = ws.receive_json()  # the page shows a switch only once it took
             meter = ws.receive_json()  # and the context against the new window
+            mode = ws.receive_json()
             err = ws.receive_json()
         # A later connection is told the model the session runs.
         with client.websocket_connect(f"/sessions/{sid}/stream") as ws:
             snapshot = ws.receive_json()
     assert calls == [{"model": "anthropic:c"}]
     assert switched == {"type": "model", "model": "anthropic:c"}
+    assert mode == {"type": "approval_mode", "mode": "auto"}
     # Saved like the terminal's switch: the next session here starts on it.
     from makker.paths import workspace_root
     from makker.recent_models import load_recent_models
@@ -1831,7 +2036,7 @@ def test_command_compact_and_add_dir(tmp_path: Path) -> None:
     # (the real ones summarize via a model / mutate the backend).
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         host = manager.get(sid)
         host.add_dir = lambda arg: f"added:{arg}"  # type: ignore[method-assign]
 
@@ -1852,14 +2057,46 @@ def test_command_compact_and_add_dir(tmp_path: Path) -> None:
 
 def test_transcript_and_memory_endpoints(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         html = client.get(f"/sessions/{sid}/transcript")
         assert html.status_code == 200 and "text/html" in html.headers["content-type"]
+        assert html.headers["content-disposition"].startswith("attachment")
+        # To read in the canvas: inline, and sandboxed away from the page's origin.
+        shown = client.get(f"/sessions/{sid}/transcript", params={"view": "1"})
+        assert "content-disposition" not in shown.headers and shown.text == html.text
+        assert shown.headers["content-security-policy"] == "sandbox allow-scripts"
         md = client.get(f"/sessions/{sid}/transcript", params={"format": "md"})
         assert md.status_code == 200 and "markdown" in md.headers["content-type"]
         mem = client.get(f"/sessions/{sid}/memory")
         assert mem.status_code == 200 and "Memory" in mem.text
         assert client.get("/sessions/nope/transcript").status_code == 404
+
+
+def test_a_session_downloads_as_its_transcript_and_what_it_made(tmp_path: Path) -> None:
+    import io
+    import zipfile
+
+    with _client(echo_agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        out = client.app.state.manager.get(sid).session.output_dir
+        (out / "artifacts").mkdir(parents=True, exist_ok=True)
+        (out / "artifacts" / "rates.png").write_bytes(b"png")
+        (out / "transcript.md").write_text("an older copy", encoding="utf-8")
+        got = client.get(f"/sessions/{sid}/archive")
+        assert client.get("/sessions/nope/archive").status_code == 404
+
+    assert got.status_code == 200 and got.headers["content-type"] == "application/zip"
+    assert got.headers["content-disposition"] == f'attachment; filename="{out.name}.zip"'
+    with zipfile.ZipFile(io.BytesIO(got.content)) as archive:
+        assert archive.testzip() is None
+        # The transcript is written now, and is there once.
+        assert sorted(archive.namelist()) == [
+            f"{out.name}/artifacts/rates.png",
+            f"{out.name}/transcript.html",
+            f"{out.name}/transcript.md",
+        ]
+        assert b"<html" in archive.read(f"{out.name}/transcript.html")
+        assert archive.read(f"{out.name}/transcript.md") != b"an older copy"
 
 
 def test_context_endpoint_reports_the_context(tmp_path: Path) -> None:
@@ -1871,7 +2108,7 @@ def test_context_endpoint_reports_the_context(tmp_path: Path) -> None:
 
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
         with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
             log.append("model_usage", {"input_tokens": 1200, "output_tokens": 80})
@@ -1907,7 +2144,7 @@ def test_every_connection_opens_with_the_session_as_it_stands(tmp_path: Path) ->
     # The replay used to be a separate request, so a reconnect that skipped it
     # (or a turn that kept writing after it) left the page behind the session.
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         stream = f"/sessions/{sid}/stream"
         with client.websocket_connect(stream) as ws:
             first = ws.receive_json()
@@ -1922,6 +2159,7 @@ def test_every_connection_opens_with_the_session_as_it_stands(tmp_path: Path) ->
         "turn": [],
         "busy": False,
         "model": None,
+        "approval_mode": "ask",
         "context": None,
         "warming": False,
     }
@@ -1935,13 +2173,13 @@ async def test_a_busy_session_is_never_evicted_or_deleted(tmp_path: Path) -> Non
     # it.
     manager = _manager(echo_agent, tmp_path, max_live=2)
     try:
-        working = await manager.create(sim="demo")
+        working = await manager.create()
         working.detach()  # the connection that started the turn has gone
-        working.set_busy(True)
+        working._driving = 1  # a turn under way
 
         # Opening two more would evict the oldest, which is the busy one.
         for _ in range(2):
-            await manager.create(sim="demo")
+            await manager.create()
         assert working.session_id in manager.list_ids()
 
         # And a delete that demands an idle session refuses it.
@@ -1949,8 +2187,95 @@ async def test_a_busy_session_is_never_evicted_or_deleted(tmp_path: Path) -> Non
             await manager.close(working.session_id, require_idle=True)
 
         # Once the turn ends it is an ordinary idle session again.
-        working.set_busy(False)
+        working._driving = 0
         assert await manager.close(working.session_id, require_idle=True)
+    finally:
+        await manager.aclose()
+
+
+async def test_a_session_whose_jobs_still_run_is_not_closed_for_being_idle(
+    tmp_path: Path,
+) -> None:
+    # A job ends with its session, and its turn is over long before it is: with
+    # no socket and no turn the session looks idle, and closing it to make room,
+    # for an update or on a stray delete would stop the user's run.
+    import sys
+    from contextlib import AsyncExitStack
+
+    from makker.jobs.manager import Jobs, StillRunning
+
+    project = tmp_path / "project"
+    project.mkdir()
+    sleeper = f'"{sys.executable}" -c "import time; time.sleep(60)"'
+
+    async def host_factory(
+        *, model, approval_mode, workspace, resume, session_id, plugins=()
+    ) -> SessionHost:
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
+        session.jobs = Jobs(project, session_id=session.session_id, eval_wait=0.05)
+        stack = AsyncExitStack()
+        stack.push_async_callback(session.jobs.aclose)  # as a real session's close does
+        return SessionHost(session=session, agent=echo_agent(), exit_stack=stack)
+
+    async def ended(jobs: Jobs, job_id: str) -> str:
+        (job,) = await jobs.wait([job_id], 30.0)
+        return job.state
+
+    manager = SessionManager(host_factory=host_factory, max_live=1)
+    try:
+        working = await manager.create()
+        sid, jobs = working.session_id, working.session.jobs
+        assert not working.holds_work and not manager.any_busy()
+
+        command = jobs.start(sleeper)
+        await manager.create()  # over the cap, and the oldest is the one with the job
+        assert sid in manager.list_ids()
+        assert jobs.get(command.id).state == "running"
+        assert manager.any_busy()  # so the browser's update waits for it too
+        with pytest.raises(SessionBusyError) as refused:
+            await manager.close(sid, require_idle=True)
+        assert busy_detail(refused.value).startswith("This session has jobs that still run.")
+        jobs.stop(command.id)
+        assert await ended(jobs, command.id) == "stopped"
+        assert not working.holds_work
+
+        # One that waits for cores is as much the session's as one that runs.
+        jobs.cores = 1
+        first, waiting = jobs.start(sleeper), jobs.start(sleeper)
+        assert jobs.get(waiting.id).state == "queued"
+        jobs.stop(first.id)
+        assert await ended(jobs, first.id) == "stopped"
+        assert working.holds_work
+        jobs.stop(waiting.id)
+        assert await ended(jobs, waiting.id) == "stopped"
+        assert not working.holds_work
+
+        # Code in a REPL that outlived its call's wait.
+        release = asyncio.Event()
+
+        async def evaluate(sink) -> str:
+            await release.wait()
+            return "the result"
+
+        with pytest.raises(StillRunning):
+            await jobs.run_eval("run_julia", evaluate)
+        await manager.create()
+        assert sid in manager.list_ids() and manager.any_busy()
+        release.set()
+        assert await jobs.attend("eval-1", timeout=5) == "the result"
+        assert not working.holds_work
+
+        # A kept job goes on without the session, so it holds nothing back.
+        kept = jobs.start(sleeper, keep=True)
+        assert not working.holds_work and not manager.any_busy()
+        jobs.stop(kept.id)
+        assert await ended(jobs, kept.id) == "stopped"
+
+        # The user stopping the session ends its jobs with it, as the docs say.
+        last = jobs.start(sleeper)
+        assert await manager.stop(sid) is True
+        assert sid not in manager.list_ids()
+        assert jobs.get(last.id).state == "stopped"
     finally:
         await manager.aclose()
 
@@ -2006,7 +2331,7 @@ def test_opening_a_session_does_not_reorder_the_list(tmp_path: Path) -> None:
 
         # Opening the older one grows its trace with lifecycle events, and leaves
         # it where it was.
-        assert client.post(f"/sessions/{older}/resume", json={"sim": "demo"}).status_code == 200
+        assert client.post(f"/sessions/{older}/resume", json={}).status_code == 200
         with TraceLog(root / older / "trace.sqlite") as log:
             log.append("session_end", {"session_id": older})
         assert order() == [newer, older]
@@ -2044,7 +2369,7 @@ def test_live_marker_follows_the_kernel_budget(tmp_path: Path) -> None:
 
         ids = []
         for _ in range(5):
-            sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+            sid = client.post("/sessions", json={}).json()["session_id"]
             on_disk(sid)
             ids.append(sid)
 
@@ -2053,13 +2378,13 @@ def test_live_marker_follows_the_kernel_budget(tmp_path: Path) -> None:
         assert ids[0] not in live()
 
         # Clicking the evicted one brings it back, on a fresh kernel.
-        body = client.post(f"/sessions/{ids[0]}/resume", json={"sim": "demo"}).json()
+        body = client.post(f"/sessions/{ids[0]}/resume", json={}).json()
         assert body["kernel_restarted"] is True
         assert ids[0] in live()
         assert len(live()) == 3  # still capped: reviving it evicted the next oldest
 
         # Clicking one that is still live keeps it live, without restarting Julia.
-        body = client.post(f"/sessions/{ids[4]}/resume", json={"sim": "demo"}).json()
+        body = client.post(f"/sessions/{ids[4]}/resume", json={}).json()
         assert body["kernel_restarted"] is False
         assert ids[4] in live()
 
@@ -2070,7 +2395,7 @@ def test_history_changed_arrives_before_the_turn_ends(tmp_path: Path) -> None:
     # chat therefore stayed out of the sidebar for as long as the turn took, which
     # is minutes when it runs a simulation. It must land while the turn is going.
     with _client(streaming_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "hi"})
             events = _drain_turn(ws)
@@ -2110,7 +2435,7 @@ def test_history_marks_live_sessions(tmp_path: Path) -> None:
 
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         # The test manager keeps its state under tmp_path, so mirror the live
         # session into the listed root: history joins the two by id.
         on_disk(sid)
@@ -2127,6 +2452,16 @@ def test_history_marks_live_sessions(tmp_path: Path) -> None:
         assert host is not None and host.attach()
         assert entries()[sid]["live"] is True
         host.detach()
+
+        # A chat left while it works says so, and so does one left waiting on an
+        # approval: the page marks both, so the user can switch back and forth.
+        assert (entries()[sid]["working"], entries()[sid]["waiting"]) == (False, False)
+        host.turn_stream = SimpleNamespace(working=True, waiting=False)
+        assert (entries()[sid]["working"], entries()[sid]["waiting"]) == (True, False)
+        host.turn_stream = SimpleNamespace(working=False, waiting=True)
+        assert (entries()[sid]["working"], entries()[sid]["waiting"]) == (False, True)
+        host.turn_stream = None
+        assert entries()[stale]["working"] is False
 
         # Dropped from the registry: only the on-disk conversation is left.
         assert client.delete(f"/sessions/{sid}").json() == {"ok": True}
@@ -2161,7 +2496,7 @@ def test_history_derives_title_when_none_stored(tmp_path: Path) -> None:
     assert "2026-06-20-1835-aaaa" in by_id  # the real conversation shows...
     shown = by_id["2026-06-20-1835-aaaa"]
     assert shown["title"].startswith("Discharge the chen cell")  # ...with a derived title
-    assert shown["sim"] == "battmo"
+    assert shown["plugins"] == ["battmo"]
     assert "2026-06-20-1840-bbbb" not in by_id  # the abandoned new-chat stays hidden
 
 
@@ -2196,7 +2531,7 @@ def test_delete_refuses_a_session_open_in_a_connection(tmp_path: Path) -> None:
     # running turn; refuse with 409. Once the socket closes (detaches), delete works.
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid):
             assert client.delete(f"/sessions/{sid}").status_code == 409
         assert client.delete(f"/sessions/{sid}").status_code == 200
@@ -2252,26 +2587,27 @@ def test_history_ordered_by_last_use_not_creation(tmp_path: Path) -> None:
     assert order == ["2026-06-22-1000-oldr", "2026-06-22-2000-newr"]
 
 
-def test_session_overview_reads_sim_first_prompt_and_last_activity(tmp_path: Path) -> None:
+def test_session_overview_reads_plugins_first_prompt_and_last_activity(tmp_path: Path) -> None:
     from makker.interfaces.server.replay import _session_overview
     from makker.trace import TraceLog
 
     sd = tmp_path / "s1"
     sd.mkdir()
     with TraceLog(sd / "trace.sqlite") as log:
-        log.append("session_start", {"session_id": "s1", "simulator": "jutuldarcy"})
+        log.append("session_start", {"session_id": "s1", "plugins": ["jutuldarcy", "opm"]})
         log.append("message_user", {"content": "build a 5-spot waterflood"})
         log.append("message_user", {"content": "now plot it"})  # only the first is used
-    sim, first_prompt, last_active = _session_overview(sd)
-    assert (sim, first_prompt) == ("jutuldarcy", "build a 5-spot waterflood")
+    plugins, first_prompt, last_active = _session_overview(sd)
+    assert (plugins, first_prompt) == (["jutuldarcy", "opm"], "build a 5-spot waterflood")
     assert last_active and last_active >= "2026"  # the most recent event's timestamp
 
     empty = tmp_path / "s2"
     empty.mkdir()
     with TraceLog(empty / "trace.sqlite") as log:
+        # A trace from before plugins names the simulator.
         log.append("session_start", {"session_id": "s2", "simulator": "jutuldarcy"})
-    sim, first_prompt, _ = _session_overview(empty)
-    assert (sim, first_prompt) == ("jutuldarcy", None)
+    plugins, first_prompt, _ = _session_overview(empty)
+    assert (plugins, first_prompt) == (["jutuldarcy"], None)
 
 
 def test_messages_endpoint_replays_conversation(tmp_path: Path) -> None:
@@ -2279,7 +2615,7 @@ def test_messages_endpoint_replays_conversation(tmp_path: Path) -> None:
 
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
         with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
             log.append("message_user", {"content": "set up a reservoir"})
@@ -2320,7 +2656,7 @@ def test_messages_endpoint_finishes_resultless_tool_calls(tmp_path: Path) -> Non
 
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
         with TraceLog(state_dir / "trace.sqlite") as log:
             log.append("tool_call", {"id": "t1", "name": "write_todos", "args": {"todos": []}})
@@ -2342,7 +2678,7 @@ def test_first_turn_generates_llm_title(tmp_path: Path, monkeypatch: Any) -> Non
     monkeypatch.setattr(titling, "generate_session_title", fake_title)
 
     with _client(echo_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "set up a small reservoir"})
             events = _drain_turn(ws)
@@ -2358,7 +2694,7 @@ def test_first_turn_generates_llm_title(tmp_path: Path, monkeypatch: Any) -> Non
 def test_upload_writes_to_workspace(tmp_path: Path) -> None:
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         manager.get(sid).workspace = tmp_path  # type: ignore[union-attr]
         resp = client.post(
             f"/sessions/{sid}/upload",
@@ -2367,15 +2703,6 @@ def test_upload_writes_to_workspace(tmp_path: Path) -> None:
     assert resp.status_code == 200
     assert resp.json()["path"] == "uploads/my_data.csv"  # basename + sanitized
     assert (tmp_path / "uploads" / "my_data.csv").read_bytes() == b"a,b\n1,2\n"
-
-
-@pytest.mark.parametrize("agent_factory", [echo_agent])
-def test_unknown_simulator_is_400(agent_factory: Callable[[], Any], tmp_path: Path) -> None:
-    # The default manager (no injected factory) resolves the simulator registry,
-    # so an unknown name is a client error rather than a server crash.
-    with TestClient(create_app(SessionManager())) as client:
-        resp = client.post("/sessions", json={"sim": "does-not-exist"})
-    assert resp.status_code == 400
 
 
 def test_resume_rejects_malformed_session_id(tmp_path: Path) -> None:
@@ -2397,7 +2724,7 @@ def test_resume_refuses_when_session_in_use(tmp_path: Path) -> None:
     # down; the server returns 409 instead.
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         manager.get(sid).attach()  # type: ignore[union-attr]  # simulate an active connection
         resp = client.post(f"/sessions/{sid}/resume", json={})
     assert resp.status_code == 409
@@ -2408,7 +2735,7 @@ async def test_acquire_attaches_promotes_and_refuses_a_second_connection(tmp_pat
     # (so eviction, which skips attached hosts, can't tear it down mid-connect), and
     # returns None for a host that is missing or already attached elsewhere.
     manager = _manager(echo_agent, tmp_path)
-    host = await manager.create(sim="demo")
+    host = await manager.create()
     sid = host.session_id
 
     first = await manager.acquire(sid)
@@ -2429,18 +2756,13 @@ async def test_concurrent_resumes_of_one_session_start_one_kernel(tmp_path: Path
     async def host_factory(*, session_id, **_kwargs) -> SessionHost:
         started.append(session_id)
         await gate.wait()
-        session = Session.create(
-            julia=FakeJulia(),
-            simulator=make_fake_adapter(tmp_path),
-            session_id=session_id,
-            state_root=tmp_path,
-        )
+        session = Session.create(julia=FakeJulia(), session_id=session_id, state_root=tmp_path)
         return SessionHost(session=session, agent=echo_agent())
 
     manager = SessionManager(host_factory=host_factory)
     sid = default_session_id()
-    first = asyncio.create_task(manager.resume(sid, sim="demo"))
-    second = asyncio.create_task(manager.resume(sid, sim="demo"))
+    first = asyncio.create_task(manager.resume(sid))
+    second = asyncio.create_task(manager.resume(sid))
     await asyncio.sleep(0)
     gate.set()
     a, b = await asyncio.gather(first, second)
@@ -2454,7 +2776,7 @@ async def test_close_require_idle_refuses_an_attached_session(tmp_path: Path) ->
     # A delete must not tear a kernel down under a live connection: with require_idle
     # the check and the pop are one atomic step, raising rather than closing.
     manager = _manager(echo_agent, tmp_path)
-    host = await manager.create(sim="demo")
+    host = await manager.create()
     sid = host.session_id
     host.attach()
     with pytest.raises(SessionBusyError):
@@ -2469,7 +2791,7 @@ def test_respond_decision_without_message_sends_an_empty_message(tmp_path: Path)
     # reject), so the server must always include it. A respond with no text resolves
     # the turn and the resume decision carries message="" rather than omitting it.
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "demo"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "please run"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
@@ -2488,7 +2810,7 @@ def test_resume_reattaches_to_a_live_idle_session(tmp_path: Path) -> None:
     # state survives — and the response says the kernel was not restarted.
     manager = _manager(echo_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         before = manager.get(sid)
         resp = client.post(f"/sessions/{sid}/resume", json={})
         assert resp.status_code == 200
@@ -2524,9 +2846,7 @@ def test_readiness_probe_never_reaches_the_plot_server(tmp_path: Path) -> None:
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
 
     # Nothing serving live plots for this session yet.
     assert client.head(f"/live/{sid}/viz/anything").status_code == 404
@@ -2555,9 +2875,7 @@ def test_readiness_probe_reports_an_unreachable_plot_server(tmp_path: Path) -> N
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
 
     with socket.socket() as probe:  # a port nothing is listening on
         probe.bind(("127.0.0.1", 0))
@@ -2570,7 +2888,7 @@ def test_readiness_probe_reports_an_unreachable_plot_server(tmp_path: Path) -> N
 def test_set_model_refused_while_approval_pending(tmp_path: Path) -> None:
     """Switching models would rebuild the agent out from under a paused approval."""
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "run it"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
@@ -2599,7 +2917,7 @@ def test_the_conversation_is_left_alone_while_approval_pending(
     """Compacting, or noting a regenerated plot, would drop the paused call and
     the decision about to be given for it. The card stays answerable instead."""
     with _client(interrupt_agent, tmp_path) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "run it"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
@@ -2617,14 +2935,16 @@ def test_set_approval_auto_resolves_a_pending_interrupt(tmp_path: Path) -> None:
     """Switching to auto mode resumes an approval that is now a foregone conclusion."""
     manager = _manager(interrupt_agent, tmp_path)
     with TestClient(create_app(manager)) as client:
-        sid = client.post("/sessions", json={"sim": "jutuldarcy"}).json()["session_id"]
+        sid = client.post("/sessions", json={}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "prompt", "text": "run it"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
             ws.send_json({"type": "command", "command": "set_approval", "arg": "auto"})
             events = _drain_turn(ws)
-    # The page is told its card is answered before the turn's own messages come.
-    assert events[0] == {"type": "interrupt_resolved"}
+    # The page is told the mode it is in, and that its card is answered, before
+    # the turn's own messages come.
+    assert events[0] == {"type": "approval_mode", "mode": "auto"}
+    assert events[1] == {"type": "interrupt_resolved"}
     assert events[-1]["type"] == "turn_end"
     assert events[-1]["text"] == "approval handled"
 
@@ -2676,9 +2996,7 @@ def test_proxied_plot_socket_does_not_keepalive_the_plot_server(
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
     manager.get(sid).session.web_plot_port = 9999  # never dialled for real
 
     with client.websocket_connect(f"/live/{sid}/9e53-4780-81c6"):
@@ -2714,9 +3032,7 @@ def test_dead_plot_server_refuses_the_handshake(tmp_path: Path) -> None:
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
     with socket.socket() as probe:  # a port nothing is listening on
         probe.bind(("127.0.0.1", 0))
         dead_port = probe.getsockname()[1]
@@ -2733,7 +3049,7 @@ def test_upstream_handshake_error_is_a_refusal_not_a_traceback(
     refused handshake, not an unhandled exception.
 
     Bonito answers a WS upgrade for a route that no longer exists (one removed by
-    close_plots while a browser still held its tab) with a plain HTTP response;
+    close_julia_plots while a browser still held its tab) with a plain HTTP response;
     the client library surfaces that as InvalidHandshake, which is not an OSError.
     Unhandled, every such reconnect attempt prints a full ASGI traceback.
     """
@@ -2749,9 +3065,7 @@ def test_upstream_handshake_error_is_a_refusal_not_a_traceback(
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
     manager.get(sid).session.web_plot_port = 9999  # never dialled for real
 
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(f"/live/{sid}/viz/plot"):
@@ -2802,9 +3116,7 @@ def test_closing_a_vanished_client_does_not_raise(
     manager = _manager(echo_agent, tmp_path)
     app = create_app(manager)
     client = TestClient(app)
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
     manager.get(sid).session.web_plot_port = 9999  # dial is monkeypatched
 
     # One connect, then the client vanishes; the close frame then hits a dead
@@ -2862,9 +3174,7 @@ def test_live_plot_get_waits_out_a_busy_julia(
 
     manager = _manager(echo_agent, tmp_path)
     client = TestClient(create_app(manager))
-    sid = client.post("/sessions", json={"sim": "demo", "model": "ollama:qwen3"}).json()[
-        "session_id"
-    ]
+    sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
     manager.get(sid).session.web_plot_port = 9999  # request is faked
 
     assert client.get(f"/live/{sid}/viz/plot").status_code == 200
@@ -2957,6 +3267,17 @@ async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -
     assert later.sent[0]["warming"] is False
 
 
+async def test_a_page_hears_when_a_plugin_change_that_waited_is_applied(tmp_path: Path) -> None:
+    # Applied once a stopped turn has ended, no request or turn end says so.
+    from makker.interfaces.server.stream import _stream_of
+
+    st, _ws, _session = _plot_state(tmp_path)
+    stream = _stream_of(st._host)  # the stream the session's first connection makes
+    stream._ws = ws = _FakeWS()
+    await st._host.on_plugins_applied()
+    assert ws.sent == [{"type": "plugins_changed"}]
+
+
 async def test_a_reattached_socket_can_stop_the_turn_but_not_start_another(
     tmp_path: Path,
 ) -> None:
@@ -2972,10 +3293,11 @@ async def test_a_reattached_socket_can_stop_the_turn_but_not_start_another(
             finished.set()
 
     st._host.drive_turn = slow  # type: ignore[assignment]
+    assert not st.working
     await st._start_prompt("first")
     await started.wait()
     st.detach(first_ws)  # the user switched away; the turn runs on
-    assert st._host.busy
+    assert st._host.busy and st.working and not st.waiting
 
     second_ws = _FakeWS()
     await st.attach(second_ws)
@@ -2986,7 +3308,7 @@ async def test_a_reattached_socket_can_stop_the_turn_but_not_start_another(
     await st.cancel_turn()
     assert finished.is_set()
     assert second_ws.sent[-1]["cancelled"] is True
-    assert not st._host.busy
+    assert not st._host.busy and not st.working
     assert not [m for m in first_ws.sent if m.get("cancelled")]
 
 
@@ -3053,3 +3375,216 @@ async def test_a_socket_attaching_mid_turn_sees_all_of_it(tmp_path: Path) -> Non
     st.detach(second_ws)
     await st.attach(third_ws)
     assert third_ws.sent[0]["busy"] is False and third_ws.sent[0]["turn"] == []
+
+
+# --- renaming, stopping and deleting sessions -------------------------------
+
+
+def _recorded(session_id: str, prompt: str = "hello") -> Path:
+    """A past session's record where the routes look for one; returns its folder."""
+    from makker.session import sessions_root
+    from makker.trace import TraceLog
+
+    state_dir = sessions_root() / session_id
+    state_dir.mkdir(parents=True)
+    with TraceLog(state_dir / "trace.sqlite") as log:
+        log.append("session_start", {"session_id": session_id, "simulator": "demo"})
+        log.append("message_user", {"content": prompt})
+    return state_dir
+
+
+def test_a_past_session_is_renamed_where_listings_and_transcripts_read_it(
+    tmp_path: Path,
+) -> None:
+    from makker.session import read_session_title
+    from makker.trace import TraceLog
+
+    sid = "2026-06-20-1835-aaaa"
+    state_dir = _recorded(sid)
+    with _client(echo_agent, tmp_path) as client:
+        renamed = client.patch(f"/sessions/history/{sid}", json={"title": "  Two\n wells  "})
+        assert renamed.json() == {"title": "Two wells"}
+        listed = {s["id"]: s for s in client.get("/sessions/history").json()["sessions"]}
+        assert listed[sid]["title"] == "Two wells"
+
+        assert client.patch(f"/sessions/history/{sid}", json={"title": " "}).status_code == 400
+        missing = client.patch("/sessions/history/2026-01-01-0000-none", json={"title": "x"})
+        assert missing.status_code == 404
+
+    assert read_session_title(state_dir) == "Two wells"
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
+        assert log.iter_events()[-1].payload == {"session_id": sid, "title": "Two wells"}
+
+
+async def test_a_title_given_by_hand_outlives_the_generated_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        host = manager.get(sid)
+        assert host is not None
+
+        async def generated(_model: Any, _conversation: str) -> str:
+            # The user renames the chat while the model is still thinking of a title.
+            client.patch(f"/sessions/history/{sid}", json={"title": "Mine"})
+            return "Generated"
+
+        monkeypatch.setattr("makker.agent.titling.generate_session_title", generated)
+        await host._retitle("User: hi", None)
+        assert host.session.title == "Mine"
+        # And no title is generated for a chat that already has one by hand.
+        assert host.titled and host.maybe_title() is None
+
+
+async def test_stopping_a_session_cancels_its_turn_and_keeps_its_record(tmp_path: Path) -> None:
+    manager = _manager(echo_agent, tmp_path)
+    try:
+        host = await manager.create()
+        sid, state_dir = host.session_id, host.session.state_dir
+        turn = asyncio.create_task(asyncio.sleep(60))
+        assert host.claim_turn(turn)
+
+        # Open in another window: left alone, its turn still running.
+        host.attach()
+        with pytest.raises(SessionBusyError):
+            await manager.stop(sid, grace=0.1)
+        assert not turn.done()
+
+        # Changing its plugins: said so, not that it is open elsewhere.
+        host.detach()
+        host._rebuilding = True
+        with pytest.raises(SessionBusyError) as refused:
+            await manager.stop(sid)
+        assert busy_detail(refused.value).startswith("This session is changing its plugins")
+        host._rebuilding = False
+
+        turn = asyncio.create_task(asyncio.sleep(60))
+        assert host.claim_turn(turn)
+        assert await manager.stop(sid) is True
+        assert turn.cancelled()
+        assert sid not in manager.list_ids()
+        assert (state_dir / "trace.sqlite").exists()
+        assert await manager.stop(sid) is False  # no longer live
+    finally:
+        await manager.aclose()
+
+
+def test_stop_over_http_closes_the_session_and_leaves_it_resumable(tmp_path: Path) -> None:
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        state_dir = manager.get(sid).session.state_dir
+        assert client.delete(f"/sessions/{sid}?force=true").json() == {"ok": True}
+        assert manager.get(sid) is None and state_dir.is_dir()
+        assert client.delete(f"/sessions/{sid}?force=true").status_code == 404
+
+
+def test_deleting_a_session_removes_its_record_and_leaves_its_output(tmp_path: Path) -> None:
+    from makker.session import read_last_session, write_last_session
+
+    past = "2026-06-20-1835-aaaa"
+    past_dir = _recorded(past)
+    write_last_session(past)
+
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        # A live one is closed first.
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        session = manager.get(sid).session
+        kept = session.output_dir / "result.txt"
+        kept.write_text("42", encoding="utf-8")
+        assert session.output_dir != session.state_dir
+
+        assert client.delete(f"/sessions/history/{sid}").json() == {"ok": True}
+        assert manager.get(sid) is None
+        assert not session.state_dir.exists()
+        assert kept.read_text(encoding="utf-8") == "42"
+
+        # A past one goes too, with the pointer that named it as the last used.
+        assert client.delete(f"/sessions/history/{past}").json() == {"ok": True}
+        assert not past_dir.exists() and read_last_session() is None
+        assert past not in {s["id"] for s in client.get("/sessions/history").json()["sessions"]}
+
+        assert client.delete(f"/sessions/history/{past}").status_code == 404
+        assert client.delete("/sessions/history/..%2F..").status_code == 404
+
+
+async def test_the_user_can_restart_a_repl_between_turns_and_the_agent_is_told(
+    tmp_path: Path,
+) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    resets: list[str] = []
+
+    async def reset() -> None:
+        resets.append("julia")
+
+    st._host.session.julia = SimpleNamespace(kernel=object(), reset=reset)
+    st._host.session.python = SimpleNamespace(kernel=None)
+    await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
+    await st._handle_command({"type": "command", "command": "restart_repl", "arg": "python"})
+    notes = [m["text"] for m in ws.sent if m["type"] == "notice"]
+    assert notes == [
+        "Julia restarted. The agent is told at its next turn.",
+        "Python is not running in this session.",
+    ]
+    assert resets == ["julia"]
+    # Once, at the start of the agent's next turn.
+    assert "The user restarted Julia between turns" in (st._host._news() or "")
+    assert st._host._news() is None
+
+
+async def test_a_repl_that_runs_a_call_that_became_a_job_is_not_restarted(
+    tmp_path: Path,
+) -> None:
+    from makker.jobs.manager import Jobs, StillRunning
+
+    st, ws, _session = _plot_state(tmp_path)
+    resets: list[str] = []
+
+    async def reset() -> None:
+        resets.append("julia")
+
+    st._host.session.julia = SimpleNamespace(kernel=object(), reset=reset)
+    jobs = st._host.session.jobs = Jobs(tmp_path, session_id="s", eval_wait=0.01)
+    release = asyncio.Event()
+
+    async def simulation(_sink) -> str:
+        await release.wait()
+        return "done"
+
+    # The turn has ended; the call goes on as a job.
+    with pytest.raises(StillRunning):
+        await jobs.run_eval("run_julia", simulation)
+    try:
+        await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
+        # A note, not an error the page offers to retry.
+        [note] = [m["text"] for m in ws.sent if m["type"] == "notice"]
+        assert note.startswith("Julia is still running eval-1 (") and "a restart would end" in note
+        assert not [m for m in ws.sent if m["type"] == "error"]
+        assert resets == []
+    finally:
+        release.set()
+    assert await jobs.attend("eval-1", timeout=5) == "done"
+    await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
+    assert resets == ["julia"]
+
+
+async def test_a_replot_or_a_command_while_the_agent_is_rebuilt_is_refused_with_a_word(
+    tmp_path: Path,
+) -> None:
+    # The host would not let them start, and a page that waits for their end
+    # (a regenerate's spinner, a popup window) would wait for good.
+    from makker.session_host import CHANGING
+
+    st, ws, _session = _plot_state(tmp_path)
+    st._host._rebuilding = True
+    try:
+        await st._start_replot({"record": "artifacts/res.png"})
+        await st._start_replot({"record": "artifacts/res.png", "target": "popout"})
+        await st._handle_command({"type": "command", "command": "compact", "arg": ""})
+    finally:
+        st._host._rebuilding = False
+    assert st._turn is None
+    sent = [(m["type"], m.get("message") or m.get("error")) for m in ws.sent]
+    assert sent == [("error", CHANGING), ("popout_ready", CHANGING), ("error", CHANGING)]

@@ -24,15 +24,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from makker.paths import state_home
+from makker.paths import state_home, write_json
 
 USER_FILE = "mcp.json"
 PROJECT_FILE = ".mcp.json"
 
-# Where an entry came from. An extension folder will add ``extension:<name>``.
+# Where an entry came from. A plugin folder will add ``plugin:<name>``.
 ORIGIN_USER = "user"
 ORIGIN_PROJECT = "project"
 ORIGIN_LAUNCH = "launch"
+ORIGIN_PLUGIN = "plugin"  # brought by a plugin the user put in place
 
 # A server's state once a session has tried it.
 CONNECTED = "connected"
@@ -68,7 +69,7 @@ class ServerEntry:
     origin: str = ORIGIN_USER
     path: Path | None = None
     enabled: bool = True
-    # Variables only this entry sees, such as the folder an extension lives in.
+    # Variables only this entry sees, such as the folder a plugin lives in.
     variables: Mapping[str, str] = field(default_factory=dict)
     # False for a folder's server the user has not agreed to (see ``makker.trust``).
     trusted: bool = True
@@ -79,8 +80,9 @@ class ServerEntry:
 
     @property
     def digest(self) -> str:
-        """A hash of the entry, so a trust answer covers this command and no other."""
-        return entry_digest(self.config)
+        """A hash of the entry, so a trust answer covers this command and no other:
+        with the folders its variables name, as ``${PLUGIN_ROOT}``."""
+        return entry_digest(self.config, self.variables)
 
 
 @dataclass(frozen=True)
@@ -138,7 +140,7 @@ def held_back(entry: ServerEntry) -> ServerStatus | None:
     if not entry.enabled:
         return replace(status, state=OFF)
     if not entry.trusted:
-        detail = f"this folder's .mcp.json starts it; `makker mcp trust {entry.name}`"
+        detail = f"this folder brings it; `makker mcp trust {entry.name}`"
         return replace(status, state=NOT_TRUSTED, detail=detail)
     if problems := entry_problems(entry.config):
         return replace(status, detail="; ".join(problems))
@@ -248,9 +250,7 @@ def _write_servers(path: Path, servers: Mapping[str, Mapping[str, Any]]) -> None
             data = loaded
     data["mcpServers"] = dict(servers)
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".tmp")
-    partial.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(partial, path)
+    write_json(path, data, indent=2)
 
 
 def disabled_servers() -> frozenset[str]:
@@ -264,18 +264,21 @@ def load_servers(
     *,
     launch: Sequence[Path] = (),
     project: bool = True,
-    extra: Iterable[ServerEntry] = (),
+    extra: Iterable[ServerEntry] | None = None,
     problems: list[str] | None = None,
 ) -> list[ServerEntry]:
     """Every configured server, merged by name, each saying where it came from.
 
-    ``project=False`` leaves the folder's ``.mcp.json`` out. ``extra`` entries (an
-    extension's servers) come after the user file and before the folder's.
+    ``project=False`` leaves out what the folder brings: its ``.mcp.json`` and
+    the servers of its plugins. ``extra`` entries stand in for the plugins'
+    servers, which come after the user file and before the folder's ``.mcp.json``.
     Raises ``McpConfigError`` for a file that cannot be read, or, given
     ``problems``, adds why to it and goes on without that file. An entry that is
     malformed is still listed, and fails when it is started.
     """
     off = disabled_servers()
+    if extra is None:
+        extra = _plugin_servers(workspace) if project else ()
     merged: dict[str, ServerEntry] = {}
 
     def take(path: Path, origin: str) -> None:
@@ -320,6 +323,16 @@ def serves_makker(config: Mapping[str, Any]) -> bool:
         and isinstance(args, list)
         and args[:1] == ["mcp"]
     )
+
+
+def _plugin_servers(workspace: Path) -> list[ServerEntry]:
+    from makker.plugins.folder import project_plugins, server_entries
+
+    return [
+        entry
+        for folder in project_plugins(workspace).folders
+        for entry in server_entries(folder, workspace)
+    ]
 
 
 def trust_item(name: str) -> str:
@@ -473,8 +486,9 @@ def tool_filter(config: Mapping[str, Any]) -> Callable[[str], bool]:
     return set(tools).__contains__
 
 
-def entry_digest(config: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+def entry_digest(config: Mapping[str, Any], variables: Mapping[str, str] | None = None) -> str:
+    hashed = [config, variables] if variables else config
+    return hashlib.sha256(json.dumps(hashed, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class UnsetVariable(McpConfigError):

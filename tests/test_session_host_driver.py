@@ -6,15 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from makker.lab.fakes import FakeJulia, echo_agent, interrupt_agent, make_fake_adapter
+from makker.lab.fakes import FakeJulia, echo_agent, interrupt_agent
 from makker.session import Session
 from makker.session_host import SessionHost
 
 
 def _host(agent, tmp_path: Path, *, approval_mode: str = "ask") -> SessionHost:
-    session = Session.create(
-        julia=FakeJulia(), simulator=make_fake_adapter(tmp_path), state_root=tmp_path
-    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     return SessionHost(
         session=session,
         agent=agent,
