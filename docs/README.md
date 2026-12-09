@@ -102,7 +102,7 @@ forming." No plugin needed.</figcaption>
 ## What it comes with
 
 <p class="mk-logos">
-  <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="images/logos/jutuldarcy.png" alt="JutulDarcy"></a>
+  <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="images/logos/jutuldarcy.png#only-light" alt="JutulDarcy"><img src="images/logos/jutuldarcy-dark.png#only-dark" alt="JutulDarcy"></a>
   <a href="https://opm-project.org"><img src="images/logos/opm-light.png#only-light" alt="OPM Flow"><img src="images/logos/opm-dark.png#only-dark" alt="OPM Flow"></a>
   <a href="https://github.com/BattMoTeam/BattMo.jl"><img src="images/logos/battmo-light.png#only-light" alt="BattMo"><img src="images/logos/battmo-dark.png#only-dark" alt="BattMo"></a>
   <a href="https://github.com/sintefmath/Fimbul.jl"><img src="images/logos/fimbul-light.png#only-light" alt="Fimbul"><img src="images/logos/fimbul-dark.png#only-dark" alt="Fimbul"></a>

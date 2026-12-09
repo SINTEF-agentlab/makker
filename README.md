@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://pypi.org/project/makker/"><img src="https://img.shields.io/pypi/v/makker.svg" alt="PyPI"></a>
   <a href="https://github.com/SINTEF-agentlab/makker/actions/workflows/ci.yml"><img src="https://github.com/SINTEF-agentlab/makker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://sintef-agentlab.github.io/makker/"><img src="https://img.shields.io/badge/docs-website-0f4c5c" alt="Documentation"></a>
+  <a href="https://sintef-agentlab.github.io/makker/"><img src="https://img.shields.io/badge/docs-website-003c65" alt="Documentation"></a>
   <a href="https://github.com/SINTEF-agentlab/makker/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
@@ -100,7 +100,7 @@ model in the middle of a session.
 ## What it comes with
 
 <p align="center">
-  <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="https://sintef-agentlab.github.io/makker/images/logos/jutuldarcy.png" alt="JutulDarcy" width="168"></a>
+  <a href="https://github.com/sintefmath/JutulDarcy.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/jutuldarcy-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/jutuldarcy.png" alt="JutulDarcy" width="168"></picture></a>
   <a href="https://opm-project.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/opm-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/opm-light.png" alt="OPM Flow" width="168"></picture></a>
   <a href="https://github.com/BattMoTeam/BattMo.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/battmo-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/battmo-light.png" alt="BattMo" width="168"></picture></a>
   <a href="https://github.com/sintefmath/Fimbul.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/fimbul-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/fimbul-light.png" alt="Fimbul" width="168"></picture></a>
