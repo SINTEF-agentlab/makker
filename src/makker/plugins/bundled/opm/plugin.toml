@@ -20,7 +20,7 @@ example_prompts = [
 [[executable]]
 name = "flow"
 env = "OPM_FLOW"
-hint = "install a current OPM Flow release (opm-project.org), or point at a build with `makker plugins set flow <path>`"
+hint = "install a current OPM Flow release (github.com/OPM/opm-simulators), or point at a build with `makker plugins set flow <path>`"
 
 [[executable]]
 name = "mpirun"
