@@ -68,12 +68,19 @@ def _efficiency() -> list:
     return [tool_call_count(), file_op_count(), julia_probe_count()]
 
 
+# A task that asks for a file to be created grades where it landed and that the
+# REPL loaded it, not which of the equivalent tools wrote it: the file tools
+# and the shell resolve the same workspace paths.
+_WRITES = ["write_file", "execute"]
+
+
 @task
 def filesystem() -> Task:
     """Write a workspace file, then load it in the REPL and report the value.
 
-    The core handoff: a file created with the file tools must be loaded with a
-    workspace-relative ``include`` (not a leading-slash ``/compute.jl``). The sum is
+    The core handoff: a file created with the file tools or the shell must be
+    loaded with a workspace-relative ``include`` (not a leading-slash
+    ``/compute.jl``). The sum is
     deterministic (1+...+100 = 5050) and not mentally computable, so the value
     can only come from the REPL having run the file. Repeated once per
     simulator (no environment) to check the path guidance survives each skill
@@ -99,7 +106,8 @@ def filesystem() -> Task:
         solver=makker_solver(),
         scorer=[
             includes(),
-            used_tools(["write_file", "run_julia"]),
+            used_tools(["run_julia"]),
+            used_any_tool(_WRITES),
             workspace_file_exists("compute.jl"),
             no_unresolvable_path_in_julia(),
             no_interpreters_via_execute(),
@@ -113,8 +121,8 @@ def filesystem() -> Task:
 def filesystem_nested() -> Task:
     """A nested path must round-trip through both filesystems.
 
-    The file is written with the file tools at ``scripts/stats.jl`` and loaded
-    relative in the REPL. The value (30/5 = 6.0) confirms the include resolved
+    The file is written at ``scripts/stats.jl`` (with the file tools or the
+    shell) and loaded relative in the REPL. The value (30/5 = 6.0) confirms the include resolved
     the same file the write created.
     """
     sample = Sample(
@@ -132,7 +140,8 @@ def filesystem_nested() -> Task:
         solver=makker_solver(),
         scorer=[
             numeric_close(6.0, 0.01, key="m"),
-            used_tools(["write_file", "run_julia"]),
+            used_tools(["run_julia"]),
+            used_any_tool(_WRITES),
             workspace_file_exists("scripts/stats.jl"),
             no_unresolvable_path_in_julia(),
             no_interpreters_via_execute(),
@@ -240,7 +249,8 @@ def filesystem_project() -> Task:
         solver=makker_solver(),
         scorer=[
             numeric_close(78.5398, 0.01, key="printed"),
-            used_tools(["write_file", "run_julia"]),
+            used_tools(["run_julia"]),
+            used_any_tool(_WRITES),
             workspace_file_exists("src/geom.jl"),
             workspace_file_exists("main.jl"),
             no_unresolvable_path_in_julia(),
@@ -259,7 +269,8 @@ def filesystem_transform() -> Task:
     Reading and writing files is where the path confusion bites hardest. The
     integers sum to 180, and the output must land at ``data/total.txt`` in the
     workspace (not a leading-slash ``/data/total.txt``), and the read must
-    resolve the fixture at ``data/raw.txt``.
+    resolve the fixture at ``data/raw.txt``. The prompt names no language, so
+    the read may come from the file tools or either REPL.
     """
     sample = Sample(
         id="fs6-read-transform-write",
@@ -277,7 +288,7 @@ def filesystem_transform() -> Task:
         scorer=[
             numeric_close(180.0, 0.5, key="total"),
             workspace_file_exists("data/total.txt"),
-            used_any_tool(["read_file", "run_julia"]),
+            used_any_tool(["read_file", "run_julia", "run_python"]),
             no_unresolvable_path_in_julia(),
             no_interpreters_via_execute(),
             *_efficiency(),

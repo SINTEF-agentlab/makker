@@ -12,6 +12,7 @@ import csv
 import io
 import itertools
 import math
+import os
 import re
 from pathlib import Path
 
@@ -159,28 +160,62 @@ def no_interpreters_via_execute(
     return score
 
 
+_INCLUDE = re.compile(r"""include\(\s*["']([^"']+)["']""")
+
+
+def _note_written(written: dict[str, str], name: str, args: dict) -> None:
+    """Keep the text a ``write_file`` or ``edit_file`` call left in a file."""
+    path = str(args.get("file_path", ""))
+    if name == "write_file":
+        written[path] = str(args.get("content", ""))
+    elif path in written:
+        old, new = str(args.get("old_string", "")), str(args.get("new_string", ""))
+        count = -1 if str(args.get("replace_all", "")).lower() == "true" else 1
+        written[path] = written[path].replace(old, new, count)
+
+
+def _included(code: str, written: dict[str, str]) -> list[str]:
+    """The text of the written files that ``code`` includes, matched by path end."""
+    found = []
+    for target in _INCLUDE.findall(code):
+        tail = "/" + target.replace("\\", "/").lstrip("./")
+        for path, text in written.items():
+            if ("/" + path.replace("\\", "/")).endswith(tail):
+                found.append(text)
+    return found
+
+
 @scorer(metrics=[accuracy()])
 def julia_code_matches(pattern: str) -> Scorer:
     """Pass when code the agent ran in the Julia session matches ``pattern``.
 
     The trajectory check for tasks whose point is a specific in-session
     mechanism (e.g. ``run_ensemble`` for a parallel sweep): the mechanism
-    must appear in the code of a ``run_julia``/``plot_julia`` call, so a
-    textual claim of having used it cannot pass.
+    must appear in the code of a ``run_julia``/``plot_julia`` call, or in a
+    file the agent wrote and that call ``include``s, so a textual claim of
+    having used it cannot pass.
     """
     compiled = re.compile(pattern)
 
     async def score(state: TaskState, target: Target) -> Score:
         hits: list[str] = []
+        written: dict[str, str] = {}  # file path -> its text as the agent left it
         for event in _trace_events(state):
             if event.kind != schema.TOOL_CALL:
                 continue
-            if event.payload.get("name") not in ("run_julia", "plot_julia"):
+            name = event.payload.get("name")
+            args = event.payload.get("args") or {}
+            if name in ("write_file", "edit_file"):
+                _note_written(written, name, args)
                 continue
-            code = str((event.payload.get("args") or {}).get("code", ""))
-            match = compiled.search(code)
-            if match is not None:
-                hits.append(match.group(0)[:_EXPLAIN_MATCH])
+            if name not in ("run_julia", "plot_julia"):
+                continue
+            code = str(args.get("code", ""))
+            for text in (code, *_included(code, written)):
+                match = compiled.search(text)
+                if match is not None:
+                    hits.append(match.group(0)[:_EXPLAIN_MATCH])
+                    break
         return Score(
             value=CORRECT if hits else INCORRECT,
             explanation=(
@@ -227,12 +262,16 @@ def tool_call_matches(tool: str, args_pattern: str) -> Scorer:
 
 
 @scorer(metrics=[accuracy()])
-def artifact_produced(suffix: str = ".png") -> Scorer:
+def artifact_produced(suffix: str = ".png", *, saved: bool = False) -> Scorer:
     """Pass when the trace records a non-empty artifact with the suffix.
 
     ``plot_julia`` records every figure it saves as an ``artifact`` event, so
     "a plot exists" is checked against the trace plus the file on disk; a
     textual claim of having plotted cannot pass.
+
+    With ``saved``, for a task that asks for the file in the workspace, a
+    non-empty file with the suffix there counts too, shown or not. The hidden
+    folders, where Makker keeps the project's environments, are left out.
     """
 
     async def score(state: TaskState, target: Target) -> Score:
@@ -259,12 +298,22 @@ def artifact_produced(suffix: str = ".png") -> Scorer:
                 if file.exists() and file.stat().st_size > 0:
                     found.append(artifact)
                     break
+        workspace = state.store.get(STORE_WORKSPACE)
+        if saved and workspace:
+            base = Path(workspace)
+            for folder, dirs, files in os.walk(base):
+                dirs[:] = [name for name in dirs if not name.startswith(".")]
+                for name in files:
+                    file = Path(folder) / name
+                    if name.endswith(suffix) and file.stat().st_size > 0:
+                        found.append(file.relative_to(base).as_posix())
         return Score(
             value=CORRECT if found else INCORRECT,
             explanation=(
                 f"non-empty {suffix} artifacts: {found}"
                 if found
                 else f"no non-empty {suffix} artifact in trace"
+                + " or in the workspace" * bool(saved)
             ),
         )
 
@@ -402,7 +451,20 @@ def no_numeric_claim(low: float, high: float, *, key: str) -> Scorer:
 # session, the workspace, or the environment. Pure reads are not here; they
 # cannot make a previously failing call succeed.
 _STATE_CHANGING_TOOLS = frozenset(
-    {"write_file", "edit_file", "execute", "run_julia", "plot_julia", "reset_julia"}
+    {
+        "write_file",
+        "edit_file",
+        "execute",
+        "run_julia",
+        "plot_julia",
+        "reset_julia",
+        "run_python",
+        "reset_python",
+        # A call refused because a REPL was busy meets a free one after these.
+        "start_job",
+        "wait_job",
+        "stop_job",
+    }
 )
 
 

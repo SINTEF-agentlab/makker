@@ -110,7 +110,8 @@ answer check with at least one trace check (`eval/scorers.py`):
   the shell (the REPL exists for it, and the workspace backend refuses a plain
   `julia`). Tasks can widen the check to other interpreters.
 - `artifact_produced(".png")`: the trace records a plot artifact and the
-  file on disk is non-empty.
+  file on disk is non-empty. With `saved=True`, for a task that asks for the
+  file in the workspace, a non-empty file saved there counts too.
 - `typed_numbers_shown()`: every precise number the agent typed into a
   file was in an earlier tool output or user message, so none came from
   memory. It is the reviewer's check (see [session review](review.md)).

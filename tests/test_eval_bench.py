@@ -19,6 +19,7 @@ from makker.eval.runconfig import build_runconfig
 from makker.eval.scorers import (
     artifact_produced,
     avoided_tools,
+    julia_code_matches,
     no_interpreters_via_execute,
     used_tools,
 )
@@ -384,6 +385,42 @@ async def test_no_repeated_identical_calls_spots_stuck_loops(tmp_path: Path) -> 
     )
     assert (await no_repeated_identical_calls()(fixed_then_retry, Target(""))).value == "C"
 
+    # A plot refused because Julia was busy, retried after waiting as told.
+    plot = {"name": "plot_julia", "args": {"code": "lines(1:3)"}}
+    waited_then_retry = _state(
+        tmp_path / "d",
+        [
+            ("tool_call", {"id": "p1", **plot}),
+            ("tool_result", {"tool_call_id": "p1", "content": "ERROR: Julia is still running"}),
+            ("tool_call", {"id": "w", "name": "wait_job", "args": {"job_id": "eval-1"}}),
+            ("tool_call", {"id": "p2", **plot}),
+        ],
+    )
+    assert (await no_repeated_identical_calls()(waited_then_retry, Target(""))).value == "C"
+
+
+async def test_a_plot_task_that_names_no_tool_accepts_either_repl_and_a_saved_file(
+    tmp_path: Path,
+) -> None:
+    from makker.eval.tasks.plotting import plotting
+
+    task = plotting()
+
+    async def graded(events: list) -> set[str]:
+        (tmp_path / "trace.sqlite").unlink(missing_ok=True)
+        state = _state(tmp_path, events)
+        return {str((await scorer(state, Target(""))).value) for scorer in task.scorer}
+
+    python = ("tool_call", {"name": "run_python", "args": {"code": "plt.savefig('sin.png')"}})
+    # Nothing saved yet, or only Makker's own files in its hidden folder.
+    (tmp_path / ".makker" / "python-env").mkdir(parents=True)
+    (tmp_path / ".makker" / "python-env" / "icon.png").write_bytes(b"PNG")
+    assert await graded([python]) == {"C", "I"}
+    (tmp_path / "sin.png").write_bytes(b"PNG")
+    assert await graded([python]) == {"C"}
+    # A file written by the shell alone is not a plot made in a REPL.
+    assert "I" in await graded([("tool_call", {"name": "execute", "args": {"command": "x"}})])
+
 
 def test_suite_modules_expose_all_tasks_via_tasks_list() -> None:
     from makker.eval.tasks import battmo, jutuldarcy, mocca
@@ -632,3 +669,112 @@ async def test_filesystem_source_accepts_source_inspection_without_loading_julia
     )
     scores = [await scorer(state, Target(sample.target)) for scorer in task.scorer]
     assert all(score.value == "C" for score in scores)
+
+
+async def test_filesystem_write_tasks_accept_a_file_written_through_the_shell(
+    tmp_path: Path,
+) -> None:
+    from inspect_ai.model import ModelOutput
+
+    from makker.eval.tasks.filesystem import filesystem_nested
+
+    task = filesystem_nested()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "stats.jl").write_text("m = sum([2, 4, 6, 8, 10]) / 5\n")
+    command = "mkdir -p scripts && printf 'm = 6.0\\n' > scripts/stats.jl"
+    shell = ("tool_call", {"name": "execute", "args": {"command": command}})
+    repl = ("tool_call", {"name": "run_julia", "args": {"code": 'include("scripts/stats.jl")\nm'}})
+
+    async def graded(events: list) -> list[str]:
+        state = _state(tmp_path, events)
+        state.output = ModelOutput.from_content(model="test", content='ANSWER: {"m": 6.0}')
+        scores = [await scorer(state, Target("")) for scorer in task.scorer]
+        return [str(score.value) for score in scores if score.value in ("C", "I")]
+
+    assert set(await graded([shell, repl])) == {"C"}
+    # The file must still be loaded in the REPL.
+    (tmp_path / "trace.sqlite").unlink()
+    assert "I" in await graded([shell])
+
+
+async def test_tasks_that_name_no_language_accept_the_python_repl(tmp_path: Path) -> None:
+    from inspect_ai.model import ModelOutput
+
+    from makker.eval.tasks.filesystem import filesystem_transform
+    from makker.eval.tasks.usage import _MEAN_Y, usage_workspace
+
+    async def graded(task, events: list, answer: str) -> list[str]:
+        (tmp_path / "trace.sqlite").unlink(missing_ok=True)
+        state = _state(tmp_path, events)
+        state.output = ModelOutput.from_content(model="test", content=f"ANSWER: {answer}")
+        scores = [await scorer(state, Target("")) for scorer in task.scorer]
+        return [str(score.value) for score in scores if score.value in ("C", "I")]
+
+    python = ("tool_call", {"name": "run_python", "args": {"code": "import pandas"}})
+    shell = ("tool_call", {"name": "execute", "args": {"command": "ls"}})
+    mean = f'{{"mean_y": {round(_MEAN_Y, 4)}, "rows": 40}}'
+    assert set(await graded(usage_workspace(), [python], mean)) == {"C"}
+    assert "I" in await graded(usage_workspace(), [shell], mean)
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "total.txt").write_text("180\n")
+    assert set(await graded(filesystem_transform(), [python], '{"total": 180}')) == {"C"}
+    assert "I" in await graded(filesystem_transform(), [shell], '{"total": 180}')
+
+
+async def test_a_mechanism_in_a_script_the_session_includes_counts(tmp_path: Path) -> None:
+    sweep = julia_code_matches(r"run_ensemble\s*\(")
+    script = "/work/sweep.jl"
+    ran_script = _state(
+        tmp_path,
+        [
+            (
+                "tool_call",
+                {"name": "write_file", "args": {"file_path": script, "content": "x = 1"}},
+            ),
+            (
+                "tool_call",
+                {
+                    "name": "edit_file",
+                    "args": {
+                        "file_path": script,
+                        "old_string": "x = 1",
+                        "new_string": "r = run_ensemble(f, cases)",
+                        "replace_all": "False",
+                    },
+                },
+            ),
+            ("tool_call", {"name": "run_julia", "args": {"code": 'include("sweep.jl")'}}),
+        ],
+    )
+    assert (await sweep(ran_script, Target(""))).value == "C"
+
+    # Written but never included, or included but without the mechanism: no pass.
+    only_written = _state(
+        tmp_path / "b",
+        [
+            (
+                "tool_call",
+                {
+                    "name": "write_file",
+                    "args": {"file_path": script, "content": "run_ensemble(f, c)"},
+                },
+            ),
+            ("tool_call", {"name": "run_julia", "args": {"code": "1 + 1"}}),
+        ],
+    )
+    assert (await sweep(only_written, Target(""))).value == "I"
+    loop = _state(
+        tmp_path / "c",
+        [
+            (
+                "tool_call",
+                {
+                    "name": "write_file",
+                    "args": {"file_path": script, "content": "for c in cases end"},
+                },
+            ),
+            ("tool_call", {"name": "run_julia", "args": {"code": 'include("/work/sweep.jl")'}}),
+        ],
+    )
+    assert (await sweep(loop, Target(""))).value == "I"

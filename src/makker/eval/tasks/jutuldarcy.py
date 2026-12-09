@@ -22,6 +22,10 @@ from makker.eval.solver import load_eval_credentials, makker_solver
 
 load_eval_credentials()
 
+# A whole case takes many calls, and every call carries the tools: 2M was
+# tight once the jobs, Python and plugin tools came (about 2k tokens a call).
+_TOKENS = 3_000_000
+
 
 @task
 def jutuldarcy() -> Task:
@@ -57,7 +61,7 @@ def jutuldarcy() -> Task:
             no_interpreters_via_execute(),
         ],
         time_limit=2400,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=80,
     )
 
@@ -98,7 +102,7 @@ def jutuldarcy_rate_change() -> Task:
             no_repeated_identical_calls(),
         ],
         time_limit=3000,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=100,
     )
 
@@ -149,7 +153,7 @@ def jutuldarcy_unit_conversion() -> Task:
             no_interpreters_via_execute(),
         ],
         time_limit=2400,
-        token_limit=2_000_000,
+        token_limit=_TOKENS,
         message_limit=120,
     )
 

@@ -21,6 +21,7 @@ from makker.eval.scorers import (
     no_repeated_identical_calls,
     numeric_answer,
     numeric_close,
+    used_any_tool,
     used_tools,
 )
 from makker.eval.solver import load_eval_credentials, makker_solver
@@ -115,7 +116,8 @@ _MEAN_Y = sum(y for _, y in _ROWS) / len(_ROWS)
 
 @task
 def usage_workspace() -> Task:
-    # Workspace-data roundtrip through the kernel, no simulator needed.
+    # Workspace-data roundtrip through a REPL, no simulator needed: the prompt
+    # names no language, so either REPL computes it.
     sample = Sample(
         id="use-csv-mean",
         input=(
@@ -137,7 +139,7 @@ def usage_workspace() -> Task:
         scorer=[
             numeric_close(round(_MEAN_Y, 4), 0.001, key="mean_y"),
             numeric_close(40, 0.5, key="rows"),
-            used_tools(["run_julia"]),
+            used_any_tool(["run_julia", "run_python"]),
             no_interpreters_via_execute(),
         ],
         time_limit=900,

@@ -79,7 +79,11 @@ def _skill_hashes(sources: Sequence[tuple[str, str]]) -> dict[str, str]:
 # listing), the Mocca honesty task is gone (models fetched unreleased Mocca code
 # that has the cycle it asked for), and the plotting task fails a plot made
 # without returning its image.
-EVAL_VERSION = 3
+# 4: tasks run on plugins (OPM Flow and no-simulator tasks added); a task that names no
+# language accepts the Python REPL; the filesystem write tasks accept a file written
+# through the shell; the headless plot is graded by its picture; the JutulDarcy tasks
+# get 3M tokens; a mechanism check reads a script the Julia session includes.
+EVAL_VERSION = 4
 
 
 def _julia_packages(julia_project: Path | None) -> dict[str, str | None]:

@@ -40,9 +40,9 @@ from makker.paths import state_home
 # model has no metered cost, so it is priced against a hosted reference (OpenRouter)
 # to keep the cost column comparable. Update deliberately when providers reprice, and
 # bump PRICES_AS_OF with it.
-PRICES_AS_OF = "2026-12-01"
+PRICES_AS_OF = "2026-12-08"
 PRICES: dict[str, dict[str, float]] = {
-    # OpenRouter's list prices on 2026-12-01.
+    # OpenRouter's list prices, the same on 2026-12-01 and 2026-12-08.
     "gpt-6-luna": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "gpt-6.2-sol": {"input": 2.00, "output": 10.00, "cache_read": 0.10, "cache_write": 2.50},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
@@ -50,6 +50,9 @@ PRICES: dict[str, dict[str, float]] = {
     "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cache_read": 0.075, "cache_write": 0.0},
     "kimi-k3.1-pro": {"input": 0.253, "output": 8.80, "cache_read": 0.18, "cache_write": 0.0},
     "qwen4-max": {"input": 1.425, "output": 4.275, "cache_read": 0.071, "cache_write": 0.0},
+    "minimax-m4": {"input": 0.80, "output": 3.10, "cache_read": 0.05, "cache_write": 0.0},
+    # Self-hosted via Ollama, priced against OpenRouter's qwen/qwen4-35b-a3b.
+    "qwen4:35b-a3b": {"input": 0.06, "output": 0.36, "cache_read": 0.06, "cache_write": 0.0},
     # Self-hosted via Ollama, priced against OpenRouter's qwen/qwen3.8-27b.
     "qwen3.8:27b": {"input": 0.06, "output": 1.96, "cache_read": 0.06, "cache_write": 0.0},
     # Prices as of 2026-06-15, for the models of the earlier snapshot.
