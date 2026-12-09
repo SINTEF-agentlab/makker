@@ -62,7 +62,8 @@ it runs:
   `/plugins remove <name>` change the list.
 
 A change is also the project's list from then on, so the folder's next session
-starts with it. A session you resume has the plugins it had. A change from
+starts with it. A plugin folder inside the project is listed by its path from
+there, so the project can be moved or shared with it. A session you resume has the plugins it had. A change from
 the web UI or the TUI waits for a turn in progress to end.
 
 A plugin with Julia packages, added to a session, is there in the same turn:

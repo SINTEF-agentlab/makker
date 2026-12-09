@@ -393,7 +393,14 @@ async def _headless_turn(host: Any, prompt: str) -> int:
             print(f"note: {said.removesuffix(CALL_WAITS)}", file=sys.stderr)
     # Through the host, as every front end's turn: it knows a turn runs, tells
     # the agent of jobs that ended, and does the end-of-turn duties.
-    result = await host.drive_turn(lambda: host.runner.run_prompt(prompt))
+    try:
+        result = await host.drive_turn(lambda: host.runner.run_prompt(prompt))
+    except Exception as exc:
+        # As the web UI ends a failed turn: what went wrong, not a traceback
+        # (a wrong API key is the common case). The trace has the rest.
+        print(f"error: {exc}", file=sys.stderr)
+        print(f"\n[session {session.session_id}]", file=sys.stderr)
+        return 1
     if result.interrupts:
         print(
             "error: this turn paused for approval, but headless mode can't prompt for it yet.\n"

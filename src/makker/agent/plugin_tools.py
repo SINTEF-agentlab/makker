@@ -93,7 +93,7 @@ def make_plugin_tools(session: Session) -> list[BaseTool]:
 
 
 def _can_be_added(workspace, entries: tuple[str, ...]) -> str:
-    offers = [offer for offer in listing.offers(workspace) if offer.name not in entries]
+    offers = [offer for offer in listing.offers(workspace, entries) if offer.name not in entries]
     if not offers:
         return "There is nothing more to add; a plugin folder can be added by its path."
     lines = [

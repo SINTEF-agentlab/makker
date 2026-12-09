@@ -518,3 +518,14 @@ async def test_changes_during_a_turn_share_one_watch_that_reads_no_state_while_i
     finally:
         host._driving = 0
         await host.aclose()
+
+
+def test_the_agent_is_not_offered_a_project_plugin_it_has_by_its_path(tmp_path: Path) -> None:
+    from makker.agent.plugin_tools import _can_be_added
+    from makker.plugins.folder import project_plugins_dir
+
+    folder = project_plugins_dir(tmp_path) / "tides"
+    folder.mkdir(parents=True)
+    (folder / "plugin.toml").write_text('name = "tides"\ntitle = "Tides"\n', encoding="utf-8")
+    assert "- tides:" in _can_be_added(tmp_path, ())
+    assert "- tides:" not in _can_be_added(tmp_path, (listing.entry_for(str(folder), tmp_path),))

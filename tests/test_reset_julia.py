@@ -84,6 +84,17 @@ async def test_run_julia_appends_pkg_update_hint_on_precompile_failure(tmp_path:
     assert err in out  # original error preserved
 
 
+async def test_run_julia_says_a_killed_compile_ran_out_of_memory(tmp_path: Path) -> None:
+    err = (
+        "ERROR: The following 1 package failed to precompile:\n\nBig\n"
+        'Failed to precompile Big [82210473] to "/depot/x" (ProcessSignaled(9)).'
+    )
+    julia = FakeJulia(eval_handler=lambda code: EvalResult(output="", error=err))
+    tool = make_run_julia_tool(_session(julia, tmp_path))
+    out = await _call(tool, "run_julia", code="using Big")
+    assert "memory runs out" in out and "Pkg.update()" not in out
+
+
 async def test_run_julia_appends_reset_hint_on_worker_module_desync(tmp_path: Path) -> None:
     err = (
         "On worker 1:\n"

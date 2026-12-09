@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api } from "./api";
+import { framePool } from "./canvas/framePool";
 import { Controller, preparePopoutDocument } from "./controller";
 import { createSessionStore } from "./store";
 
@@ -383,5 +384,51 @@ describe("session lifecycle", () => {
     expect(FakeSocket.all.map((s) => s.url)).toEqual([
       expect.stringContaining("/sessions/old/stream"),
     ]);
+  });
+});
+
+describe("live frames of a closed session", () => {
+  afterEach(() => {
+    framePool.clear();
+    vi.restoreAllMocks();
+  });
+
+  const entry = (id: string, live: boolean) => ({
+    id,
+    title: id,
+    started: "",
+    last_active: "",
+    plugins: [],
+    live,
+  });
+  const frame = (sessionId: string, viewId: string) => ({
+    sessionId,
+    viewId,
+    url: `/live/${sessionId}/${viewId}`,
+    title: viewId,
+    nonce: 0,
+  });
+
+  it("are let go when the chat list says the session is no longer live", async () => {
+    vi.spyOn(api, "history").mockResolvedValue([
+      entry("open", false),
+      entry("gone", false),
+      entry("kept", true),
+    ]);
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    const view = { id: "v", kind: "plot", title: "v", url: "/live/open/v", live: true, poster: "/p.png" };
+    store.setState({ sessionId: "open", views: { v: view } as never, viewOrder: ["v"] });
+    framePool.register(frame("open", "v"));
+    framePool.register(frame("gone", "w"));
+    framePool.register(frame("kept", "x"));
+
+    await controller.refreshHistory();
+
+    expect(framePool.viewsOf("gone")).toEqual([]);
+    expect(framePool.viewsOf("open")).toEqual([]);
+    expect(framePool.viewsOf("kept")).toEqual(["x"]);
+    // The open chat's view shows its poster instead.
+    expect(store.getState().views.v).toMatchObject({ live: false, url: "/p.png" });
   });
 });

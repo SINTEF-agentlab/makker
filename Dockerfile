@@ -20,6 +20,10 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 RUN curl -fsSL https://install.julialang.org | sh -s -- -y --default-channel 1.13
 ENV PATH="/root/.juliaup/bin:${PATH}"
 
+# A Python every dependency has wheels for: the newest one uv would pick can
+# lack some, which then have to be built.
+ENV UV_PYTHON=">=3.12,<3.15"
+
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project
@@ -35,5 +39,7 @@ RUN uv sync --locked
 ENV JULIA_DEPOT_PATH=/depot \
     XDG_DATA_HOME=/state
 
-ENTRYPOINT ["uv", "run", "makker"]
+# The installed program, not `uv run`: that finds Makker only when started in
+# /app, and a headless run works in a folder of its own (`-w /work`).
+ENTRYPOINT ["/app/.venv/bin/makker"]
 CMD ["eval", "--list"]

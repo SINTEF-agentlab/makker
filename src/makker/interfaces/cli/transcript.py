@@ -87,8 +87,12 @@ def run(args: argparse.Namespace) -> int:
         return 0
 
     out_path = Path(output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(content, encoding="utf-8")
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        print(f"error: could not write {out_path}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
     print(out_path)
 
     if args.format == "html" and args.bundle:

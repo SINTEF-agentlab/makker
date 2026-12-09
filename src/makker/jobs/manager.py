@@ -575,9 +575,12 @@ class Jobs:
         job_id = f"eval-{self._eval_count}"
 
         async def run() -> Reply:
+            # Under an eager task factory, as the TUI's loop (Textual) has, the
+            # task starts as it is made, before the job below holds it: let that
+            # come first.
+            await asyncio.sleep(0)
             return await evaluate(self._evals[job_id].write)
 
-        # Made before its task starts, which is no sooner than the next await.
         self._evals[job_id] = EvalJob(job_id, title, asyncio.ensure_future(run()))
         return await self.attend(job_id, on_output=on_output)
 

@@ -139,3 +139,14 @@ async def test_a_headless_turn_is_driven_by_the_host(monkeypatch, tmp_path, caps
     assert (
         said[0]["content"].startswith("[harness] Jobs that ended") and job.id in said[0]["content"]
     )
+
+
+async def test_a_headless_turn_that_fails_says_why_in_a_line(capsys) -> None:
+    async def refused(_factory):
+        raise RuntimeError("Error code: 401 - Incorrect API key provided")
+
+    session = SimpleNamespace(session_id="s1", adopt_title=lambda _: None)
+    host = SimpleNamespace(session=session, warmup_task=None, drive_turn=refused, runner=None)
+    assert await run_cmd._headless_turn(host, "go") == 1
+    _out, err = capsys.readouterr()
+    assert err == "error: Error code: 401 - Incorrect API key provided\n\n[session s1]\n"

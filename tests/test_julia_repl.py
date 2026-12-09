@@ -525,8 +525,8 @@ def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_
     made = prepared.Made(project, apart={"battmo": own})
 
     def on(chosen, env_dir):
-        julia = SimpleNamespace(chosen=chosen, env_dir=env_dir, made=made)
-        return [p.name for p in _reached([jutul, battmo], julia, project)]
+        julia = SimpleNamespace(chosen=chosen, made=made)
+        return [p.name for p in _reached([jutul, battmo], julia, project, env_dir)]
 
     assert on(None, project) == ["jutuldarcy"]
     assert on(study, study) == ["jutuldarcy"]
@@ -1851,3 +1851,22 @@ def test_an_upgrade_prepares_again_what_the_machine_had_and_this_makker_outgrew(
     assert not prepared.env_dir("battmo").exists()
     assert prepared.current(tmp_path, [_jutuldarcy()])
     assert prepared.followed(env) == "jutuldarcy"
+
+
+async def test_julia_starts_again_on_a_folder_of_the_agents_choice(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    configs: list[Any] = []
+    host = await _general_session(monkeypatch, tmp_path, FakeJulia(), configs=configs)
+    study = tmp_path / "study"
+    study.mkdir()
+    (study / "Project.toml").write_text('[deps]\nExample = "0"\n', encoding="utf-8")
+    try:
+        # As `reset_julia(environment="<folder>")` does, before Julia's first call
+        # and after it.
+        assert await host.session.julia.use(study) == study
+        await host.session.julia.use(None)
+        assert await host.session.julia.use(study) == study
+        assert [config.julia_project for config in configs][-1] == study
+    finally:
+        await host.aclose()

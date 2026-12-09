@@ -61,8 +61,13 @@ def _list(workspace: Path) -> int:
         print(f"{folder.name}  {folder.description or folder.label}  [{origin}]")
         for need in plugin_folder.requirements(folder, workspace, config.executables, julia=julia):
             print(f"    {need.line()}")
-        for name in folder.servers:
-            print(f"    MCP server {name}")
+        for server in plugin_folder.server_entries(folder, workspace):
+            held = (
+                ""
+                if server.trusted
+                else f" (started once the user agrees: `makker plugins trust {folder.name}`)"
+            )
+            print(f"    MCP server {server.name}{held}")
         if folder.unused:
             print(f"    not used by Makker: {', '.join(folder.unused)}")
     for problem in loaded.problems:

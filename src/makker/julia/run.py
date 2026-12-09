@@ -95,7 +95,9 @@ def run_julia(
     if executable is None:
         raise JuliaRunError("`julia` is not on PATH")
     project_flag = [f"--project={project}"] if project is not None else []
-    argv = [executable, *project_flag, "--startup-file=no", *args]
+    # Captured output is read as text: no colour codes in it.
+    color = ["--color=no"] if capture else []
+    argv = [executable, *project_flag, "--startup-file=no", *color, *args]
     if display and should_wrap_xvfb():
         argv = [*_XVFB_RUN, *argv]
     try:

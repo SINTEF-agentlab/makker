@@ -16,7 +16,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from makker.julia import fetch, prepared, requirements
+from makker.julia import env_setup, fetch, prepared, requirements
 from makker.julia.env_setup import EnvSetupError
 from makker.julia.requirements import JuliaCheck, JuliaRequirementError, min_version_str
 from makker.paths import set_state_home
@@ -192,6 +192,19 @@ def _prepare_plugins(args: argparse.Namespace, plugins: list) -> int:
             flush=True,
         )
         prepared.prepare(plugin, force=args.force)
+        package = plugin.julia.package if plugin.julia is not None else ""
+        if failed := env_setup.uncompiled(env, [package] if package else []):
+            # A precompile goes on past a package that failed: say so, or the
+            # first session meets it with no word of why.
+            print(
+                f"\nwarning: {', '.join(failed)} could not be compiled here ({env}). "
+                "A session tries again when it first loads it.\n"
+                "         A compile that stops with no error of its own has usually "
+                "run out of memory.",
+                file=sys.stderr,
+            )
+            missing = True
+            continue
         left = prepared.base_left_out(env)
         without = f", without {', '.join(left)}, which {name} rules out" if left else ""
         print(f"\n{name}'s packages are prepared ({env}){without}.")

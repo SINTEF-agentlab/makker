@@ -37,11 +37,16 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], dict]]:
 def test_runs_the_resolved_julia_non_interactively(calls, tmp_path: Path) -> None:
     run_julia("-e", "1", project=tmp_path)
     [(argv, kwargs)] = calls
-    assert argv == ["/opt/julia", f"--project={tmp_path}", "--startup-file=no", "-e", "1"]
+    # Captured output is read as text, so without colour codes in it.
+    expected = ["/opt/julia", f"--project={tmp_path}", "--startup-file=no", "--color=no"]
+    assert argv == [*expected, "-e", "1"]
     assert kwargs["stdin"] is subprocess.DEVNULL
     assert kwargs["capture_output"] is True
     # Julia's output is UTF-8 on every system, not the locale's code page.
     assert (kwargs["encoding"], kwargs["errors"]) == ("utf-8", "replace")
+    # Streamed to the terminal, it keeps them.
+    run_julia("-e", "1", capture=False)
+    assert "--color=no" not in calls[1][0]
 
 
 def test_only_a_display_run_is_wrapped_in_xvfb(calls) -> None:

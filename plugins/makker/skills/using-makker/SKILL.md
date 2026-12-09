@@ -44,5 +44,5 @@ open page.
 ## When the tools are missing
 
 The server is the command `makker mcp serve`. If it did not start, Makker is not
-installed or not on `PATH`: `uv tool install makker` installs it and
+installed or not on `PATH`: `uv tool install --python 3.14 makker` installs it and
 `makker setup` prepares the machine.

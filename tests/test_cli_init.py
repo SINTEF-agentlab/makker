@@ -48,3 +48,29 @@ def test_setup_with_sim_its_old_alias_says_the_same(capsys: pytest.CaptureFixtur
     said = capsys.readouterr().err
     assert "`makker setup --sim` is gone" in said
     assert "makker setup --with mocca" in said
+
+
+def test_setup_says_when_a_plugins_package_did_not_compile(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+
+    from makker.interfaces.cli import setup
+    from makker.julia import env_setup, prepared
+    from makker.plugins.base import JuliaPackages, Plugin
+
+    plugin = Plugin(name="big", title="Big", julia=JuliaPackages(env=Path("."), package="Big"))
+    monkeypatch.setattr(prepared, "ready", lambda plugin=None: False)
+    monkeypatch.setattr(prepared, "prepare", lambda plugin, force=False: None)
+    monkeypatch.setattr(prepared, "base_left_out", lambda env: [])
+    args = argparse.Namespace(check=False, force=False)
+
+    # Pkg goes on past a package whose compile was killed.
+    monkeypatch.setattr(env_setup, "uncompiled", lambda env, names: list(names))
+    assert setup._prepare_plugins(args, [plugin]) == 1
+    out, err = capsys.readouterr()
+    assert "prepared" not in out and "warning: Big could not be compiled here" in err
+
+    monkeypatch.setattr(env_setup, "uncompiled", lambda env, names: [])
+    assert setup._prepare_plugins(args, [plugin]) == 0
+    assert "Big's packages are prepared" in capsys.readouterr().out

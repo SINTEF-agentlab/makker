@@ -30,7 +30,10 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 # No release older than the first whose `makker setup` is the one run below.
-uv tool install --upgrade --compile-bytecode "${MAKKER_PACKAGE:-makker>=0.7}"
+# On a Python every dependency has wheels for: the newest one uv would pick
+# can lack some, which then need a compiler to build.
+uv tool install --upgrade --compile-bytecode --python ">=3.12,<3.15" \
+    "${MAKKER_PACKAGE:-makker>=0.7}"
 makker="$(uv tool dir --bin)/makker"
 
 # Piped into sh, the script is the standard input: the setup's questions are

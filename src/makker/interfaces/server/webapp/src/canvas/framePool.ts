@@ -107,6 +107,11 @@ class FramePool {
     if (changed) this.emit();
   }
 
+  /** The views whose frames a session has in the pool. */
+  viewsOf(sessionId: string): string[] {
+    return [...this.frames.values()].filter((f) => f.sessionId === sessionId).map((f) => f.viewId);
+  }
+
   /** Whether a replayed live viz still has its original frame (same URL): only
    *  then may the view stay live — a fresh frame on a once-viewed figure comes
    *  up corrupt, so a pool miss means poster + regenerate. */

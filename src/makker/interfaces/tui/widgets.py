@@ -464,9 +464,10 @@ def _render_welcome_message(*, label: str) -> str:
     # Keep it short: the session id, model, and approval mode are all in the status
     # bar, the prompt placeholder already invites a question, and the footer lists
     # the keys. The card only adds the two non-obvious controls and points at /help.
+    # A session with no plugins is called Makker, which needs no second mention.
+    ready = "is ready." if label in ("", "Makker") else f"is ready for **{label}**."
     return (
-        f"**Makker** is ready for **{label}**.\n"
-        "**Ctrl+C** interrupts a turn (twice to exit) · `/help` for commands."
+        f"**Makker** {ready}\n**Ctrl+C** interrupts a turn (twice to exit) · `/help` for commands."
     )
 
 

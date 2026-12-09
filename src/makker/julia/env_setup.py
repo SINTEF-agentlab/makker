@@ -273,6 +273,26 @@ def precompile_env(project: Path, *, capture: bool = False) -> None:
     _settle_warm_package(project, quiet=capture)
 
 
+def uncompiled(project: Path, packages: Sequence[str]) -> list[str]:
+    """Those of ``packages`` the environment in ``project`` has no compiled code
+    for. A precompile is best-effort and goes on past a package that failed, or
+    whose compile was killed; this says which. Nothing where Julia cannot say."""
+
+    if not packages:
+        return []
+    code = (
+        "for n in ARGS; id = Base.identify_package(n); "
+        "(id === nothing || !Base.isprecompiled(id)) && println(n); end"
+    )
+    try:
+        result = run_julia("-e", code, *packages, project=project, timeout=600.0)
+    except JuliaRunError:
+        return []
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip() in packages]
+
+
 def julia_probe(project: Path, *, timeout: float = 600.0) -> tuple[bool, str]:
     """Run a trivial eval in ``project``; ``(ok, output tail)`` for diagnosis.
 
@@ -451,6 +471,11 @@ def develop_held(project: Path, held: Sequence[Path]) -> None:
 
 
 _UNSATISFIABLE = re.compile(r"Unsatisfiable requirements detected for package (\S+)")
+# The same refusal for a package the environment has already: a version the
+# compat entry being added rules out.
+_OUTSIDE_COMPAT = re.compile(
+    r"empty intersection between (\S+?)@(\S+) and project compatibility ([^\n]+)"
+)
 
 
 def unsatisfiable(error: str) -> bool:
@@ -458,12 +483,15 @@ def unsatisfiable(error: str) -> bool:
     has every package asked for. Any other failure (a download that times out, a
     Julia that was stopped) says nothing about whether the packages fit."""
 
-    return _UNSATISFIABLE.search(error) is not None
+    return _UNSATISFIABLE.search(error) is not None or _OUTSIDE_COMPAT.search(error) is not None
 
 
 def why_unsatisfiable(error: str) -> str:
     """Pkg's reason for a failed resolve in one line: the package, and what rules it out."""
 
+    if held := _OUTSIDE_COMPAT.search(error):
+        name, version, wanted = held.groups()
+        return f"this project has {name} {version}, and it asks for {name} {wanted.strip()}"
     package = _UNSATISFIABLE.search(error)
     cause = re.search(
         r"restricted by compatibility requirements with (\S+)[^\n]*no versions left", error

@@ -101,9 +101,13 @@ def offers(workspace: Path, entries: tuple[str, ...] = ()) -> list[Offer]:
     for entry in entries:
         if plugin_folder.is_path(entry):
             try:
-                folders[entry] = plugin_folder.find(entry, workspace)
+                found = plugin_folder.find(entry, workspace)
             except PluginError:
                 continue
+            # A folder on the list by its path is that plugin here, also when it
+            # can be named: a project's own plugin, which the agent adds by path.
+            folders.pop(found.name, None)
+            folders[entry] = found
     return [
         Offer(
             name, item.label, item.description, item.origin, item.name, item.julia_env is not None
@@ -113,7 +117,9 @@ def offers(workspace: Path, entries: tuple[str, ...] = ()) -> list[Offer]:
 
 
 def entry_for(target: str, workspace: Path) -> str:
-    """How ``target`` is written in a list: a folder by its full path, home shortened.
+    """How ``target`` is written in a list: a folder in the project by its path
+    from there, so that the project can be moved or shared; any other by its full
+    path, home shortened.
 
     A name that can be used here stays a name, also beside a folder called the same.
     A relative path is the workspace's, whatever folder the process is in.
@@ -130,7 +136,13 @@ def _path(target: str, workspace: Path) -> Path:
 
 
 def _folder_entry(target: str, workspace: Path) -> str:
-    return tilde(_path(target, workspace).resolve())
+    folder = _path(target, workspace).resolve()
+    try:
+        inside = folder.relative_to(workspace.resolve()).as_posix()
+    except ValueError:
+        return tilde(folder)
+    # A path, never a name: one without a slash is read as a plugin's name.
+    return inside if "/" in inside and inside.startswith(".") else f"./{inside}"
 
 
 def with_plugin(entries: tuple[str, ...], target: str, workspace: Path) -> tuple[str, ...]:

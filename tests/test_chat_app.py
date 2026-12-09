@@ -420,7 +420,7 @@ async def test_tui_starts_with_welcome_card(session: Session) -> None:
         welcome_cards = list(app.query(WelcomeBlock))
         assert len(welcome_cards) == 1
         assert welcome_cards[0].border_title == "Welcome"
-        assert "is ready for" in welcome_cards[0]._content
+        assert "is ready" in welcome_cards[0]._content
         assert "/help" in welcome_cards[0]._content
         # The model and session id live in the status bar (which stays live as they
         # change), not the one-time welcome card.
@@ -1871,3 +1871,12 @@ async def test_skills_command_lists_skills_and_slash_name_calls_one_up(session: 
         assert agent.inputs[-1]["pinned_skills"] == ["house-style"]
         system = [b.content_text for b in app.query(MessageBlock) if b.border_title == "System"]
         assert not any("unknown command" in text for text in system)
+
+
+def test_the_welcome_names_what_the_session_works_with_but_not_makker_twice() -> None:
+    from makker.interfaces.tui.widgets import _render_welcome_message
+
+    assert _render_welcome_message(label="JutulDarcy").startswith(
+        "**Makker** is ready for **JutulDarcy**."
+    )
+    assert _render_welcome_message(label="Makker").startswith("**Makker** is ready.\n")

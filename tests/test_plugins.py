@@ -523,6 +523,27 @@ async def test_a_session_gets_its_projects_plugins(tmp_path: Path) -> None:
         assert (status.name, status.state, status.origin) == ("fixture", CONNECTED, "plugin")
 
 
+def test_makker_plugins_says_a_server_that_came_with_the_project_waits(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from makker.interfaces.cli import plugins as plugins_cli
+    from makker.interfaces.cli.main import main
+
+    monkeypatch.setattr(plugins_cli, "julia_on_machine", lambda: True)
+    _plugin(tmp_path / ".makker" / "plugins" / "viewer")
+    # On the list as a clone of the project has it: nobody here agreed to it.
+    write_workspace_config(WorkspaceConfig(plugins=(".makker/plugins/viewer",)), workspace=tmp_path)
+
+    def makker(*args: str) -> str:
+        assert main(["plugins", *args, "--workspace", str(tmp_path)]) == 0
+        return capsys.readouterr().out
+
+    waits = "MCP server viewer (started once the user agrees: `makker plugins trust viewer`)"
+    assert waits in makker()
+    makker("trust", "viewer")
+    assert "    MCP server viewer\n" in makker()
+
+
 def test_makker_plugins_adds_lists_and_removes(tmp_path: Path, monkeypatch, capsys) -> None:
     from makker.interfaces.cli import plugins as plugins_cli
     from makker.interfaces.cli.main import main
@@ -711,6 +732,25 @@ def test_a_name_stays_a_name_beside_a_folder_called_the_same(tmp_path: Path) -> 
         listing.with_plugin((), "notes", workspace)
 
 
+def test_a_folder_in_the_project_is_listed_by_its_path_from_there(tmp_path: Path) -> None:
+    from makker.paths import tilde
+    from makker.plugins import listing
+
+    workspace = tmp_path / "project"
+    outside = tmp_path / "elsewhere" / "units"
+    for folder in (workspace / "notes", workspace / ".makker" / "plugins" / "odes", outside):
+        folder.mkdir(parents=True)
+        (folder / "plugin.toml").write_text(f'name = "{folder.name}"\n', encoding="utf-8")
+
+    # So the project can be moved, or shared with someone whose home is elsewhere.
+    assert listing.entry_for(str(workspace / "notes"), workspace) == "./notes"
+    assert listing.entry_for("notes/", workspace) == "./notes"
+    assert listing.entry_for(".makker/plugins/odes", workspace) == ".makker/plugins/odes"
+    assert listing.entry_for(str(outside), workspace) == tilde(outside.resolve())
+    entries = listing.with_plugin((), str(workspace / "notes"), workspace)
+    assert listing.without_plugin(entries, "notes", workspace) == ()
+
+
 def test_a_session_starts_with_the_plugin_a_folders_own_julia_project_uses(
     tmp_path: Path,
 ) -> None:
@@ -856,6 +896,22 @@ def test_why_a_second_simulator_does_not_fit_is_said_in_a_line() -> None:
     )
     assert why_unsatisfiable(pkg_error) == (
         "Jutul and the rest of this project need different versions of Second"
+    )
+
+
+def test_a_plugin_that_asks_for_other_versions_than_the_project_has_does_not_fit() -> None:
+    from makker.julia.env_setup import unsatisfiable, why_unsatisfiable
+
+    # What Pkg says when the project has a package already, outside the compat
+    # entry the plugin brings.
+    pkg_error = (
+        "Julia failed (exit code 1):\n"
+        "  No Changes to `~/p/.makker/julia-env-2_bp/Project.toml`\n"
+        "empty intersection between OrdinaryDiffEq@7.8.1 and project compatibility 6\n"
+    )
+    assert unsatisfiable(pkg_error)
+    assert why_unsatisfiable(pkg_error) == (
+        "this project has OrdinaryDiffEq 7.8.1, and it asks for OrdinaryDiffEq 6"
     )
 
 

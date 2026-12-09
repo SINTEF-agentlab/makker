@@ -90,6 +90,16 @@ _PRECOMPILE_FAIL_HINT = (
     "incompatibility only if it still fails after that."
 )
 
+# A compile that is killed says nothing of why; on Linux it is the kernel
+# freeing memory. Versions have nothing to do with it.
+_PRECOMPILE_KILLED_RE = re.compile(r"ProcessSignaled\(9\)|ProcessExited\(137\)")
+_PRECOMPILE_KILLED_HINT = (
+    "\n\n[harness] The compile was killed (signal 9), which is how the system "
+    "stops a process when memory runs out; another version will not help. It "
+    "needs more free memory: fewer things running at once, or "
+    "`JULIA_NUM_PRECOMPILE_TASKS=1` for a compile of its own outside the REPL."
+)
+
 # Pkg marks a package it took in an older version than the newest. For one the
 # call itself added, that is worth saying: Pkg kept every version the
 # environment had and took what fits them, which can be years old.
@@ -209,10 +219,12 @@ async def _repl_reply(
     except Exception as exc:
         from makker.julia.env_setup import EnvSetupError
         from makker.julia.requirements import JuliaRequirementError
+        from makker.python.env import PythonEnvError
 
-        if julia and isinstance(exc, (EnvSetupError, JuliaRequirementError)):
-            # The project's Julia could not be made ready; the next call tries again.
-            return f"ERROR: Julia could not be set up for this project: {exc}"
+        if isinstance(exc, (EnvSetupError, JuliaRequirementError, PythonEnvError)):
+            # The project's environment could not be made ready, which a reset
+            # does not change; the next call tries again.
+            return f"ERROR: {language} could not be set up for this project: {exc}"
         # The environment could not be made, or the process died (killed or
         # crashed): a recoverable error rather than a raw traceback, with the
         # way out. The kernel explains what it can about the death; keep that
@@ -254,7 +266,9 @@ def _julia_hints(text: str) -> str:
     """``text``, a Julia reply, with the hints what it says calls for."""
     if _STALE_LOAD_RE.search(text):
         text += _STALE_LOAD_HINT
-    if _PRECOMPILE_FAIL_RE.search(text):
+    if _PRECOMPILE_KILLED_RE.search(text):
+        text += _PRECOMPILE_KILLED_HINT
+    elif _PRECOMPILE_FAIL_RE.search(text):
         text += _PRECOMPILE_FAIL_HINT
     if _MODULE_DESYNC_RE.search(text):
         text += _MODULE_DESYNC_HINT

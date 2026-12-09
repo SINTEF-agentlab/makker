@@ -19,6 +19,7 @@ import {
   type SysimageChoice,
   type UpdateStatus,
 } from "./api";
+import { framePool } from "./canvas/framePool";
 import { stageSize } from "./canvas/stageSize";
 import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
@@ -1660,7 +1661,19 @@ export class Controller {
       chats = lists.flat();
     }
     this.followOthers(chats);
+    for (const chat of chats) if (chat.live === false) this.dropLiveFrames(chat.id);
     this.s.setHistory(chats.map((c) => (this.unseen.has(c.id) ? { ...c, unseen: true } : c)));
+  }
+
+  /** A session the server has closed takes its figures with it, and a frame left
+   *  mounted on one would try to reconnect for as long as the page is open. The
+   *  open chat's views fall back to their posters; another chat's find no frame
+   *  when it is opened again, which does the same. */
+  private dropLiveFrames(sessionId: string): void {
+    for (const viewId of framePool.viewsOf(sessionId)) {
+      if (sessionId === this.s.sessionId) this.s.downgradeView(viewId);
+      else framePool.release(sessionId, viewId);
+    }
   }
 
   /** Follow the chats the page has left while they work: mark one that finishes

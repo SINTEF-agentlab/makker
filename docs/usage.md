@@ -44,9 +44,12 @@ By hand, the same is two commands, with
 [uv](https://docs.astral.sh/uv/getting-started/installation/) on PATH:
 
 ```sh
-uv tool install makker
+uv tool install --python 3.14 makker
 makker setup
 ```
+
+The `--python` keeps uv from choosing a newer Python than every package Makker
+uses has ready-made wheels for; on one it would need a compiler.
 
 Julia 1.10 or newer is used when it is on PATH (for instance from
 [juliaup](https://github.com/JuliaLang/juliaup)). On headless Linux, GLMakie
@@ -385,7 +388,7 @@ Add the provider's LangChain package to the tool install, then use its
 `provider:model` id (replace the package placeholder below):
 
 ```sh
-uv tool install makker --with 'langchain-<provider>'
+uv tool install --python 3.14 makker --with 'langchain-<provider>'
 ```
 
 (From a dev checkout, use `uv add 'langchain-<provider>'` instead.) If the

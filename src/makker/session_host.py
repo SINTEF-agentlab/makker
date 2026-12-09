@@ -114,14 +114,16 @@ def _on_project(julia: Any) -> bool:
     return getattr(julia, "chosen", None) is None
 
 
-def _reached(plugins: Sequence[Plugin], julia: Any, project_env: Path | None) -> list[Plugin]:
+def _reached(
+    plugins: Sequence[Plugin], julia: Any, project_env: Path | None, runs_on: Path | None
+) -> list[Plugin]:
     """Those of ``plugins`` whose packages the session's Julia finds: in the
-    project's environment, or in the one the agent started it on, with the
-    project's behind a folder Makker did not make."""
+    project's environment, or in the one the agent started it on (``runs_on``),
+    with the project's behind a folder Makker did not make."""
     if _on_project(julia):
         return _in_environment(plugins, project_env)
-    found = _in_environment(plugins, julia.env_dir)
-    if _behind(julia.env_dir, julia.made):
+    found = _in_environment(plugins, runs_on)
+    if runs_on is not None and _behind(runs_on, julia.made):
         found += [p for p in _in_environment(plugins, project_env) if p not in found]
     return found
 
@@ -804,7 +806,9 @@ class SessionHost:
             if julia:
                 # The session has the Julia packages of those its environment lists.
                 listed = await asyncio.to_thread(self._env_plugins, self.plugin_entries)
-                listed = _reached(listed, self.session.julia, self.julia_env)
+                listed = _reached(
+                    listed, self.session.julia, self.julia_env, self.session.julia.env_dir
+                )
                 self.julia_plugins = {plugin.name for plugin in listed}
             self.plugin_folders = checked
             self.plugin_problems = list(problems)
@@ -1372,7 +1376,10 @@ class SessionHost:
                     yielding = YieldsToWork(started)
                     wanted = julia_plugins(names_now())
                     others = _warm_packages(session, env_dir, wanted)
-                    host.julia_plugins = {p.name for p in _reached(wanted, julia_repl, julia_env)}
+                    # Julia is not on ``env_dir`` until it is set up: the REPL's own
+                    # folder is still the one before, or none.
+                    reached = _reached(wanted, julia_repl, julia_env, env_dir)
+                    host.julia_plugins = {p.name for p in reached}
                     # Where the packages' sources are, for the prompt.
                     await host.julia_built(await asyncio.to_thread(resolve_sources, env_dir))
                     if warmup:

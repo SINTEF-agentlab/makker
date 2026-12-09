@@ -448,3 +448,16 @@ async def test_a_call_stopped_while_the_environment_is_made_leaves_it_to_the_nex
     finally:
         release.set()
         await repl.aclose()
+
+
+async def test_run_python_says_why_python_could_not_be_set_up(tmp_path: Path) -> None:
+    from makker.python.env import PythonEnvError
+
+    def prepare(_workspace: Path):
+        raise PythonEnvError("Python support needs uv to make the project's environment")
+
+    session = _session(tmp_path, PythonRepl(tmp_path, prepare=prepare))
+    reply = await _call(make_run_python_tool(session), code="1 + 1")
+    assert reply.startswith("ERROR: Python could not be set up for this project")
+    # Not the advice for a session that crashed: a reset does not bring uv.
+    assert "reset_python" not in reply

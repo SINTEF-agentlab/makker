@@ -24,7 +24,9 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 
 # No release older than the first whose `makker setup` is the one run below.
 $package = if ($env:MAKKER_PACKAGE) { $env:MAKKER_PACKAGE } else { "makker>=0.7" }
-uv tool install --upgrade --compile-bytecode $package
+# On a Python every dependency has wheels for: the newest one uv would pick
+# can lack some, which then need a compiler to build.
+uv tool install --upgrade --compile-bytecode --python ">=3.12,<3.15" $package
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & (Join-Path (uv tool dir --bin) "makker.exe") setup @args

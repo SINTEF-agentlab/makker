@@ -165,3 +165,14 @@ def test_the_listing_says_which_environment_each_repl_is_on(tmp_path: Path) -> N
         {"name": "Julia", "environment": str(tmp_path / "study"), "running": False},
         {"name": "Python", "environment": None, "running": True},
     ]
+
+
+def test_a_project_plugin_on_the_list_by_its_path_is_listed_once(tmp_path: Path) -> None:
+    # The agent adds a plugin it wrote into the project by the folder's path.
+    folder = _plugin(project_plugins_dir(tmp_path) / "tides", "tides", "Tides")
+    client, _ = _client(tmp_path)
+    with client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        listed = client.post(f"/sessions/{sid}/plugins", json={"name": str(folder), "on": True})
+        tides = [p for p in listed.json()["plugins"] if p["label"] == "Tides"]
+        assert len(tides) == 1 and tides[0]["on"]

@@ -421,6 +421,24 @@ async def test_a_quick_eval_just_returns_and_an_error_is_raised() -> None:
     assert jobs.eval_jobs() == []
 
 
+async def test_an_eval_runs_on_a_loop_that_starts_tasks_at_once() -> None:
+    # The TUI's loop (Textual) has asyncio's eager task factory: a task runs up
+    # to its first await as it is made.
+    asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+    try:
+        jobs = Jobs(Path.cwd(), session_id="s", eval_wait=5)
+        heard: list[str] = []
+
+        async def ok(sink) -> str:
+            sink("out\n")
+            return "42"
+
+        assert await jobs.run_eval("run_python", ok, on_output=heard.append) == "42"
+        assert heard == ["out\n"] and jobs.eval_jobs() == []
+    finally:
+        asyncio.get_running_loop().set_task_factory(None)
+
+
 async def test_an_eval_that_ends_after_its_stop_gave_up_reads_as_stopped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

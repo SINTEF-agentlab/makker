@@ -64,7 +64,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.12"]
         include:
-          # `uv tool install` uses the newest Python it finds, often 3.14.
+          # The newest the install scripts allow, which a new install often gets.
           - os: ubuntu-latest
             python: "3.14"
     runs-on: ${{ matrix.os }}

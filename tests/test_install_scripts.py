@@ -16,6 +16,13 @@ def test_the_install_line_takes_no_release_from_before_its_setup(script: str) ->
     assert "makker>=0.7" in (DOCS / script).read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("script", ["install.sh", "install.ps1"])
+def test_the_install_line_names_a_python_with_wheels_for_every_package(script: str) -> None:
+    # The newest Python uv would pick can lack wheels (dukpy, orjson and
+    # zstandard on 3.15), which a machine without a compiler cannot build.
+    assert '--python ">=3.12,<3.15"' in (DOCS / script).read_text(encoding="utf-8")
+
+
 def test_a_uv_just_installed_is_found_where_its_installer_puts_it(tmp_path: Path) -> None:
     """The shell script, run with stand-ins for curl and uv: the installer's
     folder depends on the environment, and the script looks in the same one."""
@@ -60,6 +67,8 @@ def test_a_uv_just_installed_is_found_where_its_installer_puts_it(tmp_path: Path
     assert done.returncode == 0, done.stderr
     ran = (tmp_path / "ran").read_text().splitlines()
     assert (
-        ran[0].startswith("uv tool install --upgrade --compile-bytecode makker")
+        ran[0].startswith(
+            "uv tool install --upgrade --compile-bytecode --python >=3.12,<3.15 makker"
+        )
         and ran[-1] == "makker setup --yes"
     )
