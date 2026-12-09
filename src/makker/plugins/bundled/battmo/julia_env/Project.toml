@@ -22,6 +22,9 @@ WGLMakie = "276b4fcb-3e11-5398-bf8b-a0c2d153d008"
 # Minimum simulator release supported by the bundled skills.
 [compat]
 BattMo = "0.2.9"
+# BattMo 0.2.10 calls Jutul.Polyester, which Jutul 0.5.10 removed. Drop this cap
+# once a BattMo release requires Jutul 0.5.10.
+Jutul = "0.5 - 0.5.9"
 
 # Both deps are Makker's Julia runtime, named by `[sources]` paths. Makker is
 # the shared core (figure capture, ensemble helpers, generic-Makie warm-up),
