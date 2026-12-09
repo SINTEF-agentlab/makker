@@ -194,24 +194,26 @@ def test_makkers_own_julia_is_used_where_path_has_none(
     assert os.environ["PATH"].split(os.pathsep) == [str(own.parent), str(tmp_path / "empty")]
 
 
-def test_a_new_enough_julia_on_path_is_used_and_a_too_old_one_gives_way(
+def test_makkers_own_julia_comes_before_one_on_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A Julia installed later, or on the PATH of only some front ends, does
+    not swap the one the project's environment was made with."""
     on_path = tmp_path / "bin" / _EXE
     on_path.parent.mkdir()
     on_path.write_text("")
     on_path.chmod(0o755)
     monkeypatch.setenv("PATH", str(on_path.parent))
-    own = _own("1.13.4")
-
-    _versions(monkeypatch, {on_path.parent: "1.12.0", own.parent: "1.13.4"})
+    _versions(monkeypatch, {on_path.parent: "1.12.0"})
     check = requirements.check_julia()
     assert check.version == (1, 12, 0) and not fetch.is_own(check.path)
 
-    _versions(monkeypatch, {on_path.parent: "1.6.7", own.parent: "1.13.4"})
+    own = _own("1.13.4")
+    _versions(monkeypatch, {on_path.parent: "1.12.0", own.parent: "1.13.4"})
     requirements.check_julia.cache_clear()
     check = requirements.check_julia()
     assert check.version == (1, 13, 4) and fetch.is_own(check.path)
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(own.parent)
 
 
 async def test_a_session_finds_makkers_own_julia_where_path_has_none(

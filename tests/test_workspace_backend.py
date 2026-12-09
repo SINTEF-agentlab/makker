@@ -138,6 +138,38 @@ def test_a_depot_julia_has_not_made_yet_leaves_writes_alone(tmp_path: Path) -> N
     assert backend.write(str(depot / "Jutul" / "src.jl"), "x = 1").error
 
 
+def test_makkers_own_install_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A model that read a bundled skill by its path once wrote its scripts
+    # beside it, and overwrote a skill. The refusal says where files go.
+    install = tmp_path / "lib" / "site-packages" / "makker"
+    skill = install / "skills" / "guide" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("guide", encoding="utf-8")
+    monkeypatch.setattr("makker.agent.builder.PACKAGE_ROOT", install)
+    ws = tmp_path / "project"
+    ws.mkdir()
+    # A workspace that holds the install further up (the home folder) too.
+    assert build_backend(workspace=tmp_path).write(str(skill), "SKIP").error
+    backend = build_backend(workspace=ws)
+    refused = backend.write(str(install / "workspace" / "model.jl"), "x = 1").error
+    assert refused and "project" in refused
+    assert not (install / "workspace").exists()
+    assert backend.edit(str(skill), "guide", "SKIP").error
+    assert backend.delete(str(skill)).error
+    assert skill.read_text(encoding="utf-8") == "guide"
+    assert backend.write("model.jl", "x = 1").error is None
+
+
+def test_makkers_own_checkout_as_the_workspace_stays_writable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install = tmp_path / "makker" / "src" / "makker"
+    install.mkdir(parents=True)
+    monkeypatch.setattr("makker.agent.builder.PACKAGE_ROOT", install)
+    backend = build_backend(workspace=tmp_path / "makker")
+    assert backend.write(str(install / "paths.py"), "x = 1").error is None
+
+
 def test_grep_with_extension_filter_recurses_into_subdirs(tmp_path: Path, source_dir: Path) -> None:
     # A type-filtered grep (glob="*.jl") must find matches in subdirectories. The
     # upstream backend now handles bare globs recursively; this guards package

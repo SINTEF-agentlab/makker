@@ -54,7 +54,9 @@ class PythonRepl(LazyKernel):
                 else:
                     python, note = await self._prepared()
                 env = {"MPLBACKEND": "Agg", **self._env}
+                load: tuple[Path, ...] = ()
                 if self._figures_dir is not None:
+                    load = (RUNTIME_DIR / "makker_session.py",)
                     self._figures_dir.mkdir(parents=True, exist_ok=True)
                     path = env.get("PYTHONPATH") or os.environ.get("PYTHONPATH")
                     env |= {
@@ -80,6 +82,7 @@ class PythonRepl(LazyKernel):
                         env=env,
                         env_remove=self._env_remove,
                         stderr_file=self._stderr_file,
+                        load=load,
                     )
                 )
                 await kernel.__aenter__()

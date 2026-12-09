@@ -171,7 +171,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `src/makker/python_runtime/` is on that session's import path, not Makker's:
   `makker_figures.py`, the matplotlib backend that hands a session's figures
   over (it runs in the project's Python, so standard library and matplotlib
-  only).
+  only), and `makker_session.py`, which the session runs at its start so that
+  figures are handed over whatever backend the code picks.
 - `src/makker/jobs/`: work that outlives one tool call. `runner.py` (stdlib
   only) supervises one command in a process of its own and records how it
   ended under `.makker/jobs/<n>/`; `manager.py` starts, queues by cores, waits

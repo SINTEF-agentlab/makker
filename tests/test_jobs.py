@@ -592,6 +592,37 @@ async def test_a_plot_does_not_wait_behind_a_long_julia_call_and_a_reset_says_it
         await session.jobs.aclose()
 
 
+async def test_a_plot_made_beside_a_julia_call_within_its_wait_is_not_refused(
+    tmp_path: Path,
+) -> None:
+    """Two calls of one turn: the second waits its turn, as a second `run_julia`
+    does, and is not told to wait for a job there is none of."""
+    from makker.agent.plot_julia import make_close_plots_tool
+    from makker.agent.tools import make_run_julia_tool
+    from makker.kernel.result import EvalResult
+
+    release = asyncio.Event()
+
+    async def slow(code: str) -> EvalResult:
+        if code == "solve()":
+            await release.wait()
+        return EvalResult(output="")
+
+    session = _session(tmp_path, eval_wait=30)
+    session.julia = FakeJulia(eval_handler=slow)
+    try:
+        solving = asyncio.ensure_future(_call(make_run_julia_tool(session), code="solve()"))
+        await asyncio.sleep(0.05)  # running, well within its wait
+        closing = asyncio.ensure_future(_call(make_close_plots_tool(session, surface="cli")))
+        await asyncio.sleep(0.05)
+        release.set()
+        assert not (await closing).startswith("ERROR")
+        assert not (await solving).startswith(("ERROR", "Still"))
+    finally:
+        release.set()
+        await session.jobs.aclose()
+
+
 def test_the_job_tools_are_offered_only_when_the_session_keeps_jobs(tmp_path: Path) -> None:
     session = _session(tmp_path)
     names = {tool.name for tool in session_tools(session, surface="cli")}

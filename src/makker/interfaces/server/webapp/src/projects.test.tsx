@@ -494,7 +494,7 @@ describe("Open folder", () => {
     const { controller } = renderWithStore(<OpenFolder from="/work/none" onClose={onClose} />);
     const add = vi
       .spyOn(controller, "addProject")
-      .mockResolvedValueOnce("There is no folder /work/none.")
+      .mockResolvedValueOnce({ text: "There is no folder /work/none.", missing: true })
       .mockResolvedValueOnce(null);
 
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -506,7 +506,37 @@ describe("Open folder", () => {
     expect(screen.queryByText("There is no folder /work/none.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(add).toHaveBeenLastCalledWith("/work/other");
+    expect(add).toHaveBeenLastCalledWith("/work/other", false);
+  });
+
+  it("offers to make a folder that is not there", async () => {
+    vi.spyOn(api, "folders").mockResolvedValue({ folders: [], home: "" });
+    const onClose = vi.fn();
+    const { controller } = renderWithStore(<OpenFolder from="/work/new" onClose={onClose} />);
+    const add = vi
+      .spyOn(controller, "addProject")
+      .mockResolvedValueOnce({ text: "There is no folder /work/new.", missing: true })
+      .mockResolvedValueOnce(null);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(add).toHaveBeenLastCalledWith("/work/new", true);
+  });
+
+  it("makes the folder only when told to, and opens it", async () => {
+    server([here]);
+    const { controller } = await start();
+    const open = vi.spyOn(api, "openProject").mockResolvedValue(other);
+    vi.spyOn(controller, "newChatIn").mockResolvedValue();
+    open.mockRejectedValueOnce(new ApiError(404, "There is no folder /work/other."));
+
+    expect(await controller.addProject("/work/other")).toEqual({
+      text: "There is no folder /work/other.",
+      missing: true,
+    });
+    expect(await controller.addProject("/work/other", true)).toBeNull();
+    expect(open).toHaveBeenLastCalledWith("/work/other", true);
   });
 
   it("starts from the folder above, whichever way the path is written", () => {

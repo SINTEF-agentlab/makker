@@ -91,7 +91,7 @@ def run_julia(
     on headless Linux. A nonzero exit is returned; :func:`failure` words it.
     """
 
-    executable = shutil.which("julia") or use_own()
+    executable = use_own() or shutil.which("julia")
     if executable is None:
         raise JuliaRunError("`julia` is not on PATH")
     project_flag = [f"--project={project}"] if project is not None else []

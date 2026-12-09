@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -437,7 +438,12 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
 ) -> None:
     from makker.interfaces.cli.main import main
     from makker.plugins import listing
-    from makker.workspace import PluginConfig, agreed_checkouts, checkouts
+    from makker.workspace import (
+        PluginConfig,
+        agreed_checkouts,
+        checkouts,
+        workspace_julia_env,
+    )
 
     ws = tmp_path / "project"
     ws.mkdir()
@@ -453,6 +459,13 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
         f"jutuldarcy: the checkout {source} the project's config names is not developed: "
         "`makker plugins trust jutuldarcy` agrees to it"
     ]
+    # One an earlier Makker developed before it asked is in use, so it is not said.
+    env = workspace_julia_env(ws)
+    env.mkdir(parents=True)
+    entry = f'[[deps.JutulDarcy]]\nuuid = "0000"\npath = "{source.as_posix()}"\n'
+    (env / "Manifest.toml").write_text(entry, encoding="utf-8")
+    assert not [p for p in plugin_folder.load(("jutuldarcy",), ws).problems if "checkout" in p]
+    (env / "Manifest.toml").unlink()
     # Adding the plugin (the web switch, `add_plugin`, `makker plugins add`) is
     # not the yes to the checkout: only the trust action is.
     listing.trust(ws, "jutuldarcy")
@@ -563,6 +576,15 @@ def test_makker_plugins_adds_lists_and_removes(tmp_path: Path, monkeypatch, caps
     assert main(["plugins", "--workspace", str(other)]) == 0
     assert f"`flow`: ready ({flow.resolve()})" in capsys.readouterr().out
     assert load_workspace_config(tmp_path).executables == {}
+    # And `unset` takes it back: PATH finds it again.
+    assert makker("unset", "flwo") == (0, "Forgot the path of flwo.\n")
+    assert makker("unset", "flwo") == (0, "No path is set for flwo.\n")
+    assert f"`flow`: ready ({flow.resolve()})" in makker()[1]
+    # A project's own setting is not the machine's: `unset` leaves it, and says so.
+    config = load_workspace_config(tmp_path)
+    write_workspace_config(replace(config, executables={"flow": str(flow)}), workspace=tmp_path)
+    left = f"Forgot the path of flow.\nThis project's own setting still applies: {flow}\n"
+    assert makker("unset", "flow") == (0, left)
 
     assert makker("remove", "opm") == (0, "Removed opm.\n")
     assert makker("remove", str(plugin)) == (0, "Removed " + str(plugin) + ".\n")

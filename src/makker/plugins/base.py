@@ -174,6 +174,9 @@ def collect_branding(plugins: Sequence[Plugin]) -> Branding | None:
 
 # Entry-point group an installed package publishes its plugins under.
 PLUGIN_ENTRY_POINT_GROUP = "makker.plugins"
+# Groups an earlier Makker read and this one does not: what is published there
+# is said, or it would look like a package that is not installed.
+OLD_ENTRY_POINT_GROUPS = ("makker.simulators", "makker.extensions")
 
 
 @cache
@@ -194,6 +197,13 @@ def _published() -> tuple[tuple[str, Any], ...]:
     found: list[tuple[str, Any]] = []
     try:
         entry_points = importlib_metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP)
+        for group in OLD_ENTRY_POINT_GROUPS:
+            for old in importlib_metadata.entry_points(group=group):
+                print(
+                    f"warning: skipping plugin {old.name!r}: it is published under {group}, "
+                    f"which this Makker does not read; plugins go under {PLUGIN_ENTRY_POINT_GROUP}",
+                    file=sys.stderr,
+                )
     except Exception as exc:
         print(f"warning: could not read installed plugins: {exc}", file=sys.stderr)
         return ()

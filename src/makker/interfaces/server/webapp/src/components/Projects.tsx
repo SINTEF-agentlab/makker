@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 
 import { api, type ProjectInfo } from "../api";
 import { useController, useSel } from "../context";
+import type { Refusal } from "../controller";
 import { CheckIcon, ChevronRight, FolderIcon, MoreIcon, PlusIcon } from "../icons";
 import { Dialog } from "./Dialog";
 import { MenuButton, MenuItem } from "./Menu";
@@ -170,14 +171,15 @@ export function OpenFolder({ from, onClose }: { from: string; onClose: () => voi
       title="Open folder"
       action="Open"
       from={from}
-      onSubmit={(folder) => controller.addProject(folder)}
+      onSubmit={(folder, create) => controller.addProject(folder, create)}
       onClose={onClose}
     />
   );
 }
 
 /** A path field that lists the folders the path can go on to. `onSubmit`
- *  resolves to why the folder was refused, or null. */
+ *  resolves to why the folder was refused, or null; a folder that is not there
+ *  can then be made, and `create` says so. */
 export function FolderDialog({
   title,
   action,
@@ -188,12 +190,12 @@ export function FolderDialog({
   title: string;
   action: string;
   from: string;
-  onSubmit: (folder: string) => Promise<string | null>;
+  onSubmit: (folder: string, create: boolean) => Promise<Refusal | null>;
   onClose: () => void;
 }) {
   const [path, setPath] = useState(from);
   const [found, setFound] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
@@ -224,7 +226,7 @@ export function FolderDialog({
     const folder = path.trim();
     if (!folder || busy) return;
     setBusy(true);
-    const refused = await onSubmit(folder);
+    const refused = await onSubmit(folder, Boolean(error?.missing));
     setBusy(false);
     if (refused) setError(refused);
     else onClose();
@@ -276,13 +278,13 @@ export function FolderDialog({
             </button>
           ))}
         </div>
-        {error ? <p className="open-folder-error">{error}</p> : null}
+        {error ? <p className="open-folder-error">{error.text}</p> : null}
         <div className="modal-foot">
           <button className="btn" type="button" onClick={onClose}>
             Cancel
           </button>
           <button className="btn primary" type="submit" disabled={!path.trim() || busy}>
-            {action}
+            {error?.missing ? "Create" : action}
           </button>
         </div>
       </form>

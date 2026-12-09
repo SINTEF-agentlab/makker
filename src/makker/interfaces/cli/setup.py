@@ -75,6 +75,8 @@ def _why_fetch(julia: JuliaCheck) -> str | None:
         need = min_version_str()
         return f"The `julia` on PATH is {julia.version_str}, older than the {need} Makker needs"
     if fetch.is_own(julia.path) and julia.version_str != fetch.JULIA_VERSION:
+        if julia.version_str is None:
+            return "Makker's own Julia does not start"
         return f"Makker's own Julia is {julia.version_str}"
     return None
 
@@ -176,7 +178,11 @@ def _prepare_plugins(args: argparse.Namespace, plugins: list) -> int:
         name, env = plugin.label, prepared.env_dir(plugin.name)
         ready = prepared.ready(plugin)
         if args.check or (ready and not args.force):
-            state = "prepared" if ready else "not prepared; `makker setup` prepares them"
+            state = (
+                "prepared"
+                if ready
+                else f"not prepared; `makker setup --with {plugin.name}` prepares them"
+            )
             print(f"{name}'s packages: {state} ({env})")
             missing |= not ready
             continue

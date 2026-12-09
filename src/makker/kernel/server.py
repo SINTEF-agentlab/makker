@@ -1,6 +1,8 @@
 # Python kernel server (standard library only, Python 3.9 or newer). Shipped as
 # a resource and run as
-#   python -u server.py <control_port>      with env JK_TOKEN set
+#   python -u server.py <control_port> [file...]      with env JK_TOKEN set
+#
+# Each file is run before the first eval, as server.jl includes its own.
 #
 # The Python end of the protocol server.jl speaks, frame for frame: one loopback
 # TCP connection, each frame an ASCII header line "TYPE [args...] NBYTES\n"
@@ -275,7 +277,7 @@ def evaluate(session, eval_id, code):
 
 
 def main():
-    port = int(sys.argv[1])
+    port, load = int(sys.argv[1]), sys.argv[2:]
     token = os.environ.pop("JK_TOKEN", "")
     ctrl = socket.create_connection(("127.0.0.1", port))
     # One frame = one write below; without this, a small frame after another
@@ -406,6 +408,20 @@ def main():
     sys.argv = [""]
     builtins.__pip__ = pip
     builtins.__after_eval__ = AFTER_EVAL
+
+    # What the parent wants in the session from its start: the files it named
+    # after the port, each in a namespace of its own (what one leaves for the
+    # session goes through builtins). One that fails says so in the startup log
+    # and is left out.
+    import runpy
+
+    for file in load:
+        try:
+            runpy.run_path(file)
+        except Exception:
+            print(f"Could not load {file}:", file=crash_log)
+            traceback.print_exc(file=crash_log)
+            crash_log.flush()
 
     signal.signal(signal.SIGINT, on_interrupt)
     if hasattr(signal, "SIGBREAK"):

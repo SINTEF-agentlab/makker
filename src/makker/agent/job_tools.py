@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.tools import BaseTool
@@ -15,6 +16,7 @@ from makker.jobs.manager import (
     StillRunning,
     describe,
     duration,
+    interrupted,
     lost_note,
     tail,
 )
@@ -35,15 +37,48 @@ def still_running(job: EvalJob) -> str:
     )
 
 
-def julia_jobs(session) -> list[EvalJob]:
-    """The `run_julia` calls that became jobs and are still running."""
+async def bounded(
+    session, tool: str, call: Callable[[Callable[[str], None] | None], Awaitable[Reply]]
+) -> Reply:
+    """The reply of a call into a REPL, ``call``, which is given where its live
+    output goes. Where the session keeps jobs with a bounded wait, a call still
+    running after it becomes a job, and the reply says so."""
+    from makker.agent.tools import live_output_writer
+
+    # Taken here, in the tool's context, so it stays valid when the kernel's
+    # pump task (a different task) calls it.
+    writer = live_output_writer()
+    jobs = getattr(session, "jobs", None)
+    if jobs is None or jobs.eval_wait is None:
+        return await call(writer)
+    try:
+        return await jobs.run_eval(tool, call, on_output=writer)
+    except StillRunning as still:
+        return still_running(still.job)
+
+
+# The tools whose calls run in Julia and can become jobs.
+JULIA_CALLS = ("run_julia", "plot_julia")
+
+
+def julia_jobs(session, *, within_wait: bool = False) -> list[EvalJob]:
+    """The Julia calls that became jobs and are still running.
+
+    Not a call still within its wait, such as one made beside this one in the
+    same turn: a call behind it waits its turn, as two `run_julia` calls do.
+    ``within_wait`` counts those too, for what must not wait behind any.
+    """
     jobs = getattr(session, "jobs", None)
     running = jobs.eval_jobs() if jobs is not None else []
-    return [job for job in running if job.title == "run_julia" and not job.task.done()]
+    return [
+        job
+        for job in running
+        if job.title in JULIA_CALLS and (within_wait or job.outlasted_wait) and not job.task.done()
+    ]
 
 
 def julia_busy(session) -> str | None:
-    """The reply of a Julia tool that would wait behind a `run_julia` call that
+    """The reply of a Julia tool that would wait behind a Julia call that
     became a job; ``None`` when there is none."""
     for job in julia_jobs(session):
         return (
@@ -177,12 +212,7 @@ def make_job_tools(session) -> list[BaseTool]:
                 )
             repl = session.python.kernel if job.title == "run_python" else session.julia
             kept = getattr(repl, "cancel_preserved_state", True)
-            text = f"Interrupted {job_id} ({job.title}) after {duration(seconds)}. " + (
-                "Variables and loaded packages are intact."
-                if kept
-                else "The session had to be restarted to stop it, so its state is gone."
-            )
-            return text + (f"\n\nOutput before the interrupt:\n{output}" if output else "")
+            return interrupted(job_id, job.title, seconds, kept, output)
         job = jobs.get(job_id)
         if job is None:
             return f"ERROR: there is no job `{job_id}`. `list_jobs` shows the jobs."

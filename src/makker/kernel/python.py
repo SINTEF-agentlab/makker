@@ -33,4 +33,5 @@ class PythonKernel(Kernel):
         # processes follow. `-u` makes each write reach the capture pipes at once.
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUTF8", "1")
-        return cfg.python_executable, ["-u", *cfg.extra_args, str(_SERVER_PY), str(port)], env
+        args = ["-u", *cfg.extra_args, str(_SERVER_PY), str(port), *map(str, cfg.load)]
+        return cfg.python_executable, args, env

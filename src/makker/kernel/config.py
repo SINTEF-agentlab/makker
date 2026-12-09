@@ -55,3 +55,6 @@ class PythonKernelConfig(LaunchConfig):
     python_executable: str = sys.executable
     extra_args: tuple[str, ...] = ()
     startup_timeout: float = 60.0
+    # Python files the session starts with: run before the first eval, and again
+    # in the fresh process after a restart, as Julia's `load`.
+    load: tuple[Path, ...] = ()

@@ -27,13 +27,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "action",
         nargs="?",
-        choices=("list", "add", "remove", "trust", "set"),
+        choices=("list", "add", "remove", "trust", "set", "unset"),
         default="list",
         help=(
             "list (default). add <name or folder>: use it in this project. "
             "remove <name or folder>. trust <name or folder>: agree to what a "
             "plugin that came with the project starts and installs. set "
-            "<program> <path>: where a program a plugin needs is on this machine."
+            "<program> <path>: where a program a plugin needs is on this machine. "
+            "unset <program>: find it on PATH again."
         ),
     )
     parser.add_argument("target", nargs="?", help="A plugin's name or folder, or a program.")
@@ -83,6 +84,19 @@ def run(args: argparse.Namespace) -> int:
         print(f"error: `makker plugins {args.action}` needs a name.")
         return 2
     config = load_workspace_config(workspace)
+    if args.action == "unset":
+        from makker.user_config import load_user_config, write_user_config
+
+        user = load_user_config()
+        if args.target in user.executables:
+            rest = {k: v for k, v in user.executables.items() if k != args.target}
+            write_user_config(replace(user, executables=rest))
+            print(f"Forgot the path of {args.target}.")
+        else:
+            print(f"No path is set for {args.target}.")
+        if args.target in config.executables:
+            print(f"This project's own setting still applies: {config.executables[args.target]}")
+        return 0
     if args.action == "set":
         if not args.value:
             print("error: `makker plugins set <program> <path>` needs the path.")

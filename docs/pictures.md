@@ -68,7 +68,10 @@ and saves each figure into a folder of the session, from where Makker moves it
 into `artifacts/`. A Python process the session starts inherits the backend, so
 a script run from the REPL shows its figures with `plt.show()` as well. The
 kernel calls what code registers in `__after_eval__` after each call, which is
-how the figures left open are found.
+how the figures left open are found. Code that picks another backend itself,
+as `matplotlib.use("Agg")` does, has its figures shown all the same: a file
+the session runs at its start (`python_runtime/makker_session.py`) hands over
+what a call that has pyplot loaded without Makker's backend left open.
 
 ### Figures in the Julia REPL
 

@@ -2,9 +2,10 @@
 
 It is the official build of the version this release was tested with, checked
 against the SHA-256 listed here and unpacked in the data folder. Nothing else
-on the machine changes: no entry on PATH, no shell profile. A process that
-uses it puts its ``bin`` first on its own PATH (:func:`use_own`), so the
-kernel, a job and anything else the session starts find the same ``julia``.
+on the machine changes: no entry on PATH, no shell profile. Once fetched, it
+is the Julia Makker uses, also where another is on PATH: a process puts its
+``bin`` first on its own PATH (:func:`use_own`), so the kernel, a job and
+anything else the session starts find the same ``julia``.
 """
 
 from __future__ import annotations

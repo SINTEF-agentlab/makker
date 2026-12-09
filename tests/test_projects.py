@@ -227,6 +227,23 @@ def test_the_list_leads_with_the_servers_folder_and_open_folder_adds_one(
     assert [p["name"] for p in client.get("/projects").json()["projects"]] == ["here"]
 
 
+def test_open_folder_makes_a_missing_folder_when_asked(folders: tuple[Path, Path], server) -> None:
+    _, other = folders
+    client, _ = server
+    new = other / "studies" / "co2-study"
+
+    assert client.post("/projects", json={"path": str(new)}).status_code == 404
+    assert not new.exists()
+
+    opened = client.post("/projects", json={"path": str(new), "create": True})
+    assert opened.json() == {"path": str(new), "name": "co2-study", "launch": False}
+    assert new.is_dir()
+    # A folder that is there already is opened as it is.
+    assert client.post("/projects", json={"path": str(other), "create": True}).status_code == 200
+    assert client.post("/projects", json={"path": "co2", "create": True}).status_code == 400
+    assert not Path("co2").exists()
+
+
 def test_a_project_whose_config_cannot_be_read_is_answered_with_the_line(
     folders: tuple[Path, Path], server
 ) -> None:

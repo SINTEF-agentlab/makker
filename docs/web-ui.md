@@ -79,7 +79,8 @@ in. The folder's name under the message box says where a chat works. Until
 the first message it is a menu that moves the chat to another project; after
 it, a click opens the folder's tree in the canvas. **Open
 folder** adds one: type the folder's path, and pick from the folders listed as
-you type (Tab goes on to the only one left). A project's menu has **Download**,
+you type (Tab goes on to the only one left). A folder that is not there yet is
+made when you choose **Create**. A project's menu has **Download**,
 the folder's files as one zip (without its Python environment, which is made
 again where it is needed, its `.git`, and its `.env`, where API keys may be), and
 takes the project off the list, where its chats and files stay. Started in a

@@ -10,7 +10,7 @@
 #   curl -LsSf https://sintef-agentlab.github.io/makker/install.sh | sh -s -- --yes --with jutuldarcy
 #
 # MAKKER_PACKAGE names what to install in place of the released package: a
-# version (`makker==0.6.0`) or a checkout's folder.
+# version (`makker==0.7.0`) or a checkout's folder.
 set -eu
 
 if ! command -v uv >/dev/null 2>&1; then

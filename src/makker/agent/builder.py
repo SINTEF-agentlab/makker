@@ -52,7 +52,7 @@ from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budg
 from makker.credentials import safe_environ
 from makker.model_settings import DEFAULT_OUTPUT, chosen_effort, effort, load_settings
 from makker.models import PROVIDERS, ProviderInfo, is_ollama_cloud, provider_info, provider_of
-from makker.paths import workspace_memory_dir, workspace_root
+from makker.paths import PACKAGE_ROOT, workspace_memory_dir, workspace_root
 from makker.plugins.base import (
     Plugin,
     collect_skill_dirs,
@@ -517,6 +517,16 @@ def _depot_readonly_roots(
     return tuple(sorted(roots))
 
 
+def _own_install(workspace: Path) -> Path | None:
+    """Makker's own folder, for the file tools to refuse writes into, unless the
+    workspace is Makker's checkout (the folder that holds ``src/makker``) or a
+    folder in it. A workspace that only holds the install further up, such as
+    the home folder, still has it guarded."""
+    checkout = PACKAGE_ROOT.parents[1]
+    workspace = Path(workspace).resolve()
+    return None if workspace == checkout or checkout in workspace.parents else PACKAGE_ROOT
+
+
 def build_backend(
     *,
     workspace: Path | None = None,
@@ -534,8 +544,9 @@ def build_backend(
     absolute path as itself, the same file the shell and the Julia REPL see.
     Package source, skills, memory, and added folders are all read and written
     at their real paths through this backend.
-    Writes into the shared Julia depot (registry ``package_sources``) are refused
-    so the agent can study installed source but not corrupt it. ``added_dirs``
+    Writes into the shared Julia depot (registry ``package_sources``) and into
+    Makker's own install are refused so the agent can study installed source but
+    not corrupt it. ``added_dirs``
     are validated and recorded (see ``agent.added_dirs``), and the agent uses their
     real paths. The composite wrapper carries the recursive-grep fix and an (empty)
     route table the live session can still extend.
@@ -550,6 +561,7 @@ def build_backend(
             # `env` would otherwise print them into the trace.
             env=safe_environ(),
             readonly_roots=_depot_readonly_roots(package_sources),
+            install=_own_install(ws),
             refuse_python=refuse_python,
             refuse_julia=refuse_julia,
             jobs=jobs,

@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/makker-dark.svg">
-    <img src="docs/images/makker-light.svg" alt="Makker" width="250">
+    <img src="https://sintef-agentlab.github.io/makker/images/makker-light.svg" alt="Makker" width="250">
   </picture>
 </p>
 
@@ -16,7 +16,7 @@
   <a href="https://pypi.org/project/makker/"><img src="https://img.shields.io/pypi/v/makker.svg" alt="PyPI"></a>
   <a href="https://github.com/SINTEF-agentlab/makker/actions/workflows/ci.yml"><img src="https://github.com/SINTEF-agentlab/makker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://sintef-agentlab.github.io/makker/"><img src="https://img.shields.io/badge/docs-website-0f4c5c" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
+  <a href="https://github.com/SINTEF-agentlab/makker/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -54,14 +54,15 @@ for the key of a model provider. Nothing needs administrator rights.
 ## Start
 
 ```sh
-mkdir co2-study && cd co2-study
 makker
 ```
 
-Makker opens in your browser. Ask for what you want to find out: the agent
-adds the plugins the task needs, or you choose them first with
-`makker plugins add jutuldarcy`. `makker tui` works in the terminal instead,
-and `makker run "<prompt>"` runs one turn from a script.
+Makker opens in your browser and asks for a folder to work in; **Open folder**
+makes a new one. Started in a folder, it works there. Ask for what you want to
+find out: the agent adds the plugins the task needs, or you choose them first
+with `makker plugins add jutuldarcy`. `makker tui` works in the terminal
+instead, and `makker run "<prompt>"` runs one turn from a script, both in the
+folder they are started in.
 
 It works with OpenAI, Anthropic, Google, OpenRouter, local models through
 [Ollama](https://ollama.com) and your own model server, and you can switch
@@ -72,23 +73,23 @@ model in the middle of a session.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
-    <img src="docs/images/hero-light.jpg" alt="Makker in the browser: a geothermal doublet simulated with Fimbul, the cold plume around the injector in JutulDarcy's 3D explorer beside the chat and its results" width="85%">
+    <img src="https://sintef-agentlab.github.io/makker/images/hero-light.jpg" alt="Makker in the browser: a geothermal doublet simulated with Fimbul, the cold plume around the injector in JutulDarcy's 3D explorer beside the chat and its results" width="85%">
   </picture>
 </p>
 <p align="center"><sub><i>"Simulate 200 years of heat production from Fimbul's geothermal doublet example. Show the temperature in JutulDarcy's 3D reservoir explorer, opened at year 200 and seen from the side and a little above, with the warm rock filtered away so the cold plume around the injector shows, and the wells drawn only a little above the reservoir. Also plot the temperature of the produced water over the 200 years."</i> Two more messages said what the browser showed: first one red shape, then red outlines around the plume.</sub></p>
 
 <table>
   <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/spe11c-dark.jpg"><img src="docs/images/examples/spe11c-light.jpg" alt="The SPE11C CO2 storage benchmark run in JutulDarcy: the CO2 under the anticline at year 1,000 in JutulDarcy's reservoir viewer, beside the chat and its results"></picture></td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/norne-dark.jpg"><img src="docs/images/examples/norne-light.jpg" alt="The Norne field model run in OPM Flow, with the oil saturation and 36 wells in 3D"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/spe11c-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/spe11c-light.jpg" alt="The SPE11C CO2 storage benchmark run in JutulDarcy: the CO2 under the anticline at year 1,000 in JutulDarcy's reservoir viewer, beside the chat and its results"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/norne-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/norne-light.jpg" alt="The Norne field model run in OPM Flow, with the oil saturation and 36 wells in 3D"></picture></td>
   </tr>
   <tr>
     <td><sub><i>"Run the SPE11C CO2 storage benchmark with JutulDarcy's own setup for it, on a grid of about 60,000 cells. Show the result in JutulDarcy's interactive reservoir viewer, opened at year 1,000 on the CO2, looking at the anticline from the side at an angle with the depth stretched and the wells drawn only a little above the reservoir, and plot the CO2 inventory over the 1,000 years with JutulDarcy's own inventory plot."</i> One more message asked for the reservoir to fill more of the view, with the cells holding hardly any CO2 hidden.</sub></td>
     <td><sub><i>"Run the Norne field model in decks/NORNE/NORNE_ATW2013.DATA with OPM Flow. Then show the oil saturation at the end of the history in an interactive 3D view with the wells, looking down on the field at an angle with the depth stretched five times, and plot the field oil and water production rates."</i></sub></td>
   </tr>
   <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/battery-dark.jpg"><img src="docs/images/examples/battery-light.jpg" alt="Voltage curves of a battery cell at six discharge rates, with a written report"></picture></td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/patterns-dark.jpg"><img src="docs/images/examples/patterns-light.jpg" alt="A film of Gray-Scott patterns forming, made in Python"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/battery-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/battery-light.jpg" alt="Voltage curves of a battery cell at six discharge rates, with a written report"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/patterns-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/patterns-light.jpg" alt="A film of Gray-Scott patterns forming, made in Python"></picture></td>
   </tr>
   <tr>
     <td><sub><i>"How does the discharge rate change the usable capacity of the Chen 2020 cell? Simulate constant-current discharges from 0.5C to 3C, plot the voltage curves together, record each run as an attempt and write me a short report."</i></sub></td>
@@ -99,11 +100,11 @@ model in the middle of a session.
 ## What it comes with
 
 <p align="center">
-  <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="docs/images/logos/jutuldarcy.png" alt="JutulDarcy" width="168"></a>
-  <a href="https://opm-project.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/opm-dark.png"><img src="docs/images/logos/opm-light.png" alt="OPM Flow" width="168"></picture></a>
-  <a href="https://github.com/BattMoTeam/BattMo.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/battmo-dark.png"><img src="docs/images/logos/battmo-light.png" alt="BattMo" width="168"></picture></a>
-  <a href="https://github.com/sintefmath/Fimbul.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/fimbul-dark.png"><img src="docs/images/logos/fimbul-light.png" alt="Fimbul" width="168"></picture></a>
-  <a href="https://github.com/sintefmath/Mocca.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/mocca-dark.png"><img src="docs/images/logos/mocca-light.png" alt="Mocca" width="168"></picture></a>
+  <a href="https://github.com/sintefmath/JutulDarcy.jl"><img src="https://sintef-agentlab.github.io/makker/images/logos/jutuldarcy.png" alt="JutulDarcy" width="168"></a>
+  <a href="https://opm-project.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/opm-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/opm-light.png" alt="OPM Flow" width="168"></picture></a>
+  <a href="https://github.com/BattMoTeam/BattMo.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/battmo-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/battmo-light.png" alt="BattMo" width="168"></picture></a>
+  <a href="https://github.com/sintefmath/Fimbul.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/fimbul-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/fimbul-light.png" alt="Fimbul" width="168"></picture></a>
+  <a href="https://github.com/sintefmath/Mocca.jl"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logos/mocca-dark.png"><img src="https://sintef-agentlab.github.io/makker/images/logos/mocca-light.png" alt="Mocca" width="168"></picture></a>
 </p>
 
 What Makker knows about a field comes from its plugins. A plugin is a folder of
@@ -128,7 +129,7 @@ plugins written for Claude Code and other agents work as they are.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-  <img src="docs/assets/architecture-light.svg" alt="Makker's parts: the interfaces, the session, its tools and what they reach, plugins, and what is kept on disk">
+  <img src="https://sintef-agentlab.github.io/makker/assets/architecture-light.svg" alt="Makker's parts: the interfaces, the session, its tools and what they reach, plugins, and what is kept on disk">
 </picture>
 
 Each session keeps a Julia and a Python REPL alive across turns, so data,
@@ -169,4 +170,4 @@ uv run makker                         # Makker from the checkout
 test tiers, the web UI build and CI.
 
 Makker is developed at [SINTEF](https://www.sintef.no/en/) and released under
-the [MIT license](LICENSE).
+the [MIT license](https://github.com/SINTEF-agentlab/makker/blob/main/LICENSE).

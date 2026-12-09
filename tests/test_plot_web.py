@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from makker.agent import plot_julia_src as jl_src
+from makker.agent.job_tools import make_job_tools
 from makker.agent.plot_julia import (
     WEB_BACKENDS,
     make_close_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
 )
+from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
 from makker.julia.warmup import WarmPackage, load_statement
 from makker.lab.fakes import FakeJulia
@@ -431,6 +434,42 @@ async def test_web_recapture_refusal_is_reported_without_a_backtrace(tmp_path: P
     result = await _recapture(tool, {"slot": "pres", "view": False})
     assert result == "ERROR: bring it up in the canvas."
     assert jl_src.WEB_RECAPTURE_REFUSED not in result
+
+
+async def test_a_plot_that_does_not_finish_answers_still_running(tmp_path: Path) -> None:
+    # A plot whose Julia does not return (a poster drawn from inside a 3D scene
+    # took more than 14 minutes) held the session until the user stopped it.
+    finish = asyncio.Event()
+
+    async def fake_eval(code: str) -> EvalResult:
+        if "CairoMakie.Makie === WGLMakie.Makie" in code:
+            return EvalResult(output="MAKKER_MAKIE_MATCH")
+        if "Bonito.Server" in code:
+            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret\n")
+        if "Bonito.route!" in code:
+            await finish.wait()
+            (session.output_dir / "artifacts" / "view.png").write_bytes(b"PNG")
+        return EvalResult(output="")
+
+    session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
+    session.jobs = Jobs(tmp_path, session_id=session.session_id, eval_wait=0.2)
+    tool = make_plot_julia_tool(session, surface="web")
+    wait = {t.name: t for t in make_job_tools(session)}["wait_job"]
+    try:
+        reply = await asyncio.wait_for(_call(tool, {"code": "viewer()", "slot": "view"}), 10)
+        assert reply.startswith("Still running after") and "eval-1: plot_julia" in reply
+        # The next Julia tool says so instead of waiting behind it.
+        assert (await _call(tool, {"code": "lines(1:3)"})).startswith(
+            "ERROR: Julia is still running eval-1"
+        )
+        finish.set()
+        done = await wait.ainvoke(
+            {"type": "tool_call", "name": "wait_job", "id": "c2", "args": {"job_id": "eval-1"}}
+        )
+        assert "served a live interactive plot" in str(done.content)
+    finally:
+        finish.set()
+        await session.jobs.aclose()
 
 
 async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> None:

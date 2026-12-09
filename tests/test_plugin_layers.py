@@ -101,6 +101,22 @@ def test_discover_plugins_loads_plugin(monkeypatch) -> None:
     assert discover_plugins() == [cap]
 
 
+def test_a_plugin_published_under_an_older_group_is_said(monkeypatch, capsys) -> None:
+    import importlib.metadata as importlib_metadata
+
+    class _Old:
+        name = "geo"
+
+    def entry_points(group):
+        return [_Old()] if group == "makker.simulators" else []
+
+    monkeypatch.setattr(importlib_metadata, "entry_points", entry_points)
+    assert discover_plugins() == []
+    warned = capsys.readouterr().err
+    assert "'geo': it is published under makker.simulators" in warned
+    assert "plugins go under makker.plugins" in warned
+
+
 def test_discover_plugins_skips_broken_but_says_why(monkeypatch, capsys) -> None:
     """A plugin that fails to load is otherwise indistinguishable from one
     that is not installed, and the cause is usually a fixable setup step."""

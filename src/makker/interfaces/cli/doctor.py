@@ -221,15 +221,17 @@ def _check_julia(report: _Report, ws: Path, wanted: list):
     used = f"{julia.version_str} ({_which_julia(julia.path)})"
     if switched := prepared.julia_changed(ws):
         report.line(WARN, "Julia", switched)
-    due = [plugin.label for plugin in prepared.unprepared(ws, wanted)]
+    unprepared = prepared.unprepared(ws, wanted)
+    due = [plugin.label for plugin in unprepared]
     if not prepared.ready():
         due.insert(0, "the base packages")
     if due:
+        command = "makker setup" + "".join(f" --with {plugin.name}" for plugin in unprepared)
         report.line(
             WARN,
             "Julia",
             f"{used}; not prepared on this machine: {', '.join(due)}",
-            "`makker setup` prepares them; else the first Julia call does, in minutes.",
+            f"`{command}` prepares them; else the first Julia call does, in minutes.",
         )
     else:
         report.line(PASS, "Julia", f"{used}, its packages prepared")

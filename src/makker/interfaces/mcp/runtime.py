@@ -37,7 +37,7 @@ from makker.interfaces.cli._helpers import not_a_project
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
 from makker.interfaces.mcp.specs import FOLDER, GUIDE, INTERRUPT, WAIT
-from makker.jobs.manager import LiveOutput
+from makker.jobs.manager import LiveOutput, interrupted
 from makker.plugins import listing
 from makker.plugins.base import collect_skill_dirs, select_for_surface
 
@@ -372,7 +372,9 @@ class McpRuntime:
             asked = float(arguments.get("seconds", self.launch.wait))
         except (TypeError, ValueError):
             return arguments  # the tool says what is wrong with it
-        return {**arguments, "seconds": min(asked, 0.8 * self.launch.wait)}
+        # The reply takes time too: at least a second, more on a slow machine.
+        spare = max(1.0, 0.2 * self.launch.wait)
+        return {**arguments, "seconds": min(asked, max(0.0, self.launch.wait - spare))}
 
     def _trace_call(
         self, call_id: str, name: str, arguments: dict[str, Any], at: datetime | None = None
@@ -577,13 +579,7 @@ class McpRuntime:
         python = "python" in call.tool and getattr(session, "python", None) is not None
         repl = session.python.kernel if python else getattr(session, "julia", None)
         kept = getattr(repl, "cancel_preserved_state", True)
-        text = f"Interrupted {call.name} ({call.tool}) after {call.seconds()} s. " + (
-            "Variables and loaded packages are intact."
-            if kept
-            else "Its REPL had to be restarted to stop it, so that is new: "
-            "load the packages and rebuild the state again."
-        )
-        return Outcome(text + (f"\n\nOutput before the interrupt:\n{output}" if output else ""))
+        return Outcome(interrupted(call.name, call.tool, call.seconds(), kept, output))
 
     def _guide(self, name: Any) -> Outcome:
         """The guides for what the session works with: their list, or one of them in full."""

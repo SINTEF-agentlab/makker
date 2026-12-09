@@ -96,6 +96,10 @@ _READ_ONLY_MSG = (
     "workspace, or to change the package itself, `Pkg.develop` it and edit "
     "that checkout."
 )
+_OWN_INSTALL_MSG = (
+    "Error: '{path}' is in Makker's own install (its plugins and skills). Read it "
+    "freely, but don't write there: your files go in the working directory, {cwd}."
+)
 
 
 class WorkspaceCompositeBackend(CompositeBackend):
@@ -140,7 +144,8 @@ class WorkspaceShellBackend(LocalShellBackend):
     ``delete`` are blocked, so the agent can't corrupt the depot for other
     projects. A ``Pkg.develop`` checkout lives outside the depot and stays
     writable, so the registry-vs-dev distinction falls out of the path, with no
-    special-casing.
+    special-casing. ``install`` is Makker's own, refused the same way: a model
+    that reads a bundled skill by its path can take that folder for its own.
 
     ``execute`` refuses a plain ``julia`` (:func:`plain_invocations`): Julia
     belongs in the session kernel, where state persists and output streams; a
@@ -154,13 +159,18 @@ class WorkspaceShellBackend(LocalShellBackend):
         self,
         *args,
         readonly_roots: tuple[Path, ...] = (),
+        install: Path | None = None,
         refuse_python: bool = False,
         refuse_julia: bool = True,
         jobs: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
-        self._readonly_roots = tuple(Path(root).resolve() for root in readonly_roots)
+        self._readonly_roots = tuple(
+            (Path(root).resolve(), _READ_ONLY_MSG) for root in readonly_roots
+        )
+        if install is not None:
+            self._readonly_roots += ((Path(install).resolve(), _OWN_INSTALL_MSG),)
         # For a session with a Python REPL: the shell's `python` is not the
         # project's interpreter, so a script run there sees other packages.
         self._refuse_python = refuse_python
@@ -181,13 +191,13 @@ class WorkspaceShellBackend(LocalShellBackend):
         # Compared by identity, not spelling: on a case-insensitive disk
         # ``~/.julia/Packages/...`` is the depot too. A depot Julia has not
         # made yet has nothing to compare by.
-        for root in self._readonly_roots:
+        for root, message in self._readonly_roots:
             there = root.exists()
             for candidate in (target, *target.parents):
                 if candidate == root or (
                     there and candidate.exists() and os.path.samefile(candidate, root)
                 ):
-                    return _READ_ONLY_MSG.format(path=file_path)
+                    return message.format(path=file_path, cwd=self.cwd)
         return None
 
     def write(self, file_path: str, content: str) -> WriteResult:

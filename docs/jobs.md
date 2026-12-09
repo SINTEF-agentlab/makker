@@ -22,7 +22,7 @@ environment and `python` on its Python environment, once each has been made.
 `julia --project=<folder>` runs on another, such as a plugin's own
 (`.makker/julia-envs/<name>`).
 
-A REPL call (`run_julia`, `run_python`) that runs past 120 seconds
+A REPL call (`run_julia`, `run_python`, `plot_julia`) that runs past 120 seconds
 (`MAKKER_EVAL_WAIT`) answers that the code is still running and becomes a job:
 the code keeps running in the session, `wait_job` returns its result and
 `stop_job` interrupts it.

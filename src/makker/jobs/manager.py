@@ -176,6 +176,17 @@ def duration(seconds: int) -> str:
     return f"{minutes} min {secs} s" if minutes else f"{secs} s"
 
 
+def interrupted(name: str, tool: str, seconds: int, kept: bool, output: str) -> str:
+    """What the agent is told of a REPL call it stopped, from a job or over MCP."""
+    text = f"Interrupted {name} ({tool}) after {duration(seconds)}. " + (
+        "Variables and loaded packages are intact."
+        if kept
+        else "Its REPL had to be restarted to stop it, so its variables and loaded "
+        "packages are gone."
+    )
+    return text + (f"\n\nOutput before the interrupt:\n{output}" if output else "")
+
+
 def _log_path(job: Job, workspace: Path) -> str:
     try:
         return os.path.relpath(job.log, workspace)
@@ -242,6 +253,8 @@ class EvalJob(LiveOutput):
     title: str  # the tool that made the call
     task: asyncio.Task[Reply]
     started: float = field(default_factory=time.time)
+    # Whether a wait for it ran out: from then on it is a job the agent was told of.
+    outlasted_wait: bool = False
 
     def seconds(self) -> int:
         return round(time.time() - self.started)
@@ -596,6 +609,7 @@ class Jobs:
             if on_output is not None:
                 job.listeners.remove(on_output)
         if not done:
+            job.outlasted_wait = True
             raise StillRunning(job)
         self._evals.pop(job_id, None)
         if job.task.cancelled():  # stopped, and slower to end than stop_job waited

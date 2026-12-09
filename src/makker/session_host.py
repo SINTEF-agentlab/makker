@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import ApprovalPolicy, build_resume_payload, parse_approval_mode
-from makker.agent.job_tools import julia_busy
+from makker.agent.job_tools import julia_busy, julia_jobs
 from makker.agent.memory import ensure_memory_dir
 from makker.agent.pictures import keep_linked_pictures
 from makker.agent.turns import TurnRunner
@@ -717,10 +717,12 @@ class SessionHost:
         plugin whose packages do not fit in it gets an environment of its own.
         """
         name, julia = plugin.label, self.session.julia
-        if _running(julia) and _on_project(julia) and (busy := julia_busy(self.session)):
+        on_project = _running(julia) and _on_project(julia)
+        if on_project and julia_jobs(self.session, within_wait=True):
             # Julia is asked what it has loaded, which would wait for the code
-            # it runs in the background, with every other plugin change behind.
-            if by == "agent":
+            # it runs, with every other plugin change behind: even a call still
+            # within its wait can run for hours.
+            if by == "agent" and (busy := julia_busy(self.session)):
                 raise PluginError(busy.removeprefix("ERROR: ").removesuffix("."))
             raise PluginError("Julia is busy with a run. Let it finish or stop it, then try again")
         try:
@@ -1208,9 +1210,10 @@ class SessionHost:
             # Julia update.
             check_julia.cache_clear()
             julia = julia_on_machine()
-        if julia and shutil.which("julia") is None:
-            # The machine's Julia is Makker's own: first on this process's PATH
-            # from here on, where the session's Julia and its jobs look for it.
+        if julia:
+            # Makker's own Julia, where setup fetched one: first on this
+            # process's PATH from here on, where the session's Julia and its
+            # jobs look for it.
             from makker.julia.fetch import use_own
 
             use_own()

@@ -99,6 +99,18 @@ async def test_code_can_ask_to_be_called_after_each_eval() -> None:
         assert (await k.eval("x")).output == "1"
 
 
+async def test_the_files_named_at_launch_are_in_every_fresh_session(tmp_path: Path) -> None:
+    start, broken, log = tmp_path / "start.py", tmp_path / "broken.py", tmp_path / "python.log"
+    start.write_text("import builtins\nbuiltins.at_start = 41\n", encoding="utf-8")
+    broken.write_text("raise RuntimeError('not this one')\n", encoding="utf-8")
+    async with PythonKernel(PythonKernelConfig(load=(broken, start), stderr_file=log)) as k:
+        assert (await k.eval("at_start + 1")).value_repr == "42"
+        # One that fails is left out, and the startup log says so.
+        assert "not this one" in log.read_text(encoding="utf-8")
+        await k.reset()
+        assert (await k.eval("at_start")).value_repr == "41"
+
+
 async def test_a_syntax_error_points_at_the_code_only() -> None:
     async with PythonKernel() as k:
         r = await k.eval("for i in range(3:\n    pass")

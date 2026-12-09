@@ -32,6 +32,8 @@ _NOT_ARCHIVED = (Path(".makker") / "python-env", Path(".git"), Path(".env"))
 
 class OpenProject(BaseModel):
     path: str
+    # Make the folder first when there is none: the dialog asks before it sends this.
+    create: bool = False
 
 
 def _wire(folder: Path, launch: Path | None) -> dict[str, Any]:
@@ -60,11 +62,20 @@ def list_projects() -> dict[str, Any]:
 
 @router.post("/projects")
 def open_project(req: OpenProject) -> dict[str, Any]:
-    """Put a folder on the list. A session starts there when a chat does."""
-    if not req.path.strip():
+    """Put a folder on the list, made first when ``create`` asks for it. A
+    session starts there when a chat does."""
+    path = Path(req.path.strip()).expanduser()
+    if not req.path.strip() or not path.is_absolute():
         raise HTTPException(status_code=400, detail="Give the folder's full path.")
+    if req.create and not path.exists():
+        try:
+            path.mkdir(parents=True)
+        except OSError as e:
+            raise HTTPException(
+                status_code=400, detail=f"Could not make {path}: {e.strerror}."
+            ) from e
     launch = own_folder()
-    folder = request_folder(req.path.strip()) or workspace_root()
+    folder = request_folder(str(path)) or workspace_root()
     projects.record(folder)
     return _wire(folder, launch)
 

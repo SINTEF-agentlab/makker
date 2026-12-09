@@ -8,7 +8,7 @@
 # file: .\install.ps1 --yes --with jutuldarcy
 #
 # MAKKER_PACKAGE names what to install in place of the released package: a
-# version (`makker==0.6.0`) or a checkout's folder.
+# version (`makker==0.7.0`) or a checkout's folder.
 $ErrorActionPreference = "Stop"
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {

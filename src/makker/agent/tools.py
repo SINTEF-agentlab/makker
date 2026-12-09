@@ -189,23 +189,12 @@ async def _repl_call(
     filled by ``reply``) to look at. Where the session keeps jobs with a
     bounded wait, a call still running after it becomes a job, and the reply
     says so: the job's result has the figures."""
-    jobs = getattr(session, "jobs", None)
-    if jobs is None or jobs.eval_wait is None:
-        # The writer is taken here, in the tool's context, so it stays valid when
-        # the kernel's pump task (a different task) calls it.
-        writer = live_output_writer()
-        on_chunk = _on_chunk(writer) if writer is not None else None
-        return _with_figures(await reply(on_chunk), figures)
-    from makker.agent.job_tools import still_running
-    from makker.jobs.manager import StillRunning
+    from makker.agent.job_tools import bounded
 
-    async def evaluate(sink: Callable[[str], None]) -> str | list[dict[str, Any]]:
-        return _with_figures(await reply(_on_chunk(sink)), figures)
+    async def evaluate(write: Callable[[str], None] | None) -> str | list[dict[str, Any]]:
+        return _with_figures(await reply(None if write is None else _on_chunk(write)), figures)
 
-    try:
-        return await jobs.run_eval(tool, evaluate, on_output=live_output_writer())
-    except StillRunning as still:
-        return still_running(still.job)
+    return await bounded(session, tool, evaluate)
 
 
 async def _repl_reply(

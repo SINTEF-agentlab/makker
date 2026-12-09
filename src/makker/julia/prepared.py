@@ -508,8 +508,8 @@ def current(workspace: Path, plugins: Sequence[Plugin] = ()) -> bool:
 def julia_changed(workspace: Path) -> str:
     """A sentence for when the Julia that runs is not the one the project's
     environment was made with, which makes it again and compiles; "" when it is.
-    Which Julia runs is the first on PATH, else Makker's own: what started Makker
-    decides it."""
+    Which Julia runs is Makker's own when `makker setup` fetched one, else the
+    first on PATH (``requirements.check_julia``)."""
 
     made = read_toml(resolve_julia_project(workspace) / "Manifest.toml").get("julia_version")
     julia = requirements.check_julia()
@@ -640,13 +640,32 @@ def _bring_up(target: Path, name: str, wanted: Sequence[Plugin], notes: list[str
             held |= _hold(plugin)
     listed = project_deps(target)
     held = {package: path for package, path in held.items() if package in listed}
-    if held:
+    # The packages every environment has that an earlier Makker made this one without.
+    base = tomllib.loads(BASE_TEMPLATE.read_text(encoding="utf-8"))["deps"]
+    lacking = {n: uuid for n, uuid in base.items() if n not in listed and n != RUNTIME}
+
+    def write(deps: Mapping[str, str]) -> None:
         project = read_toml(target / "Project.toml")
         named = {package: {"path": path.as_posix()} for package, path in held.items()}
-        project["sources"] = {**project.get("sources", {}), **named}
+        project["deps"] = dict(deps)
+        if named:
+            project["sources"] = {**project.get("sources", {}), **named}
         (target / "Project.toml").write_text(tomli_w.dumps(project), encoding="utf-8")
+
+    if held or lacking:
+        write({**listed, **lacking})
     try:
-        env_setup.develop_held(target, list(held.values()))
+        try:
+            env_setup.develop_held(target, list(held.values()))
+        except env_setup.EnvSetupError as exc:
+            if not (lacking and env_setup.unsatisfiable(str(exc))):
+                raise
+            write(listed)  # without them, then: what the project has keeps working
+            env_setup.develop_held(target, list(held.values()))
+            notes.append(
+                f"{', '.join(lacking)} could not be added beside what the project added "
+                f"({env_setup.why_unsatisfiable(str(exc))}); `Pkg.add` adds one that is needed."
+            )
     except env_setup.EnvSetupError as exc:
         why = (
             env_setup.why_unsatisfiable(str(exc)) if env_setup.unsatisfiable(str(exc)) else str(exc)

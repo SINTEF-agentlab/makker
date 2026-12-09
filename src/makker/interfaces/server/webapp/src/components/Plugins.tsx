@@ -132,7 +132,7 @@ export function Plugins() {
             title="Add a plugin folder"
             action="Add"
             from=""
-            onSubmit={async (folder) => (await controller.changePlugin(folder, true, true))?.text ?? null}
+            onSubmit={(folder) => controller.changePlugin(folder, true, true)}
             onClose={() => setAdding(false)}
           />,
           document.body,

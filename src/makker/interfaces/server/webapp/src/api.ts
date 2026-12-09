@@ -449,8 +449,9 @@ export const api = {
   projects: () =>
     getJSON<{ projects: ProjectInfo[]; needs_folder?: boolean }>("/projects", { projects: [] }),
 
-  /** Put a folder on the list of projects. */
-  openProject: (path: string) => postJSON<ProjectInfo>("/projects", { path }),
+  /** Put a folder on the list of projects; `create` makes it first when it is not there. */
+  openProject: (path: string, create = false) =>
+    postJSON<ProjectInfo>("/projects", { path, create }),
 
   /** Take a folder off the list. Its chats stay on disk. */
   closeProject: (path: string) =>

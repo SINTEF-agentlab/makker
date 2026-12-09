@@ -35,7 +35,7 @@ from typing import Annotated, Any
 from langchain_core.tools import InjectedToolCallId
 
 from makker.agent import plot_julia_src as jl
-from makker.agent.job_tools import julia_busy
+from makker.agent.job_tools import bounded, julia_busy
 from makker.agent.pictures import model_image_block
 from makker.agent.tool_output import error_reply_tool
 from makker.paths import workspace_root
@@ -613,6 +613,23 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
 
         if busy := julia_busy(session):
             return busy
+        return await bounded(
+            session,
+            "plot_julia",
+            lambda _write: draw(code, tool_call_id, caption, size, dpi, slot, view, window),
+        )
+
+    async def draw(
+        code: str,
+        tool_call_id: str,
+        caption: str,
+        size: list[int] | None,
+        dpi: int | None,
+        slot: str | None,
+        view: bool,
+        window: bool,
+    ) -> str | list[dict[str, Any]]:
+        """Make the plot `plot_julia` asked for; its reply."""
         err = await ensure_ready()
         if err is not None:
             return err

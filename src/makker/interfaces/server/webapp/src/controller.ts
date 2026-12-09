@@ -32,6 +32,8 @@ import { Transport } from "./transport";
 export interface Refusal {
   text: string;
   ask?: string;
+  /** The folder named is not there, and can be made. */
+  missing?: boolean;
 }
 
 export interface SlashCommand {
@@ -402,17 +404,19 @@ export class Controller {
     if (this.s.project === path) await this.newChat();
   }
 
-  /** Put a folder on the list and open it. The server's refusal, or `null`. */
-  async addProject(path: string): Promise<string | null> {
+  /** Put a folder on the list and open it, made first when `create` says so.
+   *  The server's refusal, or `null`. */
+  async addProject(path: string, create = false): Promise<Refusal | null> {
     try {
-      const added = await api.openProject(path);
+      const added = await api.openProject(path, create);
       this.store.setState({ projects: (await api.projects()).projects });
       // Not waited for: its first session can take minutes, and says in the
       // thread how it goes.
       void this.newChatIn(added.path);
       return null;
     } catch (e) {
-      return failureMessage(e, "Could not open that folder.");
+      const missing = e instanceof ApiError && e.status === 404;
+      return { text: failureMessage(e, "Could not open that folder."), missing };
     }
   }
 

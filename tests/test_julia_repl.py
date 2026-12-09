@@ -252,6 +252,30 @@ def test_what_keeps_makkers_packages_from_coming_up_to_date_is_said_and_tried_ag
     assert prepared.current(workspace) and len(_developed(pkg)) == 3
 
 
+def test_an_older_environment_gets_the_packages_every_environment_has_now(
+    pkg: dict[str, Any], tmp_path: Path
+) -> None:
+    base = sorted(prepared.base_packages())
+    old, clashing = tmp_path / "old", tmp_path / "clashing"
+    for workspace in (old, clashing):
+        workspace.mkdir()
+        env = prepared.project_env(workspace).path
+        # What an earlier Makker made: its own runtime and the simulator, little else.
+        uuid = _deps(env)[prepared.RUNTIME]
+        listed = f'[deps]\n{prepared.RUNTIME} = "{uuid}"\nTides = "0000"\n'
+        (env / "Project.toml").write_text(listed, encoding="utf-8")
+    prepared.prepare_base(force=True)
+
+    prepared.project_env(old)
+    assert set(base) | {"Tides", prepared.RUNTIME} == set(_deps(workspace_julia_env(old)))
+    # Where one of them does not fit beside what the project has, it goes on without them.
+    pkg["clash"] = {"Distributions", "Tides"}
+    note = prepared.project_env(clashing).note
+    env = workspace_julia_env(clashing)
+    assert set(_deps(env)) == {"Tides", prepared.RUNTIME} and prepared.current(clashing)
+    assert "Distributions" in note and "could not be added" in note and "Pkg.add" in note
+
+
 def test_makkers_own_packages_are_not_taken_from_where_another_data_folder_had_them(
     pkg: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -1570,13 +1594,15 @@ async def test_a_simulator_is_not_added_behind_julia_code_that_still_runs(
     from makker.jobs.manager import StillRunning
     from makker.plugins.folder import PluginError
 
-    turn, release = asyncio.Lock(), asyncio.Event()
+    turn, release, prepped = asyncio.Lock(), asyncio.Event(), asyncio.Event()
 
     class OneAtATime(FakeJulia):
         async def eval(self, code: str, on_chunk: Any = None) -> Any:
             async with turn:  # as a kernel takes its calls
                 if code == "solve()":
                     await release.wait()
+                if code == "prep()":
+                    await prepped.wait()
                 return await super().eval(code, on_chunk)
 
     host = await _general_session(monkeypatch, tmp_path, OneAtATime())
@@ -1584,13 +1610,24 @@ async def test_a_simulator_is_not_added_behind_julia_code_that_still_runs(
         add, _ = make_plugin_tools(host.session)
         julia, jobs = host.session.julia, host.session.jobs
         await julia.eval("1 + 1")
+        # A call of the same turn, still within its wait, holds it back too: it
+        # can run for hours, and the adding would wait behind it all that time.
+        jobs.eval_wait = 30
+        prepping = asyncio.ensure_future(
+            jobs.run_eval("run_julia", lambda write: julia.eval("prep()"))
+        )
+        await asyncio.sleep(0.05)
+        reply = await asyncio.wait_for(_call(add, name="jutuldarcy"), 5)
+        assert reply.startswith("ERROR: Julia is busy with a run")
+        prepped.set()
+        await prepping
         jobs.eval_wait = 0.05
         with pytest.raises(StillRunning):  # a long call, moved to the background
             await jobs.run_eval("run_julia", lambda write: julia.eval("solve()"))
 
         # Asking Julia what it has loaded would wait for that call to end.
         reply = await asyncio.wait_for(_call(add, name="jutuldarcy"), 5)
-        assert reply.startswith("ERROR: Julia is still running eval-1")
+        assert reply.startswith("ERROR: Julia is still running eval-2")
         assert "`wait_job` waits for it; `stop_job` interrupts it." in reply
         # A person gets it in words for people: no tool names, no job id.
         with pytest.raises(PluginError, match=r"^Julia is busy with a run\. Let it finish"):
@@ -1600,10 +1637,11 @@ async def test_a_simulator_is_not_added_behind_julia_code_that_still_runs(
         assert [p.name for p in env.parent.iterdir() if p.is_dir()] == [env.name]
 
         release.set()
-        await jobs.attend("eval-1")
+        await jobs.attend("eval-2")
         assert "Added JutulDarcy" in await _call(add, name="jutuldarcy")
     finally:
         release.set()
+        prepped.set()
         await host.aclose()
 
 

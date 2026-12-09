@@ -541,17 +541,31 @@ def load(entries: Sequence[str], workspace: Path | None) -> Loaded:
 
 def _checkouts_held(folders: Mapping[str, PluginFolder], workspace: Path | None) -> list[str]:
     """What to say of each checkout the config names that waits for the user."""
-    from makker.workspace import WorkspaceConfigError, checkouts
+    from makker.workspace import (
+        WorkspaceConfigError,
+        checkouts,
+        manifest_entries,
+        resolve_julia_project,
+    )
 
     try:
         found = checkouts(workspace) if workspace is not None else {}
     except WorkspaceConfigError:
         return []  # said where the config is read for the session
+    if not found:
+        return []
+    # One an earlier Makker developed before it asked is in use, not held.
+    env = resolve_julia_project(workspace)
+    developed = {
+        (env / str(entry["path"])).resolve()
+        for entry in manifest_entries(env).values()
+        if "path" in entry
+    }
     return [
         f"{name}: the checkout {source} the project's config names is not developed: "
         f"`makker plugins trust {name}` agrees to it"
         for name, (source, agreed) in found.items()
-        if name in folders and not agreed
+        if name in folders and not agreed and source not in developed
     ]
 
 

@@ -208,6 +208,25 @@ async def test_a_python_process_the_session_starts_shows_its_figures_too(tmp_pat
         await repl.aclose()
 
 
+@pytest.mark.usefixtures("matplotlib_ready")
+async def test_figures_reach_the_user_whatever_backend_the_code_picks(tmp_path: Path) -> None:
+    prepare, _ = _this_python()
+    repl = PythonRepl(tmp_path, prepare=prepare, figures_dir=tmp_path / "figures")
+    agg = "import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\n"
+    try:
+        result = await repl.eval(agg + "plt.plot([1, 2])\nplt.savefig('own.png')")
+        assert result.error is None, result.output
+        assert len(repl.take_figures()) == 1 and (tmp_path / "own.png").is_file()
+        # From then on as with Makker's backend, and so again after a restart.
+        await repl.eval("plt.plot([3])")
+        assert len(repl.take_figures()) == 2
+        await repl.restart()
+        await repl.eval(agg + "plt.plot([4])")
+        assert len(repl.take_figures()) == 3
+    finally:
+        await repl.aclose()
+
+
 async def test_run_python_explains_an_environment_that_cannot_be_made(tmp_path: Path) -> None:
     def prepare(workspace: Path) -> tuple[Path, bool]:
         raise RuntimeError("`uv` is not on PATH")

@@ -52,15 +52,15 @@ def min_version_str() -> str:
 def check_julia() -> JuliaCheck:
     """Probe the ``julia`` to use and parse its version, once per process.
 
-    The one on PATH when it is new enough, else Makker's own when ``makker
-    setup`` fetched one, which then leads this process's PATH.
+    Makker's own when ``makker setup`` fetched one, which then leads this
+    process's PATH, else the one on PATH. Its own comes first so that a Julia
+    installed later, or one only some front ends see on their PATH, does not
+    swap the Julia a project's environment was made with.
     Never raises — failures are reported in the returned ``JuliaCheck``.
     """
 
-    check = _probe()
-    if not check.ok and use_own() is not None:
-        check = _probe()
-    return check
+    use_own()
+    return _probe()
 
 
 def _probe() -> JuliaCheck:

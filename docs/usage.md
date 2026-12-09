@@ -385,7 +385,7 @@ Add the provider's LangChain package to the tool install, then use its
 `provider:model` id (replace the package placeholder below):
 
 ```sh
-uv tool upgrade makker --with 'langchain-<provider>'
+uv tool install makker --with 'langchain-<provider>'
 ```
 
 (From a dev checkout, use `uv add 'langchain-<provider>'` instead.) If the
@@ -410,8 +410,9 @@ one-line fix.
 
 Common cases:
 
-- Workspace versus launch directory: the workspace is where you launch from.
-  `cd` there or pass `--workspace <path>`.
+- Workspace versus launch directory: `makker tui` and `makker run` work where
+  you launch them; `cd` there or pass `--workspace <path>`. The web UI starts
+  in that folder too and opens others from its sidebar.
 - A `Project.toml` at the workspace root takes precedence over
   `.makker/julia-env/`. If that root project lacks the plugins'
   packages, `using <Package>` fails even though Julia starts. `doctor` flags
