@@ -467,7 +467,7 @@ async def live_plot_ws_proxy(
     except (WebSocketDisconnect, OSError, WebSocketException):
         # OSError: the dial failed or timed out. WebSocketException: the plot
         # server answered the upgrade with an HTTP error (e.g. a route removed
-        # by close_plots while a tab still held it). The close below then
+        # by close_julia_plots while a tab still held it). The close below then
         # refuses the still-unaccepted browser handshake.
         pass
     finally:

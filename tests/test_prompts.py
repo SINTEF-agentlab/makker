@@ -25,8 +25,8 @@ def _prompt(tmp_path: Path, **kwargs) -> str:
 
 def test_prompt_is_native_first(tmp_path: Path) -> None:
     p = _prompt(tmp_path)
-    assert "native plotters" in p
-    assert "Each picture comes back to you" in p
+    assert "a package's own plotting functions" in p
+    assert "check that it shows what you meant" in p
     # The old return-a-Figure contract is gone.
     assert "must return a Makie" not in p
     assert "Code must return" not in p
@@ -37,21 +37,20 @@ def test_prompt_is_native_first(tmp_path: Path) -> None:
         assert "simulator's" not in p
 
 
-def test_prompt_describes_glmakie_window_behavior(tmp_path: Path) -> None:
-    p = _prompt(tmp_path)
-    assert "GLMakie" in p
-    assert "live window" in p
-
-
-def test_prompt_states_window_availability_per_session(tmp_path: Path) -> None:
+def test_prompt_says_where_a_figure_shows_on_each_surface(tmp_path: Path) -> None:
+    web = _prompt(tmp_path, surface="web")
     windowed = _prompt(tmp_path, open_windows=True)
     headless = _prompt(tmp_path, open_windows=False)
-    # Windowed: promises an interactive window, no caveat.
-    assert "live plot windows are available" in windowed
-    assert "HEADLESS" not in windowed
-    # Headless: explicit caveat so the agent won't claim a window opened.
-    assert "HEADLESS" in headless
-    assert "Never tell the user a window opened" in headless
+    assert "side panel they can rotate, zoom and pan" in web
+    assert "in a web app" in web
+    assert "opens it in a window the user can rotate" in windowed
+    assert "in a terminal" in windowed and "no window opens" not in windowed
+    # Headless: said outright, so the agent won't claim a window opened, and
+    # it is not offered a look at the user's view of one.
+    assert "Do not tell them they can rotate, zoom or drag it" in headless
+    assert "Do not tell them" not in windowed and "Do not tell them" not in web
+    assert "recapture_julia_plot" not in headless
+    assert "recapture_julia_plot" in web and "recapture_julia_plot" in windowed
 
 
 def test_prompt_states_working_directory_when_given(tmp_path: Path) -> None:
@@ -69,10 +68,10 @@ def test_session_prompt_resume_note(tmp_path: Path) -> None:
     fresh = _prompt(tmp_path)
     resumed = _prompt(tmp_path, resumed=True)
     assert "resumed" not in fresh
-    assert "Session continuity" in resumed
-    assert "Julia REPL restarted" in resumed
+    assert "## Resumed conversation" in resumed
+    assert "the Julia session was started again" in resumed
     both = _prompt(tmp_path, resumed=True, python=True)
-    assert "the Julia and Python REPLs restarted" in both
+    assert "the Julia and Python sessions were started again" in both
 
 
 def test_prompt_leaves_maths_format_to_the_model(tmp_path: Path) -> None:
@@ -94,7 +93,10 @@ def test_no_plugin_is_singled_out(tmp_path: Path) -> None:
         assert section.index(f"Simulate things with {package}.") < section.index(
             f"Its Julia packages ({package}) are in this session's Julia environment."
         )
-        assert f"{package}'s source is already on disk at:\n  /depot/{package}" in section
+        assert (
+            f"{package}'s source, with its examples and documentation, is at /depot/{package}."
+            in section
+        )
         assert f"{package} hints." in section
     assert p.index("## First") < p.index("## Second")
     assert "Active simulator" not in p and "Simulator hints" not in p
@@ -111,8 +113,8 @@ def test_a_plugin_with_an_environment_of_its_own_says_how_to_reach_it(tmp_path: 
 
 def test_the_repl_the_plugins_bring_packages_for_is_named_first(tmp_path: Path) -> None:
     with_packages = _prompt(tmp_path, python=True)
-    assert with_packages.index("`run_julia` and") < with_packages.index("`run_python` runs")
-    assert "Three tool families" in with_packages
+    assert "persistent Julia and Python sessions" in with_packages
+    assert "holds the plugins' packages" in with_packages
     alone = assemble_session_prompt([], python=True, julia=True)
-    assert alone.index("`run_python` runs") < alone.index("`run_julia` and")
-    assert "made at the first call" in alone and "made at the first call" not in with_packages
+    assert "persistent Python and Julia sessions" in alone
+    assert "the project's own, with a base of common packages" in alone

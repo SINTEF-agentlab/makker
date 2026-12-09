@@ -88,7 +88,7 @@ in the arguments sets it ahead.
 | `run_julia` | Runs code in the session's Julia. Variables and loaded packages stay between calls. |
 | `run_python` | The same in the session's Python, which has the project's own environment. |
 | `plot_julia` | Draws a figure, saves it as a PNG, and links to the live figure. |
-| `recapture_plot`, `close_plots` | Looks at a live figure as you left it; closes figures. |
+| `recapture_julia_plot`, `close_julia_plots` | Looks at a live figure as you left it; closes figures. |
 | `show` | Keeps a picture or film a program wrote to a file with the session. |
 | `reset_julia`, `reset_python` | Starts Julia or Python afresh, on its environment or another. |
 | `start_job`, `list_jobs`, `wait_job`, `stop_job` | Runs a command, such as a simulator's executable, as a [job](jobs.md) beside the calls. |

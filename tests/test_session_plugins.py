@@ -154,6 +154,47 @@ async def test_the_agent_adds_a_plugin_and_gets_it_from_its_next_turn(
         await host.aclose()
 
 
+async def test_a_plugin_folder_added_mid_session_is_offered_from_the_next_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from makker.agent import builder as builder_mod
+    from makker.lab.fakes import ScriptedChatModel
+
+    offered: list[str] = []
+
+    class Recording(ScriptedChatModel):
+        def bind_tools(self, tools, **kwargs):  # type: ignore[override]
+            offered.extend(t.description for t in tools if getattr(t, "name", "") == "add_plugin")
+            return self
+
+    real = builder_mod.build_agent
+    model = Recording(responses=[scripted_final("one"), scripted_final("two")])
+    monkeypatch.setattr(
+        builder_mod, "build_agent", lambda session, **kw: real(session, **{**kw, "model": model})
+    )
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    host = await SessionHost.start(
+        workspace=workspace,
+        state_root=tmp_path / "state",
+        surface="cli",
+        approval_mode="auto",
+        mcp=False,
+    )
+    try:
+        await host.drive_turn(lambda: host.runner.run_prompt("one"))
+        # The user puts a plugin in the project's plugin folder between messages.
+        from makker.plugins.folder import project_plugins_dir
+
+        _guide_plugin(project_plugins_dir(workspace) / "tides")
+        await host.drive_turn(lambda: host.runner.run_prompt("two"))
+        assert len(offered) == 2
+        assert "- tides: Tides." not in offered[0]
+        assert "- tides: Tides. Work with tide tables." in offered[1]
+    finally:
+        await host.aclose()
+
+
 async def test_a_plugin_change_that_could_not_be_applied_is_tried_again_at_the_next_turn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1,13 +1,12 @@
 """Build the per-session system prompt.
 
 Everything Makker adds to the model's system prompt is assembled here,
-deterministically from the session's plugins, the REPLs it has and its display
-capability; Deep Agents appends its built-in BASE prompt after it. The text is
-put together from sections, each there when what it speaks of is there, and
-none of them asks which plugin is special. Each behavioral rule is stated
-exactly once; the per-provider ``HarnessProfile`` registered in
-``agent.builder`` carries no prompt text, only the general-purpose-subagent
-disable.
+deterministically from the session's plugins, the REPLs it has, the front end
+and whether a window can open. The text is put together from sections, each
+there when what it speaks of is there, and none of them asks which plugin is
+special. Each rule is stated once, here or in a tool's description, not both.
+deepagents adds the skills list, the memory index and the todo list's section
+after it (``agent.builder``).
 """
 
 from __future__ import annotations
@@ -41,29 +40,22 @@ def assemble_session_prompt(
     that a per-session path does not move it.
     """
     repls = _repls(plugins, python=python, julia=julia)
-    sections = []
-    if workspace is not None:
-        # The agent's real working directory. Stated up front so the file tools
-        # (whose descriptions demand absolute paths), `execute`, and the REPLs all
-        # build correct paths without a pwd/ls round-trip to discover it.
-        places = _and(["the file tools", "`execute`", *(f"the {name} REPL" for name in repls)])
-        sections.append(
-            f"Working directory: {workspace}\nThis is the user's workspace and the "
-            f"working directory for {places}."
-        )
-    sections += [
-        _tool_guide(repls, plugins),
-        _ground_rules(repls, jobs),
-        _surface_note(surface, repls) if surface == "web" else _terminal_note(repls, open_windows),
+    web = surface == "web"
+    sections = [
+        _role(repls),
+        _how_to_work(),
+        _where_you_work(workspace, repls, jobs=jobs),
+        _julia(plugins, web=web, open_windows=open_windows) if julia else NO_JULIA,
     ]
-    if not julia:
-        sections.append(NO_JULIA)
+    if python:
+        sections.append(_python())
+    sections.append(_what_the_user_sees(web, windows=web or open_windows))
     if resumed and repls:
-        sections.append(_resume_note(_and(repls)))
+        sections.append(_resume_note(repls))
     sections += plugin_sections(
         plugins, julia=julia, package_sources=package_sources or {}, apart=apart or {}
     )
-    return "\n\n".join(section.strip("\n") for section in sections) + "\n"
+    return "\n\n".join(section.strip("\n") for section in sections)
 
 
 def _repls(plugins: Sequence[Plugin], *, python: bool, julia: bool) -> list[str]:
@@ -76,6 +68,180 @@ def _repls(plugins: Sequence[Plugin], *, python: bool, julia: bool) -> list[str]
 def _brings_julia(plugins: Sequence[Plugin]) -> bool:
     """Whether a plugin brings Julia packages for the session to load."""
     return any(p.julia is not None and p.julia.imports for p in plugins)
+
+
+def _sessions(repls: Sequence[str]) -> str:
+    """``the Julia session``, ``the Julia and Python sessions``."""
+    return f"the {_and(repls)} session{'s' if len(repls) > 1 else ''}"
+
+
+def _role(repls: Sequence[str]) -> str:
+    sessions = f"persistent {_and(repls)} session{'s' if len(repls) > 1 else ''}, " if repls else ""
+    return (
+        "You are Makker, an AI agent for computational science. You work in the user's "
+        f"project folder with {sessions}the file system, a shell, and what this "
+        "project's plugins bring."
+    )
+
+
+def _how_to_work() -> str:
+    rules = [
+        "Report what this session produced. A result you give (a simulation output, a "
+        "computed or measured value) comes from tool output; when it is no longer in "
+        "view, run or read it again rather than recall it. Say plainly what you "
+        "assumed, what failed and what was not checked.",
+        "Look up what you are unsure of, and stop when you know enough. For an "
+        "unfamiliar API or file format: a matching skill first, then a small try in "
+        "the session, then the installed documentation or source. A call that fails "
+        "is often the quickest answer.",
+        "Put work the user will keep (a model, a script, results) in files in the "
+        "project folder and run those files. Use the sessions directly for quick "
+        "checks.",
+        "Keep what you write inside the project folder unless the user points "
+        "elsewhere, and ask before installing a program on the machine itself.",
+    ]
+    return "## How to work\n\n" + "\n".join(f"- {rule}" for rule in rules)
+
+
+def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool) -> str:
+    folder = str(workspace) if workspace is not None else None
+    example = "model.jl" if repls[:1] == ["Julia"] else "model.py"
+    project_file = f"`{folder.rstrip('/')}/{example}`" if folder else "under it"
+    where = "In a session or the shell" if repls else "In the shell"
+    lines = [
+        "All tools see one real file system: a file you write is the file "
+        f"{'a session or ' if repls else ''}the shell opens. An absolute path starts at "
+        f"the machine's root, so a project file is {project_file}, not `/{example}`. "
+        f"{where} a relative path is under the working directory."
+    ]
+    if len(repls) > 1:
+        lines.append(
+            f"The {_and(repls)} sessions keep their state between calls. They share "
+            "the working directory but not their variables: pass data between them in "
+            "files. Work in the language the user names or the project's files are in."
+        )
+    elif repls:
+        lines.append(f"The {repls[0]} session keeps its state between calls.")
+    if jobs:
+        running = (
+            "A long call in a session becomes one by itself, so keep session work in the "
+            "session; `start_job` runs a shell command as one."
+            if repls
+            else "`start_job` runs a shell command in the background."
+        )
+        lines.append(
+            f"Work that takes minutes runs as a job. {running} `execute` is for short commands."
+        )
+    lines.append("Installed packages are read-only.")
+    head = "## Where you work\n\n"
+    if folder:
+        head += f"Working directory: {folder}\n"
+    return head + "\n".join(f"- {line}" for line in lines)
+
+
+def _julia_base_phrase() -> str:
+    """A few of the packages every project's Julia environment has."""
+    from makker.julia.prepared import base_packages
+
+    base = set(base_packages())
+    named = []
+    if {"Makie", "CairoMakie", "GLMakie", "WGLMakie"} <= base:
+        named.append("Makie with CairoMakie, GLMakie and WGLMakie")
+    named += [name for name in ("CSV", "DataFrames", "Unitful") if name in base]
+    return ", ".join(named) + " and more"
+
+
+def _julia(plugins: Sequence[Plugin], *, web: bool, open_windows: bool) -> str:
+    holds = (
+        "The environment holds the plugins' packages and a base of common ones"
+        if _brings_julia(plugins)
+        else "The environment is the project's own, with a base of common packages"
+    )
+    run = (
+        "`run_julia` runs code in the project's one Julia session. Run all Julia there, "
+        "never as a `julia` process through `execute`, which has none of the session's "
+        f"state and compiles everything again. {holds} ({_julia_base_phrase()}: `Pkg.status()` "
+        "lists them); `Pkg.add` adds a package. A package's documentation, examples and "
+        "source are on disk at `pkgdir(<Package>)`."
+    )
+    if web:
+        shown = (
+            "shows it to the user in a side panel they can rotate, zoom and pan; the "
+            "picture also comes back to you"
+        )
+    elif open_windows:
+        shown = (
+            "opens it in a window the user can rotate, zoom and step; the picture also "
+            "comes back to you"
+        )
+    else:
+        shown = "saves a picture of it, which also comes back to you"
+    plot = (
+        f"`plot_julia` draws a figure and {shown}. Use it for every Julia figure the user "
+        "should see, with a package's own plotting functions where it has them."
+    )
+    if web or open_windows:
+        plot += " `recapture_julia_plot` shows you a figure as the user has it now."
+    plot += " The `plotting-basics` skill has the rest."
+    return f"## Julia\n\n{run}\n\n{plot}"
+
+
+def _python() -> str:
+    return (
+        "## Python\n\n`run_python` runs code in the project's one Python session. Its "
+        f"environment is the project's own and starts with {_python_base()}; a "
+        "`%pip install <name>` line adds a package. A matplotlib figure the code shows "
+        "or leaves open is saved and comes back to you."
+    )
+
+
+def _what_the_user_sees(web: bool, *, windows: bool) -> str:
+    if web:
+        text = (
+            "The user reads your replies in a web app. A picture a call makes comes back "
+            "to you and appears small beside that step: check that it shows what you "
+            "meant before you describe it. To show one large, link it where you discuss "
+            "it, `![caption](path)`, or `show` a picture, a film or an HTML page."
+        )
+    else:
+        text = (
+            "The user reads your replies in a terminal. A picture a call makes comes back "
+            "to you: check that it shows what you meant before you describe it. `show` "
+            "hands the user a picture or a film in a file, or opens an HTML page."
+        )
+    if not windows:
+        # Said apart and as what to tell the user: put as a property of the plot
+        # tool, it left gpt-6-luna telling the user to drag a still picture round.
+        text += (
+            "\n\nThis session has no display: every figure reaches the user as a still "
+            "picture. Do not tell them they can rotate, zoom or drag it, or that a "
+            "window opened. When they want to turn a figure, tell them it is a still "
+            "picture here and offer a script they can run where a window can open."
+        )
+    return f"## What the user sees\n\n{text}"
+
+
+def _resume_note(repls: Sequence[str]) -> str:
+    """Tell the agent the conversation outlived the REPLs' processes.
+
+    Without it the agent assumes variables and loaded packages from earlier
+    turns still exist and walks into UndefVarErrors instead of re-running
+    its setup.
+    """
+    started = "was started" if len(repls) == 1 else "were started"
+    return (
+        "## Resumed conversation\n\nThis conversation was resumed: the chat history is "
+        f"back, but {_sessions(repls)} {started} again, without the variables, packages "
+        "and results of earlier turns. Run the setup again before building on them; "
+        "files in the project folder are still there."
+    )
+
+
+NO_JULIA = (
+    "## Julia\n\nThis machine has no Julia, so this session has none. `makker setup`, "
+    "which the user runs in a terminal, fetches Julia for Makker's own use and changes "
+    "nothing else on the machine; a session started after it has Julia."
+)
 
 
 def plugin_section(
@@ -111,16 +277,7 @@ def plugin_section(
         main = plugin.julia.package
         source = (package_sources or {}).get(main) if main else None
         if source is not None:
-            # Stated so the agent reads it straight away instead of running
-            # `using <Pkg>; pkgdir(<Pkg>)`, which loads the package (seconds, the
-            # first time) only to find a path we already have.
-            parts.append(
-                f"{main}'s source is already on disk at:\n  {source}\n"
-                "Read it directly with `read_file`, `glob`, and `grep` (its `src/`, "
-                f"`examples/`, `docs/`). Do not run `using {main}` or `pkgdir({main})` "
-                "just to find it — that loads the package (slow the first time) for a "
-                "path you already have."
-            )
+            parts.append(f"{main}'s source, with its examples and documentation, is at {source}.")
     if plugin.hints.strip():
         parts.append(plugin.hints)
     if plugin.needs:
@@ -161,12 +318,6 @@ def _and(names: Sequence[str]) -> str:
     return ", ".join(names[:-1]) + f", and {names[-1]}"
 
 
-NO_JULIA = (
-    "Julia: this machine has none, so this session has no Julia REPL. `makker setup`, "
-    "which the user runs in a terminal, fetches Julia for Makker's own use and changes "
-    "nothing else on the machine; a session started after it has a Julia REPL."
-)
-
 # Working a plot the user sees without their hand on it
 # (``julia_runtime/Makker/src/controls.jl``).
 _PLOT_CONTROLS = (
@@ -188,289 +339,6 @@ def _python_base() -> str:
     from makker.python.env import BASE_PACKAGES
 
     return ", ".join(BASE_PACKAGES[:-1]) + f" and {BASE_PACKAGES[-1]}"
-
-
-def _tool_guide(repls: Sequence[str], plugins: Sequence[Plugin]) -> str:
-    """What the session has to work with, and the ways to run code."""
-    julia, python = "Julia" in repls, "Python" in repls
-    files = (
-        "The stock file/shell tools (`read_file`, `write_file`, `edit_file`, `glob`, "
-        "`grep`, `execute`) work on the real filesystem from the workspace. Use them "
-        "to create real files the user can inspect and edit, to read the "
-        "documentation and source of what is installed, and to run programs."
-    )
-    if julia:
-        files += (
-            " Every Julia package the environment resolves has its source on disk at "
-            "the path `pkgdir(<Package>)` returns (via `run_julia`); `read_file`, "
-            "`glob`, and `grep` that path to study its `examples/`, `docs/`, and "
-            "`src/`. Installed source is read-only (the shared depot); `Pkg.develop` a "
-            "package to edit it. See the `workspace-and-source` skill."
-        )
-    opening = "You operate in the user's *workspace* (their current working directory)."
-    if not repls:
-        return (
-            f"{opening} {files}\n"
-            "Figures: save a figure as an image file in the workspace and `show` it: "
-            "you get it back to check."
-        )
-    brought = _brings_julia(plugins)
-    items = {
-        "Julia": (
-            "`run_julia` and `plot_julia` run code in a persistent Julia REPL. State "
-            "persists across calls. Use the REPL for probing APIs (`@doc`, `methods`, "
-            "`names`, `fieldnames`, `pkgdir`), running simulations, and including "
-            "workspace scripts. Its environment is this project's own"
-            + (
-                f": the Julia packages of the plugins below, and {_julia_base()}"
-                if brought
-                else f", made at the first call, which starts with {_julia_base()}"
-            )
-            + "; add a package with `Pkg.add`."
-        ),
-        "Python": (
-            "`run_python` runs code in a persistent Python REPL with an environment of "
-            f"its own for this project, which starts with {_python_base()}. State "
-            "persists across calls. Use it to compute, to read and analyse results, and "
-            "to try an API before relying on it (`help`, `dir`, `inspect.signature`). "
-            "Add a package with a `%pip install <name>` line."
-        ),
-    }
-    families = ("Two", "Three")[len(repls) - 1]
-    lines = [f"{opening} {families} tool families:"]
-    lines += [f"  - {items[name]}" for name in repls]
-    lines.append(f"  - {files}")
-    if len(repls) > 1:
-        lines.append(
-            "The REPLs share the working directory but not their state: data passes "
-            "between them through files."
-        )
-    lines += _two_ways(repls)
-    figures = []
-    if julia:
-        figures.append(
-            "Plots: build Julia figures with `plot_julia`, not `run_julia`, which keeps "
-            "only a still picture of a figure the code displays or ends with. See the "
-            "`plotting-basics` skill. Prefer a plugin's documented native plotters (its "
-            "guides name them); you may also build a `Figure` inline, and you don't need "
-            "to return it or avoid `display`. The tool selects WGLMakie for web plots "
-            "and GLMakie for native plots; whether the user sees a live window, an "
-            "in-app panel, or just the saved PNG depends on this session and is "
-            "described below. Give related plots a stable `slot`: the same slot "
-            "refreshes one plot in place, distinct slots are distinct plots, and "
-            "`recapture_plot(slot=...)` / `close_plots(slot=...)` address that plot. "
-            f"{_PLOT_CONTROLS}"
-        )
-    if python:
-        figures.append(
-            "A matplotlib figure that `run_python` shows or leaves open is saved, and "
-            "you get it back to check."
-        )
-    figures.append(
-        "Each picture comes back to you: check that it shows what you meant before "
-        "you describe it or call it done. Don't repeat artifact paths in prose."
-    )
-    lines.append("\n".join(figures))
-    return "\n".join(lines)
-
-
-def _two_ways(repls: Sequence[str]) -> list[str]:
-    """The two ways to run code: in the REPL directly, or from a file it runs."""
-    if repls == ["Julia"]:
-        return [
-            "Two ways to run Julia, one shared REPL:",
-            '    1. Direct: `run_julia("<code>")` for probes, quick computations, and '
-            "building/solving inline.",
-            "    2. From a file: for a real implementation the user can keep, "
-            "`write_file` a `.jl` file in the workspace, then run it in the same REPL "
-            "with `run_julia('include(\"candidate.jl\")')`. Edit the file with "
-            "`edit_file` and re-`include` to re-run. The REPL keeps state, so loaded "
-            "packages and earlier results survive across calls.",
-            "Decision rule: real implementations → write a `.jl` file and `include` "
-            "it; quick probes → `run_julia` directly.",
-        ]
-    if repls == ["Python"]:
-        return [
-            "Two ways to run Python, one shared REPL:",
-            '    1. Direct: `run_python("<code>")` for probes and quick computations.',
-            "    2. From a file: for a real implementation the user can keep, "
-            "`write_file` a `.py` file in the workspace, then run it in the same REPL "
-            "with a `%run candidate.py` line. Edit the file with `edit_file` and `%run` "
-            "it again. The REPL keeps state, so imports and earlier results survive "
-            "across calls.",
-            "Decision rule: real implementations → write a `.py` file and `%run` it; "
-            "quick probes → `run_python` directly.",
-        ]
-    direct = " or ".join(f'`run_{name.lower()}("<code>")`' for name in repls)
-    run = {
-        "Julia": "`run_julia('include(\"candidate.jl\")')`",
-        "Python": "a `%run candidate.py` line in `run_python`",
-    }
-    return [
-        "Two ways to run code, one shared REPL per language:",
-        f"    1. Direct: {direct} for probes, quick computations, and building/solving inline.",
-        "    2. From a file: for a real implementation the user can keep, `write_file` "
-        f"a {' or '.join('`.jl`' if n == 'Julia' else '`.py`' for n in repls)} file in "
-        f"the workspace, then run it in the same REPL: {', or '.join(run[n] for n in repls)}. "
-        "Edit the file with `edit_file` and run it again. The REPL keeps state, so "
-        "loaded packages and earlier results survive across calls.",
-        "Decision rule: real implementations → write a file and run it from its REPL; "
-        "quick probes → the REPL directly.",
-    ]
-
-
-def _ground_rules(repls: Sequence[str], jobs: bool = True) -> str:
-    """House rules that hold for every plugin and every provider.
-
-    Each rule is stated here and nowhere else; the tool guide above only
-    orients (what exists and where it is).
-    """
-    julia, python = "Julia" in repls, "Python" in repls
-    tools = _and(["the file tools", "`execute`", *(f"`run_{n.lower()}`" for n in repls)])
-    example = "model.jl" if repls[:1] == ["Julia"] else "model.py"
-    same = ", so the file you `write_file` is the file you " + (
-        f'`include("{example}")`' if example.endswith(".jl") else f"`%run {example}`"
-    )
-    rules = [
-        f"Paths are real and shared: {tools} all use the working directory above. "
-        f"Name a workspace file by a relative path (`{example}`, `experiments/foo.csv`) "
-        "or its absolute path under the working directory; both mean the same file in "
-        f"every tool{same if repls else ''}. A bare leading slash is the machine root, "
-        f"not the workspace: `/{example}` and `/workspace/...` do not exist, so don't "
-        "invent them. Everything you touch (your files, installed package source, "
-        "memory, added folders) is a real path that opens the same in every tool."
-    ]
-    if julia:
-        rules.append(
-            "Julia runs in the shared REPL: `run_julia`, or `plot_julia` for figures. "
-            "Don't start `julia` through `execute`, since a fresh process shares no "
-            "state, pays a full precompile, and needs approval; "
-            + ("a long run goes to `start_job`, and " if jobs else "")
-            + "`reset_julia(environment=...)` starts the REPL on another "
-            "environment. Results that feed the task's conclusions (simulation "
-            "outputs, quantities the user asked for) come from the session's REPLs"
-            + (" and jobs" if jobs else "")
-            + ", not recomputed elsewhere; `execute` covers ordinary shell work."
-        )
-    rules.append(
-        "When a tool call fails, read the full error output, diagnose the root cause "
-        "(wrong path, missing package or program, API mismatch, stale REPL state), and "
-        "retry with a concrete fix rather than repeating the same failing call."
-    )
-    probes = [
-        probe
-        for there, probe in ((julia, "`@doc`, `methods`, `names`"), (python, "`help`, `dir`"))
-        if there
-    ]
-    evidence = (
-        "Prefer evidence over memory: read the documentation or installed source of what "
-        "you use"
-        + (" (a Julia package's is at `pkgdir(<Package>)`)" if julia else "")
-        + (f", probe the REPL ({'; '.join(probes)})" if probes else ", try it out")
-        + ", or consult the skills before guessing an API or a file format, and take "
-        "every value you report or save from tool output, re-running or re-reading what "
-        "is no longer in view rather than recalling it."
-    )
-    if repls:
-        evidence += (
-            " If a package is missing, check what the environment already provides, use "
-            "a standard-library alternative, or add it when the task needs it."
-        )
-    rules.append(evidence)
-    rules.append(
-        "Folders the user adds to the session are available at their real absolute "
-        "path in every tool."
-    )
-    return "Ground rules:\n" + "\n".join(f"  - {rule}" for rule in rules)
-
-
-def _surface_note(surface: str, repls: Sequence[str]) -> str:
-    """What the agent is told about the web application it drives.
-
-    On the web the agent talks to an application that shows richer output and
-    may expose interface controls (those arrive as plugin tools); the terminal
-    has its own note (``_terminal_note``).
-    """
-    lines = [
-        "Interface: you are driving a web application, not a terminal. Your replies, "
-        "plots, and reports appear in that app, and the user reads them there; there "
-        "is no desktop window."
-    ]
-    julia = "Julia" in repls
-    if julia:
-        lines.append(
-            "Plots: make every Julia figure with `plot_julia`, preferring a plugin's "
-            "native interactive plotters for standard views. The figure appears in a "
-            "side panel the user can rotate, zoom, and pan, and it stays pinned there "
-            "so you can refer back to it. The tool handles backend selection and "
-            "display capture; call the native plotter normally, keeping its GUI "
-            "controls. A figure that `run_julia` displays or ends with is kept only as "
-            "a still picture beside that step — go through `plot_julia`."
-        )
-    lines += [
-        f"{'Any other picture' if julia else 'A picture'} a call makes is small beside "
-        "that step for the user, and you choose what they see large: link a picture in "
-        "your reply where you discuss it, `![caption](path)`, or `show` a picture, a "
-        "film or an HTML page in a file.",
-        "Reports: `write_report` opens a written report with its figures in a side "
-        "panel (not a desktop window); use it when the user wants a written summary.",
-        "Some tools may update the application's interface directly; use them when the "
-        "task calls for it.",
-    ]
-    return "\n".join(lines)
-
-
-def _terminal_note(repls: Sequence[str], open_windows: bool) -> str:
-    """What the agent is told in a terminal: whether a live plot window can
-    appear, and how a picture or a report reaches the user.
-
-    Without the first the agent can't know it's headless and will wrongly tell
-    the user a window opened (e.g. after a native viewer call). When no window
-    can show, steer it to ``plot_julia`` (which still renders a PNG) and away
-    from claiming interactivity the user can't see.
-    """
-    lines = []
-    if "Julia" in repls and open_windows:
-        lines.append(
-            "Display: live plot windows are available this session. `plot_julia` opens "
-            "an interactive Makie window the user can rotate/zoom/step, and also saves "
-            "a PNG."
-        )
-    elif "Julia" in repls:
-        lines.append(
-            "Display: this session is HEADLESS, so no on-screen window can appear. "
-            "`plot_julia` still renders and saves a PNG (the user sees it in the "
-            "transcript/report), so use it for every figure. A plugin's native "
-            "interactive viewers called in `run_julia` draw to an offscreen virtual "
-            "display and leave at most a still picture, so wrap such results in "
-            "`plot_julia` instead. Never tell the user a window opened or that they "
-            "can rotate/zoom/interact with a plot; they can't."
-        )
-    lines.append(
-        "`show` hands the user a picture or a film in a file, and opens an HTML page "
-        "beside the conversation. `write_report` puts text and figures in a report the "
-        "user can open."
-    )
-    return "\n".join(lines)
-
-
-def _resume_note(repl: str) -> str:
-    """Tell the agent the conversation outlived the REPL's process.
-
-    Without it the agent assumes variables and loaded packages from earlier
-    turns still exist and walks into UndefVarErrors instead of re-running
-    its setup.
-    """
-
-    return (
-        "Session continuity: this conversation was resumed from an earlier "
-        f"session. The chat history is restored, but the {repl} "
-        f"REPL{'s' if ' and ' in repl else ''} restarted "
-        "with the process: no variables, loaded packages, or in-memory results "
-        "from earlier turns exist now. Re-run the necessary setup before "
-        "building on earlier results. Files written to the workspace and "
-        "earlier artifacts are still on disk."
-    )
 
 
 def assemble_mcp_instructions(*, workspace: Path, layers: Sequence[Plugin] = ()) -> str:

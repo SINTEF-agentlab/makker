@@ -35,9 +35,21 @@ if TYPE_CHECKING:
 logging.getLogger("deepagents.middleware.skills").setLevel(logging.ERROR)
 
 
+# In place of the stock text, which names a "web-research" skill and source labels
+# Makker does not have. The three slots are the stock middleware's.
+SKILLS_PROMPT = """## Skills
+
+Guides for particular kinds of work. When a task matches one, read its `SKILL.md` \
+with `read_file` before you start, and follow it.
+
+{skills_locations}{skills_load_warnings}
+
+{skills_list}"""
+
+
 class MakkerSkillsMiddleware(SkillsMiddleware):
     def __init__(self, *, backend: Any, sources: Sequence[str | tuple[str, str]]) -> None:
-        super().__init__(backend=backend, sources=sources)
+        super().__init__(backend=backend, sources=sources, system_prompt=SKILLS_PROMPT)
         self._backend_for_loading = backend
         self._all_sources = list(sources)
 

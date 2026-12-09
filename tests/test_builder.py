@@ -369,8 +369,8 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         "run_julia",
         "reset_julia",
         "plot_julia",
-        "recapture_plot",
-        "close_plots",
+        "recapture_julia_plot",
+        "close_julia_plots",
         "show",
         "record_attempt",
         "write_report",
@@ -420,3 +420,54 @@ def test_agent_drops_delegation_without_a_subagent(
     session = Session.create(julia=FakeJulia(), state_root=tmp_path)
     agent, _ = build_agent(session, model=_resolve_model_for_agent("openai:reasoning-test-model"))
     assert "task" not in set(agent.nodes["tools"].bound.tools_by_name)
+
+
+async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_path) -> None:
+    """What a model with our profile gets on its first call: no ``task``, the
+    todo list's one text, ``execute`` on the user's machine, and a size that
+    only grows on purpose (raise the budget when it does)."""
+    import json
+    from pathlib import Path
+
+    from langchain_core.messages import HumanMessage
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    from makker.agent.builder import WRITE_TODOS_DESCRIPTION, build_agent
+    from makker.lab.fakes import FakeJulia, ScriptedChatModel, scripted_final
+    from makker.python.session import PythonRepl
+    from makker.session import Session
+
+    seen: dict = {}
+
+    class Capture(ScriptedChatModel):
+        def _get_ls_params(self, stop=None, **kwargs):  # a provider we register for
+            return {**super()._get_ls_params(stop=stop, **kwargs), "ls_provider": "openai"}
+
+        def bind_tools(self, tools, **_kwargs):  # type: ignore[override]
+            seen["tools"] = tools
+            return self
+
+        def _generate(self, messages, *args, **kwargs):
+            seen.setdefault("messages", messages)
+            return super()._generate(messages, *args, **kwargs)
+
+    register_provider_profiles()
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    session = Session.create(
+        julia=FakeJulia(), state_root=tmp_path / "state", workspace=workspace, surface="web"
+    )
+    session.python = PythonRepl(workspace, prepare=lambda w: (Path("python"), None))
+    agent, _ = build_agent(session, model=Capture(responses=[scripted_final("hi")]), surface="web")
+    await agent.ainvoke({"messages": [HumanMessage("hi")]})
+
+    system = seen["messages"][0].text
+    specs = {t.name: convert_to_openai_tool(t)["function"] for t in seen["tools"]}
+    assert "task" not in specs
+    assert specs["write_todos"]["description"] == WRITE_TODOS_DESCRIPTION
+    assert "write_todos" not in system  # said once, in the tool
+    assert "on the user's machine" in specs["execute"]["description"]
+    # Characters / 4, the paths of this machine taken out.
+    system = system.replace(str(workspace), "").replace(str(tmp_path), "")
+    assert len(system) // 4 < 1_600
+    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_200

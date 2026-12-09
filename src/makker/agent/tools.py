@@ -21,7 +21,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, ToolException, to
 
 from makker.agent.pictures import model_image_block, saved_note, show_figures
 from makker.agent.plot_julia import (
-    make_close_plots_tool,
+    make_close_julia_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
 )
@@ -138,12 +138,12 @@ NO_JULIA_REPLY = (
 def make_no_julia_tool():
     @error_reply_tool
     async def run_julia(code: str, description: str = "") -> str:
-        """Evaluate Julia code. This machine has no Julia: the reply says what
-        the user can do to get it.
+        """Run Julia code. This machine has no Julia: the reply says what the user can do to
+        get it.
 
         Args:
-            code: Julia code to evaluate.
-            description: What this run does, in a few words.
+            code: The code.
+            description: A few words on what this run does.
         """
         return NO_JULIA_REPLY
 
@@ -155,22 +155,14 @@ def make_run_julia_tool(session: Session):
     async def run_julia(
         code: str, tool_call_id: Annotated[str, InjectedToolCallId], description: str = ""
     ) -> str | list[dict[str, Any]]:
-        """Evaluate Julia code in a persistent REPL session.
-
-        State (variables, functions, loaded packages) persists across calls.
-        Compilation cost is paid once per package per session.
-
-        As in a notebook, a figure the code displays or ends with is saved as a
-        still picture and given to you to look at.
+        """Run Julia code in the project's Julia session. Variables, functions and loaded
+        packages stay between calls. A figure the code displays or ends with comes back to
+        you as a still picture.
 
         Args:
-            code: Julia code to evaluate. Can be multi-line.
-            description: What this run does, in a few words. The user sees it in
-                place of the code.
-
-        Returns:
-            REPL-style output: printed output plus the return value, or an
-            error description if the evaluation failed.
+            code: The code, one line or many.
+            description: A few words on what this run does. The user sees it in place of the
+                code.
         """
         figures: list[Path] = []
         reply = partial(_repl_reply, session, "Julia", code, tool_call_id, figures)
@@ -323,23 +315,14 @@ def _julia_environment(session: Session, name: str) -> str | Path | None:
 def make_reset_julia_tool(session: Session):
     @error_reply_tool
     async def reset_julia(environment: str = "") -> str:
-        """Restart Julia with a fresh session, on its environment or on another.
-
-        It clears ALL state you built (variables, your `using` imports, and anything
-        like models or simulation results) and the next run pays compilation again.
-        Use it deliberately: when a module must be reloaded (Julia can't swap a
-        module already loaded this session, e.g. after installing or updating one),
-        to recover when the session has died (a killed or crashed process), or to
-        work in another Julia environment. Prefer installing packages before
-        building up expensive state.
+        """Restart the Julia session. Everything it held is lost (variables, loaded packages,
+        results) and packages compile again at their next use. Use it to load a package
+        again after updating it, when the session has died, or to work in another
+        environment.
 
         Args:
-            environment: Start Julia on another environment: "project" for the
-                project's own, the name of a plugin that has an environment of its
-                own, or a folder with a Julia project. Empty keeps the one it is on.
-
-        Returns:
-            Confirmation that the session was restarted, or an error description.
+            environment: "project", the name of a plugin with an environment of its own, or
+                a folder with a Julia project. Empty restarts on the current one.
         """
         from makker.agent.job_tools import julia_jobs
 
@@ -408,26 +391,16 @@ def make_run_python_tool(session: Session):
     async def run_python(
         code: str, tool_call_id: Annotated[str, InjectedToolCallId], description: str = ""
     ) -> str | list[dict[str, Any]]:
-        """Evaluate Python code in a persistent REPL session.
-
-        State (variables, functions, imported modules) persists across calls. The
-        value of the last expression is returned, as in a notebook cell.
-
-        Figures work as in a notebook too: a matplotlib figure the code shows
-        (`plt.show()`), leaves open or ends with is saved and given to you to
-        look at, and is closed after.
-
-        Install a package with a line `%pip install <name>`: it goes into the
-        project's own Python environment and can be imported straight away.
+        """Run Python code in the project's Python session. Variables and imports stay between
+        calls, and the value of the last expression is returned, as in a notebook cell. A
+        matplotlib figure the code shows or leaves open is saved and comes back to you. A
+        line `%pip install <name>` adds a package to the project's environment, and
+        `%run <file>` runs a script in the session.
 
         Args:
-            code: Python code to evaluate. Can be multi-line.
-            description: What this run does, in a few words. The user sees it in
-                place of the code.
-
-        Returns:
-            REPL-style output: printed output plus the value of the last
-            expression, or the traceback if the evaluation failed.
+            code: The code, one line or many.
+            description: A few words on what this run does. The user sees it in place of the
+                code.
         """
         figures: list[Path] = []
         reply = partial(_repl_reply, session, "Python", code, tool_call_id, figures)
@@ -460,20 +433,13 @@ def _python_environment(session: Session, name: str) -> Path | None:
 def make_reset_python_tool(session: Session):
     @error_reply_tool
     async def reset_python(environment: str = "") -> str:
-        """Restart Python with a fresh session, on its environment or on another.
-
-        It clears ALL state you built (variables, imports, results). Installed
-        packages stay. Use it when a package that is already imported must be
-        loaded again at another version, to recover when the session has died,
-        or to work in another Python environment.
+        """Restart the Python session. Variables, imports and results are lost; installed
+        packages stay. Use it to load a package again at another version, when the session
+        has died, or to work in another environment.
 
         Args:
-            environment: Start Python on another environment: "project" for the
-                project's own, the folder of a virtual or Conda environment, or an
-                interpreter. Empty keeps the one it is on.
-
-        Returns:
-            Confirmation that the session was restarted, or an error description.
+            environment: "project", the folder of a virtual or Conda environment, or an
+                interpreter. Empty restarts on the current one.
         """
         repl = session.python
         if environment:
@@ -506,33 +472,22 @@ def make_record_attempt_tool(session: Session):
         plot_artifact_path: str | None = None,
         notes: str | None = None,
     ) -> str:
-        """Log one step of an iterative investigation to the session trace.
-
-        Call this once **per tried configuration**, not once at the end with
-        everything bundled in. The baseline is itself an attempt (the
-        "root"); each hypothesis you actually evaluate is its own call with
-        the previous one as ``parent_attempt_id``.
-
-        Pair every call with ``plot_julia`` and pass the resulting
-        ``artifacts/<slot>.<format>`` path as ``plot_artifact_path`` so the
-        report can embed one figure per attempt. See the
-        ``investigation-loop`` skill.
+        """Record one tried configuration of an iterative investigation (a calibration, a
+        sweep): what changed, why, and how it scored. One call for each configuration, the
+        baseline first. A report draws its tree of attempts from these. The
+        `investigation-loop` skill shows the pattern.
 
         Args:
-            rationale: Short reason for this step.
-            metrics: Named scalar metrics (optional).
-            parameters_changed: Mapping of param paths to new values or
-                ``(old, new)`` pairs (optional).
-            parent_attempt_id: Id returned by an earlier call. Omit for
-                the root (baseline) attempt.
-            candidate_path: Workspace path to the file being edited (optional).
-            plot_artifact_path: Workspace-relative path of the comparison
-                plot created with ``plot_julia`` for this attempt, usually
-                ``artifacts/<slot>.png``.
-            notes: Free-form short label (optional).
+            rationale: Why this step, in a sentence.
+            metrics: Named numbers that score it.
+            parameters_changed: Parameter names with their new values, or (old, new) pairs.
+            parent_attempt_id: The id an earlier call returned. Leave out for the baseline.
+            candidate_path: The file being changed.
+            plot_artifact_path: This attempt's figure, as `plot_julia` saved it.
+            notes: A short label.
 
-        Returns ``"attempt #N (parent #M) · key=value · id=<uuid>"``. The last
-        token is the id to pass back as ``parent_attempt_id`` next time.
+        Returns a line that ends with `id=<id>`: pass that id as the next call's
+        `parent_attempt_id`.
         """
         attempt_id = str(uuid.uuid4())
         # Numbered from 1 by the session's record, so the agent can speak of
@@ -585,41 +540,17 @@ def make_write_report_tool(session: Session, *, surface: str | None = None):
         custom_css: str = "",
         output_path: str | None = None,
     ) -> str:
-        """Write an HTML report for the session and open it in the browser.
-
-        Use this when the user asks for a written summary of an investigation.
-        There are two ways to build the report; choose what fits the work.
-
-        Simple (default): pass ``narrative``, the Markdown prose you write
-        yourself. ``![caption](artifacts/plot.png)`` embeds a figure. Any
-        attempts you logged with ``record_attempt`` are appended as a
-        metric/exploration section. With nothing logged, the report is just your
-        write-up.
-
-        Composed: pass ``blocks``, an ordered list of typed building blocks you
-        arrange yourself, with your own titles; nothing is auto-added. Types:
-          - ``{"type": "prose", "markdown": "## Heading\\n..."}``
-          - ``{"type": "figure", "path": "artifacts/x.png", "caption": "..."}``
-          - ``{"type": "metrics", "title": "Best fit", "rows": {"RMSE (mV)": 15.9}}``
-          - ``{"type": "table", "title": "...", "headers": [...], "rows": [[...]]}``
-          - ``{"type": "exploration"}``: the attempt tree and metric chart, shown
-            when you logged attempts.
-          - ``{"type": "html", "html": "<div>...</div>"}``: raw HTML for a fully
-            custom block; pair it with ``custom_css`` to style it.
+        """Write an HTML report of the session's work and open it for the user. Use it when
+        they ask for a written summary.
 
         Args:
-            narrative: Markdown prose for the simple layout (ignored if ``blocks``
-                is given).
-            title: Optional page title, shown as the page heading (defaults to
-                what the session works with). Your first block need not repeat it.
-            blocks: Optional ordered building blocks to compose the report body.
-            custom_css: Optional extra CSS appended to the report's stylesheet,
-                for restyling or styling your own ``html`` blocks.
-            output_path: Where to write the HTML, inside the workspace. Defaults
-                to the session output directory
-                (``makker-output/sessions/<id>/report.html``), which is also
-                used when the path would replace a file other than a report
-                written earlier in this session.
+            narrative: The report as Markdown. `![caption](path)` embeds a figure. Attempts
+                recorded with `record_attempt` are added as a section.
+            title: The page heading.
+            blocks: In place of `narrative`, a list of blocks to lay the page out yourself.
+                The `investigation-loop` skill lists the block types.
+            custom_css: CSS added to the page.
+            output_path: Where to write it. The session's output folder by default.
         """
         from makker.open_file import open_path
         from makker.transcript.report import render_report
@@ -742,7 +673,7 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
             [
                 make_plot_julia_tool(session, surface=surface),
                 make_recapture_tool(session, surface=surface),
-                make_close_plots_tool(session, surface=surface),
+                make_close_julia_plots_tool(session, surface=surface),
             ]
             if julia
             else []

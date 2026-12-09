@@ -250,6 +250,7 @@ function PluginsRow() {
 const REPL_OF = new Map([
   ["run_julia", "Julia"],
   ["plot_julia", "Julia"],
+  ["recapture_julia_plot", "Julia"],
   ["recapture_plot", "Julia"],
   ["run_python", "Python"],
 ]);

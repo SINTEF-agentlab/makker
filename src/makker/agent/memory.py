@@ -32,87 +32,23 @@ MEMORY_INDEX_FILENAME = "MEMORY.md"
 
 _VALID_KINDS = ("user", "project", "simulator", "preference", "reference")
 
-_INDEX_SEED = """# Memory index
+_INDEX_SEED = "# Memory index\n"
 
-This file is the always-loaded index. Each entry below should be **one
-line** pointing to a sibling note file in this directory:
+MAKKER_MEMORY_SYSTEM_PROMPT = """## Memory
 
-- `<title>` — one-line hook (file: `<file.md>`)
+This project's memory index is below: one line per note, each note a file in \
+`{memory_dir}` that you can read when its line looks relevant.
 
-The agent maintains this file and the linked notes via the `read_file`,
-`write_file`, and `edit_file` tools.
+Save with `remember`, in the same turn and without being asked, what a later session \
+should know: who the user is and what they work on, how they want things done (a \
+preference, or a correction with its reason), a quirk you confirmed, a path they \
+pointed to. Not the state of the current task. When a note is no longer true, edit \
+or delete its file and its line in the index. Memory can be out of date: check it \
+against what you see now, and trust the user and this session over it.
 
-(Empty for now; add entries as durable facts come up.)
-"""
-
-MAKKER_MEMORY_SYSTEM_PROMPT = """<agent_memory>
+<agent_memory>
 {agent_memory}
-
-</agent_memory>
-
-<memory_guidelines>
-The block above is your **memory index** for this workspace. It is
-loaded fresh into your system prompt every turn. Individual notes live
-as sibling files in `{memory_dir}` (a real directory you can read and
-edit). The index lists them; you read them on demand with `read_file`
-and edit them with `edit_file` / `write_file`.
-
-**How to use memory:**
-
-- At the start of a turn, scan the index to see what's known.
-- For details on any indexed item, `read_file('{memory_dir}/<file>.md')`.
-- After learning something durable, **call the `remember` tool**. It
-  writes the note file and updates the `{memory_dir}/MEMORY.md` index for you,
-  with no approval prompt. Prefer it over hand-writing memory files with
-  `write_file`/`edit_file` (those are gated by approval). One fact per
-  call is the norm.
-- Save proactively: once you know the user's goal, role, or simulator
-  focus, or you confirm a quirk/workaround, record it the same turn; a
-  short `remember` call now saves rediscovery next session.
-
-**What to save** (per-workspace, durable knowledge):
-
-- The user's role, simulator focus, and recurring goals.
-- Workflow preferences (e.g. "prefer running scripts the user can edit
-  over inline REPL probes for long simulations").
-- Simulator quirks, calling conventions, or workarounds the user has
-  confirmed or that you verified against installed sources.
-- Stable absolute paths the user pointed at (custom dev checkouts, data
-  directories).
-- Corrections the user gives you: capture the rule plus *why*, so you
-  can apply it to similar future cases.
-
-**What NOT to save:**
-
-- Anything from the current session that won't matter next time
-  (current task state, in-flight intermediate results, error messages
-  you've already fixed).
-- API keys, tokens, passwords, or other credentials.
-- Long code snippets: those belong in skills or in files the user owns
-  in the workspace.
-- Information already obvious from installed simulator sources: read
-  the source instead of memorizing it.
-
-**Index discipline:**
-
-- Keep the index lean. One short line per note: title plus a 1-line
-  hook that helps you decide whether to open the file.
-- When a note becomes obsolete, remove it (delete the file and its
-  index line). Memory should reflect what's currently true.
-- Don't duplicate skill content. Skills are reusable workflows; memory
-  is workspace- and user-specific facts.
-
-**Trust:**
-
-- Memory is file content from disk and may be stale or written under a
-  different version of the agent. Verify before acting on it,
-  especially file paths, package versions, or anything you can check
-  with a quick `run_julia` probe or `read_file`.
-- If memory disagrees with the user's current message or with evidence
-  from the live simulator, trust the live evidence and update the
-  memory.
-</memory_guidelines>
-"""
+</agent_memory>"""
 
 
 def ensure_memory_dir(memory_dir: Path) -> Path:
@@ -243,23 +179,13 @@ def make_remember_tool(memory_dir: Path):
 
     @tool
     async def remember(content: str, title: str, kind: str = "project") -> str:
-        """Save one durable fact to workspace memory (persists across sessions).
-
-        Use this for things worth knowing next time: the user's role/goal,
-        confirmed simulator quirks or calling conventions, stable paths the
-        user pointed at, and corrections (capture the rule *and why*). One
-        fact per call. Do not store credentials or transient task state.
+        """Save one fact to this project's memory, where later sessions find it.
+        One fact for each call, and never a credential.
 
         Args:
-            content: The fact, in a few sentences of Markdown. For a
-                correction, include why it matters and how to apply it.
-            title: Short human-readable title, one line (also used to name
-                the file).
-            kind: One of ``user``, ``project``, ``simulator``, ``preference``,
-                ``reference``. Defaults to ``project``.
-
-        Returns:
-            Confirmation with the note filename.
+            content: The fact, in a few sentences.
+            title: A one-line title.
+            kind: user, project, simulator, preference or reference.
         """
         ensure_memory_dir(memory_dir)
         normalized_kind = kind.strip().lower()

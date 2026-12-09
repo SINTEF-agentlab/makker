@@ -169,6 +169,9 @@ _ERROR_REPLY_TOOLS = frozenset(
         "run_julia",
         "reset_julia",
         "plot_julia",
+        "recapture_julia_plot",
+        "close_julia_plots",
+        # Their names before 0.7.0.
         "recapture_plot",
         "close_plots",
         "run_python",

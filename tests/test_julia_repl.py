@@ -619,14 +619,15 @@ async def test_run_julia_says_why_julia_could_not_be_set_up(tmp_path: Path) -> N
 def test_the_prompt_tells_a_session_without_a_simulator_about_its_julia() -> None:
     both = assemble_session_prompt([], workspace=Path("/work"), python=True, julia=True)
     assert "`run_julia`" in both and "`run_python`" in both
-    assert "made at the first call" in both and "`plot_julia`" in both
-    assert "through files" in both  # two REPLs, two states
-    for package in prepared.base_packages():
-        assert package in both
+    assert "the project's own, with a base of common packages" in both
+    assert "`plot_julia`" in both
+    assert "pass data between them in files" in both  # two REPLs, two states
+    # A few of the base packages by name; the session lists them all.
+    assert "CairoMakie" in both and "DataFrames" in both and "`Pkg.status()`" in both
 
     alone = assemble_session_prompt([], workspace=Path("/work"), julia=True, surface="web")
     assert "`run_julia`" in alone and "run_python" not in alone
-    assert "side panel" in alone and "through files" not in alone
+    assert "side panel" in alone and "between them in files" not in alone
 
 
 async def test_a_session_without_a_simulator_has_julia_and_starts_none(

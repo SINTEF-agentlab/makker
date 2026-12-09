@@ -1,13 +1,14 @@
 ---
 name: julia-and-repl
-description: Persistent Julia REPL workflow and live runtime introspection for simulation work
+description: "Longer work in the Julia session: keeping a simulation's result instead of running it again, finding an API from the running session, and fixing a Julia call that fails (missing package, held-back version, stale modules)"
 ---
 
 # Julia REPL workflow
 
 ## When to use
 
-Use this skill whenever a task depends on Julia execution, package APIs, or REPL state.
+Read it before a simulation or other long Julia work, when you use a package you have
+not used yet, or when a Julia call fails. A few lines of Julia need none of it.
 
 You drive a single persistent Julia process. Loaded modules, defined values,
 and compiled methods persist across turns — pay the load cost once and re-use

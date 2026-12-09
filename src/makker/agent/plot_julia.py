@@ -232,7 +232,7 @@ def _finalize(
 ) -> str | list[dict[str, Any]]:
     """Record the PNG artifact and build the reply (text, or text plus image when view).
 
-    Shared by plot_julia and recapture_plot. The PNG artifact is always recorded
+    Shared by plot_julia and recapture_julia_plot. The PNG artifact is always recorded
     for the transcript and report; the live Makie window or the TUI's open-artifact
     action is how the user actually sees it.
 
@@ -570,42 +570,21 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         view: bool = True,
         window: bool = True,
     ) -> str | list[dict[str, Any]]:
-        """Run Julia plotting code and turn the figure into something the user can see.
-
-        `plot_julia` is the bridge between a figure drawn in the REPL and a shareable
-        result: it saves the figure as a PNG artifact (recorded in the transcript and
-        report) and, in an interactive session, opens a live Makie window. Build
-        figures here, not in `run_julia` (that keeps only a still picture of one).
-
-        Prefer a package's documented native plotters (the `plotting-basics` skill
-        and the plugins' skills name them); otherwise build a `Figure` inline. Just run
-        the code: you don't need to return a `Figure` or avoid `display`, since the
-        tool captures whatever figure your code produced. It selects WGLMakie for
-        the web interface and GLMakie for native capture; do not activate a backend
-        yourself. Keep native viewer controls unless the user requests a static
-        figure or a custom view.
-
-        Give related plots a stable `slot`: the same `slot` refreshes one window
-        in place (good for iterating), distinct slots get distinct windows, and
-        `recapture_plot(slot=...)` / `close_plots(slot=...)` address that window.
+        """Run Julia code that draws a figure, show the figure to the user, and return it to
+        you as a picture. The tool chooses the Makie backend, so the code does not activate
+        one, and it takes whatever figure the code makes or displays: call a package's own
+        plotting function or build a `Figure` as you normally would.
 
         Args:
-            code: Julia plotting code (a native plotter call or inline figure).
-            caption: Optional caption shown in the transcript.
-            size: Optional `(width, height)` in pixels. Leave it unset unless the
-                user asked for exact dimensions: in the browser the tool fits the
-                figure to the user's panel automatically, and an explicit size
-                turns that fit off.
-            dpi: Optional DPI for the PNG.
-            slot: Stable name (`artifacts/<slot>.png`) and window key; reuse it to
-                refresh the same plot/window.
-            view: Return the downscaled image so you can see the plot (default
-                true). Check it shows what you meant before you describe it.
-            window: Open a live window for the user (default true). Set false to
-                compute/inspect a plot without opening a window for them.
-
-        Returns:
-            A confirmation string, or, when `view`, a text+image content list.
+            code: The plotting code.
+            caption: One line that says what the figure shows.
+            slot: A name for this figure. Drawing with the same slot again updates it in
+                place; another slot is another figure.
+            size: (width, height) in pixels. Leave it unset unless the user asked for a
+                size, since the figure otherwise fits their panel.
+            dpi: The saved picture's DPI.
+            view: False when you do not need the picture back.
+            window: False to save the picture without showing the user a live figure.
         """
         if size is not None and (len(size) != 2 or not all(int(n) > 0 for n in size)):
             # A bad size used to raise IndexError further down, which ended the turn.
@@ -736,31 +715,19 @@ def make_recapture_tool(session: Session, *, surface: str | None = None):
     web = renders_in_browser(surface or session.surface)
 
     @error_reply_tool
-    async def recapture_plot(
+    async def recapture_julia_plot(
         tool_call_id: Annotated[str, InjectedToolCallId],
         caption: str = "",
         view: bool = True,
         slot: str | None = None,
     ) -> str | list[dict[str, Any]]:
-        """Snapshot an open plot at its CURRENT view and show it to you.
-
-        Use this when the user has rotated/zoomed/stepped a live plot (a native
-        window, or a live view in the web canvas) and asks what it looks like now.
-        It captures that plot at its current camera/timestep and (by default)
-        returns the downscaled image so you can describe the new view.
-
-        `slot` selects **which** plot: the slot you gave it in `plot_julia`. Omit
-        it for the most recently opened/refreshed one. It snapshots what the
-        user currently has, at the size they have it, and changes nothing. Errors
-        if there's no such open plot.
+        """Take a picture of a live Julia figure as the user has it now, with their rotation,
+        zoom and slider positions, and return it to you. It changes nothing.
 
         Args:
-            caption: Optional caption shown in the transcript.
-            view: Return the image so you can see it (default true; that's the point).
-            slot: Which plot to recapture (its slot); omit for the most recent.
-
-        Returns:
-            A confirmation string, or, when `view`, a text+image content list.
+            slot: The figure's slot. Empty means the latest figure.
+            caption: One line that says what it shows.
+            view: False when you do not need the picture back.
         """
         if busy := julia_busy(session):
             return busy
@@ -797,32 +764,25 @@ def make_recapture_tool(session: Session, *, surface: str | None = None):
             size=None,
             dpi=None,
             slot=None,
-            source_code=f"recapture_plot(slot={slot!r})" if slot else "recapture_plot()",
+            source_code=f"recapture_julia_plot(slot={slot!r})"
+            if slot
+            else "recapture_julia_plot()",
             view=view,
             lead="recaptured view to",
             extra_parts=extra,
             kind="snapshot",
         )
 
-    return recapture_plot
+    return recapture_julia_plot
 
 
-def make_close_plots_tool(session: Session, *, surface: str | None = None):
+def make_close_julia_plots_tool(session: Session, *, surface: str | None = None):
     web = renders_in_browser(surface or session.surface)
 
     @error_reply_tool
-    async def close_plots(slot: str | None = None) -> str:
-        """Close interactive plots (native windows, or live views in the web canvas).
-
-        Pass a `slot` to close that one plot; omit to close all of them. Use it
-        when the user asks to close/clear plots, or to tidy up a long session
-        (each live plot holds its data in memory until closed or superseded).
-
-        Args:
-            slot: The plot to close (its slot); omit to close all.
-
-        Returns:
-            A short confirmation.
+    async def close_julia_plots(slot: str | None = None) -> str:
+        """Close a live Julia figure by its slot, or every one when the slot is empty. A live
+        figure keeps its data in memory until it is closed or drawn again.
         """
         if busy := julia_busy(session):
             return busy
@@ -839,4 +799,4 @@ def make_close_plots_tool(session: Session, *, surface: str | None = None):
             return f"ERROR: {result.error}"
         return f"closed plot: {safe_slot}" if safe_slot else "closed all plots"
 
-    return close_plots
+    return close_julia_plots

@@ -338,7 +338,7 @@ async def test_recapture_returns_image_by_default(tmp_path: Path) -> None:
 
     tool = make_recapture_tool(plot_session)
     msg = await tool.ainvoke(
-        {"type": "tool_call", "name": "recapture_plot", "id": "c_recap", "args": {}}
+        {"type": "tool_call", "name": "recapture_julia_plot", "id": "c_recap", "args": {}}
     )
     content = getattr(msg, "content", msg)
     # view defaults True -> text + image content blocks of the current window view.
@@ -359,7 +359,7 @@ async def test_recapture_targets_window_slot(tmp_path: Path) -> None:
     await tool.ainvoke(
         {
             "type": "tool_call",
-            "name": "recapture_plot",
+            "name": "recapture_julia_plot",
             "id": "c_recap_slot",
             "args": {"slot": "reservoir", "view": False},
         }
@@ -383,25 +383,32 @@ async def test_recapture_never_resizes_the_window_it_is_reading(tmp_path: Path) 
 
     tool = make_recapture_tool(plot_session)
     await tool.ainvoke(
-        {"type": "tool_call", "name": "recapture_plot", "id": "c_sz", "args": {"view": False}}
+        {"type": "tool_call", "name": "recapture_julia_plot", "id": "c_sz", "args": {"view": False}}
     )
     call = next(c for c in seen if "MakkerPlots.recapture" in c)
     assert "size =" not in call  # the path itself can carry the word
 
 
-async def test_close_plots(tmp_path: Path) -> None:
+async def test_close_julia_plots(tmp_path: Path) -> None:
     seen: list[str] = []
     julia = FakeJulia(eval_handler=_make_plot_eval_handler([], seen=seen))
     plot_session = _session(tmp_path, julia, open_windows=True)
-    from makker.agent.plot_julia import make_close_plots_tool
+    from makker.agent.plot_julia import make_close_julia_plots_tool
 
-    tool = make_close_plots_tool(plot_session)
+    tool = make_close_julia_plots_tool(plot_session)
     one = await tool.ainvoke(
-        {"type": "tool_call", "name": "close_plots", "id": "cl1", "args": {"slot": "reservoir"}}
+        {
+            "type": "tool_call",
+            "name": "close_julia_plots",
+            "id": "cl1",
+            "args": {"slot": "reservoir"},
+        }
     )
     assert "reservoir" in str(getattr(one, "content", one))
     assert any('close_windows(raw"reservoir")' in c for c in seen)
-    allw = await tool.ainvoke({"type": "tool_call", "name": "close_plots", "id": "cl2", "args": {}})
+    allw = await tool.ainvoke(
+        {"type": "tool_call", "name": "close_julia_plots", "id": "cl2", "args": {}}
+    )
     assert "all" in str(getattr(allw, "content", allw))
 
 
@@ -417,7 +424,12 @@ async def test_recapture_no_window_errors(tmp_path: Path) -> None:
 
     tool = make_recapture_tool(plot_session)
     msg = await tool.ainvoke(
-        {"type": "tool_call", "name": "recapture_plot", "id": "c_recap2", "args": {"view": False}}
+        {
+            "type": "tool_call",
+            "name": "recapture_julia_plot",
+            "id": "c_recap2",
+            "args": {"view": False},
+        }
     )
     result = str(getattr(msg, "content", msg))
     assert result.startswith("ERROR")

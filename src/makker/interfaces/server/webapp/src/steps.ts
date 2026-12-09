@@ -91,6 +91,9 @@ const DID: Record<string, [one: string, many: string]> = {
   run_julia: ["Ran Julia", "Ran Julia {n} times"],
   run_python: ["Ran Python", "Ran Python {n} times"],
   plot_julia: ["Made a plot", "Made {n} plots"],
+  recapture_julia_plot: ["Captured a plot", "Captured {n} plots"],
+  close_julia_plots: ["Closed plots", "Closed plots {n} times"],
+  // Their names before 0.7.0, for sessions recorded then.
   recapture_plot: ["Captured a plot", "Captured {n} plots"],
   close_plots: ["Closed plots", "Closed plots {n} times"],
   show: ["Showed a file", "Showed {n} files"],

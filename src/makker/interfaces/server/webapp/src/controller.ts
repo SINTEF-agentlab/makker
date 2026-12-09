@@ -105,7 +105,7 @@ const SLOW_CHANGE_MS = 5000;
 const PLUGINS_POLL_MS = 3000;
 
 // A call that may start a REPL or install a package a plugin needs.
-const SETUP_CALL = /^((run|reset)_(julia|python)|plot_julia|recapture_plot|execute)$/;
+const SETUP_CALL = /^((run|reset)_(julia|python)|plot_julia|recapture_(julia_)?plot|execute)$/;
 
 // How often the chat list is read again while a chat the page has left works.
 const OTHERS_POLL_MS = 4000;

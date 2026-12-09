@@ -158,7 +158,7 @@ async def test_a_session_uses_a_skill_from_the_message_after_it_is_added(tmp_pat
     assert "fresh-skill" not in _seen[0]
     assert "fresh-skill" in _seen[1]
     # The subclass took the stock middleware's slot instead of running beside it.
-    assert _seen[1].count("## Skills System") == 1
+    assert _seen[1].count("## Skills") == 1 and "## Skills System" not in _seen[1]
     assert "fresh-skill" not in _seen[2]
     # The user's folders are named to the agent, which writes new skills there,
     # but one that doesn't exist yet raises no loading warning.

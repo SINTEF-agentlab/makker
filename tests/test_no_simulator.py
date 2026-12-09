@@ -19,20 +19,20 @@ def _no_julia(*_args: Any, **_kwargs: Any) -> None:
 
 def test_without_julia_the_prompt_offers_none_and_says_how_the_machine_gets_it() -> None:
     prompt = assemble_session_prompt([], workspace=Path("/work"), python=True, resumed=True)
-    assert "run_julia" not in prompt and "the Julia REPL" not in prompt
-    assert "this session has no Julia REPL. `makker setup`" in prompt
-    assert "`run_python`" in prompt and "the Python REPL restarted" in prompt
+    assert "run_julia" not in prompt and "Julia session" not in prompt
+    assert "this session has none. `makker setup`" in prompt
+    assert "`run_python`" in prompt and "the Python session was started again" in prompt
 
     shell_only = assemble_session_prompt([], workspace=Path("/work"), surface="web")
     assert "run_julia" not in shell_only and "run_python" not in shell_only
-    assert "`write_report`" in shell_only
+    assert "In the shell a relative path" in shell_only and "a session or" not in shell_only
 
 
 def test_in_the_browser_the_agent_is_told_it_chooses_what_is_shown_large() -> None:
     web = assemble_session_prompt([], workspace=Path("/work"), python=True, surface="web")
-    assert "small beside that step" in web and "you choose what they see large" in web
+    assert "small beside that step" in web and "To show one large" in web
     assert "`![caption](path)`" in web
-    assert "`show` a picture, a film or an HTML page in a file" in web
+    assert "`show` a picture, a film or an HTML page" in web
     # A terminal shows no picture in a reply, so nothing is said of linking one.
     terminal = assemble_session_prompt([], workspace=Path("/work"), python=True)
     assert "![caption]" not in terminal and "`show` hands the user a picture" in terminal

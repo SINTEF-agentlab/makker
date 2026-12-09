@@ -241,9 +241,9 @@ def test_http_tool_returns_a_transport_error_as_text() -> None:
 
 def test_prompt_surface_note(fake_adapter) -> None:
     web = assemble_session_prompt([fake_adapter], julia=True, surface="web")
-    assert "web application" in web
+    assert "in a web app" in web
     tui = assemble_session_prompt([fake_adapter], julia=True, surface="tui")
-    assert "web application" not in tui
+    assert "in a web app" not in tui and "in a terminal" in tui
 
 
 def test_a_plugins_hints_are_its_section(fake_adapter) -> None:

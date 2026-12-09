@@ -52,8 +52,8 @@ your own folders ([skills](skills.md)). Rules that must always hold go in the pr
 - `run_julia` and `run_python` run code in the session's REPLs and stream the
   output. `reset_julia` and `reset_python` start one again, on the same
   environment or another.
-- `plot_julia` makes a figure and saves a picture of it; `recapture_plot` and
-  `close_plots` look after the live figures. The agent works a figure's
+- `plot_julia` makes a figure and saves a picture of it; `recapture_julia_plot` and
+  `close_julia_plots` look after the live figures. The agent works a figure's
   sliders, menus and 3D camera from `run_julia`.
 - `show` puts a picture, a film or an HTML page any program wrote in front of
   the user ([pictures and views](pictures.md)).

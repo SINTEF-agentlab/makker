@@ -31,8 +31,9 @@ _HINT = 60
 MOVED_PREFIX = "[Moved out of the conversation to save context."
 # deepagents marks the summary that replaces compacted turns with this source.
 _SUMMARY_SOURCE = "summarization"
-# The memory index and its guidelines, as the memory middleware writes them.
-_MEMORY_OPEN = "<agent_memory>"
+# The memory section (its heading, what it says of memory, the index), as the
+# memory middleware writes it; a session recorded earlier has its guidelines after.
+_MEMORY_OPEN = ("## Memory\n", "<agent_memory>")
 _MEMORY_CLOSE = ("</memory_guidelines>", "</agent_memory>")
 
 
@@ -123,9 +124,11 @@ def _tokens(text: str) -> int:
 
 
 def _memory_section(system: str) -> str:
-    start = system.find(_MEMORY_OPEN)
-    if start < 0:
+    index = system.find(_MEMORY_OPEN[1])
+    if index < 0:
         return ""
+    heading = system.rfind(_MEMORY_OPEN[0], 0, index)
+    start = heading if heading >= 0 else index
     for close in _MEMORY_CLOSE:
         end = system.find(close, start)
         if end >= 0:

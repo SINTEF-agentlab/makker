@@ -43,15 +43,12 @@ def test_assemble_session_prompt_includes_runtime_context(tmp_path: Path) -> Non
     assert "Jutul, TestSim" in prompt
     assert "inspect installed packages" in prompt
     assert "run_julia" in prompt
-    assert "write_file" in prompt
-    assert "workspace" in prompt
+    assert "project folder" in prompt
     # Installed source is reachable by its pkgdir path (the general mechanism); with
     # no resolved primary source, the prompt does not yet hand over a concrete path.
     assert "pkgdir(<Package>)" in prompt
-    assert "already on disk at" not in prompt
+    assert "source, with its examples and documentation, is at" not in prompt
     assert "/packages/" not in prompt
-    # Retry guidance lives in HarnessProfile suffix, not the static prompt.
-    assert "retry before responding" not in prompt
 
 
 def test_assemble_session_prompt_hands_over_resolved_source_path(tmp_path: Path) -> None:
@@ -71,8 +68,7 @@ def test_assemble_session_prompt_hands_over_resolved_source_path(tmp_path: Path)
     prompt = assemble_session_prompt([plugin], julia=True, package_sources={"TestSim": src})
 
     assert src in prompt
-    assert "already on disk at" in prompt
-    assert "Do not run `using TestSim`" in prompt  # don't pay the load to find it
+    assert f"TestSim's source, with its examples and documentation, is at {src}." in prompt
     assert "pkgdir(<Package>)" in prompt  # other packages still use pkgdir
 
 

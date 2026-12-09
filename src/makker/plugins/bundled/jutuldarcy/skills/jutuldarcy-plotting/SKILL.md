@@ -20,6 +20,11 @@ still move to other fields and steps. Selecting a field does not require a
 static plot. Before solving, `plot_reservoir(model)` shows rock properties and
 wells.
 
+The viewer is 3D even for a model one cell thick, and its default camera can
+show such a flat model nearly edge-on. Look at the picture: when the field is
+hard to read, turn the camera to look from above
+(`set_figure_view!(slot; elevation=90)`) or draw the cell values as a 2D heatmap.
+
 Matrix fields have GUI entries named `"<field> row <n>"`:
 
 ```julia

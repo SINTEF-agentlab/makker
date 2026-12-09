@@ -69,6 +69,15 @@ def test_deepagents_harness_profile_resolver_still_exists() -> None:
     )
 
 
+def test_execute_description_still_says_sandbox() -> None:
+    from makker.agent.builder import EXECUTE_ON_THE_MACHINE
+
+    assert "isolated sandbox" not in EXECUTE_ON_THE_MACHINE, (
+        "deepagents reworded execute's description; agent/builder.py replaces its "
+        "'in an isolated sandbox' phrase and no longer finds it."
+    )
+
+
 def test_openrouter_message_serialization_hook_still_exists() -> None:
     from langchain_openrouter import ChatOpenRouter
 

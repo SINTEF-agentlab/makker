@@ -26,24 +26,16 @@ def make_show_tool(session: Session):
         caption: str = "",
         view: bool = True,
     ) -> str | list[dict[str, Any]]:
-        """Show the user a file: a picture (png, jpg, gif, webp, svg), a film
-        (mp4, webm) or a page (html).
-
-        Use it for anything a program wrote to a file that the user should see:
-        a figure a script or a job saved, an animation, a picture another tool
-        made, an interactive figure a library wrote as one HTML file. The file
-        is copied into the session, so what the user was shown stays as it was
-        when the file is written again. You get a picture back to look at
-        yourself. A page opens beside the conversation with its scripts
-        running; what it loads from other files beside it is not copied.
+        """Show the user a file: a picture (png, jpg, gif, webp, svg), a film (mp4, webm) or an
+        HTML page. For anything a program wrote to a file that the user should see. A
+        picture also comes back to you. The file is copied, so what was shown stays as it
+        was when the file changes. A page opens beside the conversation with its scripts
+        running, without the other files it loads.
 
         Args:
-            path: The file, absolute or relative to the workspace.
+            path: The file, absolute or relative to the working directory.
             caption: One line that says what it shows.
-            view: Set to False when you do not need to look at the picture.
-
-        Returns:
-            A line that says it was shown, with the picture when `view` is set.
+            view: False when you do not need the picture back.
         """
         source = resolve_agent_path(path, workspace=session.workspace)
         if source is None or not source.is_file():

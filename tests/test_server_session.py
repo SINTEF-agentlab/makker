@@ -3049,7 +3049,7 @@ def test_upstream_handshake_error_is_a_refusal_not_a_traceback(
     refused handshake, not an unhandled exception.
 
     Bonito answers a WS upgrade for a route that no longer exists (one removed by
-    close_plots while a browser still held its tab) with a plain HTTP response;
+    close_julia_plots while a browser still held its tab) with a plain HTTP response;
     the client library surfaces that as InvalidHandshake, which is not an OSError.
     Unhandled, every such reconnect attempt prints a full ASGI traceback.
     """

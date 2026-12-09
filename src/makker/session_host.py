@@ -929,6 +929,9 @@ class SessionHost:
         """What the agent's next turn starts with: what the user did meanwhile, and
         the jobs that ended."""
         jobs = self.session.jobs
+        control = self.session.plugin_control
+        if control is not None and control.refresh is not None:
+            control.refresh()  # add_plugin's list, with what was added to a plugin folder
         told, self._told = self._told, []
         if jobs is not None and (ended := jobs.news_note()):
             told.append(ended)

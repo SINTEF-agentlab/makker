@@ -565,7 +565,7 @@ async def test_a_long_calls_figures_are_shown_when_it_ends(tmp_path: Path) -> No
 async def test_a_plot_does_not_wait_behind_a_long_julia_call_and_a_reset_says_it_stopped_it(
     tmp_path: Path,
 ) -> None:
-    from makker.agent.plot_julia import make_close_plots_tool
+    from makker.agent.plot_julia import make_close_julia_plots_tool
     from makker.agent.tools import make_reset_julia_tool, make_run_julia_tool
     from makker.kernel.result import EvalResult
 
@@ -580,7 +580,7 @@ async def test_a_plot_does_not_wait_behind_a_long_julia_call_and_a_reset_says_it
     session.julia = FakeJulia(eval_handler=slow)
     try:
         assert (await _call(make_run_julia_tool(session), code="solve()")).startswith("Still")
-        closed = await _call(make_close_plots_tool(session, surface="cli"))
+        closed = await _call(make_close_julia_plots_tool(session, surface="cli"))
         assert closed.startswith("ERROR: Julia is still running eval-1") and "wait_job" in closed
         # A reset refused before Julia is touched stops nothing.
         refused = await _call(make_reset_julia_tool(session), environment="nowhere")
@@ -597,7 +597,7 @@ async def test_a_plot_made_beside_a_julia_call_within_its_wait_is_not_refused(
 ) -> None:
     """Two calls of one turn: the second waits its turn, as a second `run_julia`
     does, and is not told to wait for a job there is none of."""
-    from makker.agent.plot_julia import make_close_plots_tool
+    from makker.agent.plot_julia import make_close_julia_plots_tool
     from makker.agent.tools import make_run_julia_tool
     from makker.kernel.result import EvalResult
 
@@ -613,7 +613,7 @@ async def test_a_plot_made_beside_a_julia_call_within_its_wait_is_not_refused(
     try:
         solving = asyncio.ensure_future(_call(make_run_julia_tool(session), code="solve()"))
         await asyncio.sleep(0.05)  # running, well within its wait
-        closing = asyncio.ensure_future(_call(make_close_plots_tool(session, surface="cli")))
+        closing = asyncio.ensure_future(_call(make_close_julia_plots_tool(session, surface="cli")))
         await asyncio.sleep(0.05)
         release.set()
         assert not (await closing).startswith("ERROR")
@@ -837,10 +837,10 @@ def test_a_session_without_jobs_is_not_sent_to_start_job(tmp_path: Path) -> None
         assert refused(command, jobs=True).endswith("A long run goes to `start_job`.")
         assert "start_job" not in refused(command, jobs=False)
 
-    assert "a long run goes to `start_job`" in assemble_session_prompt([], julia=True)
+    assert "`start_job` runs a shell command" in assemble_session_prompt([], julia=True)
     without = assemble_session_prompt([], julia=True, python=True, jobs=False)
-    assert "start_job" not in without and "jobs" not in without
-    assert "come from the session's REPLs, not recomputed elsewhere" in without
+    assert "start_job" not in without and "job" not in without
+    assert "Run all Julia there, never as a `julia` process" in without
 
 
 async def test_a_job_is_approved_like_a_shell_command_and_may_run_julia(tmp_path: Path) -> None:

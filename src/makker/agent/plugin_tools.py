@@ -32,16 +32,14 @@ def make_plugin_tools(session: Session) -> list[BaseTool]:
 
     @error_reply_tool
     async def add_plugin(name: str, restart: bool = False) -> str:
-        """Add a plugin to this session: a simulator, or a folder of guides and tools for one.
-
-        Use it when the task needs one that is not here yet. The reply says what
-        it is and where its guides are, to use straight away, and when the rest
-        of it is there. It is the project's too from then on.
+        """Add a plugin to this session and project: a simulator or program with its guides and
+        tools. Use it when the task needs one that is not here. The reply says what it
+        brings and where its guides are.
 
         Args:
-            name: The plugin's name, or the path of a plugin folder.
-            restart: Start Julia again where the plugin needs that, which loses
-                what the REPL holds. The reply says when it is needed.
+            name: A name from the list below, or the path of a plugin folder.
+            restart: True to restart Julia when the reply says the plugin needs that. The
+                session's state is lost.
         """
         try:
             listing.with_plugin(control.entries(), name, workspace)
@@ -67,12 +65,11 @@ def make_plugin_tools(session: Session) -> list[BaseTool]:
 
     @error_reply_tool
     async def remove_plugin(name: str) -> str:
-        """Remove a plugin from this session and from the project.
-
-        Its guides and tools go from your next turn. What it installed stays.
+        """Remove a plugin from this session and project. Its guides and tools go from your
+        next turn; what it installed stays.
 
         Args:
-            name: The plugin's name, as the session lists it.
+            name: The plugin's name.
         """
         try:
             await host().change_plugins(remove=name, by="agent")
@@ -83,7 +80,15 @@ def make_plugin_tools(session: Session) -> list[BaseTool]:
             return f"Removed {name}. Its guides are gone."
         return f"Removed {name}. Its guides and tools are gone from your next turn."
 
-    add_plugin.description += "\n\n" + _can_be_added(workspace, control.entries())
+    told = add_plugin.description
+
+    def refresh() -> None:
+        # The tools are built again when the session's list changes; a plugin
+        # folder the user adds meanwhile counts from their next message.
+        add_plugin.description = told + "\n\n" + _can_be_added(workspace, control.entries())
+
+    refresh()
+    control.refresh = refresh
     return [add_plugin, remove_plugin]
 
 

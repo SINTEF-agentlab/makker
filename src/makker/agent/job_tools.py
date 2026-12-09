@@ -122,28 +122,18 @@ def make_job_tools(session) -> list[BaseTool]:
         keep: bool = False,
         time_limit: float | None = None,
     ) -> str:
-        """Start a shell command as a background job and return at once.
-
-        For a command that runs for minutes or longer (a simulator's executable,
-        a script, a build). It keeps running while you do other work, and its
-        output goes to a log file you can read at any time. Several jobs run
-        together as far as their `cores` fit on this machine; the rest wait their
-        turn. `julia` and `python` in a job are the project's, as in its REPLs;
-        `julia --project=<folder>` or another interpreter by its path runs on
-        another environment.
+        """Start a shell command as a background job and return at once with its id and the
+        file its output goes to. For a command that runs for minutes or longer: a
+        simulator's executable, a script, a build. `julia` and `python` in a job are the
+        project's, as in its sessions. Jobs run together as far as their `cores` fit on the
+        machine, and the rest wait their turn.
 
         Args:
-            command: The shell command, run in the working directory. On
-                Windows it runs through cmd.exe and must be one line.
-            description: What the job does, in a few words.
-            cores: How many CPU cores the command uses (the `-np` of an `mpirun`,
-                a solver's thread count).
-            keep: Only when the user wants the job to outlive this session. By
-                default a job ends with its session.
+            command: The command, run in the working directory. One line on Windows.
+            description: A few words on what the job does.
+            cores: How many CPU cores it uses (an `mpirun -np`, a solver's threads).
+            keep: True only when the user wants the job to outlive this session.
             time_limit: Stop the job after this many seconds.
-
-        Returns:
-            The job's id, its state, and the file its output is written to.
         """
         if refusal := line_break_refusal(command):
             return f"ERROR: {refusal}"
@@ -152,10 +142,8 @@ def make_job_tools(session) -> list[BaseTool]:
 
     @error_reply_tool
     async def list_jobs() -> str:
-        """List this project's jobs with state, running time and output file.
-
-        Shows every job that is running or queued, whichever session started it,
-        and the ones this session started.
+        """List the project's jobs with state, running time and output file: those running or
+        queued from any session, and those this session started.
         """
         listed = jobs.list()
         if not listed:
@@ -164,14 +152,12 @@ def make_job_tools(session) -> list[BaseTool]:
 
     @error_reply_tool
     async def wait_job(job_id: str = "", seconds: float = DEFAULT_WAIT) -> Reply:
-        """Wait for a job to end and return how it ended.
-
-        For a command: its state, exit code and the end of its output. For a REPL
-        call that was still running: its result. Returns after `seconds` if the
-        job has not ended by then, with how far it is.
+        """Wait for a job to end and return how it ended: a command's state, exit code and last
+        output, or the result of a long session call. Returns after `seconds` with how far
+        the job is when it has not ended.
 
         Args:
-            job_id: The job to wait for. Empty waits for every running job.
+            job_id: The job. Empty waits for every running job.
             seconds: The longest to wait.
         """
         evals = [job.id for job in jobs.eval_jobs()]
@@ -197,7 +183,7 @@ def make_job_tools(session) -> list[BaseTool]:
 
     @error_reply_tool
     async def stop_job(job_id: str) -> str:
-        """Stop a job: interrupt a REPL call, or end a command and all it started.
+        """Stop a job: interrupt a long session call, or end a command and all it started.
 
         Args:
             job_id: The job to stop.

@@ -15,6 +15,9 @@ _TOOL_LABELS: dict[str, str] = {
     "run_julia": "Julia",
     "run_python": "Python",
     "plot_julia": "Julia plot",
+    "recapture_julia_plot": "Recapture plot",
+    "close_julia_plots": "Close plots",
+    # Their names before 0.7.0, for sessions recorded then.
     "recapture_plot": "Recapture plot",
     "close_plots": "Close plots",
     "show": "Show",
@@ -64,6 +67,8 @@ _TOOL_ACTIVITY: dict[str, tuple[str, str]] = {
     "run_julia": ("Ran Julia", "Ran Julia {n} times"),
     "run_python": ("Ran Python", "Ran Python {n} times"),
     "plot_julia": ("Made a plot", "Made {n} plots"),
+    "recapture_julia_plot": ("Captured a plot", "Captured {n} plots"),
+    "close_julia_plots": ("Closed plots", "Closed plots {n} times"),
     "recapture_plot": ("Captured a plot", "Captured {n} plots"),
     "close_plots": ("Closed plots", "Closed plots {n} times"),
     "show": ("Showed a file", "Showed {n} files"),

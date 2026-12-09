@@ -31,6 +31,8 @@ class PluginControl:
     workspace: Path
     initial: tuple[str, ...] = ()  # the list the session starts with
     host: Any = None  # the ``SessionHost``, once the session has one
+    # Reads again what can be added, for ``add_plugin``'s description; set by the tool.
+    refresh: Any = None
 
     def entries(self) -> tuple[str, ...]:
         return self.host.plugin_entries if self.host is not None else self.initial

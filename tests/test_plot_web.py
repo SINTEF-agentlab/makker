@@ -9,7 +9,7 @@ from makker.agent import plot_julia_src as jl_src
 from makker.agent.job_tools import make_job_tools
 from makker.agent.plot_julia import (
     WEB_BACKENDS,
-    make_close_plots_tool,
+    make_close_julia_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
 )
@@ -315,7 +315,7 @@ def _recording(tmp_path: Path) -> tuple[Session, list[str]]:
 
 async def _recapture(tool, args: dict) -> str:
     msg = await tool.ainvoke(
-        {"type": "tool_call", "name": "recapture_plot", "id": "c1", "args": args}
+        {"type": "tool_call", "name": "recapture_julia_plot", "id": "c1", "args": args}
     )
     return str(getattr(msg, "content", msg))
 
@@ -472,7 +472,7 @@ async def test_a_plot_that_does_not_finish_answers_still_running(tmp_path: Path)
         await session.jobs.aclose()
 
 
-async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> None:
+async def test_close_julia_plots_on_web_releases_the_live_route(tmp_path: Path) -> None:
     """Closing must unroute the figure, which is what frees what it holds.
 
     The native path closes GLMakie windows, of which the web surface has none, so
@@ -480,10 +480,10 @@ async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> Non
     """
 
     session, seen = _recording(tmp_path)
-    tool = make_close_plots_tool(session, surface="web")
+    tool = make_close_julia_plots_tool(session, surface="web")
 
     await tool.ainvoke(
-        {"type": "tool_call", "name": "close_plots", "id": "c1", "args": {"slot": "pres"}}
+        {"type": "tool_call", "name": "close_julia_plots", "id": "c1", "args": {"slot": "pres"}}
     )
     call = seen[-1]
     assert "delete_route!" in call and "/viz/pres" in call
@@ -491,15 +491,15 @@ async def test_close_plots_on_web_releases_the_live_route(tmp_path: Path) -> Non
     assert "MakkerPlots.close_windows" not in call
 
     # Closing everything sweeps the registry rather than naming one route.
-    await tool.ainvoke({"type": "tool_call", "name": "close_plots", "id": "c2", "args": {}})
+    await tool.ainvoke({"type": "tool_call", "name": "close_julia_plots", "id": "c2", "args": {}})
     assert "keys(Main.__MAKKER_WEB_FIGS__)" in seen[-1]
 
 
-async def test_close_plots_on_tui_still_closes_native_windows(tmp_path: Path) -> None:
+async def test_close_julia_plots_on_tui_still_closes_native_windows(tmp_path: Path) -> None:
     session, seen = _recording(tmp_path)
-    tool = make_close_plots_tool(session)  # default surface = tui
+    tool = make_close_julia_plots_tool(session)  # default surface = tui
 
-    await tool.ainvoke({"type": "tool_call", "name": "close_plots", "id": "c1", "args": {}})
+    await tool.ainvoke({"type": "tool_call", "name": "close_julia_plots", "id": "c1", "args": {}})
     assert "MakkerPlots.close_windows" in seen[-1]
 
 

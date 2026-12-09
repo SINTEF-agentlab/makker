@@ -29,6 +29,7 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import CompositeBackend
+from deepagents.middleware.filesystem import EXECUTE_TOOL_DESCRIPTION
 from deepagents.middleware.summarization import SummarizationMiddleware
 from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
 
@@ -112,14 +113,49 @@ def resolve_package_sources(julia_project: Path) -> list[PackageSource]:
 
 _provider_profiles_registered = False
 
+# deepagents' own `execute` text, which says the command runs in an isolated
+# sandbox. Makker's runs on the user's machine, so that phrase alone is replaced.
+EXECUTE_ON_THE_MACHINE = EXECUTE_TOOL_DESCRIPTION.replace(
+    "in an isolated sandbox and", "on the user's machine, in the working directory, and"
+)
+
+# The todo list's one text, as its tool's description: the model reads it there,
+# and the system prompt says nothing more of it.
+WRITE_TODOS_DESCRIPTION = (
+    "Keep a short task list that the user follows while you work. Most requests need "
+    "none: skip it for a question, a plot, or anything done in a few calls. Use it "
+    "for work of many steps, such as building, running and checking a model."
+    "\n\nSend the whole list each time. Mark a step in_progress when you start it and "
+    "completed as soon as it is done, and change the list when the plan changes. The "
+    "list is not the answer: write your reply to the user after the last update."
+)
+
+
+class _TodoList(TodoListMiddleware):
+    """LangChain's todo list (its tool, and its guard against two lists in one
+    reply) with our description and without its section of the system prompt."""
+
+    def __init__(self) -> None:
+        super().__init__(tool_description=WRITE_TODOS_DESCRIPTION)
+
+    @property
+    def name(self) -> str:
+        return "TodoListMiddleware"
+
+    def wrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return handler(request)
+
+    async def awrap_model_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        return await handler(request)
+
 
 def register_provider_profiles() -> None:
     """Register the base HarnessProfile for every provider, once per process.
 
     deepagents has no wildcard profile key, so the same profile is registered
-    under each provider in ``models.PROVIDERS``. The profile only disables the
-    stock general-purpose subagent; every prompt rule lives in
-    ``agent.prompts`` so each is stated exactly once.
+    under each provider in ``models.PROVIDERS``. The profile disables the
+    stock general-purpose subagent and corrects one phrase of ``execute``'s
+    description; the prompt's rules live in ``agent.prompts``.
 
     Parallel tool calls are a first-class capability (the tool node runs them
     concurrently) and we do not suppress them per provider: local models emit
@@ -134,6 +170,7 @@ def register_provider_profiles() -> None:
 
     profile = HarnessProfile(
         general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        tool_description_overrides={"execute": EXECUTE_ON_THE_MACHINE},
     )
     # Built instances resolve by the provider they report, which can differ from
     # the spec prefix (AzureChatOpenAI reports "azure"), so aliases register too.
@@ -702,7 +739,7 @@ def build_agent(
                 # planning it gives the model is worth its prompt cost on the
                 # long multi-step runs this agent does, and the todo list is a
                 # rendered surface in every front end.
-                TodoListMiddleware(),
+                _TodoList(),
                 # Takes the stock skills middleware's slot (see skills_middleware).
                 MakkerSkillsMiddleware(backend=backend, sources=skills),
                 build_memory_middleware(backend, memory_dir),

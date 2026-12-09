@@ -24,6 +24,21 @@ sensitivity analyses, comparing approaches, hunting a regression.
 
 Both are optional. Use them when they help, skip them when they don't.
 
+## Laying a report out yourself
+
+``write_report(blocks=[...])`` takes the place of ``narrative`` when you want to
+choose the sections and their order; nothing is added that you did not list.
+The block types:
+
+- ``{"type": "prose", "markdown": "## Heading\n..."}``
+- ``{"type": "figure", "path": "artifacts/x.png", "caption": "..."}``
+- ``{"type": "metrics", "title": "Best fit", "rows": {"RMSE (mV)": 15.9}}``
+- ``{"type": "table", "title": "...", "headers": [...], "rows": [[...]]}``
+- ``{"type": "exploration"}``: the attempt tree and metric chart, when attempts
+  were recorded.
+- ``{"type": "html", "html": "<div>...</div>"}``: your own HTML, styled with
+  ``custom_css``.
+
 ## One attempt per tried thing
 
 Record every meaningful run as its own ``record_attempt`` — not one

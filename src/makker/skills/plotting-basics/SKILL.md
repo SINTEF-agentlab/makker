@@ -1,6 +1,6 @@
 ---
 name: plotting-basics
-description: "How to plot with plot_julia: native plotters, live windows, and seeing your own plots"
+description: "How to plot with plot_julia: native plotters, live windows, seeing your own plots, and setting a shown figure's sliders and camera"
 ---
 
 # Plotting basics
@@ -83,15 +83,15 @@ or a tab in the web side panel).
 Both act on whichever kind of view the interface gives you.
 
 - **Recapture** after the user rotates/zooms/steps a plot:
-  `recapture_plot(slot="reservoir")` captures that plot at its current state and
+  `recapture_julia_plot(slot="reservoir")` captures that plot at its current state and
   returns the image. Omit `slot` for the most recent. On the desktop it re-renders
   the figure Makker still holds, so it works even after the user closed the
-  window (you get its last state); only `close_plots` discards it. On the web the
+  window (you get its last state); only `close_julia_plots` discards it. On the web the
   browser owns the camera, so a plot can only be snapshotted once its view has been
   drawn in the canvas; recapturing one that hasn't been says what to do about it.
   Don't recapture a plot you just drew, though: nothing can have changed yet, and
   `plot_julia` already returned its image.
-- **Close** plots with `close_plots(slot="reservoir")` (one) or `close_plots()`
+- **Close** plots with `close_julia_plots(slot="reservoir")` (one) or `close_julia_plots()`
   (all). Each live plot holds its data until closed or superseded, so closing ones
   the user is done with is worth doing in a long session.
 

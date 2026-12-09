@@ -117,9 +117,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   figure's sliders, menus, buttons and 3D camera for the agent; `julia_runtime/figures.jl`, which the
   session's Julia includes at its start, saves a still picture of what
   `run_julia` code displays or ends with. The full system prompt is assembled in
-  `prompts.py`: one text for every session, from sections (its REPLs, the
-  ground rules, the interface, then one section of the same form per plugin;
-  each rule stated once).
+  `prompts.py`: one text for every session, from sections (how to work, where
+  it works, Julia, Python, what the user sees, then one section of the same
+  form per plugin; each rule stated once, there or in a tool's description).
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
@@ -337,6 +337,11 @@ silently at runtime. The contacts:
   `modify_request` on a copy of the state. It also quiets the stock loader's
   logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
   `tests/test_skills.py` checks both against the real middleware.
+- `agent/builder.py`: builds `execute`'s description from deepagents'
+  `EXECUTE_TOOL_DESCRIPTION`, replacing its phrase "in an isolated sandbox"
+  (Makker's shell is the user's machine); a canary fails when the phrase moves.
+  The todo list is LangChain's `TodoListMiddleware` with its own tool text and
+  its prompt section left out (`wrap_model_call` passes the request through).
 - `tests/test_builder.py`: imports
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the
