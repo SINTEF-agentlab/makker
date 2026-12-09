@@ -11,7 +11,7 @@ Use your server's name and address instead.
 
 ## 1. Add the server
 
-**In the web UI**, open the model menu and choose **Add a provider…**:
+In the web UI, open the model menu and choose **Add a provider…**:
 
 1. Give it a short name (lowercase letters, digits, `-` and `_`), its address
    (usually ending in `/v1`) and your key.
@@ -24,7 +24,7 @@ Use your server's name and address instead.
 The form only works in a page opened on the computer the Makker server runs
 on: a provider is where its key is sent, so nothing else may change one.
 
-**Or by hand** (or from a file someone hands you), in `providers.toml` in
+Or write it by hand (or take a file someone hands you), in `providers.toml` in
 Makker's data folder (default `~/.local/share/makker/providers.toml`):
 
 ```toml
@@ -48,7 +48,7 @@ supports_vision = false
 | `label` | The name the menus show. | The table's name. |
 | `models` | The models to offer. | Every model the server lists. |
 | `max_input_tokens` | How much the model reads per request: Makker compacts the conversation before it gets there. | Read from the server, else 200,000. |
-| `max_output_tokens` | The longest reply it can write: the model's settings then offer reply lengths up to it. | Read from the server, else the server's default applies. |
+| `max_output_tokens` | The longest reply it can write. | Read from the server, else the server's default applies. |
 | `supports_vision` | Whether the model takes images. With `false`, the agent gets a note in place of each image. | Read from the server, else `true`. |
 
 The names are the ones LiteLLM uses for its model information, and a LiteLLM

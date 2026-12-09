@@ -2,9 +2,8 @@
 
 `makker`, run with no command, serves a browser interface for a session
 (`makker web` is the same command). It is the default way to work with the
-agent, and the surface most users and plugins build on. It speaks the same [server interface](server-interface.md) any
-front end would, and reuses the same agent core as the command line and the
-terminal UI.
+agent. It speaks the same [server interface](server-interface.md) any front end
+would, and runs the same session core as the command line and the terminal UI.
 
 ## Running it
 
@@ -25,10 +24,12 @@ folder's list; see the [CLI reference](cli.md) for the full set of options.
 
 ## The layout
 
-The interface has two panes.
+The sidebar on the left lists your projects and their chats. The conversation
+is in the middle, the canvas on the right, and the overview, when you turn it
+on, between them.
 
-The conversation is on the left. You type a prompt, the agent runs
-simulations, writes and runs Julia and Python, and streams back what it says.
+In the conversation you type a prompt, and the agent writes and runs code,
+runs programs, and streams back what it says.
 Its work in between (the files it read, the code it ran, its reasoning) folds
 into one line, such as "Read 4 files, ran Julia", marked when a step failed.
 Click the line for the steps, and a step for its code, diff and output. The pictures a step made are small at the
@@ -43,8 +44,8 @@ runs for a while shows the last lines it printed, so you can follow a
 simulation; click the status line for the full output. While the reply is being
 written, the reply itself shows the progress.
 
-The canvas is on the right. Interactive plots and written reports are pinned here
-as tabs, so results stay visible while the conversation continues. The canvas opens
+The canvas is on the right. Interactive plots, written reports and pages the
+agent shows are pinned here as tabs, so results stay visible while the conversation continues. The canvas opens
 when the first view is produced. You can switch tabs, resize the split, pop a view
 out into its own browser tab, or close the panel and reopen it from the top bar.
 A picture the agent links in its reply shows in the reply, also one it saved to a
@@ -80,7 +81,7 @@ it, a click opens the folder's tree in the canvas. **Open
 folder** adds one: type the folder's path, and pick from the folders listed as
 you type (Tab goes on to the only one left). A project's menu has **Download**,
 the folder's files as one zip (without its Python environment, which is made
-again where it is needed, and without its `.env`, where API keys may be), and
+again where it is needed, its `.git`, and its `.env`, where API keys may be), and
 takes the project off the list, where its chats and files stay. Started in a
 project, `makker` opens that project; started in your home folder, it opens the
 project you used last, or asks for a folder. Reloading the page brings back
@@ -192,9 +193,10 @@ hot reload that proxies to a running backend.
 ## Extending the canvas
 
 The canvas is the main place to extend the UI. Each pinned view has a `kind`
-(`plot`, `report`, and so on), and the canvas looks up a panel component for that
-kind. The built-in kinds render in an iframe (live plots and reports) or as an
-image. A new surface registers its own panel:
+(`plot`, `report`, `page`, and so on), and the canvas looks up a panel component
+for that kind (`canvas/registry.tsx`). The built-in kinds render in an iframe
+(live plots, reports and pages) or as an image. A new surface registers its own
+panel:
 
 ```ts
 import { registerPanel } from "./canvas/registry";
@@ -216,10 +218,12 @@ draws it.
 ## Producing an interactive plot from a tool
 
 A view does not always need a custom panel. The simplest interactive plot is a tool
-that renders a Makie figure and writes it as self-contained HTML, which the canvas
-shows in an iframe. Getting the WGLMakie and Bonito wiring right is the fiddly part,
-so the demo example is the reference: its `plot_response` tool renders a WGLMakie
-figure and exports it with `Bonito.export_static`, then records it as an artifact
-that the canvas pins automatically. See `examples/demo-app`. The built-in
-`plot_julia` tool serves a live, fully interactive figure the same way, kept
-offscreen so no native window opens.
+that writes a figure as self-contained HTML, which the canvas shows in a frame.
+For a Makie figure, getting the WGLMakie and Bonito wiring right is the fiddly
+part, so the demo example is the reference: its `plot_response` tool renders a
+WGLMakie figure and exports it with `Bonito.export_static`, then records it as an
+artifact that the canvas pins. See `examples/demo-app`. Any other program that
+writes an interactive figure as one HTML file (plotly, Bokeh) needs no tool at
+all: the agent passes the file to `show` (see [pictures and views](pictures.md)).
+The built-in `plot_julia` tool goes further and serves its figure live from the
+session's Julia, so its widgets run.

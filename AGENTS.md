@@ -10,18 +10,21 @@ beside them.
 
 ## Working rules
 
-- Prefer the live Julia session and simulator source code over model memory.
-- Use the persistent Julia REPL incrementally. Run the smallest useful probe
-  first, inspect the result, then extend.
-- Treat the installed simulator packages as the source of truth for APIs and
-  examples.
+- Prefer the live REPLs (Julia and Python) and the installed packages' source
+  over model memory.
+- Use the persistent REPLs incrementally. Run the smallest useful probe first,
+  inspect the result, then extend.
+- Treat the installed packages and programs as the source of truth for APIs
+  and examples.
 - Keep Julia execution serialized unless the runtime explicitly supports
   concurrency.
-- Reuse a prepared Julia environment when its plugins and dependencies match;
-  pass it with `--julia-project` instead of setting up a new env for each task.
-  Refresh it when dependencies or the bundled Julia runtime change.
+- A new folder gets a copy of the Julia environment prepared on the machine;
+  `makker setup --with <plugin>` prepares one ahead, `--force` again with
+  today's versions. Use `--julia-project` only to run against another
+  environment.
 - Prefer Deep Agents memory and skills for reusable guidance; keep custom
-  Python focused on Julia execution, simulator inspection, and trace capture.
+  Python to what deepagents does not do: the REPLs, plugins, jobs, MCP,
+  pictures and the trace.
 
 ## Validation
 
@@ -29,7 +32,7 @@ beside them.
 - Integration suite (requires Julia + an instantiated env): `uv run pytest -q -m integration`.
   Envs instantiate from `Project.toml` + `[sources]`.
   `tests/test_simulators_smoke.py` loads each simulator with `using <Sim>`.
-- Live LLM (humans only, needs API key): `uv run pytest tests/live/`
+- Live LLM (humans only, needs an API key and Julia): `uv run pytest tests/live/`
 - Update transcript / report snapshots after renderer changes:
   `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py`
 - Python style (matches CI): `uv run ruff check .` then `uv run ruff format .`
@@ -45,7 +48,7 @@ beside them.
 
 GitHub Actions workflows:
 
-- `ci.yml`: every push/PR. `lint` (ruff); `test` across Linux/Windows/macOS
+- `ci.yml`: every PR and push to `main`. `lint` (ruff); `test` across Linux/Windows/macOS
   on Python 3.12, plus Linux on 3.14, the newest Python `uv tool install` tends
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
   `web-ui` (`npm ci`, typecheck, tests, build, then fails if the committed
@@ -54,13 +57,14 @@ GitHub Actions workflows:
   whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
-  JutulDarcy smoke job also runs real plot tests, and an eval sample plotting
+  JutulDarcy smoke job also runs real plot and ensemble tests, and an eval sample plotting
   on each surface. The weekly and manual runs add Julia 1.12 (kernel and smoke
   jobs) and 1.10, the oldest supported (kernel). Each smoke job instantiates
   its env from current upstream, precompiles, and runs `test_simulators_smoke.py`.
   A fifth job, `julia-base`, prepares the base packages every project's
   environment starts from and checks a project's copy of them
-  (`tests/integration/test_julia_base.py`).
+  (`tests/integration/test_julia_base.py`). The weekly and manual runs also
+  build a JutulDarcy system image and start a kernel from it (`sysimage` job).
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.
 - `deps-canary.yml`: weekly and manual only. Resolves the newest stack,
@@ -172,7 +176,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   only) supervises one command in a process of its own and records how it
   ended under `.makker/jobs/<n>/`; `manager.py` starts, queues by cores, waits
   and stops, and turns a long REPL call into a job. The tools are in
-  `agent/job_tools.py`, the overview in `makker jobs`. Behind `MAKKER_JOBS`.
+  `agent/job_tools.py`, the overview in `makker jobs`. `MAKKER_JOBS=0` turns them off.
 - `src/makker/plugins/`: everything a session works with is a plugin, and a
   plugin is a folder (`folder.py`): another agent's plugin as it is (the Agent
   Plugins standard's `plugin.json` and `mcp.json`, or Claude Code's layout),
@@ -236,7 +240,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `tests/test_plugins_for_other_agents.py` keeps the same. Makker leaves its
   own server out when it reads such a folder (`plugins/folder.py`).
 - `tests/`: end-to-end, chat, CLI, and tool coverage. `tests/integration/`
-  needs Julia; `tests/live/` needs an LLM provider key.
+  needs Julia; `tests/live/` needs an LLM provider key and Julia.
 
 ## Shipped plugins
 
@@ -256,7 +260,8 @@ plugin with an environment owns three things:
   warm-up) has a single source in `src/makker/julia_runtime/` (also a
   relative `[sources]` dep). `julia/prepared.py` resolves and compiles the
   list once per machine with the base packages, and holds `Makker` and each
-  warm package at one place in the state home (`julia/runtime/<name>`), where
+  warm package at one place in the state home (`julia/runtime/Makker`, and
+  `julia/runtime/<name>-<digest>` for a plugin's), where
   every prepared environment and every project's copy names it. No
   `Manifest.toml` is committed (gitignored). The warm package is an
   optimisation: when it cannot be precompiled the env records it
@@ -279,7 +284,7 @@ each one still exists, so a bump fails at test time rather than degrading
 silently at runtime. The contacts:
 
 - `agent/tools.py`: reads `langgraph.pregel._tools._tool_call_writer`
-  (ContextVar) to stream live Julia output as tool-output deltas.
+  (ContextVar) to stream a REPL call's live output as tool-output deltas.
   Import-guarded: if it moves, streaming silently disables.
 - `agent/turns.py` + `makker/lab/fakes.py`: consume the v3
   `astream_events` typed projections (`run.messages` / `run.tool_calls` /
@@ -310,8 +315,9 @@ silently at runtime. The contacts:
   adds them up itself.
 - `agent/backend.py`: subclasses `CompositeBackend` (overriding `glob` for
   Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
-  `delete` to refuse depot writes, and the private `_execute` to refuse shell
-  `julia`, reading `cwd` to resolve relative paths). The guard is on `_execute`,
+  `delete` to refuse depot writes, and the private `_execute` to refuse a plain
+  `julia` (one without `--project`) and, in a session with a Python REPL, a
+  bare `python` or `pip`, reading `cwd` to resolve relative paths). The guard is on `_execute`,
   not `execute`, because upstream only kills a cancelled command when `execute`
   is not overridden; a canary checks both. A subclass breaks loudly if a base
   method's signature moves, but a narrowed override degrades quietly, which is

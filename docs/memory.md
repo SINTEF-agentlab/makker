@@ -7,8 +7,8 @@ persisted across sessions.
 ## The model: an index plus notes
 
 Memory lives in a real directory under the state home, keyed by workspace
-(the agent reads and edits the files at their real paths, and you can open
-them directly). It has one structural rule:
+(`workspaces/<hash>/memory/`; the agent reads and edits the files at their
+real paths, and you can open them directly). It has one structural rule:
 
 - `MEMORY.md` is the index. It is loaded into the system prompt of every
   session, so its contents are always visible. It holds one line per note:
@@ -28,11 +28,11 @@ index it) and through normal file edits when revising or deleting. It is
 prompted to record durable, non-obvious facts: a user preference, a quirk
 of this workspace's data, a hard-won fix. If the agent keeps re-learning
 something, ask it to remember the fact, then check what it wrote. Memory
-is plain markdown, and editing it by hand is fine: `/memory` in the TUI
-shows the index and the notes, `/memory <note>` prints one, and
-`/memory edit [note]` opens it in your editor: `$VISUAL`/`$EDITOR` if
-set, else a platform default (nano/vim/vi on Unix, Notepad on Windows).
-The agent sees the edit from its next turn.
+is plain markdown, and editing it by hand is fine. `/memory` shows the
+index and the notes (in the web UI, in the canvas). In the TUI,
+`/memory <note>` prints one, and `/memory edit [note]` opens it in your
+editor: `$VISUAL`/`$EDITOR` if set, else a platform default (nano/vim/vi on
+Unix, Notepad on Windows). The agent sees the edit from its next turn.
 
 A note of caution that applies to any self-written memory: notes reflect
 what was true when written. The agent is instructed to verify stale-looking
@@ -41,12 +41,10 @@ claims (a path, an API) before acting on them.
 ## Scope
 
 - Per workspace: the state home hashes the workspace path, so each project
-  folder has independent memory. There is no global tier yet, though the
-  design leaves room for one (a second memory directory alongside the
-  per-workspace one).
+  folder has independent memory. There is no memory shared across projects.
 - `--ephemeral-memory` swaps in a throwaway directory: nothing read from or
-  written to the real memory. The bench uses this so evaluation runs cannot
-  learn from each other. It is also the right flag for one-off experiments.
+  written to the real memory. Evaluation runs use this so they cannot learn
+  from each other. It is also the right flag for one-off experiments.
 
 ## Memory versus skills
 

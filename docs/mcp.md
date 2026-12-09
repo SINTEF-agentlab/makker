@@ -3,15 +3,15 @@
 `makker mcp serve` lets an agent you already use work in a Makker session, through
 the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). That agent
 brings its own model and sign-in, so Makker needs no API key. Makker brings the
-persistent Julia and Python sessions, your plugins with their
-guides, jobs, the figures, and the record of what was run.
+persistent Julia and Python sessions, your plugins with their guides, jobs,
+the figures, and the record of what was run.
 
 ## Set it up
 
-You need Makker installed (`uv tool install makker`) and a folder for the work.
-Any folder but your home folder will do. It starts as it does in Makker itself:
-with the plugins its list names, or with none, and the agent adds
-what the task needs. To choose a plugin yourself first:
+You need Makker [installed](usage.md#installation) and a folder for the work.
+Any folder but your home folder will do. It starts as it does in Makker
+itself: with the plugins its list names, or with none, and the agent adds what
+the task needs. To choose a plugin yourself first:
 
 ```sh
 makker plugins add jutuldarcy
@@ -118,9 +118,9 @@ minutes where its packages are not yet compiled on the machine.
 When the agent adds a plugin, the reply tells it what the plugin is and needs,
 and `read_guide` lists its guides from then on. A plugin's Julia packages go
 into the folder's Julia environment, or into one of their own where they do
-not fit. The folder keeps the plugin for its
-next session, in Makker too. A plugin's own MCP servers are not passed on: those are
-for your agent to start, from the plugin's folder.
+not fit. The folder keeps the plugin for its next session, in Makker too. A
+plugin's own MCP servers are not passed on: those are for your agent to start,
+from the plugin's folder.
 
 A job the agent starts ends when the agent's session does, unless it was started
 to be kept. `makker jobs` lists the folder's jobs.
@@ -169,7 +169,8 @@ are not recorded: Makker only sees the calls made to it.
 
 ```sh
 makker mcp serve [--plugin <name>] [--max-wait <seconds>] [--workspace <dir>]
-                 [--julia-project <dir>] [--threads <n>] [--sysimage | --no-sysimage]
+                 [--state-home <dir>] [--julia-project <dir>] [--threads <n>]
+                 [--sysimage | --no-sysimage]
 ```
 
 `--plugin` puts a plugin on the folder's list, as `makker plugins add` does,

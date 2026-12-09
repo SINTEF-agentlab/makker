@@ -1,5 +1,5 @@
 """Developer-facing session review: an autonomous critic that flags what the agent
-(or its in-Julia validation) missed, and logs it for the developer to act on.
+(or the software's own input checks) missed, and logs it for the developer to act on.
 
 See ``docs/review.md``. Off unless ``MAKKER_REVIEW`` is set.
 """

@@ -12,15 +12,14 @@ page records how, and doubles as a goal: some of it describes what the
 repository already is, some of it the way of working we are building
 toward. It is a living page, updated as the process teaches us more.
 
-There is a recursion worth noting: the product is itself an agent harness.
-The development process and the product face the same question of what an
-agent needs to see, run, and verify on its own, and the same machinery
-often answers both.
+The product is itself an agent harness, so the development process and the
+product face the same question of what an agent needs to see, run, and verify
+on its own, and the same machinery often answers both.
 
 ## What the repository had to become
 
-The agent touches everything: the simulators, the Julia runtime, the TUI,
-the eval harness. Nobody re-validates all of that by hand after every
+The agent touches everything: the plugins, the REPLs and their runtime, the
+front ends, the eval harness. Nobody re-validates all of that by hand after every
 change, so each practice below exists to make verification something the
 agent can run, not something a person must remember to do.
 
@@ -34,8 +33,9 @@ repeats the suite across operating systems. Hand-written
 [fakes rather than mocks](testing.md), a scripted chat model and a
 scripted Julia session, stand in for the expensive edges, so a complete
 agent turn (prompt in, tool calls, answer out) executes offline and
-deterministically. Snapshot tests turn any change to the assembled system
-prompt, and to the rendered TUI screen, into a diff a reviewer sees. Pilot
+deterministically. Snapshot tests turn any change to the rendered
+transcripts and reports, and to the TUI's screens, into a diff a reviewer
+sees. Pilot
 tests drive the real TUI headlessly and assert on what actually renders,
 treating model output as untrusted input: text that happens to look like
 terminal markup must render as text, never as formatting. The agent runs all of this in its
@@ -45,8 +45,8 @@ loop and fixes failures before a human looks.
 
 From the agent's side, anything it cannot reach from the repository may as
 well not exist. Knowledge in someone's head, a chat thread, or a wiki is
-invisible, so it lives here: design intent in these docs, per-simulator
-knowledge in skill files, behavior expectations in bench tasks, decisions
+invisible, so it lives here: design intent in these docs, knowledge of a
+field in its plugin's skills, behavior expectations in bench tasks, decisions
 in commit messages. The same pressure pushes every fact toward a single
 home: a fact duplicated across files gets updated in one place and missed
 in the other, occasionally by humans and reliably by agents, so path
@@ -54,14 +54,14 @@ policy, prompt assembly, and output limits each live in one module that
 everything else imports.
 
 The principle extends past our own code. The product agent learns a
-simulator from what the package itself exposes (docstrings, runnable
+simulator or library from what the package itself exposes (docstrings, runnable
 examples, error messages), read straight from the
 [installed package source](filesystem.md). So the highest-leverage
 improvements are often upstream, in the applications: discoverable APIs,
 runnable examples for every capability, error messages that say what to
 do, hints when something fails. What makes a package agent-friendly makes
 it human-friendly too. The agent is just its most systematic user
-([making a simulator agent-friendly](improving-the-agent.md#making-a-simulator-agent-friendly)).
+([making a package agent-friendly](improving-the-agent.md#making-a-package-agent-friendly)).
 
 ### Headless is a first-class citizen
 
@@ -90,7 +90,7 @@ import from the CLI's startup. The machinery lives in one place
 
 Code changes are pinned by tests. Behavior changes (a prompt, a skill, a
 tool description) are pinned by [the bench](evaluation.md). With several
-simulators sharing one prompt and one toolset, a fix for one area can
+plugins sharing one prompt and one toolset, a fix for one area can
 quietly degrade another, and nobody notices by reading the diff. Suites
 notice. Cheap suites run before and after any behavior-touching change, a
 skill correction lands together with the task that exposed it, and the
@@ -103,13 +103,14 @@ so "did that help?" is a question it answers with numbers.
 
 Agent-written code is only as good as the upstream APIs it was written
 against, and those move. Python dependencies are locked and upgraded
-deliberately. The agent framework in particular is pinned to a known-good
-version, and a bump gets the live smoke test and a TUI pilot pass.
-Simulator environments deliberately carry no version pins, so a weekly CI
-lane instantiates each one against the latest upstream releases and fails
-loudly when upstream moves ([development](development.md)). A scheduled
-review of upstream releases and changelogs, beyond this breakage canary,
-is planned but not built yet.
+deliberately, and a weekly canary runs the suite on the newest releases.
+The agent framework in particular is pinned to a known-good version, and a
+bump gets the live smoke test and a check in a real session. The plugins'
+Julia environments commit no Manifest, only loose bounds, so CI resolves each
+one against the latest upstream releases on every pull request and weekly,
+and fails loudly when upstream moves ([development](development.md#ci)). A
+scheduled review of upstream releases and changelogs, beyond these breakage
+canaries, is planned but not built yet.
 
 ### The process leaves a trace
 

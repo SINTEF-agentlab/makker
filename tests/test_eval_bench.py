@@ -2,8 +2,7 @@
 
 Everything here runs offline: scorers are exercised against synthetic
 trace databases, and task modules are imported to catch API drift in the
-files ``inspect eval`` loads as entrypoints. Skipped entirely when the
-``eval`` extra is not installed.
+files ``inspect eval`` loads as entrypoints.
 """
 
 from __future__ import annotations

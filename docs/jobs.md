@@ -22,9 +22,10 @@ environment and `python` on its Python environment, once each has been made.
 `julia --project=<folder>` runs on another, such as a plugin's own
 (`.makker/julia-envs/<name>`).
 
-A REPL call (`run_julia`, `run_python`) that runs past 120 seconds answers that
-the code is still running and becomes a job: the code keeps running in the
-session, `wait_job` returns its result and `stop_job` interrupts it.
+A REPL call (`run_julia`, `run_python`) that runs past 120 seconds
+(`MAKKER_EVAL_WAIT`) answers that the code is still running and becomes a job:
+the code keeps running in the session, `wait_job` returns its result and
+`stop_job` interrupts it.
 
 ## Several at once
 
@@ -44,8 +45,7 @@ A job ends with the session that started it, however the session ends. A job
 started with `keep` runs on, for a run that takes hours; the approval card says
 so. A time limit, when one is set, ends the job either way. What the command
 leaves running (`sim &`) is part of its job: the job runs until the last of it
-ends, and stopping the job ends all of it (on Windows, only while the command
-itself runs).
+ends, and stopping the job ends all of it.
 
 The web UI keeps only a few sessions open at a time and closes the ones not
 in use. A session whose jobs would end with it counts as in use until they
@@ -53,7 +53,7 @@ have ended, and an update from the page waits for them too. **Stop** in a
 chat's menu ends the session, and its jobs with it.
 
 ```sh
-makker jobs                # running jobs and the latest ended ones
+makker jobs                # running jobs and the latest ended ones (--all for every one)
 makker jobs log job-3      # the end of a job's output
 makker jobs stop job-3
 makker jobs clear          # delete the records of ended jobs

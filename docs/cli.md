@@ -1,7 +1,7 @@
 # CLI reference
 
-With a tool install (`uv tool install`), every command is just `makker
-…`. From a dev checkout, run them through `uv run makker …` instead. Two
+Installed with the install script or `uv tool install`, every command is just
+`makker …`. From a dev checkout, run them through `uv run makker …` instead. Two
 flags are accepted by every command that works in a folder (`makker setup`,
 which prepares the machine, takes only `--state-home`):
 
@@ -12,13 +12,15 @@ which prepares the machine, takes only `--state-home`):
 
 ## Interfaces
 
-`makker` has three interfaces. With no command it starts the web UI:
+`makker` has three interfaces, and serves a session to another agent too. With
+no command it starts the web UI:
 
 | Command | Interface |
 |---|---|
 | `makker [options]` | Web UI (HTTP + WebSocket server + bundled web app); `makker web [options]` is the same |
 | `makker tui [options]` | Terminal UI |
 | `makker run "<prompt>" [options]` | One headless turn, then exit |
+| `makker mcp serve [options]` | A session for another agent, over MCP |
 
 `makker --help` lists the commands, and `makker --version` prints the
 version. A word that is not a command is an error, so a typo or a bare prompt
@@ -55,7 +57,7 @@ for another project opened in the window.
 | `--approval-mode ask\|workspace\|auto` | Default human-in-the-loop policy for new sessions (change per session in the UI with `/approval-mode`) |
 | `--model <provider:model>` | Default model for new sessions (override per session with the UI model picker) |
 | `--julia-project <path>` | Use a prepared Julia project at this path; skip workspace env setup |
-| `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one) |
+| `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one); with more than one, OpenBLAS runs on one thread in the REPLs and jobs (see `MAKKER_JULIA_THREADS`) |
 | `--add-dir <path>` | Add an extra folder the agent can read and edit (repeatable; also runtime `/add-dir`) |
 | `--ephemeral-memory` | Use a throwaway memory directory; nothing persists to workspace memory |
 | `--mcp-config <file>` | Also start the [MCP servers](mcp-servers.md) in this file (repeatable) |
@@ -63,6 +65,7 @@ for another project opened in the window.
 | `--sysimage` / `--no-sysimage` | Start sessions from the folder's [system image](sysimage.md), or skip it, overriding the folder's setting |
 | `--host <addr>` | Address to bind (default `127.0.0.1`, localhost only) |
 | `--port <n>` | Port to bind (default `8742`) |
+| `--base-path <prefix>` | The URL prefix the browser sees the server under, behind a reverse proxy (default: none) |
 | `--no-browser` | Don't open the browser; only print the link |
 | `--allowed-origin <origin>` | Let pages from another origin use the server (repeatable). Only its own pages may by default; see [who may use it](server-interface.md#who-may-use-it) |
 
@@ -82,7 +85,7 @@ Launches the interactive terminal UI.
 | `--plugin <name>` | Put a plugin on the folder's list, as `makker plugins add` does (repeatable). Without it the session has the folder's list, or, where it has none, the plugin whose package the folder's own `Project.toml` uses |
 | `--model <provider:model>` | Model for this session. Precedence: this flag, workspace config, user config, `$MAKKER_MODEL`, default |
 | `--julia-project <path>` | Use a prepared Julia project at this path; skip workspace env setup |
-| `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one) |
+| `--threads <N\|auto>` | Julia compute threads (default: physical cores minus one); with more than one, OpenBLAS runs on one thread in the REPLs and jobs (see `MAKKER_JULIA_THREADS`) |
 | `--add-dir <path>` | Add an extra folder for the agent (repeatable) |
 | `--continue` | Continue the most recent session in this workspace |
 | `--resume [id]` | Resume a session by id or unique prefix; with no value, pick from a list |
@@ -98,9 +101,10 @@ Launches the interactive terminal UI.
 makker run "<prompt>" [options]
 ```
 
-Runs one headless turn and exits — same options as `tui` (headless runs need
-`--approval-mode auto`). Exit codes: 0 on success, 3 when the turn needed an
-approval that headless mode cannot ask for.
+Runs one headless turn and exits, with the same options as `tui`. It cannot
+ask for approval, so a turn that calls a [gated tool](approval.md) needs
+`--approval-mode auto`. Exit codes: 0 on success, 3 when the turn needed an
+approval.
 
 ### makker mcp serve
 
@@ -134,18 +138,20 @@ makker plugins add jutuldarcy          # one by name, or a plugin folder by its 
 makker plugins remove jutuldarcy
 makker plugins trust my-plugin         # agree to what a plugin that came with the project brings
 makker plugins set flow /opt/opm/bin/flow   # where a program a plugin needs is on this machine
+makker plugins unset flow                   # forget that path again
 ```
 
 The list says what each plugin needs and whether it is there. For one with a
-Julia environment that is a line `Julia packages: ready` or `missing`.
+Julia environment that is a line `Julia packages: ready` or `missing`. `set`
+writes the path to your user config, for every project; a project's own
+`[executables]` setting wins over it ([configuration](configuration.md)).
 
 A plugin folder that came with the project (in `.makker/plugins/`, or named by
 its path in the config) is used without its Julia environment and its MCP
-servers until you agree: making the environment compiles its packages, which
-runs their code. `add` is that yes, and `trust` gives it for one already
-listed. A checkout the project's config names for a plugin's package
-(`source_path`) waits for `trust <name>` alone, which agrees to it where it is:
-adding the plugin does not.
+servers until you agree. `add` is that yes, and `trust` gives it for one
+already listed. A checkout the config names for a plugin's package
+(`source_path`) waits for `trust <name>` alone; adding the plugin does not
+agree to it. See [plugins](plugins.md#julia-packages-of-its-own).
 
 ## makker setup
 
@@ -158,9 +164,13 @@ these things:
   of the Julia version this release was tested with, checks it against the
   SHA-256 that ships in Makker, and unpacks it into Makker's data folder
   (`julia/dist/`, a download of 220 to 320 MB). It is for Makker's own use:
-  nothing is added to PATH or to a shell profile, and Julia installed later is
-  used instead. Only the setup downloads Julia; a session never does. Its
-  packages are kept where Julia keeps them (`~/.julia`).
+  nothing is added to PATH or to a shell profile. From then on Makker uses
+  it, also where another Julia is on PATH, so a project's packages are not
+  compiled again for another Julia; to use that one instead, delete
+  `julia/dist/`. Where a later release of Makker was tested with another
+  Julia version, the next `makker setup` fetches that one in its place. Only
+  the setup downloads Julia; a session never does. Its packages are kept
+  where Julia keeps them (`~/.julia`).
 - *Packages.* It resolves and compiles the base: the Julia packages every
   project's environment starts with. They are kept in Makker's data folder,
   and a project's own environment starts as a copy of them, so its first
@@ -214,26 +224,27 @@ temporary name and only then moved in.
 ## makker doctor
 
 Diagnose the setup, in one flow for every folder: the model and its provider
-key (or Ollama reachability); Julia, which one is used (the one on PATH, or
-the one `makker setup` fetched) and what is not prepared on this machine yet;
-a row for each plugin on the folder's list, with what it needs and where its
-Julia packages are when they have an environment of their own; then the
-project's Julia environment: which one the workspace resolves to, each
-plugin's package resolved in its manifest, whether it is current for this
-Makker, whether a system image still matches it, display/xvfb for plotting,
-and a boot check. Last come the Python REPL and the MCP servers. Julia is a
-failure only where a listed plugin brings Julia packages; elsewhere sessions
-work in Python. Each finding comes with a fix.
+key (or that Ollama, or [your own model server](own-model-server.md),
+answers); Julia, which one is used (the one `makker setup` fetched, or the one
+on PATH) and what is not prepared on this machine yet; a row for each plugin
+on the folder's list, with what it needs; the project's Julia environment:
+which one the workspace resolves to, each plugin's package resolved in it,
+whether it is current for this Makker, whether a system image still matches
+it, and a display for plotting; the Python REPL and the MCP servers; last,
+whether Julia starts in the environment. Julia is a failure only where a
+listed plugin brings Julia packages; elsewhere sessions work in Python. Each
+finding comes with a fix.
 
 | Option | Meaning |
 |---|---|
 | `--plugin <name>` | Check the project as if this plugin were on its list too; the list is left as it is (repeatable) |
+| `--model <provider:model>` | The model to check (default: the one this folder uses) |
 
 ## makker key
 
 View and set the provider API keys Makker saves (in the global `.env`).
-Run it from anywhere; it needs no workspace or Julia. This is the way to add a
-key on a pip-only install, or to replace a wrong or expired one.
+Run it from anywhere; it needs no workspace or Julia. Use it to add a key from
+a terminal, or to replace a wrong or expired one.
 
 ```sh
 makker key                # list which keys are set, and where each comes from
@@ -278,7 +289,7 @@ makker mcp get viewer                       # one server's entry
 makker mcp remove viewer                    # --scope project for this folder's
 makker mcp disable viewer                   # turn off (enable turns it back on)
 makker mcp allow viewer                     # its tools run without asking (ask undoes it)
-makker mcp trust tool                       # start one this folder's .mcp.json brings
+makker mcp trust tool                       # start one this folder's .mcp.json brings (untrust undoes it)
 makker mcp login docs                       # sign in, in a browser (logout forgets it)
 ```
 
@@ -288,20 +299,21 @@ makker mcp login docs                       # sign in, in a browser (logout forg
 
 Bring everything up to date, in three steps:
 
-1. **Makker itself.** If a newer release exists, upgrade it the right way
-   for how it was installed: a tool install runs `uv tool upgrade makker`;
-   a dev checkout is pointed at `git pull && uv sync`.
-2. **The Julia packages prepared on this machine.** What `makker setup` or a
+1. Makker itself, when a newer release exists: a tool install runs
+   `uv tool upgrade makker`, and a dev checkout is pointed at
+   `git pull && uv sync`.
+2. The Julia packages prepared on this machine. What `makker setup` or a
    first session prepared is prepared again when the new version ships other
    packages, here rather than behind the next session. Nothing is prepared
    that was not before. Each folder's environment follows at its next session,
    in seconds.
-3. **This folder's Julia environment**, when it is behind: made by an earlier
+3. This folder's Julia environment, when it is behind: made by an earlier
    version, or a copy of packages the machine has prepared again since. A
    copy the project added nothing to is copied again; one it added to keeps
    what it added, and Makker's own packages in it are brought up to date. A
-   checkout the config names is developed in, and the folder's system image is rebuilt if it uses one (from a terminal, you choose
-   between rebuilding it and no longer using one).
+   checkout the config names is developed in, and the folder's system image
+   is rebuilt if it uses one (from a terminal, you choose between rebuilding
+   it and no longer using one).
 
 ```sh
 makker upgrade             # all steps
@@ -322,9 +334,9 @@ environment current itself.
 Makker also checks for updates when the web UI and the terminal UI start,
 and prints a one-line notice when a newer version exists (cached for a day;
 runs in the background so it never delays startup). The web UI shows
-Makker's version at the foot of the sidebar, with a quiet
-"available" note when a newer release exists; clicking it runs the same update
-from the browser (see [Upgrading](usage.md#upgrading)). Disable the check with
+Makker's version at the foot of the sidebar, with an "available" note when a
+newer release exists; clicking it runs the same update from the browser (see
+[Upgrading](usage.md#upgrading)). Disable the check with
 `MAKKER_NO_UPDATE_CHECK=1`.
 
 ## makker transcript
@@ -335,19 +347,38 @@ Render a recorded session.
 makker transcript                  # last session in this workspace, HTML
 makker transcript <id>             # a specific session
 makker transcript --format markdown
+makker transcript -o out.html      # somewhere else than the session's folder ('-' for stdout)
 makker transcript --bundle         # zip including artifacts
 ```
 
 ## makker sessions
 
-List this workspace's sessions, newest first: start time, id, and the
-title derived from each session's first prompt. Any id (or unique prefix)
+List this workspace's sessions, newest first: start time, id, and title
+(from the first prompt, then the model's after the first turn, or a rename). Any id (or unique prefix)
 can be passed to `--resume`.
 
 ```sh
 makker sessions
 makker sessions --limit 0    # show all
 ```
+
+## makker jobs
+
+The [jobs](jobs.md) started in this workspace: commands that run in the
+background, with their state and output file.
+
+```sh
+makker jobs                # running jobs and the latest ended ones (--all for every one)
+makker jobs log job-3      # the end of a job's output
+makker jobs stop job-3     # end it and everything it started
+makker jobs clear          # delete the records of ended jobs
+```
+
+## makker review
+
+A developer tool: list the issues the [session reviewer](review.md) found, or
+review a session. `makker review <session-id>` reviews one, and `--model`
+names the reviewer's model. See [session review](review.md) for the rest.
 
 ## makker eval
 
@@ -365,14 +396,18 @@ task file.
 
 | Option | Meaning |
 |---|---|
-| `--model` | Model id(s) as in the app (`provider:model`), comma-separated for a matrix |
+| `--model` | Model id(s) as in the app (`provider:model`) or as Inspect writes them (`provider/model`), comma-separated for a matrix |
 | `--epochs <n>` | Repetitions per sample (default 1) |
+| `--epochs-reducer <names>` | How scores are combined across epochs, as Inspect's reducer names (`mean`, `max`, `pass_at_2`, ...) |
 | `--max-samples <n>` | Concurrent samples (default 1: sessions only interleave, the workspace root is process-global) |
 | `--limit <n>` | Only the first n samples of each task |
+| `--context-window <tokens>` | Run as if this context size were chosen for the model |
+| `--surface web\|tui` | The front end each sample runs as (default `web`) |
 | `--log-dir <path>` | Where Inspect writes logs (default: state home `/eval-logs`) |
 | `--skill <folder>` | Add a skill folder to every sample (repeatable) |
 | `--without-skill <name>` | Turn a skill off in every sample (repeatable) |
 | `--compare-skill <folder or name>` | Run with the skill and without it, and compare |
 | `--list` | List available suites and their tasks |
+| `--all` | Run every built-in suite |
 
 Exit code 1 when any task errored.

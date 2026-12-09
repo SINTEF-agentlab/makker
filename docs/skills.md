@@ -51,24 +51,28 @@ call up: the agent isn't offered it, and `/name` still works.
 
 ## Adding a skill
 
-- **Ask Makker.** "Turn what we just did into a skill" writes one from the
-  session (the built-in `creating-skills` skill tells the agent how). The write
-  goes through approval like any other file outside the workspace.
-- **The web UI.** **Skills** in the sidebar (or `/skills`), then
-  **Add**: write one, upload a `.zip` of a skill folder or a `SKILL.md`, or ask
-  Makker, and pick where it goes (yours, or this folder's). A file dropped on
-  the dialog is uploaded too.
-- **`makker skills add <path>`** checks the skill and copies it into your User
-  folder, or into the Project folder with `--project`. The path is a skill
-  folder, a folder of skill folders, a `.zip` of either, or a lone `SKILL.md`.
-- **By hand.** Copy a skill folder into one of the folders above. Installers
-  that write `.agents/skills`, such as `npx skills add owner/repo` (or `-g` for
-  `~/.agents/skills`), work with no extra step.
+Ask Makker: "Turn what we just did into a skill" writes one from the session
+(the built-in `creating-skills` skill tells the agent how). The write goes
+through approval like any other file outside the workspace.
+
+In the web UI, **Skills** in the sidebar (or `/skills`), then **Add**: write
+one, upload a `.zip` of a skill folder or a `SKILL.md`, or ask Makker, and
+pick where it goes (yours, or this folder's). A file dropped on the dialog is
+uploaded too.
+
+`makker skills add <path>` checks the skill and copies it into your User
+folder, or into the Project folder with `--project`. The path is a skill
+folder, a folder of skill folders, a `.zip` of either, or a lone `SKILL.md`.
+
+Or copy a skill folder into one of the folders above by hand. Installers that
+write `.agents/skills`, such as `npx skills add owner/repo` (or `-g` for
+`~/.agents/skills`), work with no extra step.
 
 ## Managing skills
 
 The web UI's Skills dialog lists every skill with a switch to turn it off. A
-click shows where a skill is, **Open** the skill, and your own can be deleted there. `/skills` in the terminal UI lists them. From the
+click on one shows where it is, with **Open** to read it, and one of your own
+can be deleted there. `/skills` in the terminal UI lists them. From the
 command line:
 
 ```sh
@@ -204,8 +208,8 @@ usual-summary  passed          1/1           0/1
 Every run is a real session on the model, so it costs what a session costs. It
 runs with the settings of a new user, the bundled skills and the skill under
 test, so your other skills and settings don't change the result. A plugin's
-skill runs with that plugin; any other with the plugins the folder lists, or
-with JutulDarcy, the benchmark's, where it lists none. A bundled
+skill runs with that plugin; any other with the plugins the folder lists, or,
+where it lists none, with `jutuldarcy`, the benchmark's default. A bundled
 skill is tested against a run with it turned off, and the bench samples that
 exercise it run too. The command exits with 1 when a query or a case fails, and
 ends with the command that opens its logs in Inspect's viewer: every session,

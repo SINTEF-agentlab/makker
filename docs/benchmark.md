@@ -37,11 +37,11 @@ Pass rate is passing runs over runs that completed (infrastructure errors exclud
 | usage | <span class="bench-pass">12/12</span> | <span class="bench-pass">12/12</span> | <span class="bench-partial">9/12</span> | <span class="bench-partial">11/12</span> | <span class="bench-pass">12/12</span> | <span class="bench-pass">12/12</span> | <span class="bench-pass">12/12</span> | <span class="bench-pass">4/4</span> |
 | **all** | <span class="bench-pass">147/147</span> | <span class="bench-pass">147/147</span> | <span class="bench-partial">143/147</span> | <span class="bench-partial">146/147</span> | <span class="bench-pass">147/147</span> | <span class="bench-partial">146/147</span> | <span class="bench-partial">146/147</span> | <span class="bench-pass">49/49</span> |
 
-## By simulator
+## By plugins
 
-Cross-cut of the same samples by the simulator they exercise (`general` = sim-agnostic tasks like canary, calibration, plotting).
+Cross-cut of the same samples by the plugins they exercise (`general` = tasks that name none, like canary, calibration, plotting).
 
-| Simulator | claude-haiku-5-5 | claude-sonnet-5-5 | gemini-4-hydrogen | gpt-6-luna | gpt-6.2-sol | kimi-k3.1-pro | qwen4-max | qwen3.8:27b |
+| Plugins | claude-haiku-5-5 | claude-sonnet-5-5 | gemini-4-hydrogen | gpt-6-luna | gpt-6.2-sol | kimi-k3.1-pro | qwen4-max | qwen3.8:27b |
 |---|---|---|---|---|---|---|---|---|
 | battmo | <span class="bench-pass">18/18</span> | <span class="bench-pass">18/18</span> | <span class="bench-partial">15/18</span> | <span class="bench-pass">18/18</span> | <span class="bench-pass">18/18</span> | <span class="bench-pass">18/18</span> | <span class="bench-pass">18/18</span> | <span class="bench-pass">6/6</span> |
 | fimbul | <span class="bench-pass">15/15</span> | <span class="bench-pass">15/15</span> | <span class="bench-pass">15/15</span> | <span class="bench-pass">15/15</span> | <span class="bench-pass">15/15</span> | <span class="bench-pass">15/15</span> | <span class="bench-partial">14/15</span> | <span class="bench-pass">5/5</span> |
@@ -53,7 +53,7 @@ Cross-cut of the same samples by the simulator they exercise (`general` = sim-ag
 <details markdown="1">
 <summary>All samples (pass count, tool calls, tokens, cost, wall time)</summary>
 
-| Suite | Sample | Sim | Model | Passed | Failures | Tool calls | Input | Output | Cost | Wall |
+| Suite | Sample | Plugins | Model | Passed | Failures | Tool calls | Input | Output | Cost | Wall |
 |---|---|---|---|---|---|---|---|---|---|---|
 | api | `api1-newton-residual` | general | claude-haiku-5-5 | <span class="bench-pass">3/3</span> | — | 7 | 67k | 1k | $0.00 | 0 min |
 | api | `api1-newton-residual` | general | claude-sonnet-5-5 | <span class="bench-pass">3/3</span> | — | 6 | 67k | 955 | $0.04 | 0 min |

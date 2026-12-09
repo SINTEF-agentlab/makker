@@ -10,9 +10,12 @@ makker plugins add opm              # one Makker ships
 makker plugins add ~/code/my-plugin    # a folder of your own
 makker plugins remove opm
 makker plugins set flow /opt/opm/bin/flow   # where a program is on this machine
+makker plugins unset flow                   # forget that path again
 ```
 
 The list is the `plugins` key of the [workspace config](configuration.md).
+`set` is for the machine: the path goes in your user config, and every project
+finds the program there ([where a program is looked for](configuration.md#user-config)).
 
 Makker ships these:
 
@@ -112,7 +115,7 @@ name = "mpirun"
 optional = true
 
 [python]
-packages = ["resdata"]    # the session gets a Python REPL; the agent installs these there
+packages = ["resdata"]    # the agent installs these in the Python REPL
 
 [julia]
 packages = ["GeoEnergyIO"] # the agent adds these in the Julia REPL
@@ -121,7 +124,8 @@ environment = "jutuldarcy" # or: they come with the project's Julia environment
 
 `name` is what the plugin is called in a list, and without it the folder's
 name is. It has only letters, digits, spaces, `.`, `_` and `-`, begins and
-ends with a letter or a digit, and is not `base`.
+ends with a letter or a digit, and is not `base`. Long `hints` can be kept in
+a file of the folder instead, named by `hints_file`.
 
 `plugins = ["jutuldarcy", "opm"]` at the top brings other plugins along: a
 project that lists this one has them too, and they go when it goes.
@@ -156,7 +160,7 @@ package = "JutulDarcy"              # its own package; default: the last import
 warm_package = "MakkerJutulDarcy"   # optional: compiles the first solve ahead
 ```
 
-[Adding a simulator](adding-a-simulator.md) goes through one from start to
+[Making a plugin](adding-a-simulator.md) goes through one from start to
 finish.
 
 Making an environment compiles its packages, which runs their code. A plugin

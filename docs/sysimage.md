@@ -62,13 +62,12 @@ A successful `sysimage build` is remembered in the folder's config, and
 `clear` turns it off, so the setting and the file on disk cannot drift apart.
 
 Everything in the environment is baked, path-tracked packages included. Those are
-usually the ones that matter: the shared `Makker` runtime, each
-`Makker<Sim>` warm package, and any Julia package a
-[plugin](extending-for-your-application.md) contributes. The environment is
-made from the project's plugin list before the build for exactly this reason,
-whatever its plugins are, so an extended workspace gets an image of the
-environment it actually runs. `--plugin <name>` puts a plugin on the list
-before the build, as `makker plugins add` does.
+usually the ones that matter: the shared `Makker` runtime, each plugin's warm
+package (`Makker<Sim>`), and any other Julia package a
+[plugin](plugins.md) brings. The build first makes the project's environment
+as a session would, from its plugin list, so the image is of the environment
+sessions actually run. `--plugin <name>` puts a plugin on the list before the
+build, as `makker plugins add` does.
 
 The image is compiled for the machine that builds it. Pass
 `--cpu-target generic` (or another target) to build one that will run on
@@ -136,7 +135,8 @@ environment, so it never follows a checkout elsewhere.
 
 Docstrings are kept: stripping metadata would fit too, but then every `@doc` in
 a session answers with nothing, which an agent that reads documentation cannot
-afford. Julia 1.13's compressed images should remove the need for any of this.
+afford. Compressed system images, planned for Julia, should remove the need for
+any of this.
 
 ## Staying in sync
 
@@ -179,11 +179,12 @@ session starts.
 
 1. The environment is made exactly as a session would make it, from the
    project's plugin list, so the image describes what sessions really load. Any
-   warm-up code the plugins declare runs during the build, so what it
-   compiles is baked in and the first real call finds it ready. A snippet that
-   throws does not stop the build, but it is reported at the end: the image is
-   still good, it is only slower at whatever that snippet covered.
-2. `PackageCompiler` runs from an environment of its own under the state root,
+   warm-up code an installed plugin declares (`warm_code`) runs during the
+   build, so what it compiles is baked in and the first real call finds it
+   ready. A snippet that throws does not stop the build, but it is reported at
+   the end: the image is still good, it is only slower at whatever that snippet
+   covered.
+2. `PackageCompiler` runs from an environment of its own in the state home,
    pointed at the workspace environment. It never becomes a dependency of the
    workspace, whose manifest is what the image is later checked against.
 3. The image is built under a temporary name and **verified before it is

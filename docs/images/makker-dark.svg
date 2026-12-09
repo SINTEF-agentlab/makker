@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 72" width="300" height="72" role="img" aria-label="Makker">
+  <rect x="2" y="6" width="60" height="60" rx="13" fill="#0f4c5c"/>
+  <path d="M10 36 Q17 17 24.5 36 T39.5 36 T54 36" stroke="#fb8b24" stroke-width="5.5" fill="none" stroke-linecap="round"/>
+  <text x="80" y="54" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="50" font-weight="650" letter-spacing="-1" fill="#e6edf3">Makker</text>
+</svg>

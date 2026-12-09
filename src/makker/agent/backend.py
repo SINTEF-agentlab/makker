@@ -123,7 +123,8 @@ _JOB_HINT = (
 
 
 class WorkspaceShellBackend(LocalShellBackend):
-    """Workspace default backend: real paths, with a guard against shell ``julia``.
+    """Workspace default backend: real paths, with a guard against a plain shell
+    ``julia``, ``python`` or ``pip``.
 
     Constructed with ``virtual_mode=False`` so the file tools speak the real
     filesystem: a relative path resolves against the workspace (the backend's

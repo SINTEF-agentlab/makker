@@ -22,7 +22,7 @@ export default defineConfig({
   },
   server: {
     // `vite dev` proxies API + WebSocket calls to a locally running FastAPI server
-    // so the dev UI drives a real backend. Override the target with JA_DEV_BACKEND.
+    // so the dev UI drives a real backend. Override the target with MAKKER_DEV_BACKEND.
     // The server only answers its own pages, and this one is Vite's, so the proxy
     // drops the page's Origin and calls the server as a plain client.
     proxy: {
@@ -64,5 +64,5 @@ function katexWoff2Only() {
 }
 
 function backend(): string {
-  return process.env.JA_DEV_BACKEND || "http://127.0.0.1:8181";
+  return process.env.MAKKER_DEV_BACKEND || "http://127.0.0.1:8181";
 }

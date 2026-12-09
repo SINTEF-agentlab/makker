@@ -21,7 +21,7 @@ JUTULDARCY = environments.get("jutuldarcy")
 
 _PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 _LIVE_MODEL_ENV = "MAKKER_LIVE_MODEL"
-_DEFAULT_LIVE_MODEL = "openai:gpt-5.4-mini"
+_DEFAULT_LIVE_MODEL = "openai:gpt-6-luna"
 _EXPECTED_SUM = "105"
 
 

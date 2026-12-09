@@ -1,7 +1,8 @@
 """The Plugins dialog: what a session works with, and changes to it.
 
-A change answers with the new list. It rebuilds the session's agent, so it is
-refused while a turn runs or waits on an approval (``SessionHost.change_plugins``).
+A change answers with the new list. It rebuilds the session's agent, at once or,
+while a turn runs, when the turn ends; it is refused while an approval waits or
+another change is under way (``SessionHost.change_plugins``).
 """
 
 from __future__ import annotations

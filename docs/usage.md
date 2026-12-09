@@ -22,8 +22,8 @@ It does three things:
    command on PATH that runs from any folder.
 3. Runs [`makker setup`](cli.md#makker-setup), which finds Julia or fetches
    one for Makker's own use, compiles Julia's base packages (a few minutes),
-   and from a terminal asks which simulators to have ready and for the key of
-   a model provider. It asks before it builds, so the minutes after need no
+   and from a terminal asks which plugins' Julia packages to prepare and for
+   the key of a model provider. It asks before it builds, so the minutes after need no
    one.
 
 Nothing needs administrator rights. Outside Makker's own data folder and
@@ -67,8 +67,9 @@ Prefer a clone for working on Makker itself? See
 ## Workspaces
 
 `makker` runs in the directory you invoke it from. That directory is the
-workspace: the agent reads and writes files there, and the Julia environment
-lives in `.makker/julia-env/` inside it. Start it from a project folder. A
+workspace: the agent reads and writes files there, and the project's Julia
+and Python environments live inside it, in `.makker/julia-env/` and
+`.makker/python-env/`. Start it from a project folder. A
 folder needs no step before a session; give it a plugin, then start the
 agent there:
 
@@ -107,7 +108,7 @@ A config an older version wrote, with `[simulator.jutuldarcy]`, is still read.
 A folder does not need a plugin, or any setup. Every session has a Python
 REPL, a Julia REPL when the machine has Julia, the shell, the file tools and
 [jobs](jobs.md), and what the folder's [plugins](plugins.md) bring. Nothing is
-checked or installed at the start. Each REPL's environment is made at its
+installed at the start. Each REPL's environment is made at its
 first call: the Python one with numpy, scipy, matplotlib and pandas, the Julia
 one with Makie for figures and a few packages for data and numerics, and the
 packages of the plugins that bring Julia packages. Where a plugin does, Julia
@@ -154,10 +155,11 @@ only decides which keeps the project's environment when two plugins' packages
 do not fit together. The later one then gets an environment of its own,
 `.makker/julia-envs/<name>`, and its guides are in the session all the same.
 The agent starts the Julia REPL on it with `reset_julia(environment="<name>")`,
-or runs it in a job with `julia --project=<folder>`. `reset_julia` and
-`reset_python` also take any folder: a Julia project Makker did not make gets
-the project's environment stacked behind it, so Makker's figure helpers and
-the plugins' packages still load. Packages added to the environment in a
+or runs it in a job with `julia --project=<folder>`. `reset_julia` also takes
+any folder with a Julia project: one Makker did not make gets the project's
+environment stacked behind it, so Makker's figure helpers and the plugins'
+packages still load. `reset_python` takes the folder of a virtual or Conda
+environment, or an interpreter. Packages added to the environment in a
 session are kept.
 
 ## Upgrading
@@ -231,7 +233,7 @@ makker --add-dir ../shared-data --add-dir ~/datasets/spe10
 `makker tui` takes the same flag. During a session, `/add-dir <path>`
 adds one immediately, in the web UI and the TUI; in the TUI, `/add-dir` alone
 lists the folders added so far. The agent uses each at its real absolute path in
-every tool: the file tools, `run_julia`, and `execute`. Added folders last
+every tool: the file tools, the REPLs and the shell. Added folders last
 for the session and are not written to config.
 
 ## Interfaces
@@ -286,7 +288,7 @@ another field or look from above, and the plot you have open follows.
 | Key | Effect |
 |---|---|
 | `Ctrl+C` | Interrupt the running turn. With text selected, copy. Twice when idle, exit |
-| `Ctrl+G` | Cancel the in-flight turn (resets Julia if needed) |
+| `Ctrl+G` | Cancel the running turn; a REPL call that will not stop has its REPL restarted |
 | `Ctrl+O` | Show every step and its full output, or fold them again |
 | `Ctrl+L` | Clear the visible log |
 | `Shift+Tab` | Cycle approval mode |
@@ -414,9 +416,10 @@ Common cases:
   `.makker/julia-env/`. If that root project lacks the plugins'
   packages, `using <Package>` fails even though Julia starts. `doctor` flags
   this.
-- "Julia failed to start before the kernel was ready": the Julia subprocess
-  crashed during startup. The message includes Julia's own error and the
-  path to `julia-startup.log`. This is usually a stale env: delete the
-  folder's `.makker/julia-env`, and the next session makes it anew.
-- Headless Linux without `xvfb`: simulation works, plotting errors. Install
-  it (`sudo apt-get install -y xvfb`).
+- "Julia failed to start before the kernel was ready" (or Python): the REPL's
+  process crashed during startup. The message includes its own error and the
+  path to `julia-startup.log` (or `python-startup.log`) in the session's
+  folder in Makker's data folder. For Julia this is usually a stale env: delete the folder's
+  `.makker/julia-env`, and the next session makes it anew.
+- Headless Linux without `xvfb`: everything runs, but GLMakie cannot draw,
+  so `plot_julia` fails. Install it (`sudo apt-get install -y xvfb`).

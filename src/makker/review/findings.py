@@ -2,8 +2,8 @@
 
 A :class:`ReviewReport` is one critic pass over one session: a short summary plus
 a list of :class:`Finding`. Reports are appended as JSON lines to a single log
-under the state home so the developer can browse what the agent (or its in-Julia
-validation) missed across many runs — this is a developer tool, never shown to the
+under the state home so the developer can browse what the agent (or the
+software's own input checks) missed across many runs — this is a developer tool, never shown to the
 end user.
 """
 

@@ -35,11 +35,11 @@ HostFactory = Callable[..., Awaitable[SessionHost]]
 # works in one session at a time; a few extra cover quickly flipping between
 # recent chats. The oldest beyond this are closed (and stay resumable on disk).
 #
-# The cap exists because each live session holds a Julia process, which for a
-# reservoir workload is one to two gigabytes resident before it simulates
-# anything. Raise it with MAKKER_MAX_LIVE_SESSIONS when there is memory to
-# spare and you flip between more chats than this; the cost of being wrong is
-# only that a resume restarts Julia.
+# The cap exists because each live session holds its REPL processes, and a
+# Julia one with a reservoir workload is one to two gigabytes resident before
+# it simulates anything. Raise it with MAKKER_MAX_LIVE_SESSIONS when there is
+# memory to spare and you flip between more chats than this; the cost of being
+# wrong is only that a resume restarts the REPLs.
 DEFAULT_MAX_LIVE = 4
 
 

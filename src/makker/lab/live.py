@@ -1,4 +1,4 @@
-"""Drive the real TUI with a real model and a real Julia kernel, headlessly.
+"""Drive the real TUI with a real model and real REPLs, headlessly.
 
 The scripted scenarios in :mod:`makker.lab.scenarios` are fast and
 deterministic, but they cannot surface what a live model and a live solve actually
@@ -11,7 +11,7 @@ It costs API, and the first run in a workspace makes its environments. Everythin
 is wrapped in an overall timeout so a hung kernel or a slow turn cannot stall a run.
 
     python -m makker.lab.live "compute mean([1.0, 2.0, 3.0]) in Julia" \
-        --workspace testbed/jutuldarcy --model openai:gpt-5.4 --png
+        --workspace testbed/jutuldarcy --png
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from makker.lab.tui import _settle, svg_to_text
+from makker.models import DEFAULT_MODEL
 
 
 async def _drive_frames(
@@ -128,7 +129,7 @@ def capture_live(
     *,
     workspace: Path,
     plugins: Sequence[str] = (),
-    model: str = "openai:gpt-5.4",
+    model: str = DEFAULT_MODEL,
     size: tuple[int, int] = (110, 32),
     settle_timeout: float = 240.0,
     overall_timeout: float = 360.0,
@@ -189,7 +190,7 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--plugin", action="append", default=[], help="Put a plugin on the folder's list first."
     )
-    parser.add_argument("--model", default="openai:gpt-5.4")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Default: Makker's default model.")
     parser.add_argument("-o", "--out", default=None)
     parser.add_argument("--png", action="store_true")
     parser.add_argument("--size", default="110x32")

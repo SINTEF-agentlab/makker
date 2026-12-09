@@ -29,7 +29,7 @@ npm run typecheck    # tsc --noEmit
 
 `npm run dev` proxies `/sessions`, `/models`, `/start` (and the WebSocket) to a
 backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
-`JA_DEV_BACKEND`) alongside it to drive a real session.
+`MAKKER_DEV_BACKEND`) alongside it to drive a real session.
 
 ## Layout
 
