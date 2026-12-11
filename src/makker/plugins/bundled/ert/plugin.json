@@ -1,0 +1,5 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ert",
+  "description": "History-match a reservoir model with Equinor's ERT: an ensemble of OPM Flow runs, updated with ES-MDA."
+}
