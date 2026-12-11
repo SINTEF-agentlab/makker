@@ -30,6 +30,35 @@ study/
   observations/observations.txt
 ```
 
+## 2b. Make a field deck work under ERT and Flow
+
+A deck written for Eclipse and run in a project folder needs changes before ERT
+can run it in Flow. Found on a 13-well field deck; each of these stopped a run:
+
+- **Flow rejects what Eclipse tolerates.** A table with one record more than the
+  region count (`ROCK` with 13 records for 12 PVT regions, an unused 13th `RSVD`
+  table) and stray records with no keyword above them are read by Eclipse and
+  refused by Flow, as are options it does not implement (`EQLOPTS` `MOBILE` and
+  `QUIESC`, `PRIORITY`). Run Flow alone on the deck first and read `flow.log`.
+  Remove the surplus only where the region arrays prove it unused, comment
+  out stray records, and keep the originals. `--parsing-strictness=low` turns the
+  unsupported keywords into warnings, but a changed result is then possible:
+  say so.
+- **ERT copies only the `.DATA` file into each runpath**, so relative `INCLUDE`
+  paths do not resolve there. Rewrite them as absolute paths (or link the
+  files in a forward model step).
+- **The deck must be UTF-8.** ERT refuses a Latin-1 file (Norwegian comments
+  with "Ø" are common): `iconv -f latin1 -t utf-8`.
+- **Parameters go in the `GRID` section**, after the property arrays and before
+  `EDIT` if there is one: `MULTIPLY` of `PERMX` or `PORO` is invalid in `EDIT`.
+- **Look at the control mode of the producers.** `WHISTCTL` overrides the
+  mode in `WCONHIST`: with `RESV` the reservoir-volume rate is imposed and the
+  oil, water and gas rates are all results to match; with `ORAT` only the oil rate
+  is imposed, and the match uses water, gas and pressure.
+- **Check the history before choosing observations.** A flat stretch of
+  history (for example a bottom-hole pressure of exactly the same value for
+  years) is a placeholder, not a measurement: leave that quantity out.
+
 ## 3. Parameters
 
 Make each parameter something the deck reads from an include file. For a few
@@ -51,6 +80,16 @@ deck.
 One `SUMMARY_OBSERVATION` block per vector and date (see `ert-overview`), with
 the user's value and error. Every observed vector goes in `SUMMARY`. Ask where
 the observed data is and what error to use; do not invent either.
+
+When the history is in the deck (`WCONHIST`), a run of the deck writes it to
+the summary beside the simulated vectors, in the same units: `WOPRH:<well>`,
+`WWPRH`, `WGPRH`, `WBHPH`. Build the observation blocks from those: the date
+from `Summary(case).dates` (ERT needs a date the run reports on, so take them
+from the run), `VALUE` from the vector, `ERROR` as a fraction of it with an
+absolute floor so that zero values are not given a zero error. Thin the dates
+(every 10th report step was plenty): a hundred or so observations are enough to
+start, and each adds to the work of the update. Leave out wells and times where
+the history is not producing, and the constant stretches mentioned above.
 
 ## 5. The config
 
@@ -77,6 +116,37 @@ misfit fell from about 3600 to 7. Write the step as plain `FORWARD_MODEL FLOW`:
 ERT 28 rejects the positional form `FLOW(<ECLBASE>)` that its docs show, with
 "Did not expect token: )". `ert lint` also says `FLOW` is not an installed
 step, while the real run finds it, so trust `test_run`, not `lint`, on that.
+
+### Flow options and several cores
+
+Pass Flow's own options through `<OPTS>`, in the keyword form (this ran):
+
+```
+FORWARD_MODEL FLOW(<OPTS>="--parsing-strictness=low --threads-per-process=1")
+```
+
+With a plain `flow` on `$PATH`, ERT can only run one process: `NUM_CPU` above 1
+stops with "MPI runs not supported without a flowrun wrapper", and giving Flow
+OpenMP threads instead was about 5 times slower than MPI on the same cores
+(a 13-well field deck, 16 cores). For MPI put a small `flowrun` script first on
+`$PATH`. ERT calls it as `flowrun --version V DECK --np N <options>` and once as
+`flowrun --report-versions`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+FLOW="${FLOW_EXE:-/path/to/flow}"
+if [ "${1:-}" = "--report-versions" ]; then echo "default: $FLOW"; exit 0; fi
+shift 2; data="$1"; shift
+np=1; if [ "${1:-}" = "--np" ]; then np="$2"; shift 2; fi
+cd "$(dirname "$data")"
+exec mpirun -np "$np" "$FLOW" "$data" "$@"
+```
+
+and `NUM_CPU 16` (cores per realization) with `MAX_RUNNING` realizations at once,
+so the machine sees `NUM_CPU * MAX_RUNNING` cores. Check the shared machine
+first and say what it will use. A parallel run is not bit-identical to a serial
+one (a few percent per well on the case above, under 0.5% for the field).
 
 ### Which `flow` runs
 
