@@ -350,6 +350,22 @@ async def test_a_loop_at_top_level_assigns_to_the_sessions_variables() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_a_semicolon_at_the_end_hides_the_value() -> None:
+    """As at the Julia prompt, also with a comment after it. Nor is the value
+    handed to what runs after the eval, so a figure it ends with is not shown."""
+    async with JuliaKernel(KernelConfig()) as k:
+        assert (await k.eval("x = 1")).value_repr == "1"
+        assert (await k.eval('s = "a;"')).value_repr == '"a;"'
+        await k.eval("seen = Any[]; push!(AFTER_EVAL, v -> push!(seen, v));")
+        for code in ("x = 1;", "x = 2; # note", "begin; x = 3; end;\n"):
+            r = await k.eval(code)
+            assert (r.error, r.output, r.value_repr) == (None, "", None), code
+        await k.eval("empty!(AFTER_EVAL)")
+        assert (await k.eval("x, seen")).output == "(3, Any[nothing, nothing, nothing, nothing])"
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_a_short_line_streams_before_the_eval_ends() -> None:
     # The pump used to hold back the last 17 bytes of all output in case they began
     # the end-of-eval marker, so a short progress line only appeared with the result.
