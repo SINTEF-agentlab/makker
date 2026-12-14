@@ -8,9 +8,8 @@ the Jutul framework. Core concepts: `CartesianMesh` or unstructured grid →
 `setup_well`) → fluid system (`ImmiscibleSystem`, `BlackOilSystem`,
 `CompositionalSystem`) → `setup_reservoir_model(domain, sys; wells=...)` →
 initial state + controls + forces → `simulate_reservoir`. Units come from
-`si_units(:darcy, :bar, :day, ...)`. Examples live under `examples/` in the
-installed source (`pkgdir(JutulDarcy)`): `wells_intro.jl`, `intro_example.jl`,
-`compositional_5components.jl`, `data_input_file.jl`.
+`si_units(:darcy, :bar, :day, ...)`. Examples live in topic folders under
+`examples/` in the installed source (`pkgdir(JutulDarcy)`).
 """
 review_hints = """
 Reservoir flow: permeability in m^2 (~1e-16..1e-11; a much larger value
@@ -20,7 +19,7 @@ seconds, SI rates and pressures.
 example_prompts = [
     "Build a small 3D reservoir with one water injector and one producer, run a short immiscible simulation, and show the interactive 3D view.",
     "Investigate how porosity changes the waterflood sweep, then write me a report.",
-    "Plot the well rates and bottom-hole pressures from the last run.",
+    "History match the pore volume of JutulDarcy's SPE1 deck against a synthetic truth with three times as much, and plot the wells before and after.",
     "Set up a CO2 injection case and plot the CO2 inventory over time.",
 ]
 

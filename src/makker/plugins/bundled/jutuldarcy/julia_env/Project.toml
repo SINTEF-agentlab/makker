@@ -23,8 +23,8 @@ WGLMakie = "276b4fcb-3e11-5398-bf8b-a0c2d153d008"
 
 # Minimum simulator release supported by the bundled skills.
 [compat]
-Jutul = "0.5.9"
-JutulDarcy = "0.4.1"
+Jutul = "0.5.11"
+JutulDarcy = "0.4.2"
 
 # Both deps are Makker's Julia runtime, named by `[sources]` paths. Makker is
 # the shared core (figure capture, ensemble helpers, generic-Makie warm-up),

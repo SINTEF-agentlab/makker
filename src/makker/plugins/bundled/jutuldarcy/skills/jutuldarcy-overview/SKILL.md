@@ -75,9 +75,10 @@ environment: `CUDA` for `mode=:ka_cuda`, or `AMDGPU` for `mode=:ka_amd`.
 Inspect the installed `docs/src/man/advanced/gpu.md` and backend extension
 before configuring a GPU run.
 
-For history matching, inspect `setup_reservoir_dict_optimization`,
-`optimize_reservoir`, and the installed adjoint examples. Pass `mode` directly
-to optimization helpers, not inside `simulator_arg`, where it is overridden.
-The guidance in `docs/src/man/basics/adjoints.md` recommends
-`optimizer=:lbfgs_qp`, bounded/log-scaled permeability, and balancing the
-weights of rates and pressure observations.
+For history matching, start from the installed `examples/data_assimilation/`
+and keep the default optimizer. `least_squares=true` on both
+`history_match_objective` and `optimize_reservoir` fits by Gauss-Newton,
+usually in far fewer iterations. Pass `mode` directly to optimization helpers,
+not inside `simulator_arg`, where it is overridden.
+`docs/src/man/basics/adjoints.md` advises bounded or log-scaled permeability
+and balancing the weights of rate and pressure observations.
