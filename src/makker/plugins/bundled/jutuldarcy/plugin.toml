@@ -8,9 +8,8 @@ the Jutul framework. Core concepts: `CartesianMesh` or unstructured grid →
 `setup_well`) → fluid system (`ImmiscibleSystem`, `BlackOilSystem`,
 `CompositionalSystem`) → `setup_reservoir_model(domain, sys; wells=...)` →
 initial state + controls + forces → `simulate_reservoir`. Units come from
-`si_units(:darcy, :bar, :day, ...)`. Examples live under `examples/` in the
-installed source (`pkgdir(JutulDarcy)`): `wells_intro.jl`, `intro_example.jl`,
-`compositional_5components.jl`, `data_input_file.jl`.
+`si_units(:darcy, :bar, :day, ...)`. Examples live in topic folders under
+`examples/` in the installed source (`pkgdir(JutulDarcy)`).
 """
 review_hints = """
 Reservoir flow: permeability in m^2 (~1e-16..1e-11; a much larger value
