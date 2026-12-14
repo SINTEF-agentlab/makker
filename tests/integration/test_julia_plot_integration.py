@@ -330,6 +330,36 @@ async def test_a_plot_is_not_also_a_still_picture(plot_display, tmp_path, stills
 
 
 @pytest.mark.skipif(
+    not _julia_available() or not _gl_ready(JUTULDARCY_ENV),
+    reason="Julia and a Makie-instantiated jutuldarcy env are required",
+)
+async def test_a_viewer_a_call_ends_with_is_one_still(plot_display, stills: Path) -> None:
+    """A plotter's output object that carries its figure, as JutulDarcy's reservoir
+    viewer does, is saved as that figure: once, and by CairoMakie, which leaves no
+    screen on it. The viewer can show itself as a picture as well, but only through
+    the active backend."""
+
+    def saved() -> int:
+        return len(list(stills.glob("*.png")))
+
+    setup = (
+        "using JutulDarcy, Jutul, GLMakie; GLMakie.activate!(visible = false)\n"
+        "g = CartesianMesh((3, 3, 2), (30.0, 30.0, 6.0))\n"
+        "sys = ImmiscibleSystem((LiquidPhase(), VaporPhase()))\n"
+        "model = setup_reservoir_model(reservoir_domain(g), sys); nothing"
+    )
+    async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
+        ready = await julia.eval(setup)
+        assert not ready.error, ready
+        ended = await julia.eval("viewer = plot_reservoir(model)")
+        assert not ended.error and saved() == 1, ended
+        screens = await julia.eval("print(length(viewer.fig.scene.current_screens))")
+        assert screens.stdout == "0", screens
+        shown = await julia.eval("again = plot_reservoir(model); display(again); again")
+        assert not shown.error and saved() == 2, shown
+
+
+@pytest.mark.skipif(
     not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )

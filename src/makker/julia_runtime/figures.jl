@@ -81,10 +81,23 @@ function title(fig)
     return ""
 end
 
+"""The Makie figure a plotter's output object carries in its `fig` field, or `x`.
+Such an object can show itself as a picture, but only through the active backend."""
+function carried(makie, @nospecialize(x))
+    x isa makie.FigureLike && return x
+    fig = try
+        hasproperty(x, :fig) ? getproperty(x, :fig) : nothing
+    catch
+        nothing
+    end
+    return fig isa makie.FigureLike ? fig : x
+end
+
 """Save `x` as a picture when it can be one; whether it was. A figure the eval
 has saved already is not saved again, unless the code displays it again."""
 function still(@nospecialize(x); displayed::Bool = false)
     makie = loaded(MAKIE)
+    makie === nothing || (x = carried(makie, x))
     (makie === nothing || !(x isa makie.FigureLike)) && (makie = nothing)
     subject = makie === nothing ? x : makie.get_scene(x)
     !displayed && any(s -> s === subject, SHOWN) && return true
