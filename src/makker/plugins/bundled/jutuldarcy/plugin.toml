@@ -19,7 +19,7 @@ seconds, SI rates and pressures.
 example_prompts = [
     "Build a small 3D reservoir with one water injector and one producer, run a short immiscible simulation, and show the interactive 3D view.",
     "Investigate how porosity changes the waterflood sweep, then write me a report.",
-    "Plot the well rates and bottom-hole pressures from the last run.",
+    "History match the pore volume of JutulDarcy's SPE1 deck against a synthetic truth with three times as much, and plot the wells before and after.",
     "Set up a CO2 injection case and plot the CO2 inventory over time.",
 ]
 
