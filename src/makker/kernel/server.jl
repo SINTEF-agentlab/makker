@@ -218,6 +218,18 @@ function softscope(ex)
     return Expr(:block, Expr(:softscope, true), ex)
 end
 
+# As at the prompt, code that ends with a semicolon (a comment after it aside)
+# has no value to show. This is `REPL.ends_with_semicolon`, without loading REPL.
+function ends_with_semicolon(code)
+    semi = false
+    for tok in Base.JuliaSyntax.Tokenize.tokenize(code)
+        k = Base.JuliaSyntax.kind(tok)
+        k in Base.JuliaSyntax.KSet"Whitespace NewlineWs Comment EndMarker" && continue
+        semi = k == Base.JuliaSyntax.K";"
+    end
+    return semi
+end
+
 function main()
     port = parse(Int, ARGS[1])
     token = get(ENV, "JK_TOKEN", "")
@@ -423,6 +435,7 @@ function main()
                 val = task_local_storage(:SOURCE_PATH, nothing) do
                     Core.eval(Main, softscope(Meta.parseall(code)))
                 end
+                val !== nothing && ends_with_semicolon(code) && (val = nothing)
             finally
                 # The hooks are part of the eval, so an interrupt reaches them.
                 try

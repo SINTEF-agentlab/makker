@@ -42,6 +42,7 @@ import contextlib
 import faulthandler
 import importlib
 import inspect
+import io
 import linecache
 import os
 import queue
@@ -52,6 +53,7 @@ import socket
 import subprocess
 import sys
 import threading
+import tokenize
 import traceback
 import types
 
@@ -141,6 +143,20 @@ def value_repr(value):
         return f"<{type(value).__name__}: value cannot be displayed as text>"
 
 
+def ends_with_semicolon(code):
+    """Whether code ends with `;` (a comment after it aside), which hides its
+    value, as in IPython."""
+    semi = False
+    skip = (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.DEDENT, tokenize.ENDMARKER)
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type not in skip:
+                semi = tok.string == ";"
+    except (tokenize.TokenError, SyntaxError):
+        return False
+    return semi
+
+
 def format_error(exc):
     """The traceback as the REPL prints it, without this server's own frames."""
     # The session's code is the first frame worth showing. An error from before
@@ -215,7 +231,7 @@ class Session:
         source = RUN_LINE.sub(lambda m: f"{m.group(1)}__run__({m.group(2)!r})", source)
         tree = ast.parse(source, filename, "exec")
         last = None
-        if tree.body and isinstance(tree.body[-1], ast.Expr):
+        if tree.body and isinstance(tree.body[-1], ast.Expr) and not ends_with_semicolon(source):
             last = ast.Expression(tree.body.pop().value)
         if tree.body:
             self._exec(compile(tree, filename, "exec", flags=COMPILE_FLAGS))

@@ -81,6 +81,17 @@ async def test_eval_persistence_streaming_and_error() -> None:
         assert (await k.eval("x")).value_repr == "20"  # and the session lives on
 
 
+async def test_a_semicolon_at_the_end_hides_the_value() -> None:
+    """As in IPython, also with a comment after it."""
+    async with PythonKernel() as k:
+        assert (await k.eval("x = [1]\nx.append(2) or x")).value_repr == "[1, 2]"
+        assert (await k.eval("';'")).value_repr == "';'"
+        for code in ("x.append(3) or x;", "x.append(4) or x; # note", "x.append(5) or x;\n"):
+            r = await k.eval(code)
+            assert (r.error, r.output, r.value_repr) == (None, "", None), code
+        assert (await k.eval("x")).value_repr == "[1, 2, 3, 4, 5]"
+
+
 async def test_code_can_ask_to_be_called_after_each_eval() -> None:
     async with PythonKernel() as k:
         await k.eval("seen = []\n__after_eval__.append(seen.append)")
