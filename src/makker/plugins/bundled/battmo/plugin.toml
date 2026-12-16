@@ -11,7 +11,8 @@ Beginner walkthroughs live in `examples/beginner_tutorials/` (numbered 1-11).
 """
 review_hints = """
 Batteries: cell voltage within the chemistry's window (~2.5..4.2 V for Li-ion)
-and current/C-rate consistent with the nominal capacity.
+and current/C-rate consistent with the cell's capacity (BattMo's C-rates use
+the capacity it computes from the electrodes, not `NominalCapacity`).
 """
 example_prompts = [
     "Run a constant-current discharge on the Chen 2020 lithium-ion cell and plot the voltage curve.",

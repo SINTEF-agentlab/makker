@@ -28,7 +28,8 @@ def battmo() -> Task:
         # cc_discharge protocol), so the result is deterministic and golden-
         # checkable; only the path is the agent's choice. Goldens captured
         # 2026-06-10 from a direct (agent-free) run of the canonical example
-        # in the instantiated env: start 4.154 V, end 2.417 V.
+        # in the instantiated env: start 4.154 V, end 2.417 V (unchanged on
+        # BattMo 0.3.0).
         Sample(
             id="bm1-chen-cc-discharge",
             input=(
