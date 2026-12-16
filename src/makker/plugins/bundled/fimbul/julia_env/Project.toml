@@ -24,13 +24,12 @@ Bonito = "824d6782-a2ef-11e9-3a09-e5662e0c26f8"
 WGLMakie = "276b4fcb-3e11-5398-bf8b-a0c2d153d008"
 JutulDarcy = "82210473-ab04-4dce-b31b-11573c4f8e0a"
 
-# Minimum simulator and Jutul releases supported by this environment. Fimbul
-# 0.4 also admits JutulDarcy 0.4.1, a pair Fimbul's own notes call broken, so
-# both floors are explicit.
+# Minimum simulator and Jutul releases supported by this environment, with
+# the JutulDarcy plugin's JutulDarcy and Jutul floors.
 [compat]
 Fimbul = "0.5"
-Jutul = "0.5.9"
-JutulDarcy = "0.4.1"
+Jutul = "0.5.11"
+JutulDarcy = "0.4.2"
 
 # Both deps are Makker's Julia runtime, named by `[sources]` paths. Makker is
 # the shared core (figure capture, ensemble helpers, generic-Makie warm-up),
