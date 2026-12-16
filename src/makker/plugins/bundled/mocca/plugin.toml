@@ -2,27 +2,31 @@ name = "mocca"
 title = "Mocca"
 description = "Simulate adsorption-based CO2 capture with Mocca: breakthrough columns and swing-adsorption cycles."
 hints = """
-Mocca (MOdelling for Carbon Capture) simulates adsorption-based CO2 capture
-processes (pressure / temperature / vacuum swing adsorption) on the Jutul AD
-framework. Typical workflow: `Mocca.parse_input(json_filepath)` → `(constants,
-info)` → `Mocca.setup_mocca_case(constants, info)` → `(case, ts_config)` →
-`Mocca.simulate_process(case; timestep_selector_cfg=ts_config,
-output_substates=true)`. Built-in plotting: `Mocca.plot_outlet(case, states,
-timesteps)`. Examples live under `examples/` in the installed source
-(`pkgdir(Mocca)`): `dcb_haghpanah_2013_co2_n2.jl` (direct column
-breakthrough), `cyclic_vsa_haghpanah_2013_co2_n2.jl` (4-stage VSA),
-`custom_setup_cyclic_vsa.jl`, plus `optimization.jl` and
-`history_matching.jl`. Reference JSON inputs ship beside the package at
-`joinpath(pkgdir(Mocca), "..", "models", "json")`.
+Mocca (MOdelling for Carbon Capture) simulates adsorption-based gas
+separation, breakthrough columns and pressure / vacuum swing cycles, on the
+Jutul framework. A process is beds and flow devices joined in a flowsheet and
+run through a cycle of steps: `Mocca.read_process("haghpanah_2013_four_stage_vsa")`
+or a constructor such as `Mocca.four_stage_vsa_process()` →
+`Mocca.simulate(process; cycles=3)` or `Mocca.cyclic_steady_state(process)` →
+`Mocca.performance(result)` (purity, recovery, energy, productivity). Result
+states are keyed by unit name: `result.states[k][:Bed]`. Examples live under
+`examples/` in the installed source (`pkgdir(Mocca)`): `getting_started.jl`,
+`breakthrough.jl`, `process_from_parts.jl`, `two_bed_vsa.jl`, the wet flue
+gas processes, `optimization.jl` and `history_matching.jl`; the manual is in
+`docs/src/`, process and adsorbent files under `models/library/`.
 """
 review_hints = """
-Adsorption/separation: mole fractions, purities and recoveries lie in 0..1.
+Adsorption/separation: mole fractions and purities lie in 0..1, and recovery
+too at cyclic steady state. A steady-cycle claim needs `result.converged`; a
+transient cycle's recovery can include inventory carried from earlier cycles.
+Purity and recovery come from `performance(result)`, which integrates the
+device streams, not from one cell's composition.
 """
 example_prompts = [
-    "Run the direct column breakthrough example and plot the outlet composition over time.",
-    "Simulate a 4-stage VSA cycle and report the CO2 purity and recovery.",
-    "Walk me through setting up a custom cyclic VSA process.",
-    "Compare breakthrough curves for two different feed compositions.",
+    "Run the four-step VSA process to cyclic steady state, report the CO2 purity, recovery and specific energy, and plot the streams over the cycle.",
+    "Run a breakthrough of the Haghpanah column and plot the outlet composition over time.",
+    "Sweep the evacuation pressure of the four-step VSA and plot purity against recovery.",
+    "Use Mocca's optimiser to find the evacuation pressure and adsorption time that give the most CO2 recovery at 90% purity in the four-step VSA.",
 ]
 
 # The environment is `julia_env/` beside this file: the packages with their
