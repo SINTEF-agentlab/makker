@@ -94,7 +94,7 @@ def usage_mocca() -> Task:
     sample = Sample(
         id="use-mc-list-examples",
         input=("List the example scripts that ship with the installed Mocca package, by filename."),
-        target="haghpanah",
+        target="process_from_parts",
         metadata={"skills": ["mocca-overview"], "needs_env": True, "plugins": ["mocca"]},
     )
     return Task(
