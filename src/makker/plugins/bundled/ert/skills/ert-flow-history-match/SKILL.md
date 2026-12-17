@@ -207,8 +207,8 @@ import polars as pl
 storage = open_storage("storage")
 experiment = next(iter(storage.experiments))
 for e in sorted(experiment.ensembles, key=lambda e: e.iteration):
-    params = e.load_scalars()         # polars: realization, 'GROUP:NAME', ...
-    misfit = e.load_all_misfit_data() # polars: 'MISFIT:<obs>' columns and 'MISFIT:TOTAL'
+    params = e.load_scalars()  # polars: realization, 'GROUP:NAME', ...
+    misfit = e.load_all_misfit_data()  # polars: 'MISFIT:<obs>' columns and 'MISFIT:TOTAL'
     print(e.name, params["MULTS:MULT_PERM"].mean(), misfit["MISFIT:TOTAL"].mean())
 ```
 
