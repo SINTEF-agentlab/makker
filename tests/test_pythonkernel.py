@@ -183,11 +183,21 @@ async def test_exit_and_input_leave_the_session_running() -> None:
         assert (await k.eval("1")).value_repr == "1"
 
 
+async def test_a_long_value_arrives_whole_as_long_output_does() -> None:
+    async with PythonKernel() as k:
+        r = await k.eval("'<' + 'a' * 200_000 + '>'")
+        assert r.value_repr == repr("<" + "a" * 200_000 + ">")
+        assert r.output == r.value_repr
+
+
 async def test_huge_value_and_undisplayable_value_do_not_kill_the_session() -> None:
     async with PythonKernel() as k:
-        r = await k.eval("'a' * 1_000_000")
-        assert r.value_repr is not None and len(r.value_repr) < 80_000
+        r = await k.eval("'<' + 'é' * 1_000_000 + '>'")
+        assert r.value_repr is not None and len(r.value_repr.encode()) < 600_000
         assert "bytes omitted" in r.value_repr
+        # Both ends are kept, cut at character boundaries.
+        assert r.value_repr.startswith("'<éé") and r.value_repr.endswith("éé>'")
+        assert "\ufffd" not in r.value_repr
         r = await k.eval("class Bad:\n    def __repr__(self): raise RuntimeError('no')\nBad()")
         assert r.value_repr == "<Bad: value cannot be displayed as text>"
         assert (await k.eval("2")).value_repr == "2"

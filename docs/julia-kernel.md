@@ -149,8 +149,10 @@ already queued when the restart came, so none runs on a half-ready process.
   directory), also from code the eval parses itself (`plot_julia`'s), rather
   than from the server script's own directory, which is where Julia would
   otherwise look.
-- Result payloads are capped (64 KiB) so a pathological error message
-  cannot balloon a frame. Streamed output flows uncapped to live sinks, but
+- Result payloads (a value's text, or an error) are capped at 512 KiB, the
+  size kept of printed output, keeping their start and end, so a pathological
+  error message cannot balloon a frame and a long value reaches the model as
+  long output does. Streamed output flows uncapped to live sinks, but
   the buffered copy that becomes the result keeps a bounded head and tail
   (512 KiB per stream) with an omission note, so a runaway print loop cannot
   grow harness memory while the user decides to cancel.
