@@ -61,9 +61,10 @@ import types
 # drain one step early.
 MARKER = b"\x1e\x1eJK-EVAL-DONE\x1e\x1e"
 
-# Byte cap on a result payload (a value's repr, or a traceback). Output is
-# streamed, not framed in one piece, so it has no cap.
-PAYLOAD_CAP = 65536
+# Byte cap on a result payload (a value's repr, or a traceback), the size the
+# parent keeps of an eval's printed output, so a long value reaches the caller as
+# long output does: whole up to this, then its start and end.
+PAYLOAD_CAP = 512 * 1024
 
 # A line that installs packages the way a notebook does: `%pip install x` or
 # `!pip install x` (also `uv pip`). It becomes a call, so the rest of the code

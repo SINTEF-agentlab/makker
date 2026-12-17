@@ -85,17 +85,19 @@ function format_error(e, bt)
     end
 end
 
-# Byte cap on a result payload, bounding a pathologically long error message or
-# value repr. Compact formatting keeps normal errors well under this, so it
-# rarely fires. (Output is streamed, not framed in one piece, so it has no cap.)
-const PAYLOAD_CAP = 65_536
+# Byte cap on a result payload (a value's repr, or an error), the size the parent
+# keeps of an eval's printed output, so a long value reaches the caller as long
+# output does: whole up to this, then its start and end.
+const PAYLOAD_CAP = 512 * 1024
 
 function cap_payload(s::AbstractString)
     sizeof(s) <= PAYLOAD_CAP && return s
-    # Truncate at a valid character boundary at or before the byte cap.
-    idx = thisind(s, min(PAYLOAD_CAP, lastindex(s)))
-    return string(SubString(s, firstindex(s), idx),
-                  "\n… (output truncated; ", sizeof(s) - idx, " more bytes)")
+    # A value's repr starts with its type and an error ends with where it was
+    # thrown, so keep both ends, at character boundaries, and drop the middle.
+    head = SubString(s, 1, thisind(s, PAYLOAD_CAP ÷ 4))
+    tail = SubString(s, nextind(s, thisind(s, sizeof(s) - 3 * PAYLOAD_CAP ÷ 4)))
+    dropped = sizeof(s) - sizeof(head) - sizeof(tail)
+    return string(head, "\n… (", dropped, " bytes omitted) …\n", tail)
 end
 
 Base.exit_on_sigint(false)   # SIGINT -> InterruptException instead of process exit
