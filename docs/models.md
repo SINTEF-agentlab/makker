@@ -129,9 +129,12 @@ provider:
   line while it thinks. The `-chat` hybrids, which reject the
   effort parameter, are excluded by the same profile data (they keep
   temperature support; true reasoning models do not).
-- Anthropic: extended thinking with a 10k-token budget (output capped at
-  24k so thinking leaves room for the answer). The thinking text streams
-  into the same card.
+- Anthropic: adaptive thinking at the model's default effort or the chosen
+  one, and a 10k-token budget on the older models that take one (output
+  capped at 24k so thinking leaves room for the answer). The thinking text
+  streams into the same card. When a chat's prompt or tools change (it is
+  resumed, a plugin is added), Claude goes on without its thinking from
+  before the change, since newer models refuse it.
 - Gemini: `include_thoughts=True`. These models think by default (level
   `high` on Gemini 3+), so the only thing to add is visibility. A Gemini
   model with no profile entry is treated as thinking, since every model

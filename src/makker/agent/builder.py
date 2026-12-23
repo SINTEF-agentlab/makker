@@ -311,7 +311,18 @@ def _anthropic_settings(model_id: str) -> dict[str, Any] | None:
     # A chosen output limit replaces the cap in ``_resolve_model_for_agent``.
     limit = load_settings(model_id).output or DEFAULT_OUTPUT["anthropic"]
     if profile.get("temperature") is False:
-        settings: dict[str, Any] = {"thinking": {"type": "adaptive", "display": "summarized"}}
+        # Thinking is only valid after the exact prompt, tools and messages it
+        # came from. A resume, a plugin or Julia starting changes those in a chat
+        # that goes on, which the API refuses unless asked to leave out the
+        # thinking from before the change.
+        settings: dict[str, Any] = {
+            "thinking": {
+                "type": "adaptive",
+                "display": "summarized",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
+            "betas": ["thinking-binding-controls-2026-08-01"],
+        }
         if chosen := chosen_effort(model_id):
             settings["output_config"] = {"effort": chosen}
     else:

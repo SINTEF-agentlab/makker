@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from makker.lab.fakes import make_scripted_model, scripted_final
+from makker.lab.fakes import ScriptedChatModel, make_scripted_model, scripted_final
 from makker.plugins import listing
 from makker.plugins.folder import PluginError
 from makker.session_host import HostBusy, SessionHost
@@ -278,6 +280,39 @@ async def test_a_plugin_another_one_brought_is_said_to_come_with_it(
         assert "tides was already in this session" in result.payload["content"]
     finally:
         await host.aclose()
+
+
+async def test_an_ordinary_turn_only_adds_to_what_the_model_was_sent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Claude's earlier thinking is left out, without an error, once anything
+    before it changes: fine for a new plugin or a resume, not at every turn."""
+    sent: list[list[Any]] = []
+    tools: list[Any] = []
+
+    def bind_tools(self: Any, bound: Any, **_: Any) -> Any:
+        tools.append([convert_to_openai_tool(tool) for tool in bound])
+        return self
+
+    def generate(self: Any, messages: list[Any], *args: Any, **kwargs: Any) -> Any:
+        sent.append([(m.type, m.text, getattr(m, "tool_calls", None)) for m in messages])
+        return real(self, messages, *args, **kwargs)
+
+    real = ScriptedChatModel._generate
+    monkeypatch.setattr(ScriptedChatModel, "_generate", generate)
+    monkeypatch.setattr(ScriptedChatModel, "bind_tools", bind_tools)
+    call = AIMessage(content="", tool_calls=[{"id": "l1", "name": "ls", "args": {"path": "."}}])
+    script = [call, scripted_final("one"), scripted_final("two")]
+    host, _ = await _start(monkeypatch, tmp_path, script)
+    try:
+        for prompt in ("list the files", "and now?"):
+            await host.drive_turn(lambda prompt=prompt: host.runner.run_prompt(prompt))
+    finally:
+        await host.aclose()
+    assert len(sent) == 3 and sent[0][0][0] == "system"
+    for before, after in pairwise(sent):
+        assert after[: len(before)] == before
+    assert tools and all(each == tools[0] for each in tools)
 
 
 async def test_a_resumed_session_has_the_plugins_it_had(
