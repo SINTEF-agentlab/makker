@@ -60,7 +60,7 @@ def test_the_model_is_fitted_to_its_budget(monkeypatch: pytest.MonkeyPatch) -> N
     adaptive.profile = {"max_input_tokens": 200_000}
     _fit_to_budget(adaptive, context_budget(None, adaptive))
     assert adaptive.max_tokens == 24_000
-    assert adaptive.thinking == {"type": "adaptive", "display": "summarized"}
+    assert "budget_tokens" not in adaptive.thinking
 
 
 def test_resolve_model_prefers_explicit() -> None:
@@ -187,7 +187,7 @@ def test_resolve_model_for_agent_enables_anthropic_thinking(
     assert getattr(model, "max_tokens", None) == 24_000
     # Models without sampling settings think adaptively, summarized to stay visible.
     adaptive = _resolve_model_for_agent("anthropic:reasoning-test-model")
-    assert getattr(adaptive, "thinking", None) == {"type": "adaptive", "display": "summarized"}
+    assert getattr(adaptive, "thinking", {})["type"] == "adaptive"
     assert getattr(adaptive, "max_tokens", None) == 24_000
     # A model the installed provider package has no profile for is still built
     # (every cloud request is bounded) but is not asked to think. A fictional id,
@@ -215,7 +215,8 @@ def test_claude_requests_use_the_thinking_each_model_accepts(
     monkeypatch: pytest.MonkeyPatch, model_id: str, thinking: str
 ) -> None:
     """Against the bundled profiles: a budget where it is still accepted,
-    adaptive thinking at the model's default effort everywhere else."""
+    adaptive thinking at the model's default effort everywhere else, which may
+    leave out what it thought before the prompt or the tools changed."""
     from langchain_core.messages import HumanMessage
 
     from makker.agent import builder
@@ -229,8 +230,16 @@ def test_claude_requests_use_the_thinking_each_model_accepts(
     )
     assert payload["thinking"]["type"] == thinking
     if thinking == "adaptive":
-        assert payload["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert payload["thinking"] == {
+            "type": "adaptive",
+            "display": "summarized",
+            "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+        }
+        # The API takes that setting only with its beta header.
+        assert payload["betas"] == ["thinking-binding-controls-2026-08-01"]
         assert "effort" not in payload.get("output_config", {})
+    else:
+        assert "betas" not in payload
 
 
 def test_resolve_model_for_agent_bounds_cloud_requests(
