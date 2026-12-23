@@ -22,7 +22,7 @@ WGLMakie = "276b4fcb-3e11-5398-bf8b-a0c2d153d008"
 # Minimum simulator release supported by the bundled skills. Mocca's own
 # compatibility rules resolve the Jutul and plotting stack.
 [compat]
-Mocca = "0.1.0"
+Mocca = "0.2.0"
 
 # Both deps are Makker's Julia runtime, named by `[sources]` paths. Makker is
 # the shared core (figure capture, ensemble helpers, generic-Makie warm-up),

@@ -246,7 +246,7 @@ beside the skill's own tests (see [testing a skill](skills.md#testing-a-skill)).
 | `jutuldarcy` | env | gravity segregation run, structural saturation checks |
 | `battmo` | env | chen_2020 CC discharge against captured golden voltages |
 | `fimbul` | env | geothermal doublet, production temperatures in °C, cooling |
-| `mocca` | env | the canonical cyclic VSA run against captured goldens |
+| `mocca` | env | a VSA process at cyclic steady state, a breakthrough front, and Chapman–Enskog transport against constant gas properties, all against captured goldens |
 | `general` | nothing; Julia for the Julia sample | a session without plugins: a table read in the Python REPL, an eigenvalue in the Julia REPL |
 | `opm` | OPM Flow on the machine | the OPM Flow plugin alone: a small water-flood deck run in Flow, two values from its results against goldens |
 | `calibration` | Julia | iterative two-parameter fit, graded on the recorded attempt tree |
