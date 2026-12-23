@@ -1457,6 +1457,38 @@ async def test_a_simulator_added_to_a_running_julia_asks_before_it_starts_again(
         await host.aclose()
 
 
+async def test_a_simulator_whose_packages_were_left_out_when_borrowed_is_brought_when_added(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from makker.agent.plugin_tools import make_plugin_tools
+    from makker.kernel.result import EvalResult
+    from makker.session_host import _LOADED
+
+    csv = _deps(prepared.prepare_base(quiet=True))["CSV"]
+    loaded = f"{csv} 1.3.0\n"
+    kernel = FakeJulia(eval_handler=lambda code: EvalResult("", stdout=loaded * (code == _LOADED)))
+    host = await _general_session(monkeypatch, tmp_path, kernel)
+    try:
+        add, _ = make_plugin_tools(host.session)
+        await host.session.julia.eval("using CSV")
+        env = workspace_julia_env(tmp_path / "ws")
+        # OPM Flow borrows JutulDarcy's packages, which need an older CSV than the
+        # one this Julia has loaded: it is added without them.
+        pkg["versions"]["CSV"] = "0.10.17"
+        assert "Added OPM Flow" in await _call(add, name="opm")
+        assert "JutulDarcy" not in _deps(env)
+
+        # JutulDarcy itself is not taken for there, nor brought in unasked.
+        reply = await _call(add, name="jutuldarcy")
+        assert reply.startswith("ERROR: JutulDarcy needs other versions of packages")
+        assert "JutulDarcy" not in _deps(env) and host.plugin_entries == ("opm",)
+        reply = await _call(add, name="jutuldarcy", restart=True)
+        assert "its packages are in this project's Julia environment" in reply
+        assert "JutulDarcy" in _deps(env) and kernel.restart_count == 1
+    finally:
+        await host.aclose()
+
+
 async def test_a_simulator_added_while_julia_starts_is_checked_against_what_it_loaded(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1491,6 +1523,54 @@ async def test_a_simulator_added_while_julia_starts_is_checked_against_what_it_l
         )
     finally:
         up.set()
+        await host.aclose()
+
+
+async def test_only_a_plugin_that_brings_julia_packages_waits_for_a_julia_that_starts(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import threading
+
+    begun, proceed = threading.Event(), threading.Event()
+    make = prepared._make
+
+    def slow(*args: Any) -> Any:  # packages compiled for minutes, the project's lock held
+        begun.set()
+        assert proceed.wait(10)
+        return make(*args)
+
+    def plugin(name: str, text: str) -> str:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "plugin.toml").write_text(f'name = "{name}"\n{text}\n', "utf-8")
+        return str(tmp_path / name)
+
+    monkeypatch.setattr(prepared, "_make", slow)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    # OPM Flow asks for JutulDarcy's environment: Julia starts behind the session.
+    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=workspace)
+    host = await _general_session(monkeypatch, tmp_path, FakeJulia())
+    try:
+        assert await asyncio.to_thread(begun.wait, 10)
+        # One that asks for what the session has already is added at once, and
+        # the agent rebuilt on it.
+        history = plugin("history", 'plugins = ["opm"]')
+        await asyncio.wait_for(host.change_plugins(add=history), 5)
+        assert "history" in [p.name for p in host.session_plugins]
+        assert host.julia_plugins == {"jutuldarcy"}
+        assert not host.warmup_task.done() and host.session.julia.kernel is None
+
+        # One that borrows another environment waits, and then brings it.
+        cells = plugin("cells", '[julia]\nenvironment = "battmo"')
+        adding = asyncio.ensure_future(host.change_plugins(add=cells))
+        await asyncio.sleep(0.05)
+        assert not adding.done()
+        proceed.set()
+        await asyncio.wait_for(adding, 10)
+        assert {"JutulDarcy", "BattMo"} <= set(_deps(workspace_julia_env(workspace)))
+        assert host.julia_plugins == {"jutuldarcy", "battmo"}
+    finally:
+        proceed.set()
         await host.aclose()
 
 

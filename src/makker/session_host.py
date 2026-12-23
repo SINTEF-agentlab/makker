@@ -628,24 +628,21 @@ class SessionHost:
             added = listing.entry_for(add, workspace)
             await asyncio.to_thread(listing.trust, workspace, added)
         if add is not None and self.julia_env is not None:
-            # A Julia starting behind the session is waited for: it starts on
-            # the environment as it was, and what it loaded is asked below.
-            if (settled := getattr(julia, "settled", None)) is not None:
+            own, borrowed = await asyncio.to_thread(self._newly_asked, entries, workspace)
+            # Where it brings packages, a Julia starting behind the session is
+            # waited for: it starts on the environment as it was, and what it
+            # loaded is asked below.
+            if (own or borrowed) and (settled := getattr(julia, "settled", None)) is not None:
                 await settled()
-            had = self.plugin_entries
-            had = {p.name for p in await asyncio.to_thread(self._env_plugins, had)}
-            own, borrowed = await asyncio.to_thread(environments.asked, entries, workspace)
             for plugin in own:
-                if plugin.name not in had:
-                    await self._bring_environment(plugin, workspace, restart=restart, by=by)
-                    brought.append(plugin)
+                await self._bring_environment(plugin, workspace, restart=restart, by=by)
+                brought.append(plugin)
             # An environment a plugin borrows: a Julia that has not started gets
             # it when it does. One that runs gets it now where it can go on with
             # it; the plugin is added either way, and says what it is missing.
             for plugin in borrowed if _running(julia) else ():
-                if plugin.name not in had:
-                    with contextlib.suppress(PluginError):
-                        await self._bring_environment(plugin, workspace, restart=restart, by=by)
+                with contextlib.suppress(PluginError):
+                    await self._bring_environment(plugin, workspace, restart=restart, by=by)
 
         def save() -> None:
             listing.record(self.session.state_dir, entries)
@@ -683,6 +680,24 @@ class SessionHost:
         else:
             await self.apply_plugins()
         return entries
+
+    def _newly_asked(
+        self, entries: Sequence[str], workspace: Path
+    ) -> tuple[list[Plugin], list[Plugin]]:
+        """The plugins whose Julia packages ``entries`` asks for and the session's
+        list does not: those with their own, and those borrowed. One the list only
+        borrows is new on its own where the Julia that runs could not take it."""
+        had = {plugin.name for plugin in self._env_plugins(self.plugin_entries)}
+        own, borrowed = environments.asked(entries, workspace)
+        left_out: set[str] = set()
+        if _running(self.session.julia):
+            _, lent = environments.asked(self.plugin_entries, workspace)
+            there = {plugin.name for plugin in _in_environment(lent, self.julia_env)}
+            left_out = {plugin.name for plugin in lent} - there - set(prepared.apart(workspace))
+        return (
+            [plugin for plugin in own if plugin.name not in had - left_out],
+            [plugin for plugin in borrowed if plugin.name not in had],
+        )
 
     def _apply_later(self) -> None:
         """Have the change applied once no turn runs (``_apply_when_idle``)."""
@@ -728,8 +743,11 @@ class SessionHost:
                 raise PluginError(busy.removeprefix("ERROR: ").removesuffix("."))
             raise PluginError("Julia is busy with a run. Let it finish or stop it, then try again")
         try:
-            had = await asyncio.to_thread(self._env_plugins, self.plugin_entries)
-            await asyncio.to_thread(prepared.project_env, workspace, had)
+            # The environment of a Julia that runs is made. What that could not
+            # take is not brought in under it here, unchecked.
+            if not on_project:
+                had = await asyncio.to_thread(self._env_plugins, self.plugin_entries)
+                await asyncio.to_thread(prepared.project_env, workspace, had)
         except (EnvSetupError, JuliaRequirementError) as exc:
             raise PluginError(
                 f"{name} was not added: this project's Julia environment could not be made: {exc}"
