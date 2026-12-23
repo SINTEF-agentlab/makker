@@ -39,6 +39,17 @@ def env_python(env_dir: Path) -> Path:
     return env_dir / "bin" / "python"
 
 
+def activated(env: dict[str, str], workspace: Path) -> dict[str, str]:
+    """``env`` with the project's Python environment active, once it is made:
+    `python`, `pip` and the programs installed in it are found first."""
+    env_dir = python_env_dir(workspace)
+    python = env_python(env_dir)
+    if not python.exists():
+        return env
+    path = os.pathsep.join(filter(None, [str(python.parent), env.get("PATH")]))
+    return {**env, "PATH": path, "VIRTUAL_ENV": str(env_dir)}
+
+
 def find_uv() -> str | None:
     return shutil.which("uv")
 

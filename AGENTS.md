@@ -318,10 +318,12 @@ silently at runtime. The contacts:
   Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
   `delete` to refuse depot writes, and the private `_execute` to refuse a plain
   `julia` (one without `--project`) and, in a session with a Python REPL, a
-  bare `python` or `pip`, reading `cwd` to resolve relative paths). The guard is on `_execute`,
-  not `execute`, because upstream only kills a cancelled command when `execute`
-  is not overridden; a canary checks both. A subclass breaks loudly if a base
-  method's signature moves, but a narrowed override degrades quietly, which is
+  bare `python` or `pip` that is not the project's, reading `cwd` to resolve
+  relative paths). `_env`, which `_execute` reads for each command, is a property
+  there, so the project's Python environment is on the path once it is made.
+  The guard is on `_execute`, not `execute`, because upstream only kills a
+  cancelled command when `execute` is not overridden; a canary checks both. A
+  subclass breaks loudly if a base method's signature moves, but a narrowed override degrades quietly, which is
   why `_execute` forwards `**kwargs`. After the real-paths refactor nothing
   routes through a mount, so `added_dirs.py` only records the added folders;
   every tool already reaches them by absolute path.

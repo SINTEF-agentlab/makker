@@ -436,14 +436,10 @@ class Jobs:
         job run where the project's REPLs do."""
         from makker.credentials import safe_environ
         from makker.julia.precompile import julia_defaults
-        from makker.python.env import env_python, python_env_dir
+        from makker.python.env import activated
         from makker.workspace import user_owns_root_project, workspace_julia_env
 
-        env = {**julia_defaults(), **safe_environ(), **self._env}
-        python = env_python(python_env_dir(self.workspace))
-        if python.exists():
-            env["PATH"] = str(python.parent) + os.pathsep + env.get("PATH", "")
-            env["VIRTUAL_ENV"] = str(python_env_dir(self.workspace))
+        env = activated({**julia_defaults(), **safe_environ(), **self._env}, self.workspace)
         julia = self._julia_project() if self._julia_project else None
         if julia is None:
             own = workspace_julia_env(self.workspace)
