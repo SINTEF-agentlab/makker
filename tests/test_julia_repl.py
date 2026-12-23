@@ -1494,6 +1494,54 @@ async def test_a_simulator_added_while_julia_starts_is_checked_against_what_it_l
         await host.aclose()
 
 
+async def test_only_a_plugin_that_brings_julia_packages_waits_for_a_julia_that_starts(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import threading
+
+    begun, proceed = threading.Event(), threading.Event()
+    make = prepared._make
+
+    def slow(*args: Any) -> Any:  # packages compiled for minutes, the project's lock held
+        begun.set()
+        assert proceed.wait(10)
+        return make(*args)
+
+    def plugin(name: str, text: str) -> str:
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "plugin.toml").write_text(f'name = "{name}"\n{text}\n', "utf-8")
+        return str(tmp_path / name)
+
+    monkeypatch.setattr(prepared, "_make", slow)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    # OPM Flow asks for JutulDarcy's environment: Julia starts behind the session.
+    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=workspace)
+    host = await _general_session(monkeypatch, tmp_path, FakeJulia())
+    try:
+        assert await asyncio.to_thread(begun.wait, 10)
+        # One that asks for what the session has already is added at once, and
+        # the agent rebuilt on it.
+        history = plugin("history", 'plugins = ["opm"]')
+        await asyncio.wait_for(host.change_plugins(add=history), 5)
+        assert "history" in [p.name for p in host.session_plugins]
+        assert host.julia_plugins == {"jutuldarcy"}
+        assert not host.warmup_task.done() and host.session.julia.kernel is None
+
+        # One that borrows another environment waits, and then brings it.
+        cells = plugin("cells", '[julia]\nenvironment = "battmo"')
+        adding = asyncio.ensure_future(host.change_plugins(add=cells))
+        await asyncio.sleep(0.05)
+        assert not adding.done()
+        proceed.set()
+        await asyncio.wait_for(adding, 10)
+        assert {"JutulDarcy", "BattMo"} <= set(_deps(workspace_julia_env(workspace)))
+        assert host.julia_plugins == {"jutuldarcy", "battmo"}
+    finally:
+        proceed.set()
+        await host.aclose()
+
+
 async def test_a_simulator_is_not_set_apart_when_the_projects_environment_cannot_be_made(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

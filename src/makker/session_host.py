@@ -628,24 +628,24 @@ class SessionHost:
             added = listing.entry_for(add, workspace)
             await asyncio.to_thread(listing.trust, workspace, added)
         if add is not None and self.julia_env is not None:
-            # A Julia starting behind the session is waited for: it starts on
-            # the environment as it was, and what it loaded is asked below.
-            if (settled := getattr(julia, "settled", None)) is not None:
-                await settled()
             had = self.plugin_entries
             had = {p.name for p in await asyncio.to_thread(self._env_plugins, had)}
-            own, borrowed = await asyncio.to_thread(environments.asked, entries, workspace)
+            asked = await asyncio.to_thread(environments.asked, entries, workspace)
+            own, borrowed = ([p for p in plugins if p.name not in had] for plugins in asked)
+            # Where it brings packages, a Julia starting behind the session is
+            # waited for: it starts on the environment as it was, and what it
+            # loaded is asked below.
+            if (own or borrowed) and (settled := getattr(julia, "settled", None)) is not None:
+                await settled()
             for plugin in own:
-                if plugin.name not in had:
-                    await self._bring_environment(plugin, workspace, restart=restart, by=by)
-                    brought.append(plugin)
+                await self._bring_environment(plugin, workspace, restart=restart, by=by)
+                brought.append(plugin)
             # An environment a plugin borrows: a Julia that has not started gets
             # it when it does. One that runs gets it now where it can go on with
             # it; the plugin is added either way, and says what it is missing.
             for plugin in borrowed if _running(julia) else ():
-                if plugin.name not in had:
-                    with contextlib.suppress(PluginError):
-                        await self._bring_environment(plugin, workspace, restart=restart, by=by)
+                with contextlib.suppress(PluginError):
+                    await self._bring_environment(plugin, workspace, restart=restart, by=by)
 
         def save() -> None:
             listing.record(self.session.state_dir, entries)
