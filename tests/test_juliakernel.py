@@ -392,12 +392,45 @@ async def test_huge_error_frame_does_not_kill_session() -> None:
     returns bounded and readable.
     """
     async with JuliaKernel(KernelConfig()) as k:
-        r = await k.eval('error("X" ^ 200_000)')
+        r = await k.eval('error("X" ^ 2_000_000)')
         assert r.error is not None
         assert k.running, "the session must survive a huge error frame"
-        assert "output truncated" in r.error  # server-side cap kept the frame small
-        assert len(r.error) < 80 * 1024
+        assert "bytes omitted" in r.error  # server-side cap kept the frame small
+        assert len(r.error) < 600 * 1024
         assert (await k.eval("6 * 7")).output == "42"  # still usable, no reset needed
+
+
+_VERBOSE = r"""
+struct Verbose; n::Int; end
+function Base.show(io::IO, ::MIME"text/plain", v::Verbose)
+    println(io, "Verbose result")
+    for i in 1:v.n
+        println(io, "row ", i, " é")
+    end
+    print(io, "end of result")
+end
+"""
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_a_long_value_arrives_whole_up_to_the_cap_then_its_start_and_end() -> None:
+    """A value that prints as long text reaches the caller as long output does:
+    whole up to the cap (the agent moves a long result to a file), then both ends."""
+    async with JuliaKernel(KernelConfig()) as k:
+        await k.eval(_VERBOSE)
+        r = await k.eval("Verbose(20_000)")  # about 250 KB
+        assert r.value_repr is not None and len(r.value_repr.encode()) > 200_000
+        assert r.value_repr.startswith("Verbose result\nrow 1 é\n")
+        assert r.value_repr.endswith("row 20000 é\nend of result")
+        assert "omitted" not in r.value_repr
+
+        r = await k.eval("Verbose(100_000)")  # about 1.3 MB
+        assert r.value_repr is not None and len(r.value_repr.encode()) < 600 * 1024
+        assert "bytes omitted" in r.value_repr
+        assert r.value_repr.startswith("Verbose result\nrow 1 é\n")
+        assert r.value_repr.endswith("row 100000 é\nend of result")
+        assert "\ufffd" not in r.value_repr  # cut at character boundaries
 
 
 @pytest.mark.integration

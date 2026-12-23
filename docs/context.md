@@ -27,7 +27,8 @@ ones move to files as the window fills (see [Growth and its limits](#growth-and-
 below). A REPL call's output is rendered through a terminal emulator (so
 progress bars collapse to their final state instead of thousands of
 carriage-return frames), and only its first and last 256 KiB per stream are
-kept; result values and error messages are capped at 64 KiB on the kernel side.
+kept; result values and error messages are capped at 512 KiB on the kernel side,
+also keeping their start and end, so a long value is offloaded as long output is.
 
 The TUI's folded steps are display only. `Ctrl+O` shows every step's full
 output for you, and the model's context is unaffected either way.
