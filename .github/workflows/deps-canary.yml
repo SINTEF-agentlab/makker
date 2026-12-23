@@ -2,8 +2,8 @@ name: deps-canary
 
 # Resolves the newest dependency stack (ignoring the pin in pyproject.toml) and
 # runs the suite, as an early warning for when the pin can move forward.
-# Schedule + manual only (never push/PR) and the test step is continue-on-error,
-# so it never marks a PR or commit red; the verdict goes to the run summary.
+# Schedule + manual only (never push/PR), so it never blocks a PR. A failing suite
+# fails the run, so that it is noticed; the verdict goes to the run summary.
 
 on:
   schedule:
@@ -34,7 +34,6 @@ jobs:
         run: uv run --no-sync python -c "import importlib.metadata as m; [print(p, m.version(p)) for p in ('deepagents','langgraph','langchain','langchain-core')]"
       - name: Test against latest
         id: tests
-        continue-on-error: true
         run: uv run --no-sync pytest -m "not integration"
       - name: Verdict
         if: always()

@@ -882,9 +882,9 @@ def test_beta_surfaces_we_rely_on() -> None:
 
     assert "log_file" in inspect.signature(StdioTransport).parameters
     assert list(inspect.signature(as_langchain_tool).parameters) == ["tool", "client"]
-    from langchain.mcp.tools import _MCPToolExecutionError
+    from langchain.mcp.tools import _MCPToolError
 
-    assert "tool_content" in inspect.signature(_MCPToolExecutionError).parameters
+    assert "tool_content" in inspect.signature(_MCPToolError).parameters
     # Progress: the call `as_langchain_tool` makes, given a handler per call.
     assert "progress_handler" in inspect.signature(Client.call_tool).parameters
     # Signing in: the flow a session cuts short, where it reloads the store, the
