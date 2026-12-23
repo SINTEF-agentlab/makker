@@ -1,217 +1,178 @@
 ---
 name: ert-flow-history-match
-description: Set up and run an ERT history match of an Eclipse-format deck with OPM Flow, step by step, and what to check at each step.
+description: Set up and run an ERT history match of an Eclipse-format deck with OPM Flow, step by step, and judge the result.
 ---
 
 # History matching a deck with ERT and OPM Flow
 
-Do the steps in order and stop to tell the user when a choice is theirs: the
-parameters to update, their priors, the observations and their errors, and the
-ensemble size.
+The parameters, their priors, the observations with their errors and the
+ensemble size decide the result. Take them from the user; where one is not
+given, choose it and say what you chose and why. Never make up observed data.
 
-## 1. Before ERT: does one run work?
+## 1. One run first
 
-Run the deck once in OPM Flow (the `opm-flow-running` skill) and time it. The
-ensemble size and the number of iterations are bounded by that time and the
-cores. Note the units in the deck and the report steps.
+Run the deck once in OPM Flow (the `opm-flow-running` skill) and time it: a
+match takes about that time × realizations × (updates + 1), divided by how
+many run at once. Every realization of every iteration also keeps its full
+output, so check that the disk has room.
 
-## 2. Make a study folder
+Flow can refuse a deck that Eclipse runs: a table with more records than there
+are regions, a stray record, an option Flow does not have. Fix it in a copy of
+the deck. `--parsing-strictness=low` turns unsupported keywords into warnings,
+which can change the result, so say when you use it.
 
-Put the study on the scratch volume the user named, not in the home folder or
-/tmp. Keep the deck and its `INCLUDE` files in one folder, and run ERT from the
-study folder:
+## 2. The study folder
 
 ```
 study/
   CASE.ert
-  model/CASE.DATA   (+ the INCLUDE files, copied or symlinked)
+  bin/flowrun
+  model/CASE.DATA                  and its include files
   parameters/priors.txt
-  parameters/multipliers.tmpl   -> produces multipliers.inc
+  parameters/multipliers.tmpl
   observations/observations.txt
 ```
 
-## 2b. Make a field deck work under ERT and Flow
+ERT copies only the `.DATA` file to where a realization runs, and fills in the
+`<KEY>`s in it:
 
-A deck written for Eclipse and run in a project folder needs changes before ERT
-can run it in Flow. Found on a 13-well field deck; each of these stopped a run:
+- An `INCLUDE` with a relative path is not found there. Write it as
+  `'<CONFIG_PATH>/model/props.inc'`, or as an absolute path if Flow also has to
+  run the deck without ERT.
+- The deck has to be UTF-8; an older one is often Latin-1
+  (`iconv -f latin1 -t utf-8`).
 
-- **Flow rejects what Eclipse tolerates.** A table with one record more than the
-  region count (`ROCK` with 13 records for 12 PVT regions, an unused 13th `RSVD`
-  table) and stray records with no keyword above them are read by Eclipse and
-  refused by Flow, as are options it does not implement (`EQLOPTS` `MOBILE` and
-  `QUIESC`, `PRIORITY`). Run Flow alone on the deck first and read `flow.log`.
-  Remove the surplus only where the region arrays prove it unused, comment
-  out stray records, and keep the originals. `--parsing-strictness=low` turns the
-  unsupported keywords into warnings, but a changed result is then possible:
-  say so.
-- **ERT copies only the `.DATA` file into each runpath**, so relative `INCLUDE`
-  paths do not resolve there. Rewrite them as absolute paths (or link the
-  files in a forward model step).
-- **The deck must be UTF-8.** ERT refuses a Latin-1 file (Norwegian comments
-  with "Ø" are common): `iconv -f latin1 -t utf-8`.
-- **Parameters go in the `GRID` section**, after the property arrays and before
-  `EDIT` if there is one: `MULTIPLY` of `PERMX` or `PORO` is invalid in `EDIT`.
-- **Look at the control mode of the producers.** `WHISTCTL` overrides the
-  mode in `WCONHIST`: with `RESV` the reservoir-volume rate is imposed and the
-  oil, water and gas rates are all results to match; with `ORAT` only the oil rate
-  is imposed, and the match uses water, gas and pressure.
-- **Check the history before choosing observations.** A flat stretch of
-  history (for example a bottom-hole pressure of exactly the same value for
-  years) is a placeholder, not a measurement: leave that quantity out.
+`bin/flowrun` is the script through which ERT starts Flow. Without it ERT takes
+the first `flow` on the path, on one process only. Fill in the `flow` that the
+prompt's OPM Flow section names, and make the script executable:
+
+```bash
+#!/usr/bin/env bash
+# ERT calls `flowrun --version V DECK --np N [options]` and `flowrun --report-versions`.
+flow=/path/to/flow
+if [ "$1" = "--report-versions" ]; then echo default; exit; fi
+deck=$3 np=$5
+shift 5
+if [ "$np" -gt 1 ]; then exec mpirun -np "$np" "$flow" "$deck" "$@"; fi
+exec "$flow" "$deck" "$@"
+```
 
 ## 3. Parameters
 
-Make each parameter something the deck reads from an include file. For a few
-scalars (multipliers of permeability, porosity or transmissibility, relative
-permeability endpoints, fault multipliers), use `GEN_KW`:
+The deck reads each parameter from a file that ERT writes. For multipliers,
+`multipliers.tmpl` can be
 
 ```
-GEN_KW MULTS parameters/multipliers.tmpl multipliers.inc parameters/priors.txt
+MULTIPLY
+  PERMX <MULT_PERM> /
+  PERMY <MULT_PERM> /
+  PERMZ <MULT_PERM> /
+  PORO  <MULT_PORO> /
+/
 ```
 
-with `<MULTX_SAND>` and so on in the template, one `NAME DIST ...` line each in
-`priors.txt`, and `INCLUDE 'multipliers.inc' /` in the `.DATA` file (ERT copies
-the produced file into each runpath). For a grid property use `FIELD` with
-`GRID`. Check one rendered realization to see that the numbers reached the
-deck.
+with a line such as `MULT_PERM LOGUNIF 0.2 5` for each in `priors.txt`, and
+`INCLUDE 'multipliers.inc' /` in the deck at the end of `GRID`, after the
+arrays it changes and before `EDIT`. This path stays relative: ERT writes the
+file beside the deck's copy.
 
 ## 4. Observations
 
-One `SUMMARY_OBSERVATION` block per vector and date (see `ert-overview`), with
-the user's value and error. Every observed vector goes in `SUMMARY`. Ask where
-the observed data is and what error to use; do not invent either.
+Write one `SUMMARY_OBSERVATION` for each vector and date (`ert-overview`). When
+the history is in the deck (`WCONHIST`), a run writes it beside the simulated
+vectors, once `WOPRH`, `WWPRH`, `WGPRH` and `WBHPH` are in the deck's `SUMMARY`
+section. Take the values and the dates from there: a `WCONHIST` record holds from
+its own date to the next, so read from the schedule, its values belong to the
+report date after it.
 
-When the history is in the deck (`WCONHIST`), a run of the deck writes it to
-the summary beside the simulated vectors, in the same units: `WOPRH:<well>`,
-`WWPRH`, `WGPRH`, `WBHPH`. Build the observation blocks from those: the date
-from `Summary(case).dates` (ERT needs a date the run reports on, so take them
-from the run), `VALUE` from the vector, `ERROR` as a fraction of it with an
-absolute floor so that zero values are not given a zero error. Thin the dates
-(every 10th report step was plenty): a hundred or so observations are enough to
-start, and each adds to the work of the update. Leave out wells and times where
-the history is not producing, and the constant stretches mentioned above.
+- **What is imposed is not a match.** `WCONHIST` and `WHISTCTL` say which rate
+  each producer is held at: with `ORAT` that is the oil rate, and water, gas and
+  pressure are left to match. With `RESV` all three rates are.
+- **Look at the history first.** A value that stays exactly the same for years
+  is a placeholder. Leave it out, and the times when a well is shut.
+- **Errors**: a fraction of the value with a lower limit, so that none is zero.
+- **Thin the dates.** ERT takes every observation as independent, so many close
+  in time make the match look more certain than it is.
 
 ## 5. The config
 
 ```
 NUM_REALIZATIONS 50
-RUNPATH  simulations/realization-<IENS>/iter-<ITER>
-ENSPATH  storage
+MIN_REALIZATIONS 80%
+RUNPATH   simulations/realization-<IENS>/iter-<ITER>
+ENSPATH   storage
 DATA_FILE model/CASE.DATA
 ECLBASE   CASE-<IENS>
 QUEUE_SYSTEM LOCAL
-QUEUE_OPTION LOCAL MAX_RUNNING 10
-NUM_CPU 1
-MIN_REALIZATIONS 80%
+MAX_RUNNING 8
+NUM_CPU     1
+MAX_RUNTIME 3600
+RANDOM_SEED 1234
 GEN_KW MULTS parameters/multipliers.tmpl multipliers.inc parameters/priors.txt
-SUMMARY FOPR FWPR WBHP:*
+SUMMARY FOPR FWPR FGPR WBHP:*
 OBS_CONFIG observations/observations.txt
-FORWARD_MODEL FLOW
+SETENV FLOWRUN_PATH <CONFIG_PATH>/bin
+FORWARD_MODEL FLOW(<OPTS>="--threads-per-process=1")
 ```
 
-Values are placeholders. This shape was run on SPE1 with ERT 28.0.4 and
-OPM Flow (10 realizations, two `GEN_KW` multipliers, 16 `SUMMARY_OBSERVATION`
-blocks): `test_run` and `es_mda --weights 4,2,1` both finished and the
-misfit fell from about 3600 to 7. Write the step as plain `FORWARD_MODEL FLOW`:
-ERT 28 rejects the positional form `FLOW(<ECLBASE>)` that its docs show, with
-"Did not expect token: )". `ert lint` also says `FLOW` is not an installed
-step, while the real run finds it, so trust `test_run`, not `lint`, on that.
-
-### Flow options and several cores
-
-Pass Flow's own options through `<OPTS>`, in the keyword form (this ran):
-
-```
-FORWARD_MODEL FLOW(<OPTS>="--parsing-strictness=low --threads-per-process=1")
-```
-
-With a plain `flow` on `$PATH`, ERT can only run one process: `NUM_CPU` above 1
-stops with "MPI runs not supported without a flowrun wrapper", and giving Flow
-OpenMP threads instead was about 5 times slower than MPI on the same cores
-(a 13-well field deck, 16 cores). For MPI put a small `flowrun` script first on
-`$PATH`. ERT calls it as `flowrun --version V DECK --np N <options>` and once as
-`flowrun --report-versions`:
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-FLOW="${FLOW_EXE:-/path/to/flow}"
-if [ "${1:-}" = "--report-versions" ]; then echo "default: $FLOW"; exit 0; fi
-shift 2; data="$1"; shift
-np=1; if [ "${1:-}" = "--np" ]; then np="$2"; shift 2; fi
-cd "$(dirname "$data")"
-exec mpirun -np "$np" "$FLOW" "$data" "$@"
-```
-
-and `NUM_CPU 16` (cores per realization) with `MAX_RUNNING` realizations at once,
-so the machine sees `NUM_CPU * MAX_RUNNING` cores. Check the shared machine
-first and say what it will use. A parallel run is not bit-identical to a serial
-one (a few percent per well on the case above, under 0.5% for the field).
-
-### Which `flow` runs
-
-The `FLOW` forward model uses an executable named `flowrun` or `flow` found on
-`$PATH` (`flowrun` first). It cannot be pointed at a path. On this machine the
-`flow` the `opm` plugin reports may not be the first one on `$PATH`. Check
-`command -v flow` inside the job's environment. If they differ, put the right
-folder first on `PATH` in the job (or `SETENV PATH ...` in the config), or
-write a step of your own (`INSTALL_JOB` + `EXECUTABLE`) that calls the full
-path. Say which one a run used.
+One thread per process, where Flow takes two by default, makes a run use
+`MAX_RUNNING` × `NUM_CPU` cores. Set `MAX_RUNTIME` well above the time of the
+single run: an extreme draw can keep Flow going without end. In ERT 28
+`FLOW(<ECLBASE>)`, as its docs write it, does not parse, and `ert lint` says
+wrongly that `FLOW` is not installed.
 
 ## 6. Test, then run
 
+Start each command as a job from the study folder, with `cores` at
+`MAX_RUNNING` × `NUM_CPU`:
+
 ```
 ert test_run CASE.ert --disable-monitoring
+ert es_mda CASE.ert --weights 4,2,1 --experiment-name match-1 --disable-monitoring
 ```
 
-Look at the realization's `RUNPATH` folder: the rendered deck, `CASE-0.PRT`,
-the ERT logs (stdout/stderr of each step). Fix the setup until it finishes and
-the summary vectors load. Then the ensemble, as a job with a name and
-`cores` equal to `MAX_RUNNING` times `NUM_CPU`:
+ERT prints almost nothing when all goes well, and its first start after it is
+installed can take minutes. After the test run, look in the realization's
+`RUNPATH`: the parameters in `multipliers.inc`, the line in the deck's copy that
+includes them, and Flow's output in `FLOW.stdout.0`. A realization that
+finished has a file `OK`, one that failed has `ERROR`. Three weights give four
+ensembles: `iter-0`, the prior, and one after each update.
 
-```
-ert es_mda CASE.ert --weights 8,4,2,1 --disable-monitoring
-```
-
-A run is many simulator runs and can take hours: start it as a job with
-`keep` if the user wants it to continue after the session, and tell them how to
-look at it (`makker jobs`, `makker jobs log <job>`).
-
-With `--disable-monitoring` ERT prints almost nothing, even when it works.
-Judge a run by its exit code and by the runpaths: a finished realization has
-an `OK` file, `<ECLBASE>.PRT` and `FLOW.stdout.0`; a failed one lacks `OK` and
-has an error in those. `es_mda --weights 4,2,1` makes four ensembles
-(`iter-0` the prior, then one per weight). Running again over an existing
-`simulations/` or `storage/` warns and reuses them: delete your own study's
-two folders between experiments, after looking at what is in them.
+Give every run a new `--experiment-name`: ERT keeps them all in `storage/`, and
+two can have the same name. The files under `simulations/` are written over.
 
 ## 7. Judge the result
 
-Do not stop at "it ran". For each iteration compare the simulated summary
-vectors of the ensemble with the observations (a spread of curves and the
-observed points), and look at how the parameters moved from the prior. A
-history match that fits by pushing parameters against their bounds, or whose
-ensemble collapses to almost no spread after the first iteration, needs more
-realizations, wider priors, larger errors or different weights. Say so. On the
-SPE1 test, 10 realizations took the parameter spread from 0.97 to 0.014 in
-three updates: a match that tight on so few members is overconfident.
-
-Read the results back with ERT's storage, in the Python REPL (ERT 28.0.4; this
-is not a documented interface, so check `dir(ensemble)` if a call fails after an
-upgrade). Run it from the study folder:
+Read it from ERT's storage in the Python REPL. This is not a documented
+interface, so look at `dir(ensemble)` where a call fails.
 
 ```python
 from ert.storage import open_storage
-import polars as pl
 
-storage = open_storage("storage")
-experiment = next(iter(storage.experiments))
-for e in sorted(experiment.ensembles, key=lambda e: e.iteration):
-    params = e.load_scalars()  # polars: realization, 'GROUP:NAME', ...
-    misfit = e.load_all_misfit_data()  # polars: 'MISFIT:<obs>' columns and 'MISFIT:TOTAL'
-    print(e.name, params["MULTS:MULT_PERM"].mean(), misfit["MISFIT:TOTAL"].mean())
+with open_storage("study/storage") as storage:
+    experiment = storage.get_experiment_by_name("match-1")
+    observed = experiment.observations["summary"]  # response_key, time, observations, std
+    for ensemble in sorted(experiment.ensembles, key=lambda e: e.iteration):
+        misfit = ensemble.load_all_misfit_data()["MISFIT:TOTAL"]
+        parameter = ensemble.load_scalars()["MULTS:MULT_PERM"]
+        print(ensemble.name, misfit.mean(), parameter.mean(), parameter.std())
+        done = tuple(ensemble.get_realization_list_with_responses())
+        curves = ensemble.load_responses("WBHP:PROD", done)  # realization, time, values
 ```
 
-`e.get_observations_and_responses` gives the observations beside each
-realization's simulated values, for the plots of the ensemble against the data.
-Do not read ERT's `storage/` folder by hand.
+These are polars data frames. Plot the curves of the prior and of the last
+ensemble with the observed points, for each kind of vector, and show how far
+the parameters moved from the prior.
+
+Check which observations each update used: ERT leaves some out without a word.
+`update_log/` has a folder for each update, with the `status` of every
+observation in `Report.csv`. `Active` was used, `nan` has no simulated value on
+its date, `collapsed` has the same value in every realization, and `Deactivated,
+outlier` is too far from the ensemble. Many outliers in the first update mean
+that the prior does not reach the data.
+
+A lower misfit alone is not a good match. Parameters pushed to the ends of
+their prior, or a spread that all but disappears after the first updates, mean
+that the ensemble is too small, the prior too narrow or the errors too small.
+Say so. A period of the history kept out of the observations shows what the
+match can predict.

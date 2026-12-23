@@ -27,7 +27,7 @@ Makker ships these:
 | `mocca` | Mocca: adsorption-based CO2 capture |
 | `opm` | OPM Flow, a reservoir simulator that runs as a program |
 | `reservoir` | Reservoir simulation: brings `jutuldarcy` and `opm`, with guides on decks and on comparing the two |
-| `ert` | History matching with Equinor's ERT: an ensemble of OPM Flow runs, updated with ES-MDA. Brings `opm`; ERT itself is a Python package the agent installs |
+| `ert` | History matching with Equinor's ERT, on Linux and macOS: brings `opm`, and the agent installs ERT in the project's Python environment |
 
 Every plugin on the list is a layer of the session: its guides, its word to
 the agent, its tools, what it needs. None of them is first. A plugin can bring

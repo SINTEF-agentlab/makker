@@ -3,20 +3,20 @@ title = "ERT"
 description = "History-match a reservoir model with Equinor's ERT: an ensemble of OPM Flow runs, updated with ES-MDA against observed data."
 plugins = ["opm"]
 hints = """
-ERT (Ensemble based Reservoir Tool) is a program driven by one text config
-(`CASE.ert`), not a library. It runs an ensemble of realizations of a deck,
-each with its own draw of the uncertain parameters, compares the simulated
-summary vectors with observations and updates the parameters (ES-MDA). Run it
-headless with `ert test_run` (one realization, to check the setup) and then
-`ert es_mda`, as a background job, because a study is many simulator runs. The
-skills `ert-overview` and `ert-flow-history-match` have the config keywords
-and the workflow. Keep ERT's runpaths and storage on the scratch volume, not
-in the home folder or /tmp.
+ERT (Ensemble based Reservoir Tool) is a program driven by one config file
+(`CASE.ert`). It runs an ensemble of realizations of a deck in OPM Flow, each
+with its own draw of the uncertain parameters, compares the summary vectors
+with observations and updates the parameters (ES-MDA). It is installed in the
+project's Python environment, on Linux and macOS, and a job finds it there:
+run `ert test_run` first, one realization to check the setup, then
+`ert es_mda`. The skills `ert-overview` and `ert-flow-history-match` have the
+config keywords and the workflow.
 """
 example_prompts = [
     "Set up an ERT history match of this deck in OPM Flow: make the config, run one realization to test it, and tell me what is left to decide.",
-    "Run ES-MDA with ERT on this case with 50 realizations and weights 8,4,2,1, then show how the field oil rate misfit changed per iteration.",
+    "History-match this deck with ERT by changing its permeability and porosity, and show the wells of the ensemble against the observations before and after.",
 ]
 
+# From 28 on, the version the skills are written for. `opm` brings the rest.
 [python]
-packages = ["ert", "resdata", "matplotlib", "pandas"]
+packages = ["ert>=28"]

@@ -88,8 +88,9 @@ Everything about a simulator or a program is in its plugin's folder:
 - `mcp.json`: MCP servers the plugin brings.
 
 Makker comes with JutulDarcy, BattMo, Fimbul and Mocca (Julia packages), OPM
-Flow (a program and its guides) and `reservoir`, which brings JutulDarcy and
-OPM Flow with guides for the field. A folder written for another agent (the
+Flow (a program and its guides), `reservoir`, which brings JutulDarcy and OPM
+Flow with guides for the field, and `ert`, which brings OPM Flow with guides
+for history matching. A folder written for another agent (the
 Agent Plugins layout, or Claude Code's) is read as it is. A plugin can also be
 made in Python (`Plugin` in `plugins/base.py`) and handed to
 `SessionHost.start`, or published by an installed package under the

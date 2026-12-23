@@ -28,6 +28,11 @@
       "description": "Run the OPM Flow reservoir simulator on Eclipse-format decks, read its results and show them in 3D."
     },
     {
+      "name": "ert",
+      "source": "./src/makker/plugins/bundled/ert",
+      "description": "History-match a reservoir model with Equinor's ERT: an ensemble of OPM Flow runs, updated with ES-MDA against observed data."
+    },
+    {
       "name": "battmo",
       "source": "./src/makker/plugins/bundled/battmo",
       "description": "Simulate battery cells with BattMo: cell parameters, cycling protocols, voltage and concentration curves."
