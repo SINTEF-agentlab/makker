@@ -68,8 +68,9 @@ GitHub Actions workflows:
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.
 - `deps-canary.yml`: weekly and manual only. Resolves the newest stack,
-  ignoring the pin, and reports to the run summary without ever marking a
-  commit red. It is the early warning for when the pin can move.
+  ignoring the pin, and fails when the suite does. It is the early warning for
+  when the pin can move, and for what a new install gets: PyPI installs ignore
+  the lock.
 - `install.yml`: when an install script (`docs/install.sh`, `docs/install.ps1`)
   or `makker setup` changes, and weekly. Runs the script on Linux, macOS and
   Windows with Makker from the checkout (`MAKKER_PACKAGE`) and `--yes
@@ -351,7 +352,7 @@ silently at runtime. The contacts:
 
 `langchain.mcp` is in beta and FastMCP's client moves fast.
 `agent/mcp_tools.py` builds each tool with `langchain.mcp.as_langchain_tool`,
-reads a failed call's text from `_MCPToolExecutionError.tool_content`, hands it
+reads a failed call's text from `_MCPToolError.tool_content`, hands it
 a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`,
 and signs in through FastMCP's `OAuth`, its `TokenStorageAdapter` and
 `key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`

@@ -85,8 +85,9 @@ The workflows in `.github/workflows/`:
   resolves from `Project.toml` and `[sources]`, as a new project does; no
   Manifests are committed or cached.
 - `deps-canary.yml`, weekly and by hand: resolves the newest Python stack,
-  ignoring the `exclude-newer` pin, runs the default suite and reports to the
-  run summary without marking anything red.
+  ignoring the `exclude-newer` pin, and runs the default suite. It fails when
+  the suite does: a new install from PyPI ignores the lock and gets these
+  versions.
 - `install.yml`, when an install script or `makker setup` changes, and weekly:
   runs `docs/install.sh` and `docs/install.ps1` on Linux, macOS and Windows
   machines without uv, with Makker from the checkout (`MAKKER_PACKAGE`) and

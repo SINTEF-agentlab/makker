@@ -6,7 +6,6 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from langchain.agents.middleware.internal_call_transformer import InternalCallTransformer
 from langchain.agents.middleware.types import (
     AgentMiddleware,
     ModelRequest,
@@ -36,13 +35,6 @@ from makker.trace.schema import (
 
 class TraceRecorder(AgentMiddleware):
     """Append model responses and tool round-trips to a trace log."""
-
-    # deepagents' summarizer makes its summary model call inside the model node and
-    # tags it as internal, but never declares the filter that keeps tagged calls out
-    # of ``run.messages``. Without it the summary streams into the chat as if the
-    # assistant had written it. Any middleware may declare the filter (langchain
-    # registers it once), so it sits on this one, which every agent has.
-    transformers = (InternalCallTransformer,)
 
     def __init__(
         self,
