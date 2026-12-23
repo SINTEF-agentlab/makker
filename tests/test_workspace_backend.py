@@ -280,6 +280,29 @@ def test_execute_refuses_an_interpreter_wherever_it_is_in_the_command(tmp_path) 
         assert result.exit_code == 2 and "run_python" in result.output, command
 
 
+def test_the_shell_finds_the_programs_in_the_projects_python_environment(tmp_path) -> None:
+    """From when it is made, in mid-session. Until then a plain `pip` is another's."""
+    from makker.python.env import env_python, python_env_dir
+
+    backend = build_backend(workspace=tmp_path, refuse_python=True)
+    assert backend.execute("makker-test-program").exit_code not in (0, 2)
+    assert "run_python" in backend.execute("pip --version").output
+
+    python = env_python(python_env_dir(tmp_path))
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    windows = sys.platform == "win32"
+    for name in ("makker-test-program", "pip"):
+        program = python.parent / (f"{name}.bat" if windows else name)
+        echo = "@echo" if windows else "#!/bin/sh\necho"
+        program.write_text(f"{echo} project {name}\n", encoding="utf-8")
+        program.chmod(0o755)
+        result = backend.execute(name)
+        assert (result.exit_code, result.output.strip()) == (0, f"project {name}")
+    # A name the environment does not have is still some other interpreter.
+    assert "run_python" in backend.execute("pip3 --version").output
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's first-line limit")
 def test_execute_refuses_a_command_on_several_lines_on_windows(tmp_path) -> None:
     from makker.jobs.runner import WINDOWS_LINE_BREAK

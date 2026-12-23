@@ -10,6 +10,7 @@ drive-absolute glob patterns.
 from __future__ import annotations
 
 import os
+import shutil
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -25,6 +26,7 @@ from deepagents.backends.protocol import (
 
 from makker.agent.real_paths import split_windows_glob
 from makker.jobs.runner import for_shell, line_break_refusal
+from makker.python.env import activated, env_python, python_env_dir
 
 _BLOCKED_INTERPRETERS = frozenset({"julia"})
 # What the shell refuses when it is told to keep Python in the session's REPL.
@@ -152,7 +154,8 @@ class WorkspaceShellBackend(LocalShellBackend):
     shell julia is a cold process that shares nothing with the session. A
     prompt rule alone does not reliably stop models from shelling out; the tool
     guaranteeing it does. A call that names its environment goes through, and
-    so does any command in a job.
+    so does any command in a job. A plain ``python`` or ``pip`` is refused only
+    while it is not the project's.
     """
 
     def __init__(
@@ -171,12 +174,31 @@ class WorkspaceShellBackend(LocalShellBackend):
         )
         if install is not None:
             self._readonly_roots += ((Path(install).resolve(), _OWN_INSTALL_MSG),)
-        # For a session with a Python REPL: the shell's `python` is not the
-        # project's interpreter, so a script run there sees other packages.
+        # For a session with a Python REPL: until its first call has made the
+        # project's environment, the shell's `python` is some other interpreter,
+        # and its `pip` installs there.
         self._refuse_python = refuse_python
         # Off in a session without a Julia REPL, where the shell is the only way.
         self._refuse_julia = refuse_julia
         self._jobs = jobs
+
+    # The stock `_execute` reads `_env` for each command. The project's Python
+    # environment is made in mid-session, by the first `run_python`, so whether
+    # it is there is looked up each time.
+    @property
+    def _env(self) -> dict[str, str]:
+        return activated(self._given_env, self.cwd)
+
+    @_env.setter
+    def _env(self, env: dict[str, str]) -> None:
+        self._given_env = env
+
+    def _refuses_python(self, name: str) -> bool:
+        """Whether ``name`` is kept out of the shell: not once the shell finds it
+        in the project's own environment."""
+        found = shutil.which(name, path=self._env.get("PATH"))
+        programs = env_python(python_env_dir(self.cwd)).parent
+        return self._refuse_python and (found is None or Path(found).parent != programs)
 
     def _readonly_reason(self, file_path: str) -> str | None:
         """Corrective message if ``file_path`` lands inside a read-only root, else ``None``."""
@@ -241,7 +263,7 @@ class WorkspaceShellBackend(LocalShellBackend):
             refusal = None
             if name in _BLOCKED_INTERPRETERS and self._refuse_julia:
                 refusal = _NO_JULIA_SHELL_MSG
-            elif name in PYTHON_INTERPRETERS and self._refuse_python:
+            elif name in PYTHON_INTERPRETERS and self._refuses_python(name):
                 refusal = _NO_PYTHON_SHELL_MSG.format(name=name)
             if refusal is not None:
                 hint = _LONG_RUN if self._jobs else ""

@@ -22,9 +22,11 @@ to open it. The rule itself is `paths.py:resolve_agent_path`.
 | added folders (`--add-dir`) | their real absolute path | read/write |
 
 Everything is a real path. The file tools refuse to **write** into the shared
-Julia depot (below). The shell refuses a plain `julia`, and a bare `python` or
-`pip` while the session has a Python REPL: code runs in `run_julia` or
-`run_python`, where the project's environment is. `julia --project=<folder>`,
+Julia depot (below). The shell has the project's Python environment first on
+its path once the first `run_python` has made it, so `python`, `pip` and a
+program a package installs are the project's there. Until then it refuses a bare
+`python` or `pip` in a session with a Python REPL, and it always refuses a plain
+`julia`: code runs in `run_python` or `run_julia`. `julia --project=<folder>`,
 a Python named by its path, and any command in a [job](jobs.md) run as
 written. A bare leading slash
 (`/model.jl`) is the machine root, not the workspace, in every tool. One path

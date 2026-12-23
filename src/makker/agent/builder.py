@@ -657,9 +657,9 @@ def build_agent(
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
-        # A session with a Python REPL keeps Python out of the shell, where
-        # `python` is some other interpreter than the project's. The variable is
-        # there to test the other way, until the rule is settled.
+        # A session with a Python REPL keeps Python out of the shell while
+        # `python` there is some other interpreter than the project's. The
+        # variable is there to test the other way, until the rule is settled.
         refuse_python=session.python is not None
         and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
         # Julia is kept out of the shell for the same reason, when there is a

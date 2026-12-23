@@ -70,10 +70,12 @@ The file tools (`ls`, `read_file`, `write_file`, `edit_file`, `delete`, `glob`,
 real paths: a relative path is in the project folder, an absolute path is
 itself, the same file the shell and the REPLs see. Writes into installed
 Julia package source are refused, so the agent can read a package without
-changing it. The shell does not start a plain `julia`, or a bare `python` or
-`pip` where the session has a Python REPL: code runs in the session's REPLs,
-and a long run goes to a job. Tools that change files or start processes ask first, unless the
-approval mode says otherwise ([approval](approval.md)).
+changing it. The shell finds the programs in the project's Python environment,
+as a job does. It does not start a plain `julia`, or, before that environment is
+made, a bare `python` or `pip` where the session has a Python REPL: code runs in
+the session's REPLs, and a long run goes to a job. Tools that change files or
+start processes ask first, unless the approval mode says otherwise
+([approval](approval.md)).
 
 ## Plugins
 
