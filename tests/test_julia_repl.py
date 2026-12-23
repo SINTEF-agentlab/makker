@@ -1457,6 +1457,38 @@ async def test_a_simulator_added_to_a_running_julia_asks_before_it_starts_again(
         await host.aclose()
 
 
+async def test_a_simulator_whose_packages_were_left_out_when_borrowed_is_brought_when_added(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from makker.agent.plugin_tools import make_plugin_tools
+    from makker.kernel.result import EvalResult
+    from makker.session_host import _LOADED
+
+    csv = _deps(prepared.prepare_base(quiet=True))["CSV"]
+    loaded = f"{csv} 1.3.0\n"
+    kernel = FakeJulia(eval_handler=lambda code: EvalResult("", stdout=loaded * (code == _LOADED)))
+    host = await _general_session(monkeypatch, tmp_path, kernel)
+    try:
+        add, _ = make_plugin_tools(host.session)
+        await host.session.julia.eval("using CSV")
+        env = workspace_julia_env(tmp_path / "ws")
+        # OPM Flow borrows JutulDarcy's packages, which need an older CSV than the
+        # one this Julia has loaded: it is added without them.
+        pkg["versions"]["CSV"] = "0.10.17"
+        assert "Added OPM Flow" in await _call(add, name="opm")
+        assert "JutulDarcy" not in _deps(env)
+
+        # JutulDarcy itself is not taken for there, nor brought in unasked.
+        reply = await _call(add, name="jutuldarcy")
+        assert reply.startswith("ERROR: JutulDarcy needs other versions of packages")
+        assert "JutulDarcy" not in _deps(env) and host.plugin_entries == ("opm",)
+        reply = await _call(add, name="jutuldarcy", restart=True)
+        assert "its packages are in this project's Julia environment" in reply
+        assert "JutulDarcy" in _deps(env) and kernel.restart_count == 1
+    finally:
+        await host.aclose()
+
+
 async def test_a_simulator_added_while_julia_starts_is_checked_against_what_it_loaded(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
