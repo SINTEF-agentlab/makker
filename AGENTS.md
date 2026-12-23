@@ -248,8 +248,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 
 Each lives under `src/makker/plugins/bundled/<name>/`. JutulDarcy, BattMo,
 Fimbul and Mocca bring a Julia environment; OPM Flow is a program with guides;
-`reservoir` brings JutulDarcy and OPM Flow, with guides for the field. A
-plugin with an environment owns three things:
+`reservoir` brings JutulDarcy and OPM Flow, with guides for the field; `ert`
+brings OPM Flow, with guides for history matching. A plugin with an
+environment owns three things:
 
 - `plugin.toml`: name, title, description, the hints that go into the prompt,
   starter prompts, and under `[julia]` what a session loads (`imports`), the

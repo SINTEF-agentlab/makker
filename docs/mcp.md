@@ -38,7 +38,7 @@ it. One install is enough: what Makker offers follows the folder you work in,
 and the agent adds a plugin there when the task needs one.
 
 The catalogue also lists the plugins Makker ships: `reservoir`, `jutuldarcy`,
-`opm`, `battmo`, `fimbul` and `mocca`. Each installs under its own name
+`opm`, `ert`, `battmo`, `fimbul` and `mocca`. Each installs under its own name
 (`jutuldarcy@makker`) and names the same server. A session that such a
 plugin's server starts has that plugin on from its first call.
 

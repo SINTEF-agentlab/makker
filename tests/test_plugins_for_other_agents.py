@@ -18,6 +18,7 @@ from makker.plugins.folder import read_folder
 
 REPO = Path(__file__).resolve().parents[1]
 CATALOGUE = REPO / ".claude-plugin" / "marketplace.json"
+BUNDLED = REPO / "src" / "makker" / "plugins" / "bundled"
 SCHEMAS = "https://agent-plugins.org/schemas/1.0.0/"
 # The standard's manifest takes these fields and no others.
 MANIFEST_FIELDS = {
@@ -50,6 +51,11 @@ def test_the_catalogue_lists_makker_first() -> None:
     assert all(
         entry["source"].startswith("./") and ".." not in entry["source"] for entry in ENTRIES
     )
+
+
+def test_the_catalogue_lists_every_shipped_plugin() -> None:
+    shipped = {path.parent.name for path in BUNDLED.glob("*/plugin.toml")}
+    assert shipped and {entry["name"] for entry in ENTRIES} == {"makker", *shipped}
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=lambda entry: entry["name"])

@@ -118,6 +118,7 @@ servers. Makker comes with these:
 | `jutuldarcy` | Flow in porous media, from reservoirs to CO2 storage, with [JutulDarcy.jl](https://github.com/sintefmath/JutulDarcy.jl) |
 | `opm` | The [OPM Flow](https://github.com/OPM/opm-simulators) reservoir simulator on your machine, with Eclipse-format decks |
 | `reservoir` | JutulDarcy and OPM Flow together: one deck, or one case in both |
+| `ert` | History matching with Equinor's [ERT](https://github.com/equinor/ert): an ensemble of OPM Flow runs, updated with ES-MDA |
 | `battmo` | Battery cells: cycling, voltage and concentration, with [BattMo.jl](https://github.com/BattMoTeam/BattMo.jl) |
 | `fimbul` | Geothermal doublets, heat storage and borehole heat exchangers, with [Fimbul.jl](https://github.com/sintefmath/Fimbul.jl) |
 | `mocca` | CO2 capture by adsorption: breakthrough columns and swing cycles, with [Mocca.jl](https://github.com/sintefmath/Mocca.jl) |

@@ -1,0 +1,16 @@
+{
+  "name": "ert",
+  "description": "History-match a reservoir model with Equinor's ERT: an ensemble of OPM Flow runs, updated with ES-MDA against observed data.",
+  "author": {
+    "name": "SINTEF"
+  },
+  "homepage": "https://sintef-agentlab.github.io/makker/plugins/",
+  "repository": "https://github.com/SINTEF-agentlab/makker",
+  "license": "MIT",
+  "keywords": [
+    "simulation",
+    "reservoir",
+    "history-matching",
+    "ert"
+  ]
+}
