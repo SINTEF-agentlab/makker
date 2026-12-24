@@ -26,7 +26,8 @@ import re
 from pathlib import Path
 
 from deepagents.middleware.memory import MemoryMiddleware
-from langchain_core.tools import tool
+
+from makker.agent.tool_output import error_reply_tool
 
 MEMORY_INDEX_FILENAME = "MEMORY.md"
 
@@ -42,9 +43,10 @@ This project's memory index is below: one line per note, each note a file in \
 Save with `remember`, in the same turn and without being asked, what a later session \
 should know: who the user is and what they work on, how they want things done (a \
 preference, or a correction with its reason), a quirk you confirmed, a path they \
-pointed to. Not the state of the current task. When a note is no longer true, edit \
-or delete its file and its line in the index. Memory can be out of date: check it \
-against what you see now, and trust the user and this session over it.
+pointed to. Not the state of the current task. When a note is no longer true, \
+replace it with `remember`, or delete its file and its line in the index. Memory can \
+be out of date: check it against what you see now, and trust the user and this session \
+over it.
 
 <agent_memory>
 {agent_memory}
@@ -145,10 +147,20 @@ def _clean_title(title: str) -> str:
 
 
 def _slugify(title: str) -> str:
-    slug = (re.sub(r"[^a-z0-9]+", "-", title.strip().lower()).strip("-") or "note")[:48]
+    # Letters of any alphabet stay, so that different titles are different files.
+    # 60 of them, at up to four bytes each, fit in a file name.
+    slug = (re.sub(r"[\W_]+", "-", title.lower()).strip("-") or "note")[:60]
     # The index is MEMORY.md. On a case-insensitive filesystem a note saved as
     # "memory.md" is that same file, and writing it would replace the index.
     return f"{slug}-note" if f"{slug}.md" == MEMORY_INDEX_FILENAME.lower() else slug
+
+
+def _note_path(memory_dir: Path, title: str) -> Path:
+    """The file of the note with this title, whatever its name, or of a new one."""
+    for path in list_memory_notes(memory_dir):
+        if f"\ndescription: {title}\n" in path.read_text(encoding="utf-8", errors="replace"):
+            return path
+    return memory_dir / f"{_slugify(title)}.md"
 
 
 def _index_hook(content: str) -> str:
@@ -174,11 +186,14 @@ def make_remember_tool(memory_dir: Path):
 
     Writes directly to the per-workspace memory dir (bypassing the approval
     gate that fronts ``write_file``/``edit_file``) and keeps ``MEMORY.md`` in
-    sync, so saving a fact is a single low-friction call.
+    sync, so saving a fact is a single low-friction call. A note already
+    there is replaced only when the call says so; otherwise the reply shows it.
     """
 
-    @tool
-    async def remember(content: str, title: str, kind: str = "project") -> str:
+    @error_reply_tool
+    async def remember(
+        content: str, title: str, kind: str = "project", replace: bool = False
+    ) -> str:
         """Save one fact to this project's memory, where later sessions find it.
         One fact for each call, and never a credential.
 
@@ -186,6 +201,7 @@ def make_remember_tool(memory_dir: Path):
             content: The fact, in a few sentences.
             title: A one-line title.
             kind: user, project, simulator, preference or reference.
+            replace: True to replace the note already saved under this title.
         """
         ensure_memory_dir(memory_dir)
         normalized_kind = kind.strip().lower()
@@ -193,18 +209,24 @@ def make_remember_tool(memory_dir: Path):
             normalized_kind = "project"
 
         title = _clean_title(title)
-        name = _slugify(title)
-        filename = f"{name}.md"
-        note_path = memory_dir / filename
+        note_path = _note_path(memory_dir, title)
         body = content.strip()
+        if note_path.exists() and not replace:
+            saved = note_path.read_text(encoding="utf-8", errors="replace")
+            return (
+                f"ERROR: not saved, {note_path} is already a note. To change it, call again with "
+                "replace=True and all it should say; for another fact, use another title. "
+                f"It says:\n\n{saved}"
+            )
         note_path.write_text(
-            f"---\nname: {name}\ndescription: {title}\ntype: {normalized_kind}\n---\n\n{body}\n",
+            f"---\nname: {note_path.stem}\ndescription: {title}\ntype: {normalized_kind}\n---\n\n"
+            f"{body}\n",
             encoding="utf-8",
         )
         _append_index_entry(
             memory_dir / MEMORY_INDEX_FILENAME,
             title=title,
-            filename=filename,
+            filename=note_path.name,
             hook=_index_hook(body),
         )
         return f"remembered `{title}` → {note_path} (kind={normalized_kind})"

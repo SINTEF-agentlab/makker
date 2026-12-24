@@ -23,13 +23,15 @@ while an index of one-liners stays cheap at any size.
 
 ## How it gets written
 
-The agent writes memory through the `remember` tool (append a note and
-index it) and through normal file edits when revising or deleting. It is
-prompted to record durable, non-obvious facts: a user preference, a quirk
-of this workspace's data, a hard-won fix. If the agent keeps re-learning
-something, ask it to remember the fact, then check what it wrote. Memory
-is plain markdown, and editing it by hand is fine. `/memory` shows the
-index and the notes (in the web UI, in the canvas). In the TUI,
+The agent writes memory through the `remember` tool, which saves a note and
+indexes it. If there is already a note with that title, the agent is shown it
+and replaces it only by saying so. None of this asks you first; editing or
+deleting a note with the file tools does. The agent is prompted to record
+durable, non-obvious facts: a user preference, a quirk of this workspace's
+data, a hard-won fix. If the agent keeps re-learning something, ask it to
+remember the fact, then check what it wrote. Memory is plain markdown, and
+editing it by hand is fine. `/memory` shows the index and the notes (in the
+web UI, in the canvas). In the TUI,
 `/memory <note>` prints one, and `/memory edit [note]` opens it in your
 editor: `$VISUAL`/`$EDITOR` if set, else a platform default (nano/vim/vi on
 Unix, Notepad on Windows). The agent sees the edit from its next turn.

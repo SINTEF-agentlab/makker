@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from makker.agent.builder import build_backend
 from makker.agent.memory import (
     MEMORY_INDEX_FILENAME,
     ensure_memory_dir,
+    list_memory_notes,
     make_remember_tool,
 )
 from makker.paths import workspace_memory_dir, workspace_state_dir
@@ -82,19 +85,72 @@ async def test_remember_writes_note_and_indexes_it(tmp_path: Path) -> None:
     assert "user-role.md" in result
 
 
-async def test_remember_updates_existing_note_without_duplicating_index(tmp_path: Path) -> None:
+async def test_remember_replaces_a_note_only_when_told_to(tmp_path: Path) -> None:
+    memory_dir = tmp_path / "memory"
+    remember = make_remember_tool(memory_dir)
+    note = memory_dir / "quirk-x.md"
+    index = memory_dir / MEMORY_INDEX_FILENAME
+    await remember.ainvoke({"content": "first version", "title": "Quirk X"})
+    before = note.read_text(encoding="utf-8"), index.read_text(encoding="utf-8")
+
+    second = {"content": "second version", "title": "Quirk X"}
+    refused = await remember.ainvoke(
+        {"type": "tool_call", "id": "1", "name": "remember", "args": second}
+    )
+
+    assert refused.status == "error"
+    assert "first version" in refused.content  # what the agent needs to change it
+    assert (note.read_text(encoding="utf-8"), index.read_text(encoding="utf-8")) == before
+
+    await remember.ainvoke({**second, "replace": True})
+
+    note_text = note.read_text(encoding="utf-8")
+    assert "second version" in note_text
+    assert "first version" not in note_text
+    index_text = index.read_text(encoding="utf-8")
+    assert index_text.count("(file: `quirk-x.md`)") == 1
+    assert "second version" in index_text
+
+
+async def test_remember_finds_a_note_by_its_title(tmp_path: Path) -> None:
+    # A note keeps its file, whatever it is called: earlier versions named it otherwise.
+    memory_dir = ensure_memory_dir(tmp_path / "memory")
+    remember = make_remember_tool(memory_dir)
+    old = memory_dir / "trykk-p-re.md"
+    old.write_text(
+        "---\nname: trykk-p-re\ndescription: Trykk på Åre\ntype: project\n---\n\n400 bar\n",
+        encoding="utf-8",
+    )
+
+    await remember.ainvoke({"content": "350 bar", "title": "Trykk på Åre", "replace": True})
+
+    assert list_memory_notes(memory_dir) == [old]
+    assert "350 bar" in old.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        ("Trykk på Åre", "Trykk på øre"),
+        ("压力单位", "渗透率单位"),
+        (
+            "Convergence settings for the SPE10 layer 85 model with CPR",
+            "Convergence settings for the SPE10 layer 85 model with ILU0",
+        ),
+    ],
+)
+async def test_different_titles_are_different_notes(tmp_path: Path, titles) -> None:
     memory_dir = tmp_path / "memory"
     remember = make_remember_tool(memory_dir)
 
-    await remember.ainvoke({"content": "first version", "title": "Quirk X"})
-    await remember.ainvoke({"content": "second version", "title": "Quirk X"})
+    for title in titles:
+        await remember.ainvoke({"content": f"about {title}", "title": title})
 
-    note_text = (memory_dir / "quirk-x.md").read_text(encoding="utf-8")
-    assert "second version" in note_text
-    assert "first version" not in note_text
-
+    notes = [path.read_text(encoding="utf-8") for path in list_memory_notes(memory_dir)]
     index = (memory_dir / MEMORY_INDEX_FILENAME).read_text(encoding="utf-8")
-    assert index.count("(file: `quirk-x.md`)") == 1
+    for title in titles:
+        assert sum(f"about {title}\n" in note for note in notes) == 1
+        assert f"- `{title}` " in index
 
 
 async def test_remember_never_writes_over_the_index(tmp_path: Path) -> None:
