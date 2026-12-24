@@ -215,8 +215,8 @@ jobs:
     name: sysimage (jutuldarcy)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # A cold-cache build runs well over an hour before it has done anything wrong.
-    timeout-minutes: 240
+    # A normal run takes 60 to 90 minutes.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -249,23 +249,29 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ws"
           uv run makker plugins add jutuldarcy --workspace "$RUNNER_TEMP/ws"
 
-      # PackageCompiler links a multi-GB image in one process, and 16 GB is not
-      # reliably enough: out of memory, the runner dies rather than the step, and
-      # the job ends as "The operation was canceled" with nothing to go on.
+      # PackageCompiler writes the image from one process, which needs more than the
+      # runner's 16 GB (a Mac build held 26 GB), so every build swaps.
       - name: Add swap
         run: |
-          sudo fallocate -l 16G /swapfile-ci
+          sudo fallocate -l 24G /swapfile-ci
           sudo chmod 600 /swapfile-ci
           sudo mkswap /swapfile-ci
           sudo swapon /swapfile-ci
           free -h
 
-      # `time -v` reports peak RSS across the process tree, so the log says how
-      # close the build came; the free disk is worth having for the same reason.
+      # Capped below the runner's memory. A build that takes all of it can starve the
+      # runner's agent, and GitHub then loses the machine and the whole log. Capped,
+      # it is the build that swaps, or dies, and the line a minute shows how close
+      # it came. Stopped after two hours, so that the next step still runs.
       - name: Build the system image
         run: |
-          df -h /
-          /usr/bin/time -v xvfb-run -a uv run makker sysimage build --workspace "$RUNNER_TEMP/ws"
+          while sleep 60; do
+            echo "$(date -u +%T) $(free -m | awk '/^Mem/{m=$7} /^Swap/{s=$3} END{print "memory available " m " MB, swap used " s " MB"}'), disk free $(df -h --output=avail / | tail -1 | tr -d ' ')"
+          done &
+          trap "kill $!" EXIT
+          sudo -E systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=13G -p RuntimeMaxSec=2h env "PATH=$PATH" \
+            /usr/bin/time -v xvfb-run -a uv run makker sysimage build --workspace "$RUNNER_TEMP/ws"
           uv run makker sysimage status --workspace "$RUNNER_TEMP/ws"
 
       # The kernel is the only place an out-of-memory kill is recorded.
