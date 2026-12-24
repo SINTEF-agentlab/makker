@@ -48,7 +48,9 @@ kinds of part:
 
 Events come in the order things happen. Calls made together run together, and each
 one's end is shown when it ends. A turn that is stopped, or whose front end fails,
-closes the stream first, so no tool is left running.
+closes the stream first, so no tool is left running. The results of the calls that
+had finished by then stay in the conversation, and the model is told at the next
+message that the others did not complete.
 
 ## Messages sent during a turn
 

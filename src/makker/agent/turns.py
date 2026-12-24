@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -238,6 +238,20 @@ class TurnRunner:
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": content, "note": True})
 
+    async def _keep_finished_calls(self) -> None:
+        """Keep the results of the calls that had finished when a turn was cut short.
+
+        Calls made together are one step of the graph, and new input drops what an
+        open step has done. An update as ``END`` closes the step with the results it
+        has. The other calls are answered when the next turn starts
+        (``PatchToolCallsMiddleware``).
+        """
+        # Whatever fails here must not hide what ended the turn.
+        with suppress(Exception):
+            snapshot = await self._agent.aget_state(self._config)
+            if any(task.result for task in snapshot.tasks):
+                await self._agent.aupdate_state(self._config, None, as_node=END)
+
     async def _run(
         self,
         stream_input: dict[str, Any] | Command,
@@ -252,12 +266,16 @@ class TurnRunner:
             stream_mode=["messages", "custom", "values"],
             version="v2",
         )
-        # Closed on the way out: a front end's callback that raises would otherwise
-        # leave the graph, and the tool it is in, running on its own.
-        async with aclosing(stream):
-            async for part in stream:
-                for event in reader.read(part):
-                    await notes.relay(event)
+        try:
+            # Closed on the way out: a front end's callback that raises would otherwise
+            # leave the graph, and the tool it is in, running on its own.
+            async with aclosing(stream):
+                async for part in stream:
+                    for event in reader.read(part):
+                        await notes.relay(event)
+        except BaseException:
+            await self._keep_finished_calls()
+            raise
         await notes.surface()
 
         interrupts = _dedup_interrupts(reader.interrupts)

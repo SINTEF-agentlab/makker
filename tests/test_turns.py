@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
-from langchain_core.tools import tool
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 
 from makker.agent.tool_events import ToolEvents
 from makker.agent.tools import live_output_writer
@@ -287,6 +287,71 @@ async def test_a_turn_that_is_cut_short_leaves_no_tool_running(tmp_path: Path, e
     with pytest.raises(asyncio.CancelledError if ending == "cancelled" else RuntimeError):
         await turn
     assert ran == ["started", "stopped"]
+
+
+async def test_a_stopped_turn_keeps_the_calls_that_had_finished(tmp_path: Path) -> None:
+    """The next turn reads their results, whatever a tool returns, and hears that
+    the call it stopped did not complete."""
+    from makker.agent.builder import build_agent
+    from makker.lab.fakes import FakeJulia
+    from makker.plugins.base import Plugin
+    from makker.session import Session
+
+    picture = [
+        {"type": "text", "text": "a plot"},
+        {"type": "image", "base64": "iVBORw0KGgo=", "mime_type": "image/png"},
+    ]
+    todos = [{"content": "compare", "status": "pending"}]
+
+    @tool
+    async def endless() -> str:
+        """Run until stopped."""
+        await asyncio.sleep(30)
+        return ""
+
+    @tool
+    async def draw() -> list[dict[str, str]]:
+        """Return a picture."""
+        return picture
+
+    @tool
+    async def plan(tool_call_id: Annotated[str, InjectedToolCallId]) -> Command:
+        """Change the state besides replying."""
+        reply = ToolMessage("planned", tool_call_id=tool_call_id)
+        return Command(update={"todos": todos, "messages": [reply]})
+
+    tools = [endless, draw, plan]
+    calls = [{"id": t.name, "name": t.name, "args": {}} for t in tools]
+    script = [AIMessage(content="", tool_calls=calls), scripted_final("done")]
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    try:
+        agent, _ = build_agent(
+            session,
+            model=make_scripted_model(script),
+            checkpointer=InMemorySaver(),
+            approval_mode="auto",
+            plugins=[Plugin(name="p", tools=tuple(lambda _session, t=t: t for t in tools))],
+        )
+        runner = TurnRunner(agent, thread_id="t", trace=session.trace)
+        turn = asyncio.create_task(runner.run_prompt("go"))
+        async with asyncio.timeout(20):
+            while sum(isinstance(m, ToolMessage) for m in await runner.messages()) < 2:
+                await asyncio.sleep(0.01)
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        await runner.add_user_action("a job ended")
+        messages = (await runner.run_prompt("again")).messages
+        state = await agent.aget_state({"configurable": {"thread_id": "t"}})
+    finally:
+        session.finalize()
+
+    assert [m.type for m in messages] == ["human", "ai", *["tool"] * 3, "human", "human", "ai"]
+    results = {m.tool_call_id: m for m in messages if isinstance(m, ToolMessage)}
+    assert "did not complete" in results["endless"].text
+    assert results["draw"].content == picture
+    assert results["plan"].content == "planned"
+    assert state.values["todos"] == todos
 
 
 async def test_a_tool_paused_by_an_interrupt_ends_when_the_turn_resumes(tmp_path: Path) -> None:
