@@ -67,13 +67,18 @@ kept with a session; each launch starts from its `--approval-mode`.
 ## What approval is not
 
 Approval is a review checkpoint for visible side effects, not a security
-boundary. Two honest limits:
+boundary. Three honest limits:
 
 - The REPL tools (`run_julia`, `run_python`, `plot_julia`) are not gated.
   Running code is the agent's core job (a simulation can read and write
   files and use the network like any program), so gating it would mean
   approving every working step. The design trusts the REPLs the way it
   trusts the user's own.
+- `remember` and `write_report` write files without asking. `remember` saves
+  or updates a note in the project's [memory](memory.md), which later sessions
+  read, and writes nowhere else. `write_report` writes the session's report,
+  inside the workspace or in the session's own folder, and replaces no file it
+  did not write.
 - Approval inspects intent, not effect. You approve the command the agent
   *says* it will run. A reviewer skimming `execute` arguments is the
   protection, and that protection is only as good as the attention given.
