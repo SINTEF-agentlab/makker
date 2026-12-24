@@ -679,14 +679,14 @@ async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path
 async def test_the_next_turn_is_told_of_jobs_that_ended_meanwhile(jobs: Jobs) -> None:
 
     from makker.agent.turns import TurnRunner
-    from makker.lab.fakes import ScriptedV3Agent, v3_values_event
+    from makker.lab.fakes import ScriptedAgent, values_part
 
     assert jobs.news_note() is None
     job = await _ended(jobs, jobs.start(_py("print('x')"), title="a run").id)
     untold = await _ended(jobs, jobs.start(_py("import sys; sys.exit(2)")).id)
     jobs.seen(jobs.get(job.id))  # the agent waited for this one itself
 
-    agent = ScriptedV3Agent([v3_values_event([])])
+    agent = ScriptedAgent([values_part([])])
     told: list[str] = []
 
     async def aupdate_state(config: dict, update: dict) -> None:

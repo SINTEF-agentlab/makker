@@ -206,10 +206,8 @@ class _AssistantStream:
             if block is None:
                 block = ReasoningBlock(verbose=verbose)
                 self.reasoning = block
-                # Reasoning belongs above the answer it precedes. Text and
-                # reasoning are drained concurrently, so a stray text delta can
-                # mount the prose block first; anchor the reasoning above it
-                # rather than letting arrival order decide.
+                # A model can begin its answer and think after that. The answer
+                # stays one block, so the thought goes above it.
                 before = self.prose if self.prose is not None and self.prose.is_mounted else None
                 group = await group_for(before)
                 await group.add(block)
@@ -1647,9 +1645,8 @@ class TUIApp(App[None]):
         tool_call_id: str | None = None,
     ) -> ToolBlock:
         block = self._new_tool_block(name, args, tool_call_id=tool_call_id)
-        # Listed before awaiting the mount so concurrent emitters (e.g. the
-        # ``requested`` event from the message stream racing the ``started``
-        # event from the tool-call projection) see the block and dedupe.
+        # Listed before awaiting the mount, so whatever looks for the call's block
+        # meanwhile finds this one.
         self._tool_blocks.append(block)
         group = await self._step_group()
         await group.add(block)

@@ -33,18 +33,9 @@ from makker.session import Session
 from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, ATTEMPT, artifact_payload
 
-# langgraph exposes the active tool call's output-delta writer only through this
-# ContextVar. Reading it directly keeps the tool's plain ``code: str`` signature (a
-# ``ToolRuntime`` parameter would break standalone tool calls in tests). Guarded so
-# a langgraph internals change just disables streaming.
-try:  # pragma: no cover - import guard
-    from langgraph.pregel._tools import _tool_call_writer
-except Exception:  # pragma: no cover - langgraph internals moved
-    _tool_call_writer = None  # type: ignore[assignment]
-
-
-# A front end that runs the tools outside a langgraph graph (the MCP server) sets
-# this around a call to receive the same live output the graph would stream.
+# Where the tool call in progress sends its live output. Set around each call by
+# whoever runs it: the agent's ``ToolEvents``, or the MCP server, which runs the
+# tools outside a graph.
 tool_output_writer: ContextVar[Callable[[str], None] | None] = ContextVar(
     "tool_output_writer", default=None
 )
@@ -53,13 +44,9 @@ tool_output_writer: ContextVar[Callable[[str], None] | None] = ContextVar(
 def live_output_writer() -> Callable[[str], None] | None:
     """Where the tool call in progress streams its live output; None when nobody does.
 
-    Read in the tool's own context, where the caller set the ContextVar
-    (``tool_output_writer``, else langgraph's), and valid from any task after.
+    Read in the tool's own context, and valid from any task after.
     """
-    writer = tool_output_writer.get()
-    if writer is None and _tool_call_writer is not None:
-        writer = _tool_call_writer.get()
-    return writer
+    return tool_output_writer.get()
 
 
 def _on_chunk(write: Callable[[str], None]) -> OnChunk:

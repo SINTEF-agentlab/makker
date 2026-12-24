@@ -173,7 +173,7 @@ class TraceRecorder(AgentMiddleware):
 
         # Tools that update state (write_todos, the task subagent, read_file on
         # media) return a Command whose update carries the call's ToolMessage.
-        message = result if isinstance(result, ToolMessage) else _command_tool_message(result, call)
+        message = result if isinstance(result, ToolMessage) else command_tool_message(result, call)
         if message is not None:
             self._trace.append(
                 TOOL_RESULT,
@@ -194,7 +194,7 @@ def _traced_cutoff(trace: TraceLog) -> int:
     return max((c for c in cutoffs if isinstance(c, int)), default=0)
 
 
-def _command_tool_message(result: Any, call: dict[str, Any]) -> ToolMessage | None:
+def command_tool_message(result: Any, call: dict[str, Any]) -> ToolMessage | None:
     """The ToolMessage answering ``call`` in a Command's update, if it has one."""
 
     update = result.update if isinstance(result, Command) else None

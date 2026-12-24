@@ -1,4 +1,4 @@
-"""Renders the TUI against scripted v3-event stub agents."""
+"""Renders the TUI against scripted stub agents."""
 
 from __future__ import annotations
 
@@ -22,13 +22,13 @@ from makker.interfaces.tui.widgets import (
     WelcomeBlock,
 )
 from makker.lab.fakes import (
-    ScriptedV3Agent,
+    ScriptedAgent,
     interrupt_agent,
+    message_part,
     streaming_agent,
-    tool_call_events,
-    v3_message_event,
-    v3_tool_event,
-    v3_values_event,
+    tool_call_parts,
+    tool_part,
+    values_part,
 )
 from makker.session import Session
 from makker.trace.schema import NO_REPLY_NOTE
@@ -57,9 +57,9 @@ def _async_return(value):
     return _fn
 
 
-def _stub_agent() -> ScriptedV3Agent:
-    return ScriptedV3Agent(
-        tool_call_events(
+def _stub_agent() -> ScriptedAgent:
+    return ScriptedAgent(
+        tool_call_parts(
             tool_name=_TRICKY_TOOL_NAME,
             tool_call_id=_TRICKY_TOOL_ID,
             args=_TRICKY_ARGS,
@@ -69,11 +69,11 @@ def _stub_agent() -> ScriptedV3Agent:
     )
 
 
-def _long_tool_agent() -> ScriptedV3Agent:
+def _long_tool_agent() -> ScriptedAgent:
     # Must exceed the run_julia preview budget (see tool_display.is_expandable).
     long_output = "\n".join(f"line {index}" for index in range(60))
-    return ScriptedV3Agent(
-        tool_call_events(
+    return ScriptedAgent(
+        tool_call_parts(
             tool_name="run_julia",
             tool_call_id="call_long_1",
             args={"code": "println(1)"},
@@ -83,46 +83,21 @@ def _long_tool_agent() -> ScriptedV3Agent:
     )
 
 
-def _julia_delta_agent() -> ScriptedV3Agent:
+def _julia_delta_agent() -> ScriptedAgent:
     human = HumanMessage(content="run")
     final = AIMessage(content="Done.")
-    return ScriptedV3Agent(
+    return ScriptedAgent(
         [
-            v3_tool_event(
-                {
-                    "event": "tool-started",
-                    "tool_call_id": "call_delta_1",
-                    "tool_name": "run_julia",
-                    "input": {"code": "run()"},
-                }
-            ),
-            v3_tool_event(
-                {
-                    "event": "tool-output-delta",
-                    "tool_call_id": "call_delta_1",
-                    "delta": "progress\n",
-                }
-            ),
-            v3_tool_event(
-                {
-                    "event": "tool-output-delta",
-                    "tool_call_id": "call_delta_1",
-                    "delta": "→ 42\n",
-                }
-            ),
-            v3_tool_event(
-                {
-                    "event": "tool-finished",
-                    "tool_call_id": "call_delta_1",
-                    "output": "progress\n→ 42\n",
-                }
-            ),
-            v3_values_event([human, final]),
+            tool_part("started", "run_julia", "call_delta_1", {"code": "run()"}),
+            tool_part("delta", "run_julia", "call_delta_1", content="progress\n"),
+            tool_part("delta", "run_julia", "call_delta_1", content="→ 42\n"),
+            tool_part("finished", "run_julia", "call_delta_1", content="progress\n→ 42\n"),
+            values_part([human, final]),
         ]
     )
 
 
-def _long_message_agent() -> ScriptedV3Agent:
+def _long_message_agent() -> ScriptedAgent:
     human = HumanMessage(content="hello")
     final = AIMessage(
         content=(
@@ -131,11 +106,10 @@ def _long_message_agent() -> ScriptedV3Agent:
             "instead of a single lumped connection."
         )
     )
-    return ScriptedV3Agent(
+    return ScriptedAgent(
         [
-            v3_message_event(human),
-            v3_message_event(final),
-            v3_values_event([human, final]),
+            message_part(final),
+            values_part([human, final]),
         ]
     )
 
@@ -401,9 +375,7 @@ async def test_tui_reflows_wrapped_blocks_after_terminal_resize(session: Session
 async def test_empty_answer_shows_a_note(session: Session) -> None:
     human = HumanMessage(content="say nothing")
     empty = AIMessage(content="")
-    agent = ScriptedV3Agent(
-        [v3_message_event(human), v3_message_event(empty), v3_values_event([human, empty])]
-    )
+    agent = ScriptedAgent([message_part(empty), values_part([human, empty])])
     app = TUIApp(agent=agent, session=session)
     async with app.run_test() as pilot:
         await submit_prompt(pilot, "say nothing")
@@ -675,7 +647,7 @@ async def test_tui_completes_slash_commands_with_tab(session: Session) -> None:
         assert prompt.value == "/transcript"
 
 
-async def test_tui_renders_reasoning_from_v3_event_stream(session: Session) -> None:
+async def test_tui_renders_reasoning_from_the_stream(session: Session) -> None:
     from makker.lab.fakes import reasoning_agent
 
     app = TUIApp(agent=reasoning_agent(), session=session)
@@ -696,8 +668,7 @@ async def test_tui_renders_reasoning_from_v3_event_stream(session: Session) -> N
         assert len(assistant_blocks) == 1
         assert assistant_blocks[0]._content == "Answer ready"
 
-        # Reasoning must render above the answer it precedes, regardless of the
-        # order the concurrently-drained text/reasoning projections arrive in.
+        # Reasoning must render above the answer it precedes.
         log = list(app.query_one("#log").children)
         (group,) = [child for child in log if isinstance(child, StepGroup)]
         assert log.index(group) < log.index(assistant_blocks[0])
@@ -1465,13 +1436,13 @@ async def test_resumed_session_replays_history(tmp_path: Path, fake_julia, fake_
     resumed.finalize()
 
 
-def _usage_agent() -> ScriptedV3Agent:
+def _usage_agent() -> ScriptedAgent:
     human = HumanMessage(content="hello")
     final = AIMessage(
         content="Done.",
         usage_metadata={"input_tokens": 30_000, "output_tokens": 2_000, "total_tokens": 32_000},
     )
-    return ScriptedV3Agent([v3_message_event(final), v3_values_event([human, final])])
+    return ScriptedAgent([message_part(final), values_part([human, final])])
 
 
 def _record_model(session: Session, window: int) -> None:
@@ -1640,21 +1611,21 @@ async def test_typed_reply_marks_tool_block_rejected(session: Session) -> None:
         },
     )
 
-    def _events(stream_input):
+    def _parts(stream_input):
         if hasattr(stream_input, "resume"):
             final = AIMessage(content="answered")
-            return [v3_message_event(final), v3_values_event([final])]
+            return [message_part(final), values_part([final])]
         human = HumanMessage(content="approval please")
         request = AIMessage(
             content="",
             tool_calls=[{"id": "call_resp_1", "name": "execute", "args": {"command": "ls"}}],
         )
         return [
-            v3_message_event(request),
-            v3_values_event([human, request], interrupts=[interrupt]),
+            message_part(request),
+            values_part([human, request], interrupts=[interrupt]),
         ]
 
-    app = TUIApp(agent=ScriptedV3Agent(_events), session=session)
+    app = TUIApp(agent=ScriptedAgent(_parts), session=session)
     async with app.run_test() as pilot:
         await submit_prompt(pilot, "approve")
         blocks = list(app.query(ToolBlock))
@@ -1965,18 +1936,19 @@ def test_the_welcome_names_what_the_session_works_with_but_not_makker_twice() ->
     assert _render_welcome_message(label="Makker").startswith("**Makker** is ready.\n")
 
 
-class _WaitingAgent(ScriptedV3Agent):
+class _WaitingAgent(ScriptedAgent):
     """An agent whose turns each run until ``end`` lets them, one at a time."""
 
     def __init__(self) -> None:
-        super().__init__([v3_message_event(AIMessage("ok")), v3_values_event([AIMessage("ok")])])
+        super().__init__([message_part(AIMessage("ok")), values_part([AIMessage("ok")])])
         self.end = asyncio.Semaphore(0)
 
-    async def astream_events(self, stream_input, **kwargs):
+    async def astream(self, stream_input, *args, **kwargs):
         self.inputs.append(stream_input)
         await self.end.acquire()
         self.inputs.pop()  # the base class records it again
-        return await super().astream_events(stream_input, **kwargs)
+        async for part in super().astream(stream_input, *args, **kwargs):
+            yield part
 
     @property
     def prompts(self) -> list[str]:

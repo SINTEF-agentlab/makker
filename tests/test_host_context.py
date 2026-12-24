@@ -22,7 +22,7 @@ from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
 from makker.lab.fakes import (
     FakeJulia,
-    ScriptedV3Agent,
+    ScriptedAgent,
     echo_agent,
     interrupt_agent,
 )
@@ -425,14 +425,15 @@ def test_ws_selection_change_during_a_turn_waits_for_the_turn_to_settle(tmp_path
     # Rebuilding the agent swaps the turn runner, so a change that arrives mid-turn
     # is held: the turn the user is watching finishes against the objects it
     # started on. The notice therefore lands *after* turn_end, not before it.
-    class _SlowAgent(ScriptedV3Agent):
-        async def astream_events(self, stream_input, **kwargs):
+    class _SlowAgent(ScriptedAgent):
+        async def astream(self, stream_input, *args, **kwargs):
             await asyncio.sleep(0.3)
-            return await super().astream_events(stream_input, **kwargs)
+            async for part in super().astream(stream_input, *args, **kwargs):
+                yield part
 
-    def _slow_agent() -> ScriptedV3Agent:
+    def _slow_agent() -> ScriptedAgent:
         agent = echo_agent()
-        return _SlowAgent(agent._events)
+        return _SlowAgent(agent._parts)
 
     manager = _manager(tmp_path, _slow_agent)
     with TestClient(create_app(manager)) as client:

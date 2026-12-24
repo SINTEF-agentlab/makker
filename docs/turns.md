@@ -22,26 +22,33 @@ duties (report transcript refresh) when the turn settles.
 
 ```
 run_prompt(prompt)
-  └─ agent.astream_events(...)        the deepagents/langgraph loop
+  └─ agent.astream(...)               the deepagents/langgraph loop
        ├─ model call ── tool calls ── tool results ── model call ── ...
        └─ final assistant message (or an approval interrupt)
   returns TurnRunResult(messages, interrupts)
 ```
 
-The runner consumes deepagents' typed projection streams:
+The runner reads the graph's stream as one ordered sequence and turns each part
+into the `Turn*` events the front ends render. They know only those events, so
+langgraph's stream is a matter for one class, `_TurnReader`. It reads three
+kinds of part:
 
-- `run.messages` yields one message stream per graph node. Only the
-  `model` node's stream is the assistant's visible output (text and
-  reasoning deltas, forwarded to the UI as they arrive). Every other
-  node's stream (tool results, middleware) is drained but not rendered;
-  rendering them would paste raw tool output into the chat as if the
-  assistant had typed it.
-- `run.tool_calls` yields tool lifecycle events (started, output delta,
-  finished). This is how the live output of `run_julia` and `run_python`
-  reaches the front end while a long call runs: the kernel's output chunks
-  are forwarded as tool-output deltas.
-- Interrupts are collected at the end: if a gated tool paused the graph,
-  the result carries the pending requests instead of a final answer.
+- `messages`: what the graph's nodes write. Only the `model` node's messages are
+  the assistant's visible output (text and reasoning deltas, forwarded to the UI
+  as they arrive). Tool results and what middleware writes are not rendered here:
+  that would paste raw tool output into the chat as if the assistant had typed it.
+- `custom`: the tool calls as they run. The `ToolEvents` middleware
+  (`agent/tool_events.py`) puts each call's start, live output and end on the
+  stream. It sits around the trace recorder, so a front end hears the same result,
+  with the same status, that the trace holds. The live output of `run_julia` and
+  `run_python` reaches the front end this way while a long call runs.
+- `values`: the conversation after each step. The model's finished reply, with the
+  calls it asks for, is read from here, and so is an approval that paused the
+  graph: the result then carries the pending requests instead of a final answer.
+
+Events come in the order things happen. Calls made together run together, and each
+one's end is shown when it ends. A turn that is stopped, or whose front end fails,
+closes the stream first, so no tool is left running.
 
 ## Messages sent during a turn
 

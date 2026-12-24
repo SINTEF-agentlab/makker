@@ -18,15 +18,15 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage
 
 from makker.lab.fakes import (
-    ScriptedV3Agent,
+    ScriptedAgent,
     echo_agent,
     interrupt_agent,
+    message_part,
     reasoning_agent,
     streaming_agent,
-    tool_call_events,
-    v3_message_event,
-    v3_tool_event,
-    v3_values_event,
+    tool_call_parts,
+    tool_part,
+    values_part,
 )
 
 # A step is either a prompt to submit (str) or an async callable taking the pilot.
@@ -81,9 +81,9 @@ def get(name: str) -> Scenario:
 # ---- agent builders --------------------------------------------------------
 
 
-def _tool_agent(output: str, final: str = "Done.") -> ScriptedV3Agent:
-    return ScriptedV3Agent(
-        tool_call_events(
+def _tool_agent(output: str, final: str = "Done.") -> ScriptedAgent:
+    return ScriptedAgent(
+        tool_call_parts(
             tool_name="run_julia",
             tool_call_id="call_demo",
             args={"code": "[1, 2, 3] .+ 1"},
@@ -93,53 +93,42 @@ def _tool_agent(output: str, final: str = "Done.") -> ScriptedV3Agent:
     )
 
 
-def _tool_error_agent() -> ScriptedV3Agent:
+def _tool_error_agent() -> ScriptedAgent:
     human = HumanMessage(content="run a broken cell")
     ai = AIMessage(
         content="",
         tool_calls=[{"id": "call_err", "name": "run_julia", "args": {"code": "sqrt(-1)"}}],
     )
     final = AIMessage(content="That errored. `sqrt` of a negative needs a complex input.")
-    return ScriptedV3Agent(
+    return ScriptedAgent(
         [
-            v3_message_event(human),
-            v3_message_event(ai),
-            v3_tool_event(
-                {
-                    "event": "tool-started",
-                    "tool_call_id": "call_err",
-                    "tool_name": "run_julia",
-                    "input": {"code": "sqrt(-1)"},
-                }
+            message_part(ai),
+            values_part([human, ai]),
+            tool_part("started", "run_julia", "call_err", {"code": "sqrt(-1)"}),
+            tool_part(
+                "error",
+                "run_julia",
+                "call_err",
+                content="DomainError with -1.0:\nsqrt was called with a negative real argument.",
             ),
-            v3_tool_event(
-                {
-                    "event": "tool-error",
-                    "tool_call_id": "call_err",
-                    "message": (
-                        "DomainError with -1.0:\nsqrt was called with a negative real argument."
-                    ),
-                }
-            ),
-            v3_message_event(final),
-            v3_values_event([human, ai, final]),
+            message_part(final),
+            values_part([human, ai, final]),
         ]
     )
 
 
-def _empty_answer_agent() -> ScriptedV3Agent:
+def _empty_answer_agent() -> ScriptedAgent:
     """The model returns an empty final message: the UI must not show a blank card."""
 
-    def _events(stream_input):
+    def _parts(stream_input):
         human = HumanMessage(content=str(stream_input))
         final = AIMessage(content="")
         return [
-            v3_message_event(human),
-            v3_message_event(final),
-            v3_values_event([human, final]),
+            message_part(final),
+            values_part([human, final]),
         ]
 
-    return ScriptedV3Agent(_events)
+    return ScriptedAgent(_parts)
 
 
 async def _approve(pilot) -> None:

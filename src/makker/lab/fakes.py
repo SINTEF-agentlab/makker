@@ -1,14 +1,12 @@
-"""Shared test fakes: chat model, Julia session, plugin, v3 stream.
+"""Shared test fakes: chat model, Julia session, plugin, scripted agent.
 
 These let the test suite drive the real agent runtime (LangGraph + deepagents
 + middleware + tools) end-to-end without external dependencies on a provider
 API or a running Julia process.
 
-The ``v3_*_event`` helpers form a small script DSL; ``ScriptedV3Agent``
-parses a list of those events into the same typed-projection shape that
-``langgraph.stream.run_stream.AsyncGraphRunStream`` exposes (``.messages``,
-``.tool_calls``, ``.interrupts()``, ``.output()``) so the production
-``TurnRunner`` can consume scripted and real agents through one interface.
+``ScriptedAgent`` stands in for the whole agent where only what a turn shows
+matters: it replays parts of the graph's stream, made with ``message_part``,
+``tool_part`` and ``values_part``, to the real ``TurnRunner``.
 """
 
 from __future__ import annotations
@@ -33,6 +31,7 @@ from langchain_core.messages import (
 )
 from langgraph.types import Command
 
+from makker.agent.turns import TurnToolEvent
 from makker.julia.session import EvalResult
 from makker.kernel.kernel import KernelRestart, RestartCallback
 from makker.kernel.result import OutputChunk
@@ -102,37 +101,36 @@ class Interrupt:
 
 
 # ---------------------------------------------------------------------------
-# v3 event-stream script DSL. The helpers below produce small dicts; a
-# ``ScriptedV3Agent`` reads them and synthesizes typed projections.
+# Parts of the graph's stream, as ``astream(version="v2")`` yields them.
 
 
-def v3_message_event(payload: Any, *, node: str = "model") -> dict[str, Any]:
-    """A ``messages`` event carrying one BaseMessage or content-block dict."""
+def message_part(message: BaseMessage, *, node: str = "model") -> dict[str, Any]:
+    """A message, or a chunk of one, that a graph node wrote."""
 
-    return {"kind": "message", "payload": payload, "node": node}
-
-
-def v3_tool_event(payload: dict[str, Any]) -> dict[str, Any]:
-    """A ``tools`` event (``tool-started`` / ``tool-finished`` / ``tool-error``)."""
-
-    return {"kind": "tool", "payload": payload}
+    return {"type": "messages", "ns": (), "data": (message, {"langgraph_node": node})}
 
 
-def v3_values_event(
-    messages: list[BaseMessage],
-    *,
-    interrupts: Sequence[Any] = (),
+def tool_part(
+    event: str,
+    tool_name: str,
+    tool_call_id: str,
+    args: dict[str, Any] | None = None,
+    content: str = "",
 ) -> dict[str, Any]:
-    """A ``values`` event carrying full state and any interrupts."""
+    """What ``ToolEvents`` puts on the stream for a call that runs."""
 
-    return {
-        "kind": "values",
-        "messages": list(messages),
-        "interrupts": list(interrupts),
-    }
+    data = TurnToolEvent(event, tool_name, tool_call_id, args, content)
+    return {"type": "custom", "ns": (), "data": data}
 
 
-def tool_call_events(
+def values_part(messages: list[BaseMessage], *, interrupts: Sequence[Any] = ()) -> dict[str, Any]:
+    """The conversation so far, and any interrupts the run paused on."""
+
+    data = {"messages": list(messages)}
+    return {"type": "values", "ns": (), "data": data, "interrupts": tuple(interrupts)}
+
+
+def tool_call_parts(
     *,
     tool_name: str,
     tool_call_id: str,
@@ -141,7 +139,7 @@ def tool_call_events(
     final_text: str,
     final_message: AIMessage | None = None,
 ) -> list[dict[str, Any]]:
-    """Build v3 events for one tool call round-trip followed by a final message."""
+    """One tool call round-trip followed by a final message, as the graph streams it."""
 
     human = HumanMessage(content="hello")
     ai_with_tool = AIMessage(
@@ -151,377 +149,25 @@ def tool_call_events(
     tool_msg = ToolMessage(content=output, tool_call_id=tool_call_id, name=tool_name)
     final = final_message if final_message is not None else AIMessage(content=final_text)
     return [
-        v3_message_event(human),
-        v3_message_event(ai_with_tool),
-        v3_tool_event(
-            {
-                "event": "tool-started",
-                "tool_call_id": tool_call_id,
-                "tool_name": tool_name,
-                "input": args,
-            }
-        ),
-        v3_tool_event({"event": "tool-finished", "tool_call_id": tool_call_id, "output": output}),
-        v3_message_event(tool_msg),
-        v3_message_event(final),
-        v3_values_event([human, ai_with_tool, tool_msg, final]),
+        message_part(ai_with_tool),
+        values_part([human, ai_with_tool]),
+        tool_part("started", tool_name, tool_call_id, args),
+        tool_part("finished", tool_name, tool_call_id, content=output),
+        message_part(tool_msg, node="tools"),
+        values_part([human, ai_with_tool, tool_msg]),
+        message_part(final),
+        values_part([human, ai_with_tool, tool_msg, final]),
     ]
 
 
-# ---------------------------------------------------------------------------
-# Typed-projection mocks.
-
-
-class _AsyncDeltaIter:
-    """Awaitable+async-iterable view over a list of deltas.
-
-    Iterating yields deltas in order; awaiting joins them. Mirrors the
-    pattern of langchain's ``AsyncTextProjection``.
-    """
-
-    def __init__(self, items: list[Any], *, join: bool = False) -> None:
-        self._items = items
-        self._join = join
-
-    def __aiter__(self):
-        async def it():
-            for item in self._items:
-                yield item
-
-        return it()
-
-    def __await__(self):
-        async def _result():
-            if self._join:
-                return "".join(self._items)
-            return list(self._items)
-
-        return _result().__await__()
-
-
-class FakeMessageStream:
-    """Per-message typed-projection mock (text/reasoning/tool_calls/output).
-
-    ``node`` mirrors ``langgraph_node`` on the real ``ChatModelStream``: the
-    model node (``"model"``) carries the assistant's visible turn, while a
-    middleware node can write a whole message of its own. The turn runner
-    renders the model node's streams only.
-    """
+class ScriptedAgent:
+    """Stub agent whose ``astream`` replays scripted parts."""
 
     def __init__(
         self,
-        *,
-        text_deltas: list[str],
-        reasoning_deltas: list[str],
-        tool_call_chunks: list[dict[str, Any]],
-        tool_calls_final: list[dict[str, Any]],
-        output: AIMessage | AIMessageChunk,
-        node: str = "model",
+        parts: Iterable[dict[str, Any]] | Callable[[Any], Iterable[dict[str, Any]]],
     ) -> None:
-        self.text = _AsyncDeltaIter(text_deltas, join=True)
-        self.reasoning = _AsyncDeltaIter(reasoning_deltas, join=True)
-        self.tool_calls = _AsyncToolCallChunks(tool_call_chunks, tool_calls_final)
-        self.node = node
-        self._output = output
-
-    def __await__(self):
-        async def _resolve():
-            return self._output
-
-        return _resolve().__await__()
-
-    @property
-    def output(self):
-        # Mirror the live API: `await stream.output` returns the AIMessage.
-        return _AwaitableValue(self._output)
-
-
-class _AsyncToolCallChunks:
-    """Iterable for chunk deltas + awaitable for finalized tool calls."""
-
-    def __init__(self, chunks: list[dict[str, Any]], final: list[dict[str, Any]]) -> None:
-        self._chunks = chunks
-        self._final = final
-
-    def __aiter__(self):
-        async def it():
-            for chunk in self._chunks:
-                yield chunk
-
-        return it()
-
-    def __await__(self):
-        async def _result():
-            return list(self._final)
-
-        return _result().__await__()
-
-
-class _AwaitableValue:
-    def __init__(self, value: Any) -> None:
-        self._value = value
-
-    def __await__(self):
-        async def _resolve():
-            return self._value
-
-        return _resolve().__await__()
-
-
-class FakeToolCallStream:
-    """Per-tool typed-projection mock.
-
-    Like the real stream it is yielded when the tool starts: ``output``,
-    ``error`` and ``completed`` are set once ``output_deltas`` is drained.
-    """
-
-    def __init__(self, *, tool_call_id: str | None, tool_name: str, input: Any) -> None:
-        self.tool_call_id = tool_call_id
-        self.tool_name = tool_name
-        self.input = input
-        self.output: Any = None
-        self.error: str | None = None
-        self.completed = False
-        self.deltas: list[Any] = []
-        self.result: tuple[Any, str | None] | None = None  # (output, error) once it ends
-
-    @property
-    def output_deltas(self):
-        async def deltas():
-            for delta in self.deltas:
-                yield delta
-            if self.result is not None:
-                self.output, self.error = self.result
-                self.completed = True
-
-        return deltas()
-
-
-class FakeTypedRun:
-    """Mock ``AsyncGraphRunStream`` with the projections TurnRunner consumes."""
-
-    def __init__(
-        self,
-        *,
-        messages: list[FakeMessageStream],
-        tool_calls: list[FakeToolCallStream],
-        interrupts: list[Any],
-        output: dict[str, Any],
-    ) -> None:
-        self._messages = messages
-        self._tool_calls = tool_calls
-        self._interrupts = interrupts
-        self._output = output
-
-    @property
-    def messages(self):
-        items = self._messages
-
-        class _Iter:
-            def __aiter__(self):
-                async def it():
-                    for m in items:
-                        yield m
-
-                return it()
-
-        return _Iter()
-
-    @property
-    def tool_calls(self):
-        items = self._tool_calls
-
-        class _Iter:
-            def __aiter__(self):
-                async def it():
-                    for c in items:
-                        yield c
-
-                return it()
-
-        return _Iter()
-
-    async def interrupts(self) -> list[Any]:
-        return list(self._interrupts)
-
-    async def output(self) -> dict[str, Any]:
-        return dict(self._output)
-
-
-def _build_typed_run(events: Iterable[dict[str, Any]]) -> FakeTypedRun:
-    """Translate the v3 event script DSL into a typed-projection mock."""
-
-    messages: list[FakeMessageStream] = []
-    tool_calls: list[FakeToolCallStream] = []
-    interrupts: list[Any] = []
-    seen_interrupt_ids: set[str] = set()
-    final_messages: list[BaseMessage] = []
-    started: dict[str, FakeToolCallStream] = {}
-
-    # Active "open" message under construction (for content-block streams
-    # that arrive across multiple events).
-    open_text: list[str] = []
-    open_reasoning: list[str] = []
-    open_tool_chunks: list[dict[str, Any]] = []
-    has_open = False
-
-    def _flush_open() -> None:
-        nonlocal has_open, open_text, open_reasoning, open_tool_chunks
-        if not has_open:
-            return
-        joined = "".join(open_text)
-        final = AIMessageChunk(content=joined, chunk_position="last")
-        finalized_calls = [chunk for chunk in open_tool_chunks if chunk.get("name")]
-        messages.append(
-            FakeMessageStream(
-                text_deltas=list(open_text),
-                reasoning_deltas=list(open_reasoning),
-                tool_call_chunks=list(open_tool_chunks),
-                tool_calls_final=finalized_calls,
-                output=final,
-            )
-        )
-        open_text = []
-        open_reasoning = []
-        open_tool_chunks = []
-        has_open = False
-
-    for event in events:
-        kind = event.get("kind")
-
-        if kind == "message":
-            payload = event.get("payload")
-
-            # ``run.messages`` carries model output only: langgraph keeps tool
-            # results to the tool projection and the state.
-            if isinstance(payload, HumanMessage | ToolMessage):
-                _flush_open()
-                continue
-
-            if isinstance(payload, AIMessageChunk):
-                # Coalesce consecutive chunks into one streamed message; the
-                # ``chunk_position="last"`` marker (or the next non-chunk
-                # event) closes the stream.
-                content = payload.content if isinstance(payload.content, str) else ""
-                if content:
-                    open_text.append(content)
-                for call in payload.tool_calls or []:
-                    open_tool_chunks.append(
-                        {
-                            "id": call.get("id"),
-                            "name": call.get("name"),
-                            "args": call.get("args") or {},
-                        }
-                    )
-                has_open = True
-                if getattr(payload, "chunk_position", None) == "last":
-                    _flush_open()
-                continue
-
-            if isinstance(payload, AIMessage):
-                # A complete pre-built message: emit it as a single-delta stream.
-                _flush_open()
-                content = payload.content if isinstance(payload.content, str) else ""
-                tool_call_chunks: list[dict[str, Any]] = []
-                tool_calls_final: list[dict[str, Any]] = []
-                for call in payload.tool_calls or []:
-                    chunk = {
-                        "id": call.get("id"),
-                        "name": call.get("name"),
-                        "args": call.get("args") or {},
-                    }
-                    tool_call_chunks.append(chunk)
-                    tool_calls_final.append(chunk)
-                messages.append(
-                    FakeMessageStream(
-                        text_deltas=[content] if content else [],
-                        reasoning_deltas=[],
-                        tool_call_chunks=tool_call_chunks,
-                        tool_calls_final=tool_calls_final,
-                        output=payload,
-                        node=event.get("node", "model"),
-                    )
-                )
-                continue
-
-            if isinstance(payload, dict):
-                event_type = payload.get("event")
-                if event_type == "content-block-delta":
-                    delta = payload.get("delta") or {}
-                    dtype = delta.get("type")
-                    if dtype == "text-delta":
-                        open_text.append(str(delta.get("text", "")))
-                        has_open = True
-                    elif dtype == "reasoning-delta":
-                        open_reasoning.append(str(delta.get("reasoning", "")))
-                        has_open = True
-                elif event_type == "content-block-finish":
-                    block = payload.get("content") or {}
-                    if block.get("type") in {"tool_call", "server_tool_call"}:
-                        args = block.get("args")
-                        if not isinstance(args, dict):
-                            args = {"value": args} if args is not None else {}
-                        chunk = {
-                            "id": block.get("id"),
-                            "name": block.get("name"),
-                            "args": args,
-                        }
-                        open_tool_chunks.append(chunk)
-                        has_open = True
-                elif event_type == "message-finish":
-                    _flush_open()
-                continue
-
-        elif kind == "tool":
-            payload = event.get("payload") or {}
-            tool_event = payload.get("event")
-            tool_id = payload.get("tool_call_id")
-            call = started.get(tool_id)
-            if call is None:
-                call = FakeToolCallStream(
-                    tool_call_id=tool_id,
-                    tool_name=payload.get("tool_name") or "tool",
-                    input=payload.get("input"),
-                )
-                started[tool_id] = call
-                tool_calls.append(call)
-            if tool_event == "tool-output-delta" and payload.get("delta") is not None:
-                call.deltas.append(payload["delta"])
-            elif tool_event == "tool-finished":
-                call.result = (payload.get("output"), None)
-            elif tool_event == "tool-error":
-                call.result = (None, str(payload.get("message") or "tool error"))
-
-        elif kind == "values":
-            final_messages = list(event.get("messages") or [])
-            for itp in event.get("interrupts") or ():
-                itp_id = str(getattr(itp, "id", "") or "")
-                if itp_id and itp_id not in seen_interrupt_ids:
-                    seen_interrupt_ids.add(itp_id)
-                    interrupts.append(itp)
-
-    _flush_open()
-    # Like langgraph's tool-call transformer: a call still open at the end (a
-    # tool paused by an interrupt) is closed with neither output nor error.
-    for call in started.values():
-        if call.result is None:
-            call.result = (None, None)
-    return FakeTypedRun(
-        messages=messages,
-        tool_calls=tool_calls,
-        interrupts=interrupts,
-        output={"messages": final_messages},
-    )
-
-
-class ScriptedV3Agent:
-    """Stub agent whose ``astream_events`` returns a typed-projection mock."""
-
-    def __init__(
-        self,
-        events: Iterable[dict[str, Any]] | Callable[[Any], Iterable[dict[str, Any]]],
-    ) -> None:
-        self._events = events
+        self._parts = parts
         self.inputs: list[Any] = []
         # Interrupts left pending in the (mock) graph state, for aget_state: a prompt
         # that interrupts records them, a resume clears them. Lets a test exercise the
@@ -532,23 +178,19 @@ class ScriptedV3Agent:
     def resume_inputs(self) -> list[Command]:
         return [inp for inp in self.inputs if isinstance(inp, Command)]
 
-    async def astream_events(self, stream_input, **_kwargs):
+    async def astream(self, stream_input, *_args, **_kwargs):
         self.inputs.append(stream_input)
-        source = self._events(stream_input) if callable(self._events) else self._events
-        events = list(source)
-        if isinstance(stream_input, Command):
-            self._pending_interrupts = []
-        else:
-            self._pending_interrupts = [
-                itp
-                for event in events
-                if event.get("kind") == "values"
-                for itp in (event.get("interrupts") or [])
-            ]
-        return _build_typed_run(events)
+        parts = list(self._parts(stream_input) if callable(self._parts) else self._parts)
+        self._pending_interrupts = (
+            []
+            if isinstance(stream_input, Command)
+            else [itp for part in parts for itp in part.get("interrupts") or ()]
+        )
+        for part in parts:
+            yield part
 
     async def aget_state(self, _config):
-        """Mock state snapshot exposing any interrupts left pending (see astream_events)."""
+        """Mock state snapshot exposing any interrupts left pending (see astream)."""
         return SimpleNamespace(interrupts=list(self._pending_interrupts), tasks=())
 
 
@@ -559,7 +201,7 @@ def interrupt_agent(
     allowed_decisions: list[str] | None = None,
     description: str | None = None,
     interrupt_id: str = "interrupt-1",
-) -> ScriptedV3Agent:
+) -> ScriptedAgent:
     args = tool_args or {"command": "ls -la"}
     allowed = allowed_decisions or ["approve", "reject", "respond"]
     desc = description or "Review the requested tool action."
@@ -571,71 +213,57 @@ def interrupt_agent(
         },
     )
 
-    def _events(stream_input):
+    def _parts(stream_input):
         if hasattr(stream_input, "resume"):
             final = AIMessage(content="approval handled")
             return [
-                v3_message_event(final),
-                v3_values_event([final]),
+                message_part(final),
+                values_part([final]),
             ]
         human = HumanMessage(content="approval please")
-        return [v3_values_event([human], interrupts=[interrupt])]
+        return [values_part([human], interrupts=[interrupt])]
 
-    return ScriptedV3Agent(_events)
+    return ScriptedAgent(_parts)
 
 
-def echo_agent() -> ScriptedV3Agent:
-    def _events(stream_input):
+def echo_agent() -> ScriptedAgent:
+    def _parts(stream_input):
         human = HumanMessage(content=str(stream_input))
         final = AIMessage(content=f"Echo: {stream_input}")
         return [
-            v3_message_event(human),
-            v3_message_event(final),
-            v3_values_event([human, final]),
+            message_part(final),
+            values_part([human, final]),
         ]
 
-    return ScriptedV3Agent(_events)
+    return ScriptedAgent(_parts)
 
 
-def streaming_agent() -> ScriptedV3Agent:
-    def _events(stream_input):
+def streaming_agent() -> ScriptedAgent:
+    def _parts(stream_input):
         human = HumanMessage(content=str(stream_input))
         final = AIMessage(content="Hello world")
         return [
-            v3_message_event(AIMessageChunk(content="Hello ")),
-            v3_message_event(AIMessageChunk(content="world", chunk_position="last")),
-            v3_values_event([human, final]),
+            message_part(AIMessageChunk(content="Hello ")),
+            message_part(AIMessageChunk(content="world", chunk_position="last")),
+            values_part([human, final]),
         ]
 
-    return ScriptedV3Agent(_events)
+    return ScriptedAgent(_parts)
 
 
-def reasoning_agent() -> ScriptedV3Agent:
-    def _events(stream_input):
+def reasoning_agent() -> ScriptedAgent:
+    def _parts(stream_input):
         human = HumanMessage(content=str(stream_input))
         final = AIMessage(content="Answer ready")
+        thought = {"type": "reasoning", "reasoning": "Checking simulator state."}
         return [
-            v3_values_event([human]),
-            v3_message_event(
-                {
-                    "event": "content-block-delta",
-                    "delta": {
-                        "type": "reasoning-delta",
-                        "reasoning": "Checking simulator state.",
-                    },
-                }
-            ),
-            v3_message_event(
-                {
-                    "event": "content-block-delta",
-                    "delta": {"type": "text-delta", "text": "Answer ready"},
-                }
-            ),
-            v3_message_event({"event": "message-finish"}),
-            v3_values_event([human, final]),
+            values_part([human]),
+            message_part(AIMessageChunk(content=[thought])),
+            message_part(AIMessageChunk(content="Answer ready", chunk_position="last")),
+            values_part([human, final]),
         ]
 
-    return ScriptedV3Agent(_events)
+    return ScriptedAgent(_parts)
 
 
 class FakeJulia:
