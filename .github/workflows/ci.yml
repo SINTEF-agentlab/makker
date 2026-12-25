@@ -43,16 +43,20 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
 
-      # The server ships the committed bundle, so it must be what the source builds.
-      - name: Committed web_dist matches the source
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      # Packaging builds the web UI (hatch_build.py), here and in the checkout.
+      - name: Build the package
+        working-directory: .
         run: |
-          if [ -n "$(git status --porcelain -- ../web_dist)" ]; then
-            git status --porcelain -- ../web_dist
-            echo "::error::web_dist is stale: run npm ci and npm run build in the webapp, then commit web_dist."
-            exit 1
-          fi
+          uv build --python 3.12
+          python3 -m zipfile -l dist/makker-*.whl | grep web_dist/index.html
+
+      - name: Serve the web UI it built
+        working-directory: .
+        run: uv run --locked --python 3.12 pytest tests/test_web_serving.py
 
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})

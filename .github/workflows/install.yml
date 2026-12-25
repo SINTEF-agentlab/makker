@@ -9,12 +9,14 @@ on:
     paths:
       - "docs/install.sh"
       - "docs/install.ps1"
+      - "hatch_build.py"
       - "src/makker/interfaces/cli/setup.py"
       - ".github/workflows/install.yml"
   pull_request:
     paths:
       - "docs/install.sh"
       - "docs/install.ps1"
+      - "hatch_build.py"
       - "src/makker/interfaces/cli/setup.py"
       - ".github/workflows/install.yml"
   schedule:

@@ -38,11 +38,11 @@ beside them.
 - Python style (matches CI): `uv run ruff check .` then `uv run ruff format .`
 - After editing Python, run `uv run ruff format` on touched paths (or rely on
   format-on-save / pre-commit if installed).
-- Web UI (React + TypeScript in `interfaces/server/webapp`): `npm install`, then
-  `npm test` (vitest) and `npm run typecheck`. It ships **pre-built** — after any
-  change under `webapp/src`, run `npm run build` and commit the regenerated
-  `interfaces/server/web_dist`. That committed bundle is what the server serves,
-  so end users install with `uv`/`pip` and never need Node.
+- Web UI (React + TypeScript in `interfaces/server/webapp`): `npm ci`, then
+  `npm test` (vitest) and `npm run typecheck`. The server serves what
+  `npm run build` writes to `interfaces/server/web_dist`, which git ignores: build
+  it in each checkout where you want to see the UI. `hatch_build.py` builds it into
+  every wheel and sdist, so end users install with `uv`/`pip` and never need Node.
 
 ## Continuous integration
 
@@ -51,8 +51,8 @@ GitHub Actions workflows:
 - `ci.yml`: every PR and push to `main`. `lint` (ruff); `test` across Linux/Windows/macOS
   on Python 3.12, plus Linux on 3.14, the newest Python `uv tool install` tends
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
-  `web-ui` (`npm ci`, typecheck, tests, build, then fails if the committed
-  `web_dist` differs from the build).
+  `web-ui` (`npm ci`, typecheck, tests, then builds the package and serves the web
+  UI in it).
 - `simulators.yml`: runs JuliaKernel (Linux and Windows on Julia 1.13), with
   whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
@@ -71,15 +71,16 @@ GitHub Actions workflows:
   ignoring the pin, and fails when the suite does. It is the early warning for
   when the pin can move, and for what a new install gets: PyPI installs ignore
   the lock.
-- `install.yml`: when an install script (`docs/install.sh`, `docs/install.ps1`)
-  or `makker setup` changes, and weekly. Runs the script on Linux, macOS and
+- `install.yml`: when an install script (`docs/install.sh`, `docs/install.ps1`),
+  `hatch_build.py` or `makker setup` changes, and weekly. Runs the script on Linux, macOS and
   Windows with Makker from the checkout (`MAKKER_PACKAGE`) and `--yes
   --no-julia`. The scripts only install uv and Makker; all else is `makker
   setup` (`interfaces/cli/setup.py`).
 - `docs.yml`: builds the MkDocs site on changes under `docs/`, publishing on
   `main`.
 - `release.yml`: on a published GitHub release tagged `vX.Y.Z`, builds and
-  uploads to PyPI. The tag is the only source of the version.
+  uploads to PyPI, in two jobs: npm packages run in the first, and only the second
+  can upload. The tag is the only source of the version.
 
 ## Local git hooks
 
@@ -218,7 +219,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   back for the browser; `archive.py` streams a project or a session as one zip; `deps.py` holds the shared state routes read from
   `app.state`, and `urls.py` the base-path URL helpers. The browser UI is a
   React + TypeScript app in `server/webapp/` (see its README), built into
-  `server/web_dist/` (committed and shipped, so an install needs no Node).
+  `server/web_dist/` (in the package, not in git).
   `server/updates.py`
   runs an update started from the browser: `uv tool upgrade`, the env step of
   `makker upgrade`, then a restart of the server into the new version.

@@ -78,8 +78,7 @@ _INSTALL_BLOCKERS = {
         "Run `makker upgrade` where it runs, then start it again."
     ),
     "dev-checkout": (
-        "This is a development checkout. Update it with `git pull && uv sync`, then "
-        "start Makker again."
+        "This is a development checkout. Update it with `{upgrade}`, then start Makker again."
     ),
     "not-uv-tool": (
         "Makker wasn't installed with `uv tool install`, so it can't update "

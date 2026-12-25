@@ -164,6 +164,7 @@ cd makker
 uv sync
 uv run pre-commit install
 uv run pytest -m "not integration"    # the tests that need no Julia
+(cd src/makker/interfaces/server/webapp && npm ci && npm run build)   # the web UI: Node.js 22.12+
 uv run makker                         # Makker from the checkout
 ```
 

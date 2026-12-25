@@ -174,16 +174,16 @@ which runs the update and reloads the page when it is done (see
 ## How it is built and shipped
 
 The UI is a React and TypeScript application, built with Vite. The source lives in
-`src/makker/interfaces/server/webapp`. It is compiled ahead of time into
-`src/makker/interfaces/server/web_dist`, which is committed and shipped in the
-package. Users install with `uv` or `pip` and never need Node; the server serves
-the prebuilt bundle.
+`src/makker/interfaces/server/webapp`, and the server serves its build,
+`src/makker/interfaces/server/web_dist`. Building the package builds the UI into
+it (`hatch_build.py`), so users install with `uv` or `pip` and never need Node.
 
-Contributors who change the UI rebuild that bundle:
+Git ignores the build, so a checkout has no UI until you build it there, and again
+after its source changed. `makker` says so when it starts:
 
 ```sh
 cd src/makker/interfaces/server/webapp
-npm install        # first time only
+npm ci             # first time, and when package-lock.json changed
 npm run build      # writes ../web_dist
 npm test           # unit and component tests (vitest)
 ```

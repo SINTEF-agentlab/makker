@@ -1,22 +1,56 @@
 """The server serves the built React UI (web_dist) with correct asset MIME types.
 
-These guard the bundled web UI: that the pre-built single-page app is served at
-``/``, and that its JavaScript bundle is served with a JS MIME type (a browser
-refuses a ``type="module"`` script otherwise, and on Windows the registry often
-maps ``.js`` to ``text/plain``).
+These guard the bundled web UI: that the single-page app is served at ``/``, and
+that its JavaScript bundle is served with a JS MIME type (a browser refuses a
+``type="module"`` script otherwise, and on Windows the registry often maps ``.js``
+to ``text/plain``).
 """
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 from urllib.parse import urljoin
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.responses import Response
 
-from makker.interfaces.server.app import WEB_DIST_DIR, _ui_dir, create_app
+from makker.interfaces.server import app as server_app
+from makker.interfaces.server.app import create_app, ui_note
 from makker.interfaces.server.manager import SessionManager
+
+# As Vite writes it.
+INDEX_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <title>Makker</title>
+    <script type="module" crossorigin src="./assets/index-vDJ_-sY3.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DBGGSfYm.css">
+  </head>
+  <body><div id="root"></div></body>
+</html>
+"""
+
+
+def _build_ui(server_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    dist = server_dir / "web_dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(INDEX_HTML, encoding="utf-8")
+    for name in re.findall(r"\./(assets/[^\"]+)", INDEX_HTML):
+        (dist / name).write_text("", encoding="utf-8")
+    monkeypatch.setattr(server_app, "WEB_DIST_DIR", dist)
+    return dist
+
+
+@pytest.fixture(params=["stand-in", "built"])
+def web_ui(request, tmp_path, monkeypatch) -> None:
+    """The UI the server serves: a stand-in, and the real one where it is built."""
+    if request.param == "stand-in":
+        _build_ui(tmp_path, monkeypatch)
+    elif not (server_app.WEB_DIST_DIR / "index.html").is_file():
+        pytest.skip("the web UI is not built")
 
 
 def _app_with_live_plots(**kwargs):
@@ -32,16 +66,36 @@ def _app_with_live_plots(**kwargs):
     return create_app(manager, ui=False, **kwargs)
 
 
-def test_built_app_is_present_and_served() -> None:
-    assert (WEB_DIST_DIR / "index.html").is_file(), (
-        "run `npm run build` in interfaces/server/webapp"
-    )
-    assert _ui_dir() == WEB_DIST_DIR
+def test_a_checkout_says_how_to_build_its_ui(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "webapp" / "src" / "main.tsx"
+    source.parent.mkdir(parents=True)
+    source.touch()
+    (tmp_path / "webapp" / "package-lock.json").touch()
+    monkeypatch.setattr(server_app, "_SERVER_DIR", tmp_path)
+    monkeypatch.setattr(server_app, "WEB_DIST_DIR", tmp_path / "web_dist")
+    with TestClient(create_app()) as client:
+        page = client.get("/")
+        assert page.status_code == 503
+        assert "is not built" in page.text and "npm run build" in page.text
+
+    index = _build_ui(tmp_path, monkeypatch) / "index.html"
+    built = index.stat().st_mtime
+    os.utime(source, (built - 1, built - 1))
+    os.utime(tmp_path / "webapp" / "package-lock.json", (built - 1, built - 1))
+    assert ui_note() is None
+    os.utime(source, (built + 1, built + 1))
+    assert "older than its source" in (ui_note() or "")
+
+    # A file that goes away while it looks, or a link to nothing, is no reason to stop.
+    os.utime(source, (built - 1, built - 1))
+    (tmp_path / "webapp" / "package-lock.json").unlink()
+    assert ui_note() is None
 
 
-def test_serves_the_single_page_app() -> None:
+def test_serves_the_single_page_app(web_ui) -> None:
     with TestClient(create_app(ui=True)) as client:
         body = client.get("/").text
+        assert "<title>Makker</title>" in body
         assert '<div id="root">' in body
         assert 'window.__MAKKER_BASE_PATH__=""' in body
         match = re.search(r'assets/index-[^"\']+\.js', body)
@@ -52,7 +106,7 @@ def test_serves_the_single_page_app() -> None:
         assert resp.headers["content-type"].startswith("text/javascript")
 
 
-def test_serves_spa_with_base_path_injected() -> None:
+def test_serves_spa_with_base_path_injected(web_ui) -> None:
     with TestClient(create_app(ui=True, base_path="/restricted")) as client:
         body = client.get("/").text
         assert 'window.__MAKKER_BASE_PATH__="/restricted"' in body
@@ -60,7 +114,9 @@ def test_serves_spa_with_base_path_injected() -> None:
 
 @pytest.mark.parametrize("prefix", ["", "/restricted", "/nested/prefix"])
 @pytest.mark.parametrize("trailing_slash", ["", "/"])
-def test_assets_load_through_prefix_stripping_proxy(prefix: str, trailing_slash: str) -> None:
+def test_assets_load_through_prefix_stripping_proxy(
+    web_ui, prefix: str, trailing_slash: str
+) -> None:
     app = create_app(base_path=prefix)
 
     async def proxy(scope, receive, send):

@@ -14,8 +14,8 @@ export default defineConfig({
     outDir: "../web_dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,
-    // KaTeX in a chunk of its own keeps its file name, and so its committed bytes,
-    // unchanged when only the app changes.
+    // KaTeX in a chunk of its own keeps its file name, and so stays in the browser's
+    // cache, when only the app changes.
     rolldownOptions: {
       output: { codeSplitting: { groups: [{ name: "katex", test: /[\\/]node_modules[\\/]katex[\\/]/ }] } },
     },
