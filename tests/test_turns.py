@@ -255,6 +255,33 @@ async def test_a_call_ends_when_it_ends_not_after_the_calls_beside_it(tmp_path: 
         assert "no such well" in texts["broken", "error"]
 
 
+async def test_output_is_live_from_a_task_that_began_before_the_turn(tmp_path: Path) -> None:
+    """As a REPL's is: its kernel starts behind the session, and one task of its own
+    reads what every later call prints."""
+    printed: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def reader() -> None:
+        while True:
+            say, line = await printed.get()
+            say(line)
+
+    @tool
+    async def evaluate() -> str:
+        """Print as it runs."""
+        printed.put_nowait((live_output_writer(), "step 1\n"))
+        await asyncio.sleep(0.05)
+        return "done"
+
+    reading = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    seen: list[Any] = []
+    await _tool_runner(tmp_path, [evaluate], "evaluate").run_prompt("go", on_message=seen.append)
+    assert not reading.done(), reading.exception()
+    reading.cancel()
+    events = [(m.event, m.content) for m in seen if isinstance(m, TurnToolEvent)]
+    assert events[-3:] == [("started", ""), ("delta", "step 1\n"), ("finished", "done")]
+
+
 @pytest.mark.parametrize("ending", ["cancelled", "front end raised"])
 async def test_a_turn_that_is_cut_short_leaves_no_tool_running(tmp_path: Path, ending: str) -> None:
     ran: list[str] = []

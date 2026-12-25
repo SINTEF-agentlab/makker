@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextvars import copy_context
 from typing import Any
 
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
@@ -32,9 +33,12 @@ class ToolEvents(AgentMiddleware):
         call = request.tool_call
         name, call_id = call["name"], call["id"]
         write = request.runtime.stream_writer
+        # The stream finds its run in the context. Output can come from a task that
+        # began before the turn (a kernel's reader, an MCP client's), which has none.
+        context = copy_context()
         write(TurnToolEvent("started", name, call_id, call["args"]))
         token = tool_output_writer.set(
-            lambda text: write(TurnToolEvent("delta", name, call_id, content=text))
+            lambda text: context.run(write, TurnToolEvent("delta", name, call_id, content=text))
         )
         try:
             result = await handler(request)
