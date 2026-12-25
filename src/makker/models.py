@@ -19,7 +19,7 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -221,18 +221,13 @@ def azure_deployment_profile(deployment: str) -> dict:
     the deployment then runs like any unprofiled model, without requested
     reasoning or a known context window.
     """
-    profiles = _openai_profiles()
+    profiles = _bundled_profiles("openai")
     name = deployment.strip()
     while name:
         if isinstance(profiles.get(name), dict):
             return dict(profiles[name])
         name = name.rpartition("-")[0]
     return {}
-
-
-@lru_cache(maxsize=1)
-def _openai_profiles() -> dict[str, Any]:
-    return _load_profiles(PROVIDERS["openai"].package)
 
 
 def context_window(model_id: str) -> int | None:
@@ -404,8 +399,7 @@ def _newest_first(models: list[ModelInfo]) -> list[ModelInfo]:
     return sorted(models, key=lambda m: (m.released or "", m.id), reverse=True)
 
 
-@lru_cache(maxsize=1)
-def discover_models() -> dict[str, list[ModelInfo]]:
+def discover_models(*, ask: bool = True) -> dict[str, list[ModelInfo]]:
     """Tool-calling models from installed provider packages, grouped by provider.
 
     Each non-local provider's ``data/_profiles.py`` is read and filtered to
@@ -413,8 +407,11 @@ def discover_models() -> dict[str, list[ModelInfo]]:
     deployments rather than catalog models, so it offers the configured
     deployments (``azure_deployments``) instead. The configured default is
     included even when its provider profile has not caught up. Providers are
-    ordered as in ``PROVIDERS``; models newest first. Cached for the process;
-    call ``discover_models.cache_clear()`` to refresh.
+    ordered as in ``PROVIDERS``; models newest first.
+
+    A configured endpoint offers the models its file names, else those it lists.
+    Asking it can take seconds, so call this from a thread, or with ``ask=False``
+    for what is known without asking.
     """
     grouped: dict[str, list[ModelInfo]] = {}
     default_provider, _, default_name = DEFAULT_MODEL.partition(":")
@@ -425,7 +422,7 @@ def discover_models() -> dict[str, list[ModelInfo]]:
             if deployments := azure_deployments():
                 grouped[name] = [ModelInfo(f"{name}:{d}", d) for d in deployments]
             continue
-        profiles = _load_profiles(info.package)
+        profiles = _bundled_profiles(name)
         models = [
             _from_profile(name, model, profile)
             for model, profile in profiles.items()
@@ -435,12 +432,13 @@ def discover_models() -> dict[str, list[ModelInfo]]:
             models.append(ModelInfo(DEFAULT_MODEL, default_name))
         if models:
             grouped[name] = _newest_first(models)
-    # A configured endpoint offers the models its file names, else those it lists.
     from makker.endpoints import endpoints, model_profile, served_models
 
     for name, endpoint in endpoints().items():
-        names = list(endpoint.models) or served_models(endpoint)
-        grouped[name] = [_from_profile(name, m, model_profile(endpoint, m)) for m in names]
+        known = endpoint.models
+        if ask:
+            known = {m: model_profile(endpoint, m) for m in known or served_models(endpoint)}
+        grouped[name] = [_from_profile(name, m, profile) for m, profile in known.items()]
     return grouped
 
 
@@ -581,11 +579,6 @@ def _google_available() -> list[str]:
             and model.name.startswith("models/gemini-")
             and "generateContent" in (model.supported_actions or ())
         ]
-
-
-def is_known_model(model_id: str) -> bool:
-    """Whether ``model_id`` is in the discovered catalog (vs free-text)."""
-    return any(m.id == model_id for m in discover_models().get(provider_of(model_id), ()))
 
 
 def _is_chat_capable(profile: dict[str, Any]) -> bool:

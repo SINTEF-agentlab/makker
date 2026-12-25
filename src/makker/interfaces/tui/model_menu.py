@@ -17,6 +17,7 @@ from typing import ClassVar
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option, OptionDoesNotExist
@@ -107,7 +108,7 @@ class ModelMenu(ModalScreen[ModelChoice | None]):
         self._current = current
         self._recent: list[str] = load_recent_models()
         self._pinned: list[str] = load_pinned()
-        self._catalog = discover_models()
+        self._catalog = discover_models(ask=False)
         # Ollama ships no static profiles, so its models are discovered from the
         # daemon by a worker after mount; empty until (and unless) it answers.
         self._ollama: list[ModelInfo] = []
@@ -136,8 +137,7 @@ class ModelMenu(ModalScreen[ModelChoice | None]):
         import asyncio
 
         self._catalog = await asyncio.to_thread(discover_available_models)
-        if self.is_mounted:
-            self._populate(self.query_one("#model-filter", Input).value, keep_highlight=True)
+        self._refresh_list()
 
     async def _discover_ollama(self) -> None:
         """Merge Ollama's models into the catalog, best-effort."""
@@ -145,7 +145,11 @@ class ModelMenu(ModalScreen[ModelChoice | None]):
             self._ollama = await discover_ollama_models()
         except Exception:  # daemon down or unreachable; leave Ollama out
             return
-        if self._ollama and self.is_mounted:
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        """List again with what a worker found, unless the menu was closed meanwhile."""
+        with contextlib.suppress(NoMatches):
             self._populate(self.query_one("#model-filter", Input).value, keep_highlight=True)
 
     def _sections(self, needle: str) -> list[tuple[str, list[ModelInfo]]]:

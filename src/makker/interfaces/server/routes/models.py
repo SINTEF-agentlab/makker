@@ -65,7 +65,7 @@ def list_models(defaults: DefaultsDep, workspace: str | None = None) -> dict[str
 
     # Every model the provider data lists, newest first per provider. Read from
     # the bundled data with no model instantiation, so it is fast at page load.
-    models = [info.to_wire() for infos in discover_models().values() for info in infos]
+    models = [info.to_wire() for infos in discover_models(ask=False).values() for info in infos]
     # The model a new session starts on. The UI seeds its model from this, so it
     # must match what new sessions use.
     return {
@@ -322,7 +322,6 @@ def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
     save its key."""
     from makker.credentials import store_credential
     from makker.endpoints import endpoints, save_endpoint
-    from makker.models import discover_models
 
     _this_computer(request)
     name, key = req.name.strip(), req.key.strip()
@@ -338,7 +337,6 @@ def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if key:
         store_credential(endpoint.key_env_var, key)
-    discover_models.cache_clear()
     return {"name": endpoint.name, "env_var": endpoint.key_env_var}
 
 
@@ -347,7 +345,7 @@ def delete_provider(name: str, request: Request) -> dict[str, Any]:
     """Take an endpoint out of ``providers.toml``, and forget its key."""
     from makker.credentials import remove_credential
     from makker.endpoints import endpoints, remove_endpoint
-    from makker.models import discover_models, provider_key_vars
+    from makker.models import provider_key_vars
 
     _this_computer(request)
     endpoint = endpoints().get(name)
@@ -356,7 +354,6 @@ def delete_provider(name: str, request: Request) -> dict[str, Any]:
     # A built-in provider can read the same variable (an endpoint named "google").
     if endpoint is not None and endpoint.key_env_var not in provider_key_vars():
         remove_credential(endpoint.key_env_var)
-    discover_models.cache_clear()
     return {"name": name}
 
 
