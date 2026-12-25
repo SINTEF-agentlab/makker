@@ -173,6 +173,24 @@ def test_render_report_hero_stat_and_tones(tmp_path) -> None:
     assert "box neutral" in doc
 
 
+def test_a_failed_attempt_is_neither_best_nor_on_the_chart(tmp_path) -> None:
+    values = [float("nan"), 0.05, 0.02, float("inf")]
+    events = [
+        make_event(
+            i, "attempt", _attempt(i, f"a{i}", rationale=f"try {i}", metrics={"rmse": value})
+        )
+        for i, value in enumerate(values, start=1)
+    ]
+    doc = render_report(events, tmp_path / "report.html", session_id="abc", works_with="BattMo")
+    assert '<span class="stat-value">0.02</span>' in doc
+    assert "baseline 0.05" in doc
+    assert '<span class="idx">#3</span>try 3<span class="metrics">rmse=0.02</span><span' in doc
+    chart = doc.split('<div class="metric-chart">', 1)[1].split("</div>", 1)[0]
+    assert chart.count("<circle") == 2
+    assert "nan" not in chart and "inf" not in chart
+    assert "rmse=nan" in doc  # the attempt itself still says what came out
+
+
 def test_render_report_uses_supplied_title(tmp_path) -> None:
     events = [
         make_event(1, "session_start", {"session_id": "abc", "simulator": "battmo"}),

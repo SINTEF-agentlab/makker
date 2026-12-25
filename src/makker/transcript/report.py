@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import html
 import json
+import math
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -487,26 +488,16 @@ def _ranked_key(flat: list[Attempt]) -> str | None:
     return key if key is not None and _is_error_metric(key) else None
 
 
+def _number(node: Attempt, key: str | None) -> float | None:
+    """The attempt's ``key``, or ``None`` when it has none or a run that failed left ``NaN``."""
+    value = node.metrics.get(key) if key is not None else None
+    return value if value is not None and math.isfinite(value) else None
+
+
 def _best_attempt(flat: list[Attempt]) -> Attempt | None:
     key = _ranked_key(flat)
-    best: tuple[Attempt, float] | None = None
-    for node in flat:
-        if key is None or key not in node.metrics:
-            continue
-        val = float(node.metrics[key])
-        if best is None or val < best[1]:
-            best = (node, val)
-    return best[0] if best else None
-
-
-def _baseline_metric(flat: list[Attempt], key: str) -> float | None:
-    for node in flat:
-        if key in node.metrics:
-            try:
-                return float(node.metrics[key])
-            except (TypeError, ValueError):
-                return None
-    return None
+    scored = [(value, node) for node in flat if (value := _number(node, key)) is not None]
+    return min(scored, key=lambda pair: pair[0])[1] if scored else None
 
 
 def _branch_leaf_counts(flat: list[Attempt]) -> tuple[int, int]:
@@ -536,17 +527,12 @@ def _render_results(flat: list[Attempt]) -> str:
     the metric).
     """
 
-    best = _best_attempt(flat)
-    if best is None or not best.metrics:
-        return ""
-    key = _primary_key(best.metrics)
-    value = float(best.metrics[key])
-    baseline = _baseline_metric(flat, key)
-    attempts_with_key = sum(1 for node in flat if key in node.metrics)
-
+    key = _ranked_key(flat)
+    values = [value for node in flat if (value := _number(node, key)) is not None]
     # No point in a "results" card if we have nothing to compare against.
-    if attempts_with_key < 2 or baseline is None or baseline == value:
+    if key is None or len(values) < 2 or values[0] == min(values):
         return ""
+    baseline, value = values[0], min(values)
 
     parts = [
         f'<span class="stat-label">{html.escape(key)} (best)</span>',
@@ -747,8 +733,8 @@ def _render_metric_chart(
             continue
         if key is None:
             key = _primary_key(node.metrics)
-        if key in node.metrics:
-            pts.append((index[node.id], float(node.metrics[key]), node.id))
+        if (value := _number(node, key)) is not None:
+            pts.append((index[node.id], value, node.id))
     if len(pts) < 2:
         return ""
 
@@ -822,10 +808,9 @@ def _render_metric_chart(
 def _tone_for(node: Attempt, parent: Attempt | None, key: str | None) -> str:
     if parent is None:
         return "baseline"
-    if key is None or key not in node.metrics or key not in parent.metrics:
+    a, b = _number(node, key), _number(parent, key)
+    if a is None or b is None:
         return "neutral"
-    a = float(node.metrics[key])
-    b = float(parent.metrics[key])
     if a < b:
         return "improved"
     if a > b:
