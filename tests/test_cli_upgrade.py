@@ -197,7 +197,7 @@ def _folder(monkeypatch, *, current: bool, unprepared: tuple = ()) -> list:
 
     made: list = []
     monkeypatch.setattr(upgrade_cmd, "_has_env", lambda ws: True)
-    monkeypatch.setattr(upgrade_cmd, "renew_prepared", lambda: True)
+    monkeypatch.setattr(upgrade_cmd, "renew_prepared", lambda: [])
     monkeypatch.setattr(upgrade_cmd, "env_plugins", lambda ws: [])
     monkeypatch.setattr(prepared, "current", lambda ws, plugins: current)
     monkeypatch.setattr(prepared, "ready", lambda plugin=None: None not in unprepared)
@@ -254,11 +254,34 @@ def test_env_step_prepares_what_the_folder_is_made_from_where_it_shows(monkeypat
     assert "(the base, JutulDarcy), which takes a few minutes" in out
 
 
-def test_env_step_stops_where_the_machine_cannot_prepare(monkeypatch) -> None:
+def test_env_step_stops_where_the_machine_cannot_prepare(monkeypatch, capsys) -> None:
+    from makker.julia import prepared
+    from makker.julia.env_setup import EnvSetupError
+    from makker.plugins import environments
+
+    renew = upgrade_cmd.renew_prepared
+    broken, other = environments.get("mocca"), environments.get("jutuldarcy")
     made = _folder(monkeypatch, current=False)
-    monkeypatch.setattr(upgrade_cmd, "renew_prepared", lambda: False)
+    monkeypatch.setattr(upgrade_cmd, "renew_prepared", renew)
+    monkeypatch.setattr(upgrade_cmd, "_outgrown", lambda: [broken, other])
+    monkeypatch.setattr(upgrade_cmd, "decide_sysimage", lambda *a, **k: False)
+
+    def prepare(which=None, *, quiet=False):
+        if which is broken:
+            raise EnvSetupError("Mocca does not resolve")
+        made.append(which)
+
+    monkeypatch.setattr(prepared, "prepare", prepare)
+
+    # A plugin this folder does not use: the others and the folder go on.
+    assert upgrade_cmd.run(_args(env_only=True)) == 0
+    assert "Mocca does not resolve" in capsys.readouterr().err
+    assert made[0] is other and len(made) == 2
+
+    made.clear()
+    monkeypatch.setattr(upgrade_cmd, "env_plugins", lambda ws: [broken])
     assert upgrade_cmd.run(_args(env_only=True)) == 1
-    assert made == []
+    assert made == [other]
 
 
 def test_check_reports_work_left_for_the_first_session(monkeypatch, capsys) -> None:

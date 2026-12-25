@@ -124,3 +124,12 @@ def test_a_subagents_steps_are_quoted_under_the_call_it_works_for() -> None:
     assert "> - `code` = 'a'" in first and "'b'" not in first
     assert "> - `code` = 'b'" in second
     assert "### Event" not in text
+
+
+def test_a_result_with_a_fence_of_its_own_stays_in_its_block() -> None:
+    from markdown_it import MarkdownIt
+
+    text = "```julia\n1 + 1\n```\nand *more*"
+    md = render_markdown([make_event(1, "tool_result", {"name": "read_file", "content": text})])
+    (fence,) = [t for t in MarkdownIt().parse(md) if t.type == "fence"]
+    assert fence.content == text + "\n"

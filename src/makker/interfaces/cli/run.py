@@ -249,8 +249,7 @@ async def _run_session(
     if headless and env_var is not None:
         print(
             f"error: {model_label} needs {env_var}, which isn't set. "
-            "Set it (shell env, .env, or `makker key`) before a "
-            "headless `--prompt` run.",
+            "Set it with `makker key`, in the environment, or in .env.",
             file=sys.stderr,
         )
         return 1
