@@ -433,13 +433,12 @@ def _welcome(workspace: Path | None) -> dict[str, Any]:
     from itertools import zip_longest
 
     from makker.paths import workspace_root
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.plugins import finding, listing
 
     ws = workspace or workspace_root()
     # The list a new session starts with: where the folder has none, the plugin
     # whose package its own Julia project uses.
-    folders = plugin_folder.load(listing.project_list(ws), ws).folders
+    folders = finding.load(listing.project_list(ws), ws).folders
     brought = {name for folder in folders for name in folder.brings}
     named = [(f.label, f.example_prompts) for f in folders if f.name not in brought]
     *first, last = [title for title, _ in named] or [""]

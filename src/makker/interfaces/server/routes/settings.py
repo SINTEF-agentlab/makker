@@ -92,12 +92,12 @@ def _user(config: UserConfig, defaults: ServerDefaults) -> dict[str, Any]:
 
 def _programs(workspace: Path, user: UserConfig, project: WorkspaceConfig) -> list[dict[str, Any]]:
     """The programs the plugins here can use, and where each is on this machine."""
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.plugins import finding, listing
+    from makker.plugins.requirements import find_executable
 
     # The project can name a folder by its path too, which is on no other list.
-    named = plugin_folder.load(listing.project_list(workspace, project), workspace).folders
-    items = plugin_folder.available(workspace) | {item.name: item for item in named}
+    named = finding.load(listing.project_list(workspace, project), workspace).folders
+    items = finding.available(workspace) | {item.name: item for item in named}
     found: dict[str, dict[str, Any]] = {}
     for item in items.values():
         for program in item.executables:
@@ -106,7 +106,7 @@ def _programs(workspace: Path, user: UserConfig, project: WorkspaceConfig) -> li
                 {
                     "name": program.name,
                     "used_by": [],
-                    "path": plugin_folder.find_executable(program, project.executables),
+                    "path": find_executable(program, project.executables),
                     "saved": user.executables.get(program.name),
                     "project": project.executables.get(program.name),
                 },
@@ -119,11 +119,10 @@ def _project(
     workspace: Path, user: UserConfig, config: WorkspaceConfig, defaults: ServerDefaults
 ) -> dict[str, Any]:
     from makker.models import resolve_model
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.plugins import finding, listing
     from makker.sysimage import resolve_enabled, sysimage_path
 
-    plugins = plugin_folder.load(listing.project_list(workspace, config), workspace).folders
+    plugins = finding.load(listing.project_list(workspace, config), workspace).folders
     image = None
     if config.sysimage is not None or sysimage_path(workspace).is_file():
         flag = "--no-sysimage" if defaults.sysimage is False else "--sysimage"

@@ -204,7 +204,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   Plugins standard's `plugin.json` and `mcp.json`, or Claude Code's layout),
   with a `plugin.toml` for what Makker adds; what each needs, its skills, its
   MCP servers, the plugins it brings along, and for one with a `julia_env/` a
-  Julia environment of its own. `folder.load` reads a list of them one way,
+  Julia environment of its own. `finding.py` looks them up by name and reads a list of them one way,
   and holds back the environment of a folder that came with the project until
   the user agrees (`trust.py`). `environments.py` finds the plugins with an
   environment, each as the `Plugin` the Julia code works with. `base.py` has

@@ -21,6 +21,7 @@ from makker.mcp_servers import (
     load_servers,
     trust_server,
 )
+from makker.plugins import environments, finding, requirements
 from makker.plugins import folder as plugin_folder
 
 FIXTURE = Path(mcp_fixture_server.__file__)
@@ -137,19 +138,19 @@ def test_a_plugin_brings_another_by_a_path_from_its_own_folder(tmp_path: Path) -
         'name = "kit"\nplugins = ["../tides"]\n', encoding="utf-8"
     )
     (tmp_path / "project").mkdir()
-    loaded = plugin_folder.load([str(tmp_path / "kits" / "kit")], tmp_path / "project")
+    loaded = finding.load([str(tmp_path / "kits" / "kit")], tmp_path / "project")
     assert [f.name for f in loaded.folders] == ["kit", "tides"] and loaded.problems == ()
 
     # Another folder of the same name is left out, and said to be.
     _skill(tmp_path / "other" / "tides", "tide-tables")
     entries = [str(tmp_path / "kits" / "kit"), str(tmp_path / "other" / "tides")]
-    loaded = plugin_folder.load(entries, tmp_path / "project")
+    loaded = finding.load(entries, tmp_path / "project")
     assert [f.path for f in loaded.folders][1] == (tmp_path / "kits" / "tides").resolve()
     [problem] = loaded.problems
     assert problem.startswith(f"{tmp_path / 'other' / 'tides'} is left out: the plugin named")
     # The same folder by another path is the same plugin.
     entries[1] = str(tmp_path / "kits" / "tides")
-    assert plugin_folder.load(entries, tmp_path / "project").problems == ()
+    assert finding.load(entries, tmp_path / "project").problems == ()
 
 
 def test_a_folder_with_both_layouts_is_one_plugin(tmp_path: Path) -> None:
@@ -216,7 +217,7 @@ def test_the_manifest_adds_what_makker_has_beyond_a_plugin(tmp_path: Path, monke
     assert folder.brings == ("viewer",) and folder.example_prompts == ("Run the first case",)
     assert folder.python_packages == ("resdata", "matplotlib")
 
-    needs = {need.what: need for need in plugin_folder.requirements(folder, tmp_path)}
+    needs = {need.what: need for need in requirements.check(folder, tmp_path)}
     assert not needs["`flowsim-binary`"].ready
     assert needs["`flowsim-binary`"].detail == "install it from flow.example"
     assert needs["`mpirun-not-here`"].optional
@@ -231,9 +232,9 @@ def test_the_manifest_adds_what_makker_has_beyond_a_plugin(tmp_path: Path, monke
     binary.write_text("#!/bin/sh\n", encoding="utf-8")
     binary.chmod(0o755)
     monkeypatch.setenv("FLOWSIM", str(binary))
-    assert plugin_folder.requirements(folder, tmp_path)[0].detail == str(binary)
+    assert requirements.check(folder, tmp_path)[0].detail == str(binary)
     monkeypatch.delenv("FLOWSIM")
-    configured = plugin_folder.requirements(folder, tmp_path, {"flowsim-binary": str(binary)})
+    configured = requirements.check(folder, tmp_path, {"flowsim-binary": str(binary)})
     assert configured[0].ready
     site = tmp_path / ".makker" / "python-env" / "lib" / "python3.12" / "site-packages"
     (site / "resdata-7.0.2.dist-info").mkdir(parents=True)
@@ -241,12 +242,12 @@ def test_the_manifest_adds_what_makker_has_beyond_a_plugin(tmp_path: Path, monke
     (tmp_path / ".makker" / "julia-env" / "Project.toml").write_text(
         '[deps]\nJutulDarcy = "82210473-ab04-4dce-b31b-11573c4f8e0a"\n', encoding="utf-8"
     )
-    needs = {need.what: need for need in plugin_folder.requirements(folder, tmp_path, {})}
+    needs = {need.what: need for need in requirements.check(folder, tmp_path, {})}
     assert needs["Python package resdata"].ready and needs["Julia package JutulDarcy"].ready
     assert not needs["Python package matplotlib"].ready
     # Named with a version, extras or a marker, it is the same package.
     for named in ("resdata>=7", "resdata[all] >= 7", "ResData; python_version >= '3.10'"):
-        assert plugin_folder._python_package_installed(named, tmp_path)
+        assert requirements._python_package_installed(named, tmp_path)
 
     section = plugin_section(plugin_folder.plugin(folder, list(needs.values())))
     assert section.startswith("## Flow\n\nRuns the Flow simulator.\n\nStart a run as a job.")
@@ -265,8 +266,8 @@ def test_a_plugins_julia_packages_missing_from_a_folders_own_project_are_said_mi
 ) -> None:
     # The folder's own Julia project, which Makker adds nothing to, lacks them.
     (tmp_path / "Project.toml").write_text("[deps]\n", encoding="utf-8")
-    folder = plugin_folder.find("jutuldarcy", tmp_path)
-    needs = plugin_folder.requirements(folder, tmp_path, {}, julia=True)
+    folder = finding.find("jutuldarcy", tmp_path)
+    needs = requirements.check(folder, tmp_path, {}, julia=True)
     section = plugin_section(plugin_folder.plugin(folder, needs))
     assert "are in this session's Julia environment" not in section
     assert '- Julia packages: missing (`Pkg.add("JutulDarcy")`' in section
@@ -281,10 +282,8 @@ def test_a_plugin_in_an_environment_of_its_own_is_said_to_be_there(tmp_path: Pat
     own = tmp_path / ".makker" / "julia-envs" / "jutuldarcy"
     own.mkdir(parents=True)
     (own / "Project.toml").write_text(f'[deps]\nJutulDarcy = "{uuid}"\n', encoding="utf-8")
-    folder = plugin_folder.find("jutuldarcy", tmp_path)
-    (need,) = [
-        n for n in plugin_folder.requirements(folder, tmp_path, {}) if n.what == "Julia packages"
-    ]
+    folder = finding.find("jutuldarcy", tmp_path)
+    (need,) = [n for n in requirements.check(folder, tmp_path, {}) if n.what == "Julia packages"]
     assert need.ready
     assert f"in its own Julia environment, {own}" in need.detail
     assert "project's Julia environment" not in need.detail
@@ -292,11 +291,11 @@ def test_a_plugin_in_an_environment_of_its_own_is_said_to_be_there(tmp_path: Pat
 
 def test_plugins_are_found_by_name_or_path_and_bring_others_along(tmp_path: Path) -> None:
     ws = tmp_path / "project"
-    _flow_plugin(plugin_folder.user_plugins_dir() / "flowsim")
+    _flow_plugin(finding.user_plugins_dir() / "flowsim")
     _plugin(tmp_path / "elsewhere" / "viewer")
 
     # `viewer` is not installed anywhere by name, so what flowsim brings is missing.
-    loaded = plugin_folder.load(["jutuldarcy", "flowsim", "nothing"], ws)
+    loaded = finding.load(["jutuldarcy", "flowsim", "nothing"], ws)
     assert [f.name for f in loaded.folders] == ["jutuldarcy", "flowsim"]
     assert loaded.problems == (
         "there is no plugin named `viewer`",
@@ -304,23 +303,23 @@ def test_plugins_are_found_by_name_or_path_and_bring_others_along(tmp_path: Path
     )
 
     # Named by its path it loads, once, and the name it then has is not asked for again.
-    loaded = plugin_folder.load([str(tmp_path / "elsewhere" / "viewer"), "flowsim"], ws)
+    loaded = finding.load([str(tmp_path / "elsewhere" / "viewer"), "flowsim"], ws)
     assert [(f.name, f.origin) for f in loaded.folders] == [("viewer", "path"), ("flowsim", "user")]
     assert loaded.problems == ()
 
     # A folder in the project wins over the user's of the same name.
-    _flow_plugin(plugin_folder.project_plugins_dir(ws) / "flowsim")
-    assert plugin_folder.find("flowsim", ws).origin == "project"
-    assert {"flowsim", "opm"} <= set(plugin_folder.available(ws))  # with the ones Makker ships
+    _flow_plugin(finding.project_plugins_dir(ws) / "flowsim")
+    assert finding.find("flowsim", ws).origin == "project"
+    assert {"flowsim", "opm"} <= set(finding.available(ws))  # with the ones Makker ships
 
 
 def test_a_named_plugin_whose_manifest_cannot_be_read_says_why(tmp_path: Path) -> None:
-    broken = plugin_folder.user_plugins_dir() / "broken"
+    broken = finding.user_plugins_dir() / "broken"
     broken.mkdir(parents=True)
     (broken / "plugin.toml").write_text('name = "broken\n', encoding="utf-8")
     with pytest.raises(plugin_folder.PluginError, match=r"plugin\.toml cannot be read"):
-        plugin_folder.find("broken", tmp_path)
-    assert "broken" not in plugin_folder.available(tmp_path)
+        finding.find("broken", tmp_path)
+    assert "broken" not in finding.available(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -335,12 +334,12 @@ def test_a_manifest_part_of_the_wrong_kind_says_so_and_stops_no_other_plugin(
     tmp_path: Path, line: str, said: str
 ) -> None:
     ws = tmp_path / "project"
-    mine = plugin_folder.project_plugins_dir(ws) / "mine"
+    mine = finding.project_plugins_dir(ws) / "mine"
     mine.mkdir(parents=True)
     (mine / "plugin.toml").write_text(line + "\n", encoding="utf-8")
-    found = plugin_folder.available(ws)
+    found = finding.available(ws)
     assert "jutuldarcy" in found and "mine" not in found
-    loaded = plugin_folder.load(["mine", "jutuldarcy"], ws)
+    loaded = finding.load(["mine", "jutuldarcy"], ws)
     assert [folder.name for folder in loaded.folders] == ["jutuldarcy"]
     assert loaded.problems == (f"{mine / 'plugin.toml'} cannot be used: {said}",)
 
@@ -450,7 +449,7 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
     # A relative path is the project's, wherever the command runs.
     source = (ws / "vendor" / "JutulDarcy.jl").resolve()
     assert checkouts(ws) == {"jutuldarcy": (source, False)}
-    problems = plugin_folder.load(("jutuldarcy",), ws).problems
+    problems = finding.load(("jutuldarcy",), ws).problems
     assert [p for p in problems if "checkout" in p] == [
         f"jutuldarcy: the checkout {source} the project's config names is not developed: "
         "`makker plugins trust jutuldarcy` agrees to it"
@@ -460,7 +459,7 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
     env.mkdir(parents=True)
     entry = f'[[deps.JutulDarcy]]\nuuid = "0000"\npath = "{source.as_posix()}"\n'
     (env / "Manifest.toml").write_text(entry, encoding="utf-8")
-    assert not [p for p in plugin_folder.load(("jutuldarcy",), ws).problems if "checkout" in p]
+    assert not [p for p in finding.load(("jutuldarcy",), ws).problems if "checkout" in p]
     (env / "Manifest.toml").unlink()
     # Adding the plugin (the web switch, `add_plugin`, `makker plugins add`) is
     # not the yes to the checkout: only the trust action is.
@@ -469,7 +468,7 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
     assert main(["plugins", "trust", "jutuldarcy", "--workspace", str(ws)]) == 0
     assert capsys.readouterr().out == "Agreed to what jutuldarcy brings.\n"
     assert agreed_checkouts(ws) == {"jutuldarcy": source}
-    assert not [p for p in plugin_folder.load(("jutuldarcy",), ws).problems if "checkout" in p]
+    assert not [p for p in finding.load(("jutuldarcy",), ws).problems if "checkout" in p]
 
 
 def test_a_projects_plugin_servers_are_listed_and_ask_before_they_start(
@@ -477,7 +476,7 @@ def test_a_projects_plugin_servers_are_listed_and_ask_before_they_start(
 ) -> None:
     ws = tmp_path / "project"
     ws.mkdir()
-    _plugin(plugin_folder.user_plugins_dir() / "mine", "mine")
+    _plugin(finding.user_plugins_dir() / "mine", "mine")
     _plugin(tmp_path / "cloned" / "theirs", "theirs")
     write_config(ws, plugins=("mine", str(tmp_path / "cloned" / "theirs")))
     entries = {entry.name: entry for entry in load_servers(ws)}
@@ -502,7 +501,7 @@ async def test_a_session_gets_its_projects_plugins(tmp_path: Path) -> None:
 
     from makker.session_host import _begin_mcp
 
-    root = _flow_plugin(plugin_folder.user_plugins_dir() / "flowsim")
+    root = _flow_plugin(finding.user_plugins_dir() / "flowsim")
     (root / ".mcp.json").write_text(
         json.dumps({"fixture": {"command": sys.executable, "args": [str(FIXTURE)]}}),
         encoding="utf-8",
@@ -654,9 +653,9 @@ def test_makker_plugins_trust_agrees_to_a_plugin_another_brings_by_a_path(
         return code, capsys.readouterr().out
 
     def darcy() -> plugin_folder.PluginFolder:
-        return {f.name: f for f in plugin_folder.load(["suite"], tmp_path).folders}["darcy"]
+        return {f.name: f for f in finding.load(["suite"], tmp_path).folders}["darcy"]
 
-    suite = plugin_folder.project_plugins_dir(tmp_path) / "suite"
+    suite = finding.project_plugins_dir(tmp_path) / "suite"
     _with_environment(_plugin(suite / "parts" / "darcy", "darcy"), "Darcy")
     (suite / "plugin.toml").write_text(
         'name = "suite"\nhints = "x"\nplugins = ["./parts/darcy"]\n', encoding="utf-8"
@@ -676,7 +675,7 @@ def test_makker_plugins_trust_agrees_to_a_plugin_another_brings_by_a_path(
 def test_makker_plugins_remove_says_what_brought_a_plugin_by_a_path(tmp_path: Path, capsys) -> None:
     from makker.interfaces.cli.main import main
 
-    suite = plugin_folder.project_plugins_dir(tmp_path) / "suite"
+    suite = finding.project_plugins_dir(tmp_path) / "suite"
     part = _plugin(suite / "parts" / "darcy", "darcy")
     (suite / "plugin.toml").write_text(
         'name = "suite"\nhints = "x"\nplugins = ["./parts/darcy"]\n', encoding="utf-8"
@@ -691,14 +690,14 @@ def test_makker_plugins_remove_says_what_brought_a_plugin_by_a_path(tmp_path: Pa
 
 
 def test_what_a_plugin_of_your_own_brings_from_its_own_folder_is_yours_too(tmp_path: Path) -> None:
-    mine = plugin_folder.user_plugins_dir() / "mine"
+    mine = finding.user_plugins_dir() / "mine"
     _with_environment(_plugin(mine / "parts" / "sub", "sub"), "Sub")
     _with_environment(_plugin(tmp_path / "state" / "other", "other"), "Other")
     (mine / "plugin.toml").write_text(
         'name = "mine"\nhints = "x"\nplugins = ["./parts/sub", "../../other"]\n',
         encoding="utf-8",
     )
-    loaded = {folder.name: folder for folder in plugin_folder.load(["mine"], tmp_path).folders}
+    loaded = {folder.name: folder for folder in finding.load(["mine"], tmp_path).folders}
     assert {name: folder.origin for name, folder in loaded.items()} == {
         "mine": "user",
         "sub": "user",
@@ -924,7 +923,7 @@ def test_a_plugin_of_one_file_says_what_it_needs_and_how_to_get_it(tmp_path: Pat
         (),
     )
     # The compiler it needs is a program on the machine, which `CC` can name.
-    compiler, *packages = plugin_folder.requirements(folder, tmp_path)
+    compiler, *packages = requirements.check(folder, tmp_path)
     assert compiler.what == "`gcc`" and len(packages) == 2
 
     # A Julia package the agent adds, at a version.
@@ -935,12 +934,12 @@ def test_a_plugin_of_one_file_says_what_it_needs_and_how_to_get_it(tmp_path: Pat
     )
     folder = plugin_folder.read_folder(package)
     assert (folder.julia_packages, folder.problems) == (("Example@0.5",), ())
-    (need,) = plugin_folder.requirements(folder, tmp_path)
+    (need,) = requirements.check(folder, tmp_path)
     # The version it names is the one the agent is told to ask for.
     assert need.what == "Julia package Example" and not need.ready
     assert 'Pkg.add(name="Example", version="0.5")' in need.line()
     # Without Julia on the machine, a session has no REPL to add it in.
-    (need,) = plugin_folder.requirements(folder, tmp_path, julia=False)
+    (need,) = requirements.check(folder, tmp_path, julia=False)
     assert not need.ready and "`makker setup` fetches Julia" in need.line()
 
 
@@ -952,11 +951,11 @@ def test_a_plugin_names_a_simulator_whose_julia_packages_the_project_gets(tmp_pa
         manifest.write('environment = ["jutuldarcy", "nosuch"]\n')  # under [julia]
     folder = plugin_folder.read_folder(root)
     assert folder.julia_environments == ("jutuldarcy", "nosuch")
-    assert [a.name for a in plugin_folder.borrowed(folder)] == ["jutuldarcy"]
+    assert [a.name for a in environments.borrowed_by(folder)] == ["jutuldarcy"]
 
     ws = tmp_path / "ws"
     ws.mkdir()
-    needs = {need.what: need for need in plugin_folder.requirements(folder, ws)}
+    needs = {need.what: need for need in requirements.check(folder, ws)}
     # The project has no Julia environment yet: Makker makes it with them.
     assert needs["Julia package JutulDarcy"].ready
     assert needs["Julia package JutulDarcy"].detail.startswith("comes with the project's Julia")
@@ -965,13 +964,13 @@ def test_a_plugin_names_a_simulator_whose_julia_packages_the_project_gets(tmp_pa
         .line()
         .endswith("missing (no plugin of that name has a Julia environment)")
     )
-    without = {n.what: n for n in plugin_folder.requirements(folder, ws, julia=False)}
+    without = {n.what: n for n in requirements.check(folder, ws, julia=False)}
     assert not without["Julia package JutulDarcy"].ready
 
     # An environment that is there and lacks them: the agent is told how to add them.
     (ws / ".makker" / "julia-env").mkdir(parents=True)
     (ws / ".makker" / "julia-env" / "Project.toml").write_text("[deps]\n", encoding="utf-8")
-    need = {n.what: n for n in plugin_folder.requirements(folder, ws)}["Julia package JutulDarcy"]
+    need = {n.what: n for n in requirements.check(folder, ws)}["Julia package JutulDarcy"]
     assert not need.ready and 'Pkg.add("JutulDarcy")' in need.detail
 
     # The session's environment is made with that plugin's packages, which it
@@ -981,9 +980,9 @@ def test_a_plugin_names_a_simulator_whose_julia_packages_the_project_gets(tmp_pa
 
 
 def test_opm_flow_comes_with_the_packages_of_its_3d_view() -> None:
-    opm = plugin_folder.read_folder(plugin_folder.BUNDLED_DIR / "opm")
+    opm = plugin_folder.read_folder(finding.BUNDLED_DIR / "opm")
     assert opm.julia_environments == ("jutuldarcy",) and opm.problems == ()
-    [jutuldarcy] = plugin_folder.borrowed(opm)
+    [jutuldarcy] = environments.borrowed_by(opm)
     listed = set(plugin_folder.project_deps(jutuldarcy.julia.env))
     assert set(opm.julia_packages) <= listed  # what the skill loads is what comes
     helper = opm.skill_dirs[0] / "opm-flow-results" / "flow_view.jl"
@@ -993,7 +992,7 @@ def test_opm_flow_comes_with_the_packages_of_its_3d_view() -> None:
 def test_every_guide_of_a_shipped_plugin_loads() -> None:
     from makker.agent.skills import scan_skills
 
-    for path in sorted(plugin_folder.BUNDLED_DIR.iterdir()):
+    for path in sorted(finding.BUNDLED_DIR.iterdir()):
         if not path.is_dir() or path.name.startswith(("_", ".")):
             continue
         folder = plugin_folder.read_folder(path)
@@ -1010,9 +1009,9 @@ def test_the_reservoir_plugin_brings_both_simulators_and_the_fields_own_guides(
     from makker.agent.skills import scan_skills
     from makker.plugins import environments
 
-    reservoir = plugin_folder.read_folder(plugin_folder.BUNDLED_DIR / "reservoir")
+    reservoir = plugin_folder.read_folder(finding.BUNDLED_DIR / "reservoir")
     assert reservoir.brings == ("jutuldarcy", "opm") and reservoir.problems == ()
-    loaded = plugin_folder.load(["reservoir"], tmp_path)
+    loaded = finding.load(["reservoir"], tmp_path)
     assert [f.name for f in loaded.folders] == ["reservoir", "jutuldarcy", "opm"]
     assert loaded.problems == ()
     # JutulDarcy's Julia packages are the ones the project's environment gets.

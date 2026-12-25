@@ -14,8 +14,7 @@ from pydantic import BaseModel
 
 from makker.interfaces.server.deps import ManagerDep, require_host
 from makker.paths import workspace_root
-from makker.plugins import folder as plugin_folder
-from makker.plugins import listing
+from makker.plugins import finding, listing, requirements
 from makker.plugins.folder import AgentCanAdd, PluginError
 from makker.session_host import HostBusy
 from makker.settings_files import SettingsFileError
@@ -52,11 +51,11 @@ def _listing(host: Any) -> dict[str, Any]:
     else:
         julia = host.session.julia is not None
         folders = {
-            item.name: (item, plugin_folder.requirements(item, workspace, programs, julia=julia))
+            item.name: (item, requirements.check(item, workspace, programs, julia=julia))
             for item, _ in host.plugin_folders
         }
     running = host.julia_plugins
-    loaded = plugin_folder.load(entries, workspace).folders
+    loaded = finding.load(entries, workspace).folders
     # What another plugin of the list brings is on with it.
     brought = {name: item.label for item in loaded for name in item.brings}
     # The session's own first, as they are loaded: a plugin, then what it brings.

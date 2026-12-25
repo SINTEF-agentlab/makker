@@ -119,16 +119,16 @@ def _check_plugins(
     without it and the agent is told what is missing.
     """
     from makker.julia import prepared
-    from makker.plugins import folder as plugin_folder
+    from makker.plugins import finding, requirements
 
     if not entries:
         report.line(PASS, "Plugins", "none (a general session)")
-    loaded = plugin_folder.load(entries, ws)
+    loaded = finding.load(entries, ws)
     for problem in loaded.problems:
         report.line(WARN, "Plugins", problem, "`makker plugins` lists what can be added")
     own = prepared.apart(ws)
     for folder in loaded.folders:
-        needs = plugin_folder.requirements(folder, ws, config.executables, julia=julia)
+        needs = requirements.check(folder, ws, config.executables, julia=julia)
         missing = [need for need in needs if not need.ready and not need.optional]
         if not missing:
             where = f"its Julia packages in {own[folder.name]}" if folder.name in own else ""

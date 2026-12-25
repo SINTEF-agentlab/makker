@@ -51,7 +51,7 @@ from makker.mcp_servers import (
 )
 from makker.models import DEFAULT_MODEL
 from makker.paths import workspace_memory_dir
-from makker.plugins import environments, listing
+from makker.plugins import environments, listing, requirements
 from makker.plugins import folder as plugin_folder
 from makker.plugins.base import (
     collect_branding,
@@ -768,7 +768,7 @@ class SessionHost:
             programs = load_workspace_config(workspace).executables
             julia = self.session.julia is not None
             checked, problems = await asyncio.to_thread(
-                plugin_folder.load_checked, self.plugin_entries, workspace, programs, julia=julia
+                requirements.load_checked, self.plugin_entries, workspace, programs, julia=julia
             )
             had = {item.name for item, _ in self.plugin_folders}
             if julia:
@@ -1206,7 +1206,7 @@ class SessionHost:
         plugin_folders: list[tuple[Any, list[Any]]] = []
         plugin_problems: list[str] = []
         if discover:
-            plugin_folders, problems = plugin_folder.load_checked(
+            plugin_folders, problems = requirements.load_checked(
                 entries, ws, workspace_config.executables, julia=bool(julia)
             )
             plugin_problems = list(problems)

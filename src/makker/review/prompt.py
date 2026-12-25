@@ -90,7 +90,8 @@ def _review_hints(plugin: str) -> str:
     Read from the plugin's own folder, so guidance for one field stays with
     that plugin instead of leaking into the general rubric.
     """
-    from makker.plugins.folder import PluginError, find
+    from makker.plugins.finding import find
+    from makker.plugins.folder import PluginError
 
     try:
         return find(plugin).review_hints

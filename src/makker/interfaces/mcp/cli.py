@@ -100,6 +100,7 @@ def _named_plugin() -> str | None:
     """The plugin that named this server, where Makker has one of that name:
     the client's user installed it to work with it. Makker's own plugin for
     other agents is none."""
+    from makker.plugins import finding
     from makker.plugins import folder as plugin_folder
 
     for root in _plugin_roots():
@@ -107,7 +108,7 @@ def _named_plugin() -> str | None:
             name = plugin_folder.read_folder(root).name
         except plugin_folder.PluginError:
             continue
-        if name in plugin_folder.available():
+        if name in finding.available():
             return name
     return None
 

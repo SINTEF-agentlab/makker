@@ -16,7 +16,7 @@ from typing import Any
 
 from makker.mcp_servers import trust_server
 from makker.paths import tilde
-from makker.plugins import environments
+from makker.plugins import environments, finding, requirements
 from makker.plugins import folder as plugin_folder
 from makker.plugins.folder import PluginError
 from makker.workspace import change_workspace_config, load_workspace_config, read_toml
@@ -84,8 +84,8 @@ def put_on(workspace: Path, names: Sequence[str]) -> tuple[str, ...]:
         entries = with_plugin(entries, name, workspace)
     if entries != had:
         for entry in entries[len(had) :]:
-            item = plugin_folder.find(entry, workspace)
-            if plugin_folder.is_path(entry) or item.origin != plugin_folder.ORIGIN_PROJECT:
+            item = finding.find(entry, workspace)
+            if finding.is_path(entry) or item.origin != plugin_folder.ORIGIN_PROJECT:
                 agree(workspace, item)
         save_project(workspace, entries)
     return entries
@@ -97,17 +97,17 @@ def layers(workspace: Path, entries: Sequence[str] | None = None) -> list:
     config = load_workspace_config(workspace)
     if entries is None:
         entries = project_list(workspace, config)
-    checked, _ = plugin_folder.load_checked(tuple(entries), workspace, config.executables)
+    checked, _ = requirements.load_checked(tuple(entries), workspace, config.executables)
     return [plugin_folder.plugin(item, needs) for item, needs in checked]
 
 
 def offers(workspace: Path, entries: tuple[str, ...] = ()) -> list[Offer]:
     """Every plugin that can be named here, and the folders ``entries`` name by path."""
-    folders = dict(plugin_folder.available(workspace))
+    folders = dict(finding.available(workspace))
     for entry in entries:
-        if plugin_folder.is_path(entry):
+        if finding.is_path(entry):
             try:
-                found = plugin_folder.find(entry, workspace)
+                found = finding.find(entry, workspace)
             except PluginError:
                 continue
             # A folder on the list by its path is that plugin here, also when it
@@ -130,8 +130,8 @@ def entry_for(target: str, workspace: Path) -> str:
     A name that can be used here stays a name, also beside a folder called the same.
     A relative path is the workspace's, whatever folder the process is in.
     """
-    if not plugin_folder.is_path(target) and (
-        target in plugin_folder.available(workspace) or not _path(target, workspace).is_dir()
+    if not finding.is_path(target) and (
+        target in finding.available(workspace) or not _path(target, workspace).is_dir()
     ):
         return target
     return _folder_entry(target, workspace)
@@ -156,7 +156,7 @@ def with_plugin(entries: tuple[str, ...], target: str, workspace: Path) -> tuple
     entry = entry_for(target, workspace)
     if entry in entries:
         return entries
-    plugin_folder.find(entry, workspace)
+    finding.find(entry, workspace)
     return (*entries, entry)
 
 
@@ -169,7 +169,7 @@ def entry_of(entries: tuple[str, ...], target: str, workspace: Path) -> str | No
     wanted = _path(target, workspace).resolve()
     for entry in entries:
         try:
-            folder = plugin_folder.find(entry, workspace)
+            folder = finding.find(entry, workspace)
         except PluginError:
             continue
         if target == folder.name or wanted == folder.path.resolve():
@@ -181,7 +181,7 @@ def without_plugin(entries: tuple[str, ...], target: str, workspace: Path) -> tu
     """``entries`` without ``target``. Raises ``PluginError`` when it is not among them."""
     entry = entry_of(entries, target, workspace)
     if entry is None:
-        loaded = plugin_folder.load(entries, workspace).folders
+        loaded = finding.load(entries, workspace).folders
         # The folder it names, by the plugin's name or by its path.
         wanted = _path(target, workspace).resolve()
         folder = next((f.path.resolve() for f in loaded if f.name == target), wanted)
@@ -190,7 +190,7 @@ def without_plugin(entries: tuple[str, ...], target: str, workspace: Path) -> tu
             if target in item.brings or folder in (
                 (item.path / Path(b).expanduser()).resolve()
                 for b in item.brings
-                if plugin_folder.is_path(b)
+                if finding.is_path(b)
             ):
                 raise PluginError(f"`{target}` comes with {item.label}, and goes when it does")
         raise PluginError(f"`{target}` is not among the plugins")
@@ -208,7 +208,7 @@ def save_project(workspace: Path, entries: tuple[str, ...]) -> None:
 def trust(workspace: Path, entry: str) -> None:
     """Agree to what the folder ``entry`` names brings. Adding it is the yes."""
     try:
-        item = plugin_folder.find(entry, workspace)
+        item = finding.find(entry, workspace)
     except PluginError:
         return
     agree(workspace, item)
@@ -218,7 +218,7 @@ def agree(workspace: Path, item: plugin_folder.PluginFolder) -> None:
     """Agree to what the folder brings to this machine: the MCP servers it
     starts and the Julia environment it has made. Not a checkout of its package
     the project's config names: only `makker plugins trust` agrees to that."""
-    plugin_folder.agree_to_environment(item, workspace)
+    finding.agree_to_environment(item, workspace)
     for server in plugin_folder.server_entries(item, workspace):
         if not server.trusted:
             trust_server(workspace, server)
@@ -226,7 +226,7 @@ def agree(workspace: Path, item: plugin_folder.PluginFolder) -> None:
 
 def servers(entries: tuple[str, ...], workspace: Path) -> list:
     """The MCP servers the folders ``entries`` name bring."""
-    loaded = plugin_folder.load(entries, workspace)
+    loaded = finding.load(entries, workspace)
     return [s for item in loaded.folders for s in plugin_folder.server_entries(item, workspace)]
 
 

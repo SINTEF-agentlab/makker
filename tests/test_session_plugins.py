@@ -186,7 +186,7 @@ async def test_a_plugin_folder_added_mid_session_is_offered_from_the_next_messag
     try:
         await host.drive_turn(lambda: host.runner.run_prompt("one"))
         # The user puts a plugin in the project's plugin folder between messages.
-        from makker.plugins.folder import project_plugins_dir
+        from makker.plugins.finding import project_plugins_dir
 
         _guide_plugin(project_plugins_dir(workspace) / "tides")
         await host.drive_turn(lambda: host.runner.run_prompt("two"))
@@ -560,7 +560,7 @@ async def test_changes_during_a_turn_share_one_watch_that_reads_no_state_while_i
 
 def test_the_agent_is_not_offered_a_project_plugin_it_has_by_its_path(tmp_path: Path) -> None:
     from makker.agent.plugin_tools import _can_be_added
-    from makker.plugins.folder import project_plugins_dir
+    from makker.plugins.finding import project_plugins_dir
 
     folder = project_plugins_dir(tmp_path) / "tides"
     folder.mkdir(parents=True)

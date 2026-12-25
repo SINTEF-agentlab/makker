@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
-from makker.plugins.folder import AgentCanAdd, project_plugins_dir
+from makker.plugins.finding import project_plugins_dir
+from makker.plugins.folder import AgentCanAdd
 from makker.python.env import python_env_dir
 from makker.session import Session
 from makker.session_host import SessionHost

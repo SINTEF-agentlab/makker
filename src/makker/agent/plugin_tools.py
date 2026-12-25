@@ -12,8 +12,8 @@ from langchain_core.tools import BaseTool
 from makker.agent.prompts import plugin_section
 from makker.agent.skills import scan_skills
 from makker.agent.tool_output import error_reply_tool
+from makker.plugins import finding, listing, requirements
 from makker.plugins import folder as plugin_folder
-from makker.plugins import listing
 from makker.plugins.folder import PluginError
 from makker.session import Session
 
@@ -53,10 +53,10 @@ def make_plugin_tools(session: Session) -> list[BaseTool]:
         entry = listing.entry_for(name, workspace)
         if entries == before:
             return f"{name} is already one of this session's plugins."
-        had = {item.name for item in plugin_folder.load(before, workspace).folders}
+        had = {item.name for item in finding.load(before, workspace).folders}
         return "\n\n".join(
             _added(session, workspace, item, restarted=_process(session) != julia)
-            for item in plugin_folder.load([entry], workspace).folders
+            for item in finding.load([entry], workspace).folders
             if item.name not in had
         ) or (
             f"{name} was already in this session, brought by another plugin. Now it is "
@@ -183,7 +183,7 @@ def _added(session: Session, workspace, item, *, restarted: bool = False) -> str
 
     if item.julia_env is not None:
         return _added_environment(session, item, restarted=restarted)
-    needs = plugin_folder.requirements(
+    needs = requirements.check(
         item,
         workspace,
         load_workspace_config(workspace).executables,

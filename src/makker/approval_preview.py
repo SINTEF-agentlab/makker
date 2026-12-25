@@ -266,6 +266,7 @@ def compute_unified_diff(before: str, after: str, display_path: str) -> str | No
 
 def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
     """What the plugin is and what it starts, which is what the approval is for."""
+    from makker.plugins import finding
     from makker.plugins import folder as plugin_folder
     from makker.plugins import listing
 
@@ -273,7 +274,7 @@ def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
     offer = next((o for o in listing.offers(workspace_root, (entry,)) if o.name == entry), None)
     if offer is None:
         return [f"There is no plugin named {inline_code(name)}."]
-    folder = plugin_folder.find(entry, workspace_root)
+    folder = finding.find(entry, workspace_root)
     lines = [f"{inline_code(offer.label)}, from {inline_code(str(folder.path))}.", ""]
     if (folder.path / plugin_folder.JULIA_ENV / "Project.toml").is_file():
         lines.append("Its Julia packages are installed in the project, and compiled.")

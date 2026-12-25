@@ -8,8 +8,8 @@ from pathlib import Path
 from makker.interfaces.cli._helpers import add_workspace_flags, typed_plugin
 from makker.julia.requirements import julia_on_machine
 from makker.paths import workspace_root
+from makker.plugins import finding, listing, requirements
 from makker.plugins import folder as plugin_folder
-from makker.plugins import listing
 from makker.workspace import agree_to_checkout, load_workspace_config
 
 
@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _list(workspace: Path) -> int:
     config = load_workspace_config(workspace)
     entries = listing.project_list(workspace, config)
-    loaded = plugin_folder.load(entries, workspace)
+    loaded = finding.load(entries, workspace)
     julia = julia_on_machine()
     brought = {
         name: folder.name
@@ -58,7 +58,7 @@ def _list(workspace: Path) -> int:
         if folder.name in brought:
             origin += f", with {brought[folder.name]}"
         print(f"{folder.name}  {folder.description or folder.label}  [{origin}]")
-        for need in plugin_folder.requirements(folder, workspace, config.executables, julia=julia):
+        for need in requirements.check(folder, workspace, config.executables, julia=julia):
             print(f"    {need.line()}")
         for server in plugin_folder.server_entries(folder, workspace):
             held = (
@@ -74,7 +74,7 @@ def _list(workspace: Path) -> int:
     if not entries:
         print("This project has no plugins yet.")
     used = {folder.name for folder in loaded.folders} | set(entries)
-    more = sorted(set(plugin_folder.available(workspace)) - used)
+    more = sorted(set(finding.available(workspace)) - used)
     if more:
         print(f"\nCan be added: {', '.join(more)}")
     return 0
@@ -115,8 +115,8 @@ def run(args: argparse.Namespace) -> int:
         if args.target in config.executables:
             print(f"This project's own setting wins here: {config.executables[args.target]}")
         # Kept either way (a plugin may come later), but a misspelt name is said.
-        listed = plugin_folder.load(listing.project_list(workspace, config), workspace).folders
-        folders = (*plugin_folder.available(workspace).values(), *listed)
+        listed = finding.load(listing.project_list(workspace, config), workspace).folders
+        folders = (*finding.available(workspace).values(), *listed)
         if args.target not in {program.name for item in folders for program in item.executables}:
             print(f"No plugin here runs a program named `{args.target}`.")
         return 0
@@ -136,13 +136,13 @@ def run(args: argparse.Namespace) -> int:
     if args.action == "trust":
         # One of the list, or one that a plugin of the list brings along.
         entry = listing.entry_of(listed, target, workspace)
-        loaded = plugin_folder.load(listed, workspace).folders
+        loaded = finding.load(listed, workspace).folders
         folder = next((item for item in loaded if item.name == args.target), None)
         if entry is None and folder is None:
             print(f"error: `{args.target}` is not among this project's plugins.")
             return 2
         try:
-            folder = folder or plugin_folder.find(entry, workspace)
+            folder = folder or finding.find(entry, workspace)
         except plugin_folder.PluginError as exc:
             print(f"error: {exc}.")
             return 2
@@ -162,9 +162,9 @@ def run(args: argparse.Namespace) -> int:
     except plugin_folder.PluginError as exc:
         print(f"error: {exc}.")
         return 2
-    folder = plugin_folder.find(entry, workspace)
+    folder = finding.find(entry, workspace)
     print(f"Added {folder.name}" + (f": {folder.description}" if folder.description else "."))
     julia = julia_on_machine()
-    for need in plugin_folder.requirements(folder, workspace, config.executables, julia=julia):
+    for need in requirements.check(folder, workspace, config.executables, julia=julia):
         print(f"    {need.line()}")
     return 0

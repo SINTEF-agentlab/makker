@@ -311,7 +311,8 @@ def serves_makker(config: Mapping[str, Any]) -> bool:
 
 
 def _plugin_servers(workspace: Path) -> list[ServerEntry]:
-    from makker.plugins.folder import project_plugins, server_entries
+    from makker.plugins.finding import project_plugins
+    from makker.plugins.folder import server_entries
 
     return [
         entry

@@ -131,7 +131,7 @@ def test_the_projects_own_settings_go_in_its_config(tmp_path: Path) -> None:
 def test_a_program_is_found_where_the_user_says_and_its_sessions_look_again(
     tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr("makker.plugins.folder.shutil.which", lambda name: None)
+    monkeypatch.setattr("makker.plugins.requirements.shutil.which", lambda name: None)
     flow = tmp_path / "flow.exe"
     flow.touch(mode=0o755)
     client, manager, _ = _client(tmp_path)

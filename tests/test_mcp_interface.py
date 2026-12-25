@@ -504,7 +504,7 @@ async def test_the_plugin_that_named_the_server_is_on_in_the_folder(tmp_path, mo
     # A user who installed a simulator's plugin in their agent works with that
     # simulator: the folder's session has it without an `add_plugin` call.
     from makker.interfaces.mcp.cli import _named_plugin
-    from makker.plugins.folder import BUNDLED_DIR
+    from makker.plugins.finding import BUNDLED_DIR
     from makker.workspace import load_workspace_config
 
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
@@ -532,11 +532,12 @@ def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_serve
 ) -> None:
     # A cloned project can carry a folder with a known plugin's name: it goes on the
     # list, as with `--plugin`, but naming it is no yes to what it brings. Its path is.
+    from makker.plugins import finding
     from makker.plugins import folder as plugin_folder
 
     runtime = _runtime(tmp_path)
     workspace = runtime.launch.workspace
-    root = plugin_folder.project_plugins_dir(workspace) / "darcy"
+    root = finding.project_plugins_dir(workspace) / "darcy"
     (root / "julia_env").mkdir(parents=True)
     (root / "julia_env" / "Project.toml").write_text("[deps]\n", encoding="utf-8")
     (root / "plugin.toml").write_text(
@@ -544,7 +545,7 @@ def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_serve
     )
 
     def darcy() -> plugin_folder.PluginFolder:
-        (folder,) = plugin_folder.load(["darcy"], workspace).folders
+        (folder,) = finding.load(["darcy"], workspace).folders
         return folder
 
     assert darcy().held_back
