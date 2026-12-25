@@ -654,6 +654,14 @@ describe("session lifecycle", () => {
     expect(store.getState().busy).toBe(false);
   });
 
+  it("says why a file was not taken in the server's own words", async () => {
+    const { store, controller } = await connected();
+    const refusal = JSON.stringify({ detail: "upload too large (max 100 MB)" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(refusal, { status: 413 })));
+    await controller.upload(new File(["x"], "big.csv"));
+    expect(store.getState().items.at(-1)).toMatchObject({ text: "Upload too large (max 100 MB)" });
+  });
+
   it("asks for the key a reopened chat's model lacks, and goes on once it is saved", async () => {
     const { store, controller, socket } = await connected();
     const resume = vi.spyOn(api, "resumeSession").mockRejectedValueOnce(missingKey);

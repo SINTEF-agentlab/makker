@@ -1179,7 +1179,7 @@ export class Controller {
       this.composerSink?.(path);
       return path;
     } catch (e) {
-      this.s.addSysNote(`Upload failed: ${e}`, "warn");
+      this.s.addSysNote(failureMessage(e, "Could not upload the file."), "warn");
       return null;
     }
   }
