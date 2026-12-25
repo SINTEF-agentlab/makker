@@ -378,7 +378,8 @@ class Jobs:
             for job_id in self._queued:  # still waiting, for every other reader
                 with contextlib.suppress(OSError):
                     os.utime(self._dir(job_id) / "meta.json")
-            self._pump()
+            with contextlib.suppress(OSError):  # a full disk, say: tried again
+                self._pump()
 
     def _new_dir(self) -> Path:
         root = jobs_dir(self.workspace)
@@ -418,12 +419,20 @@ class Jobs:
                 return
             self._queued.pop(0)
             if (self._dir(job_id) / "meta.json").is_file():  # not cleared meanwhile
-                self._launch(job_id)
+                self._start_or_fail(job_id)
 
-    def _never_started(self, job_id: str) -> None:
+    def _start_or_fail(self, job_id: str) -> None:
+        try:
+            self._launch(job_id)
+        except OSError as exc:
+            log = self._dir(job_id) / "output.log"
+            log.write_text(f"The job could not be started: {exc}\n", encoding="utf-8")
+            self._never_started(job_id, "failed")
+
+    def _never_started(self, job_id: str, state: str = "stopped") -> None:
         runner.write_json(
             self._dir(job_id) / "exit.json",
-            {"state": "stopped", "code": None, "started": None, "ended": time.time()},
+            {"state": state, "code": None, "started": None, "ended": time.time()},
         )
 
     def _launch(self, job_id: str) -> None:
@@ -727,7 +736,7 @@ class Jobs:
         # cores starts now; the others never will.
         for job_id in self._queued:
             if self._meta(job_id).get("keep"):
-                self._launch(job_id)
+                self._start_or_fail(job_id)
             else:
                 self._never_started(job_id)
         self._queued.clear()

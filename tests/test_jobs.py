@@ -191,6 +191,31 @@ async def test_jobs_queue_for_cores_and_start_as_they_come_free(jobs: Jobs) -> N
     assert time.monotonic() - started > 1.5  # the third ran after, not beside
 
 
+async def test_a_job_that_cannot_be_started_has_failed_and_the_queue_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = Jobs(tmp_path, session_id="s", cores=1)
+    try:
+        first = session.start(_py("import time; time.sleep(0.5)"))
+        broken, last = session.start("broken"), session.start(_py("print('last')"))
+        environment = session._job_env
+
+        def once() -> dict[str, str]:
+            monkeypatch.setattr(session, "_job_env", environment)
+            raise OSError("no more processes")
+
+        monkeypatch.setattr(session, "_job_env", once)
+        states: dict[str, str] = {}
+        deadline = time.monotonic() + 20
+        while states.get(last.id) != "done" and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)  # nobody asks the session, which starts them itself
+            states = {job.id: job.state for job in read_jobs(tmp_path)}
+        assert states == {first.id: "done", broken.id: "failed", last.id: "done"}
+        assert "no more processes" in tail(session.get(broken.id))
+    finally:
+        await session.aclose()
+
+
 async def test_a_job_wider_than_the_machine_runs_alone(jobs: Jobs) -> None:
     wide = jobs.start(_py("print('wide')"), cores=64)
     assert (await _ended(jobs, wide.id)).state == "done"
@@ -671,6 +696,29 @@ async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path
     finally:
         await session.jobs.aclose()
         await session.python.aclose()
+
+
+async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
+    session = _session(tmp_path, eval_wait=0.01)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    ends = asyncio.Event()
+
+    async def long(_sink) -> str:
+        await ends.wait()
+        return "ended"
+
+    try:
+        for title in ("run_julia", "run_python"):
+            with pytest.raises(StillRunning):
+                await session.jobs.run_eval(title, long)
+        await _call(tools["start_job"], command=_py("import time; time.sleep(60)"))
+        started = time.monotonic()
+        waited = await _call(tools["wait_job"], seconds=1)
+        assert time.monotonic() - started < 2
+        assert waited.count("Still running after") == 2 and "job-1  running" in waited
+    finally:
+        ends.set()
+        await session.jobs.aclose()
 
 
 # ---- what the user and the next turn see -------------------------------------
