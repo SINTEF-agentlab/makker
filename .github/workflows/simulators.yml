@@ -13,6 +13,9 @@ on:
     - cron: "0 6 * * 1" # Mondays, 06:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # Every run tests the current Julia (juliaup's release channel). Weekly and manual
 # runs add the previous minor and the oldest supported Julia (MIN_JULIA_VERSION).
 jobs:
@@ -217,6 +220,9 @@ jobs:
     runs-on: ubuntu-latest
     # A normal run takes 60 to 90 minutes.
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: write # the cache step deletes the branch's older caches
     steps:
       - uses: actions/checkout@v4
 
