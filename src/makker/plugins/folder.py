@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from makker.paths import state_home
+from makker.settings_files import SettingsFileError
 from makker.workspace import project_deps
 
 MANIFEST = "plugin.toml"
@@ -177,7 +178,8 @@ def _own(folder: Path, given: str, what: str, problems: list[str]) -> Path | Non
 
 def _declared_servers(folder: Path, declared: Any, problems: list[str]) -> dict[str, Any]:
     """The MCP servers a manifest names: inline, or in files it points at."""
-    from makker.mcp_servers import McpConfigError, read_servers
+    from makker.mcp_servers import read_servers
+    from makker.settings_files import SettingsFileError
 
     servers: dict[str, Any] = {}
     for item in _flat(declared):
@@ -186,7 +188,7 @@ def _declared_servers(folder: Path, declared: Any, problems: list[str]) -> dict[
         elif isinstance(item, str) and (path := _own(folder, item, "mcpServers", problems)):
             try:
                 servers.update(read_servers(path))
-            except McpConfigError as exc:
+            except SettingsFileError as exc:
                 problems.append(str(exc))
     return servers
 
@@ -542,7 +544,6 @@ def load(entries: Sequence[str], workspace: Path | None) -> Loaded:
 def _checkouts_held(folders: Mapping[str, PluginFolder], workspace: Path | None) -> list[str]:
     """What to say of each checkout the config names that waits for the user."""
     from makker.workspace import (
-        WorkspaceConfigError,
         checkouts,
         manifest_entries,
         resolve_julia_project,
@@ -550,7 +551,7 @@ def _checkouts_held(folders: Mapping[str, PluginFolder], workspace: Path | None)
 
     try:
         found = checkouts(workspace) if workspace is not None else {}
-    except WorkspaceConfigError:
+    except SettingsFileError:
         return []  # said where the config is read for the session
     if not found:
         return []
@@ -580,7 +581,7 @@ def find_executable(executable: Executable, configured: Mapping[str, str]) -> st
 
     try:
         machine = load_user_config().executables.get(executable.name)
-    except (OSError, ValueError):
+    except SettingsFileError:
         machine = None
     name = executable.name
     for candidate in (configured.get(name), machine, os.environ.get(executable.env or " ")):

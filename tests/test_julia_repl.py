@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from _config import write_config
 from makker.agent.prompts import assemble_session_prompt
 from makker.agent.tools import make_run_julia_tool
 from makker.julia import prepared
@@ -21,7 +22,7 @@ from makker.julia.requirements import JuliaCheck, JuliaRequirementError
 from makker.lab.fakes import FakeJulia
 from makker.session import Session
 from makker.session_host import SessionHost
-from makker.workspace import WorkspaceConfig, workspace_julia_env, write_workspace_config
+from makker.workspace import workspace_julia_env
 
 
 @pytest.fixture
@@ -1038,10 +1039,10 @@ async def test_only_the_plugins_a_project_waits_for_are_said_to_be_unprepared(
         return next(line for line in capsys.readouterr().out.splitlines() if " Julia: " in line)
 
     # Fimbul's packages are in the project's environment: nothing is prepared for it.
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy", "fimbul")), workspace=workspace)
+    write_config(workspace, plugins=("jutuldarcy", "fimbul"))
     assert julia_line().endswith("its packages prepared")
     listed = ("jutuldarcy", "fimbul", "mocca")
-    write_workspace_config(WorkspaceConfig(plugins=listed), workspace=workspace)
+    write_config(workspace, plugins=listed)
     assert julia_line().endswith("not prepared on this machine: Mocca")
 
     # A call that comes while they are compiled is told the same.
@@ -1154,15 +1155,14 @@ def test_a_checkout_the_config_names_is_developed_and_kept_through_a_renewal(
     pkg: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from makker.julia import env_setup
-    from makker.workspace import PluginConfig, agree_to_checkout
+    from makker.workspace import agree_to_checkout
 
     plugin = _jutuldarcy()
     workspace = tmp_path / "project"
     workspace.mkdir()
     checkout = tmp_path / "JutulDarcy.jl"
-    settings = {"jutuldarcy": PluginConfig(source_path=checkout)}
-    config = WorkspaceConfig(plugins=("jutuldarcy",), plugin_settings=settings)
-    write_workspace_config(config, workspace=workspace)
+    settings = {"jutuldarcy": {"source_path": str(checkout)}}
+    write_config(workspace, plugins=("jutuldarcy",), plugin=settings)
     developed: list[Path] = []
 
     def develop(project: Path, package: str, source: Path) -> None:
@@ -1297,7 +1297,7 @@ async def test_a_simulators_project_opens_while_its_packages_are_compiled(
 
     monkeypatch.setattr(sysimage, "decide", image)
 
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy",)), workspace=workspace)
+    write_config(workspace, plugins=("jutuldarcy",))
     start = partial(
         SessionHost.start,
         workspace=workspace,
@@ -1630,7 +1630,7 @@ async def test_only_a_plugin_that_brings_julia_packages_waits_for_a_julia_that_s
     workspace = tmp_path / "ws"
     workspace.mkdir()
     # OPM Flow asks for JutulDarcy's environment: Julia starts behind the session.
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=workspace)
+    write_config(workspace, plugins=("opm",))
     host = await _general_session(monkeypatch, tmp_path, FakeJulia())
     try:
         assert await asyncio.to_thread(begun.wait, 10)

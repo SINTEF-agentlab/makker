@@ -4,10 +4,9 @@ to do instead."""
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
-
-from makker.workspace import toml_basic_string
 
 # What it did for a folder, and where each of its options is now.
 INSTEAD = (
@@ -40,7 +39,7 @@ def run(argv: Sequence[str], command: str = "makker init") -> int:
         parser.add_argument(flag, action="store_true")
     args, _ = parser.parse_known_args(argv)
     # As a TOML string: a Windows path between double quotes needs its backslashes doubled.
-    checkout = toml_basic_string(args.source_path or "<checkout>")
+    checkout = json.dumps(args.source_path or "<checkout>", ensure_ascii=False)
     named = {"sim": args.sim or "<name>", "source_path": checkout}
     rows = [(instead.format(**named), what) for instead, what in INSTEAD]
     width = max(len(instead) for instead, _ in rows)

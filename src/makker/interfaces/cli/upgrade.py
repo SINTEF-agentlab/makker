@@ -291,10 +291,9 @@ def decide_sysimage(ws: Path, *, interactive: bool, choice: str | None = None) -
 
     from makker import sysimage as sysimage_mod
     from makker.sysimage_build import TYPICAL_BUILD_MINUTES
-    from makker.workspace import load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config, update_workspace_config
 
-    config = load_workspace_config(ws)
-    if not config.sysimage:
+    if not load_workspace_config(ws).sysimage:
         return False
     asked = choice is None and interactive
     if asked:
@@ -313,10 +312,8 @@ def decide_sysimage(ws: Path, *, interactive: bool, choice: str | None = None) -
                 flush=True,
             )
         return True
-    from dataclasses import replace
-
     sysimage_mod.clear(ws)
-    write_workspace_config(replace(config, sysimage=False), workspace=ws)
+    update_workspace_config(ws, sysimage=False)
     print("This folder no longer starts from a system image.", flush=True)
     return False
 

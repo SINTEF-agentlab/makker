@@ -45,6 +45,7 @@ from makker.mcp_servers import (
 )
 from makker.session import Session
 from makker.session_host import SessionHost
+from makker.settings_files import SettingsFileError
 from makker.tool_labels import activity_summary, tool_label
 from makker.trace import schema
 
@@ -68,13 +69,13 @@ def test_a_file_is_read_as_every_readme_prints_it(tmp_path: Path) -> None:
     assert read_servers(flat) == {"a": {"command": "x"}}
     bad = tmp_path / "bad.json"
     bad.write_text("{", encoding="utf-8")
-    with pytest.raises(McpConfigError, match="not valid JSON"):
+    with pytest.raises(SettingsFileError, match="not valid JSON"):
         read_servers(bad)
     # Notepad's UTF-8 carries a BOM; PowerShell 5's `>` writes UTF-16.
     flat.write_text(json.dumps({"a": {"command": "x"}}), encoding="utf-8-sig")
     assert read_servers(flat) == {"a": {"command": "x"}}
     flat.write_text(json.dumps({"a": {"command": "x"}}), encoding="utf-16")
-    with pytest.raises(McpConfigError, match="not UTF-8"):
+    with pytest.raises(SettingsFileError, match="cannot be read"):
         read_servers(flat)
 
 

@@ -27,13 +27,14 @@ import tempfile
 import zipfile
 import zlib
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from makker.paths import SHARED_SKILLS_DIR, state_home, workspace_root
-from makker.user_config import editing_user_config, load_user_config, write_user_config
+from makker.settings_files import SettingsFileError, put_name
+from makker.user_config import change_user_config, load_user_config
 
 AGENTS_SKILLS = Path(".agents", "skills")
 SKILL_FILE = "SKILL.md"
@@ -176,7 +177,7 @@ def disabled_skills() -> frozenset[str]:
     """The skills turned off. A config file that doesn't parse turns none off."""
     try:
         return frozenset(load_user_config().disabled_skills)
-    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+    except SettingsFileError:
         return frozenset()
 
 
@@ -402,8 +403,5 @@ def remove_skill(name: str, roots: Sequence[Path]) -> Path:
 
 def set_skill_enabled(name: str, enabled: bool) -> None:
     """Turn a skill on or off for every folder, in the user config."""
-    with editing_user_config() as config:
-        off = [n for n in config.disabled_skills if n != name]
-        if not enabled:
-            off.append(name)
-        write_user_config(replace(config, disabled_skills=tuple(sorted(off))))
+    with change_user_config() as data:
+        put_name(data, "disabled_skills", name, not enabled)

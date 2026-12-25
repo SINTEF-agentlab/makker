@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
+from _config import write_config
 from makker.agent.prompts import assemble_session_prompt
 from makker.session import Session
 from makker.session_host import SessionHost
-from makker.workspace import WorkspaceConfig, write_workspace_config
 
 
 def _no_julia(*_args: Any, **_kwargs: Any) -> None:
@@ -80,7 +80,7 @@ async def test_a_session_without_a_simulator_starts_no_julia(
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=workspace)
+    write_config(workspace, plugins=("opm",))
     for module, name in (
         (requirements_mod, "require_julia"),
         (kernel_mod, "JuliaKernel"),
@@ -116,7 +116,7 @@ async def test_python_can_be_turned_off_without_a_simulator(
 
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    write_workspace_config(WorkspaceConfig(plugins=("opm",), python=False), workspace=workspace)
+    write_config(workspace, plugins=("opm",), python={"enabled": False})
     monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
     monkeypatch.setenv("MAKKER_JOBS", "0")  # and so can jobs
 
@@ -190,7 +190,7 @@ def test_a_home_folder_made_a_project_on_purpose_is_used(
     assert not_a_project(tmp_path / "work") is None
     assert "not used as one" in (not_a_project(Path(tmp_path.anchor)) or "")
 
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("opm",))
     assert not_a_project(tmp_path) is None
 
 
@@ -208,7 +208,7 @@ def test_doctor_checks_a_folder_without_a_simulator(
     assert "none (a general session)" in out and "Python REPL" in out
     assert "none: sessions here work in Python, and `makker setup` fetches Julia" in out
 
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("opm",))
     doctor.run(doctor.build_parser().parse_args([]))
     out = capsys.readouterr().out
     assert "OPM Flow" in out and "Python REPL" in out

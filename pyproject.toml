@@ -18,7 +18,14 @@ classifiers = [
 ]
 dependencies = [
     "deepagents>=0.7.54",
+    "langchain>=1.7",
+    "langchain-core>=1.9",
+    "langgraph>=1.3",
+    "pydantic>=2.14",
     "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+    "packaging>=26",
+    "psutil>=7.2",
     # Provider packages we bundle so the selected models work out of the box
     # (langchain-anthropic arrives via deepagents). ollama covers local models;
     # any other provider works once the user installs its langchain-* package.
@@ -26,14 +33,21 @@ dependencies = [
     "langchain-openrouter>=0.2.9",
     "langchain-google-genai>=4.2.2",
     "langchain-ollama>=1.1.0",
+    # The providers' own clients, asked for their models and their errors.
+    "anthropic>=2.25",
+    "google-genai>=3.12",
+    "ollama>=0.6.5",
+    "openai>=3.76",
     "langgraph-checkpoint-sqlite>=3.1.0",
     "markdown-it-py[linkify]>=4.0",
     "pygments>=2.17",
     "textual>=8.2.6",
+    "rich>=15.0",
     "pillow>=12.2.0",
     # The web interface (plain `makker`): HTTP + WebSocket API (uvicorn) and the
     # multipart parsing FastAPI needs for the web UI's file uploads.
     "fastapi>=0.115",
+    "starlette>=1.11",
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     # Used directly by the declarative HTTP tools (agent/capabilities.py) to call a
@@ -41,15 +55,21 @@ dependencies = [
     # proxy (interfaces/server/live.py) to forward HTTP/websocket traffic to each
     # session's Bonito server.
     "httpx>=0.27",
-    "websockets>=13",
+    "websockets>=15",
     "tomli-w>=1.2.0",
+    # Settings files are changed in place, comments kept (settings_files.py).
+    "tomlkit>=0.13",
     # `makker mcp serve` serves the session's tools to another agent (interfaces/mcp).
     # Version 2 of the SDK speaks both the stateless protocol and the older ones.
     "mcp>=2.3,<3",
+    "mcp-types>=2.3,<3",
+    "anyio>=4.16",
     # The other way round: the MCP servers a user adds, as tools for Makker's agent
     # (agent/mcp_tools.py). FastMCP's client half holds the connections, and
     # langchain.mcp (in langchain) turns their tools into LangChain tools.
     "fastmcp-slim[client]>=4.2,<5",
+    "httpx2>=2.18",
+    "py-key-value-aio>=0.5",
     # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
     # and reports render math to MathML without a browser (transcript/math.py).
     "dukpy>=0.6",

@@ -9,13 +9,14 @@ from venv import create as make_venv
 
 import pytest
 
+from _config import write_config
 from makker.agent.pictures import saved_note
 from makker.agent.tools import make_reset_python_tool, make_run_python_tool, session_tools
 from makker.lab.fakes import FakeJulia
 from makker.python.env import ensure_python_env, env_python, python_env_dir
 from makker.python.session import PythonRepl
 from makker.session import Session
-from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+from makker.workspace import load_workspace_config
 
 
 def _this_python(made: bool = False):
@@ -248,11 +249,11 @@ def test_the_python_tools_are_offered_only_with_a_python_repl(tmp_path: Path) ->
 
 def test_workspace_config_carries_the_python_setting(tmp_path: Path) -> None:
     assert load_workspace_config(tmp_path).python is None
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",), python=True), workspace=tmp_path)
+    write_config(tmp_path, plugins=("battmo",), python={"enabled": True})
     loaded = load_workspace_config(tmp_path)
     assert loaded.python is True and loaded.plugins == ("battmo",)
     # Unset stays unwritten, so other rewrites of the file do not invent it.
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("battmo",))
     assert "[python]" not in (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
 
 

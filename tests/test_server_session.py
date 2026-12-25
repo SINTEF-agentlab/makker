@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 import pytest
 from fastapi.testclient import TestClient
 
+from _config import write_config
 from _server import open_stream
 from makker.agent.turns import TurnInterrupt, TurnRunResult
 from makker.interfaces.server.app import create_app
@@ -391,10 +392,9 @@ def test_the_welcome_names_what_the_projects_list_names(tmp_path: Path, monkeypa
     from makker.interfaces.server.routes.models import GENERAL_EXAMPLES
     from makker.paths import workspace_root
     from makker.plugins import environments
-    from makker.workspace import WorkspaceConfig, write_workspace_config
 
     def start(*plugins: str) -> dict:
-        write_workspace_config(WorkspaceConfig(plugins=plugins), workspace=workspace_root())
+        write_config(workspace_root(), plugins=plugins)
         with _client(echo_agent, tmp_path) as client:
             return client.get("/start").json()
 

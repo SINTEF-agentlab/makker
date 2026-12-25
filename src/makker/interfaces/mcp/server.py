@@ -23,7 +23,7 @@ from mcp.server.lowlevel import Server
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.runtime import Launch, McpRuntime, Outcome, UnknownTool
 from makker.kernel.text import render_terminal_output
-from makker.workspace import WorkspaceConfigError
+from makker.settings_files import SettingsFileError
 
 # How often live output is forwarded: often enough to watch a solve, not so often
 # that a chatty one floods the client.
@@ -88,7 +88,7 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
                 instructions, first = orient(), True
         except UnknownTool:
             outcome = Outcome(f"Unknown tool: {params.name}", failed=True)
-        except WorkspaceConfigError as exc:
+        except SettingsFileError as exc:
             # The folder's config cannot be read: the line a command prints.
             return call_result(Outcome(f"ERROR: {exc}.", failed=True))
         finally:

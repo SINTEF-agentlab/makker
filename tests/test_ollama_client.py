@@ -8,7 +8,7 @@ import pytest
 
 from makker import ollama_client
 from makker.ollama_client import _matches, host, model_name
-from makker.user_config import UserConfig, write_user_config
+from makker.user_config import update_user_config
 
 
 class _Model:
@@ -66,7 +66,7 @@ def test_matches_handles_latest_tag() -> None:
 def test_host_defaults_and_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     assert host() == "http://localhost:11434"
-    write_user_config(UserConfig(ollama_host="http://gpu:11434"))
+    update_user_config(ollama_host="http://gpu:11434")
     assert host() == "http://gpu:11434"
     monkeypatch.setenv("OLLAMA_HOST", "http://box:1234")
     assert host() == "http://box:1234"

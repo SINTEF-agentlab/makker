@@ -278,13 +278,14 @@ async def _run_makker_session(
     from makker.paths import set_workspace_root
     from makker.plugins import environments
     from makker.trace.schema import EVAL_TARGET
-    from makker.workspace import WorkspaceConfig, write_workspace_config
+    from makker.workspace import change_workspace_config
 
     workspace = scratch / "workspace"
     workspace.mkdir(parents=True)
     entries = tuple(dict.fromkeys(plugins))
     if entries:
-        write_workspace_config(WorkspaceConfig(plugins=entries), workspace=workspace)
+        with change_workspace_config(workspace) as config:
+            config["plugins"] = list(entries)
     for rel, content in fixtures.items():
         path = workspace / rel.lstrip("/")
         path.parent.mkdir(parents=True, exist_ok=True)

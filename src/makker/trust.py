@@ -12,10 +12,10 @@ for itself.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-from makker.paths import state_home, write_json
+from makker import settings_files
+from makker.paths import state_home
 
 TRUST_FILE = "trust.json"
 
@@ -26,10 +26,9 @@ def _path() -> Path:
 
 def _load() -> dict[str, dict[str, str]]:
     try:
-        data = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        folders = settings_files.read(_path()).get("folders")
+    except settings_files.SettingsFileError:
         return {}
-    folders = data.get("folders") if isinstance(data, dict) else None
     if not isinstance(folders, dict):
         return {}
     return {
@@ -50,12 +49,8 @@ def is_trusted(folder: Path, item: str, digest: str) -> bool:
 
 def set_trusted(folder: Path, item: str, digest: str | None) -> None:
     """Agree to ``item`` as it is now (its ``digest``), or take that back (``None``)."""
-    folders = _load()
-    items = folders.setdefault(_key(folder), {})
-    if digest is None:
-        items.pop(item, None)
-    else:
-        items[item] = digest
-    if not items:
-        folders.pop(_key(folder), None)
-    write_json(_path(), {"folders": folders}, indent=2)
+    with settings_files.change(_path()) as data:
+        folders = data.setdefault("folders", {})
+        items = folders.setdefault(_key(folder), {})
+        settings_files.put(items, item, digest)
+        settings_files.put(folders, _key(folder), items)

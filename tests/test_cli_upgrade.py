@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from _config import write_config
 from makker import update_check
 from makker.interfaces.cli import upgrade as upgrade_cmd
 from makker.update_check import InstallInfo
@@ -280,15 +281,9 @@ def test_a_system_image_is_rebuilt_or_switched_off(
     tmp_path, monkeypatch, interactive, answer, rebuild, still_on
 ) -> None:
     """An update makes the image stale, so the user picks: rebuild it or stop using it."""
-    from makker.workspace import (
-        WorkspaceConfig,
-        load_workspace_config,
-        write_workspace_config,
-    )
+    from makker.workspace import load_workspace_config
 
-    write_workspace_config(
-        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=tmp_path
-    )
+    write_config(tmp_path, plugins=("jutuldarcy",), julia={"sysimage": True})
     monkeypatch.setattr("builtins.input", lambda _prompt: answer)
 
     assert upgrade_cmd.decide_sysimage(tmp_path, interactive=interactive) is rebuild

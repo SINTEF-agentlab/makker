@@ -8,7 +8,7 @@ model supports, each with the choices it offers.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import Any
 
 # Output limits offered, up to the model's own maximum.
@@ -42,16 +42,13 @@ def load_settings(model_id: str) -> ModelSettings:
 
 def save_settings(model_id: str, settings: ModelSettings) -> None:
     """Save ``settings`` for ``model_id`` in the user config; defaults are dropped."""
-    from makker.user_config import editing_user_config, write_user_config
+    from makker.settings_files import put
+    from makker.user_config import change_user_config
 
-    values = {key: value for key, value in asdict(settings).items() if value is not None}
-    with editing_user_config() as config:
-        stored = dict(config.model_settings)
-        if values:
-            stored[model_id] = values
-        else:
-            stored.pop(model_id, None)
-        write_user_config(replace(config, model_settings=stored))
+    with change_user_config() as data:
+        stored = data.setdefault("model_settings", {})
+        put(stored, model_id, {k: v for k, v in asdict(settings).items() if v is not None})
+        put(data, "model_settings", stored)
 
 
 def effort_levels(model_id: str) -> tuple[list[str], str | None]:

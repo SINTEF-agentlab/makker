@@ -34,7 +34,7 @@ from makker.plugins import listing
 from makker.session import Session
 from makker.session_host import SessionHost
 from makker.trace.schema import ARTIFACT, TOOL_CALL, TOOL_RESULT
-from makker.user_config import UserConfig, write_user_config
+from makker.user_config import update_user_config
 
 
 def _runtime(tmp_path: Path, kernel: FakeJulia | None = None, **launch: Any) -> McpRuntime:
@@ -356,7 +356,7 @@ async def test_a_folder_without_a_simulator_is_served(tmp_path, monkeypatch) -> 
     from makker.julia import requirements
 
     monkeypatch.setattr(requirements, "julia_on_machine", lambda: False)
-    write_user_config(UserConfig(job_cores=3))
+    update_user_config(job_cores=3)
     workspace = tmp_path / "ws"
     workspace.mkdir()
     plugin = _plugin_folder(tmp_path / "tides")

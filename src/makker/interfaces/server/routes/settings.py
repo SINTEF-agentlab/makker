@@ -9,7 +9,6 @@ used, so it counts from the next session with no restart.
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -29,8 +28,8 @@ from makker.user_config import UserConfig, load_user_config, set_program, update
 from makker.workspace import (
     WorkspaceConfig,
     load_workspace_config,
+    update_workspace_config,
     workspace_config_path,
-    write_workspace_config,
 )
 
 router = APIRouter()
@@ -190,8 +189,7 @@ def change_project_settings(
     if folder is None:
         raise HTTPException(status_code=400, detail="Open a folder first.")
     _known_model(req.model)
-    config = replace(load_workspace_config(folder), **req.model_dump(exclude_unset=True))
-    write_workspace_config(config, workspace=folder)
+    update_workspace_config(folder, **req.model_dump(exclude_unset=True))
     return _listing(workspace, defaults)
 
 

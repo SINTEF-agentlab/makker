@@ -73,8 +73,9 @@ def _names_this_server(folder: Path) -> bool:
     plugin manifest, is where its user works."""
     import json
 
-    from makker.mcp_servers import PROJECT_FILE, McpConfigError, read_servers, serves_makker
+    from makker.mcp_servers import PROJECT_FILE, read_servers, serves_makker
     from makker.plugins.folder import CLAUDE_MANIFEST, STANDARD_MANIFEST, STANDARD_SERVERS
+    from makker.settings_files import SettingsFileError
 
     def named(manifest: Path) -> bool:
         try:
@@ -88,7 +89,7 @@ def _names_this_server(folder: Path) -> bool:
     for listed in (PROJECT_FILE, STANDARD_SERVERS):
         try:
             servers = read_servers(folder / listed)
-        except McpConfigError:
+        except SettingsFileError:
             continue
         if any(serves_makker(config) for config in servers.values()):
             return True
@@ -114,11 +115,11 @@ def _named_plugin() -> str | None:
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
 
-    from makker.workspace import WorkspaceConfigError
+    from makker.settings_files import SettingsFileError
 
     try:
         return _serve(args)
-    except WorkspaceConfigError as exc:
+    except SettingsFileError as exc:
         # As the other commands say it: the client shows its user what a
         # server that did not start wrote here.
         print(f"error: {exc}.", file=sys.stderr)

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from _config import write_config
 from makker.agent.approval import ApprovalMode
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
@@ -17,7 +18,7 @@ from makker.paths import user_config_path
 from makker.session import Session
 from makker.session_host import SessionHost
 from makker.user_config import load_user_config
-from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+from makker.workspace import load_workspace_config
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +112,7 @@ def test_what_the_launch_fixes_is_said(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_the_projects_own_settings_go_in_its_config(tmp_path: Path) -> None:
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=["opm"])
     client, _, _ = _client(tmp_path)
     with client:
         client.post("/settings", json={"model": "openai:gpt-6"})
@@ -166,7 +167,7 @@ def test_the_program_of_a_plugin_named_by_its_folder_is_listed(tmp_path: Path) -
     (tmp_path / "mine" / "plugin.toml").write_text(
         'name = "mine"\ntitle = "Mine"\ndescription = "x"\n[[executable]]\nname = "solver"\n'
     )
-    write_workspace_config(WorkspaceConfig(plugins=("./mine",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=["./mine"])
     client, _, _ = _client(tmp_path)
     with client:
         programs = {p["name"]: p for p in client.get("/settings").json()["programs"]}

@@ -34,6 +34,7 @@ from makker.mcp_servers import (
     user_config_file,
 )
 from makker.paths import tilde, workspace_root
+from makker.settings_files import SettingsFileError
 
 EPILOG = """examples:
   makker mcp add viewer -- /path/to/server
@@ -174,7 +175,7 @@ def main(argv: list[str]) -> int:
             return _trust(args.name, ws, trusted=args.verb == "trust")
         if args.verb in ("login", "logout"):
             return _sign_in(args.name, ws, sign_in=args.verb == "login")
-    except McpConfigError as exc:
+    except SettingsFileError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 2

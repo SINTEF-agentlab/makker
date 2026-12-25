@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from dataclasses import replace as dc_replace
 from pathlib import Path
 
 from makker.interfaces.cli._helpers import (
@@ -27,7 +26,7 @@ from makker.paths import workspace_root
 from makker.workspace import (
     load_workspace_config,
     resolve_julia_project,
-    write_workspace_config,
+    update_workspace_config,
 )
 
 ACTIONS = ("build", "status", "clear")
@@ -84,7 +83,7 @@ def run(args: argparse.Namespace) -> int:
         # Turned off in the same breath. A folder still set to use an image it no
         # longer has would start Julia without one, and say so, at every launch.
         if config.sysimage:
-            write_workspace_config(dc_replace(config, sysimage=False), workspace=ws)
+            update_workspace_config(ws, sysimage=False)
             print("This folder no longer starts from one.")
         return 0
 
@@ -175,9 +174,8 @@ def build_for_workspace(
             for failure in result.warmup_failures:
                 print(f"    {failure}", file=sys.stderr)
     # Read again: a build takes long enough for the config to be changed meanwhile.
-    config = load_workspace_config(ws)
-    if config.sysimage is not True:
-        write_workspace_config(dc_replace(config, sysimage=True), workspace=ws)
+    if load_workspace_config(ws).sysimage is not True:
+        update_workspace_config(ws, sysimage=True)
         print("  this folder now starts from it; `--no-sysimage` skips it for one run.")
     return True
 

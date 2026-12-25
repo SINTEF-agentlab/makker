@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from makker.paths import tilde
 from makker.plugins import environments
 from makker.plugins import folder as plugin_folder
 from makker.plugins.folder import PluginError
-from makker.workspace import load_workspace_config, read_toml, write_workspace_config
+from makker.workspace import change_workspace_config, load_workspace_config, read_toml
 
 SESSION_FILE = "plugins.json"
 
@@ -193,10 +193,10 @@ def without_plugin(entries: tuple[str, ...], target: str, workspace: Path) -> tu
 
 def save_project(workspace: Path, entries: tuple[str, ...]) -> None:
     """Make ``entries`` the project's list: what its next session starts with."""
-    config = load_workspace_config(workspace)
-    write_workspace_config(
-        replace(config, plugins=entries, plugins_chosen=True), workspace=workspace
-    )
+    with change_workspace_config(workspace) as data:
+        data["plugins"] = list(entries)
+        # A config from before the list names its one plugin here.
+        data.pop("workspace", None)
 
 
 def trust(workspace: Path, entry: str) -> None:

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import mcp_fixture_server
+from _config import write_config
 from makker.agent.prompts import plugin_section
 from makker.mcp_servers import (
     CONNECTED,
@@ -22,7 +22,6 @@ from makker.mcp_servers import (
     trust_server,
 )
 from makker.plugins import folder as plugin_folder
-from makker.workspace import WorkspaceConfig, write_workspace_config
 
 FIXTURE = Path(mcp_fixture_server.__file__)
 
@@ -439,7 +438,6 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
     from makker.interfaces.cli.main import main
     from makker.plugins import listing
     from makker.workspace import (
-        PluginConfig,
         agreed_checkouts,
         checkouts,
         workspace_julia_env,
@@ -447,10 +445,8 @@ def test_a_checkout_the_projects_config_names_waits_for_the_users_yes(
 
     ws = tmp_path / "project"
     ws.mkdir()
-    settings = {"jutuldarcy": PluginConfig(source_path=Path("vendor/JutulDarcy.jl"))}
-    write_workspace_config(
-        WorkspaceConfig(plugins=("jutuldarcy",), plugin_settings=settings), workspace=ws
-    )
+    settings = {"jutuldarcy": {"source_path": "vendor/JutulDarcy.jl"}}
+    write_config(ws, plugins=("jutuldarcy",), plugin=settings)
     # A relative path is the project's, wherever the command runs.
     source = (ws / "vendor" / "JutulDarcy.jl").resolve()
     assert checkouts(ws) == {"jutuldarcy": (source, False)}
@@ -483,9 +479,7 @@ def test_a_projects_plugin_servers_are_listed_and_ask_before_they_start(
     ws.mkdir()
     _plugin(plugin_folder.user_plugins_dir() / "mine", "mine")
     _plugin(tmp_path / "cloned" / "theirs", "theirs")
-    write_workspace_config(
-        WorkspaceConfig(plugins=("mine", str(tmp_path / "cloned" / "theirs"))), workspace=ws
-    )
+    write_config(ws, plugins=("mine", str(tmp_path / "cloned" / "theirs")))
     entries = {entry.name: entry for entry in load_servers(ws)}
     # The user put `mine` in their own folder. `theirs` is only named by the project.
     assert (entries["mine"].origin, entries["mine"].trusted) == (ORIGIN_PLUGIN, True)
@@ -497,9 +491,7 @@ def test_a_projects_plugin_servers_are_listed_and_ask_before_they_start(
 
     # The same text in another folder starts another program: the yes is not its.
     _plugin(tmp_path / "other" / "theirs", "theirs")
-    write_workspace_config(
-        WorkspaceConfig(plugins=(str(tmp_path / "other" / "theirs"),)), workspace=ws
-    )
+    write_config(ws, plugins=(str(tmp_path / "other" / "theirs"),))
     assert {e.name: e.trusted for e in load_servers(ws)} == {"theirs": False}
 
 
@@ -516,7 +508,7 @@ async def test_a_session_gets_its_projects_plugins(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     (root / "plugin.toml").write_text('name = "flowsim"\nhints = "x"\n', encoding="utf-8")
-    write_workspace_config(WorkspaceConfig(plugins=("flowsim",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("flowsim",))
     async with AsyncExitStack() as stack:
         hub, _ = await _begin_mcp(stack, tmp_path, tmp_path / "session", ())
         [status] = await hub.ready()
@@ -532,7 +524,7 @@ def test_makker_plugins_says_a_server_that_came_with_the_project_waits(
     monkeypatch.setattr(plugins_cli, "julia_on_machine", lambda: True)
     _plugin(tmp_path / ".makker" / "plugins" / "viewer")
     # On the list as a clone of the project has it: nobody here agreed to it.
-    write_workspace_config(WorkspaceConfig(plugins=(".makker/plugins/viewer",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=(".makker/plugins/viewer",))
 
     def makker(*args: str) -> str:
         assert main(["plugins", *args, "--workspace", str(tmp_path)]) == 0
@@ -547,7 +539,7 @@ def test_makker_plugins_says_a_server_that_came_with_the_project_waits(
 def test_makker_plugins_adds_lists_and_removes(tmp_path: Path, monkeypatch, capsys) -> None:
     from makker.interfaces.cli import plugins as plugins_cli
     from makker.interfaces.cli.main import main
-    from makker.workspace import load_workspace_config
+    from makker.workspace import change_workspace_config, load_workspace_config
 
     monkeypatch.setattr(plugins_cli, "julia_on_machine", lambda: True)
 
@@ -602,8 +594,8 @@ def test_makker_plugins_adds_lists_and_removes(tmp_path: Path, monkeypatch, caps
     assert makker("unset", "flwo") == (0, "No path is set for flwo.\n")
     assert f"`flow`: ready ({flow.resolve()})" in makker()[1]
     # A project's own setting is not the machine's: `unset` leaves it, and says so.
-    config = load_workspace_config(tmp_path)
-    write_workspace_config(replace(config, executables={"flow": str(flow)}), workspace=tmp_path)
+    with change_workspace_config(tmp_path) as config:
+        config["executables"] = {"flow": str(flow)}
     left = f"Forgot the path of flow.\nThis project's own setting still applies: {flow}\n"
     assert makker("unset", "flow") == (0, left)
 
@@ -630,7 +622,7 @@ def test_a_plugin_listed_by_a_relative_path_is_named_by_its_name_or_folder(
     (suite / "plugin.toml").write_text(
         'name = "suite"\nhints = "x"\nplugins = ["viewer"]\n', encoding="utf-8"
     )
-    write_workspace_config(WorkspaceConfig(plugins=("./tools/suite",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("./tools/suite",))
     monkeypatch.chdir(tmp_path)
 
     assert {e.name: e.trusted for e in load_servers(tmp_path)} == {"viewer": False}
@@ -669,7 +661,7 @@ def test_makker_plugins_trust_agrees_to_a_plugin_another_brings_by_a_path(
     (suite / "plugin.toml").write_text(
         'name = "suite"\nhints = "x"\nplugins = ["./parts/darcy"]\n', encoding="utf-8"
     )
-    write_workspace_config(WorkspaceConfig(plugins=("suite", "gone")), workspace=tmp_path)
+    write_config(tmp_path, plugins=("suite", "gone"))
     assert darcy().held_back
     assert {e.name: e.trusted for e in load_servers(tmp_path)} == {"darcy": False}
 
@@ -689,7 +681,7 @@ def test_makker_plugins_remove_says_what_brought_a_plugin_by_a_path(tmp_path: Pa
     (suite / "plugin.toml").write_text(
         'name = "suite"\nhints = "x"\nplugins = ["./parts/darcy"]\n', encoding="utf-8"
     )
-    write_workspace_config(WorkspaceConfig(plugins=("suite",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("suite",))
 
     # By the name the list shows it under, and by its folder.
     for named in ("darcy", str(part)):
@@ -761,7 +753,7 @@ def test_a_session_starts_with_the_plugin_a_folders_own_julia_project_uses(
     )
     # With no list of its own; a list the project has is its own.
     assert listing.project_list(tmp_path) == ("jutuldarcy",)
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("opm",))
     assert listing.project_list(tmp_path) == ("opm",)
 
 
@@ -801,7 +793,7 @@ def test_a_plugin_asked_for_at_a_launch_is_put_on_the_projects_list(tmp_path: Pa
     from makker.plugins import listing
     from makker.workspace import load_workspace_config
 
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("opm",))
     assert listing.put_on(tmp_path, ["jutuldarcy"]) == ("opm", "jutuldarcy")
     assert listing.put_on(tmp_path, ["opm"]) == ("opm", "jutuldarcy")  # already there
     assert load_workspace_config(tmp_path).plugins == ("opm", "jutuldarcy")
