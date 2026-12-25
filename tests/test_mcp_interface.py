@@ -527,11 +527,11 @@ async def test_the_plugin_that_named_the_server_is_on_in_the_folder(tmp_path, mo
     assert "## OPM Flow" in guides
 
 
-def test_the_plugin_that_named_the_server_is_agreed_to_as_when_named_at_a_launch(
+def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_server(
     tmp_path,
 ) -> None:
-    # Naming a plugin is the user's yes to what it brings, as `--plugin` is: one
-    # that came with the project gets its Julia environment.
+    # A cloned project can carry a folder with a known plugin's name: it goes on the
+    # list, as with `--plugin`, but naming it is no yes to what it brings. Its path is.
     from makker.plugins import folder as plugin_folder
 
     runtime = _runtime(tmp_path)
@@ -551,6 +551,9 @@ def test_the_plugin_that_named_the_server_is_agreed_to_as_when_named_at_a_launch
     runtime.launch = Launch(workspace=workspace, plugin="darcy")
     runtime._use_named_plugin()
     assert listing.project_list(workspace) == ("darcy",)
+    assert darcy().held_back
+    listing.save_project(workspace, ())
+    listing.put_on(workspace, [str(root)])
     assert not darcy().held_back and darcy().julia_env is not None
 
 

@@ -74,13 +74,19 @@ def _used_by(workspace: Path, known: dict[str, str]) -> str | None:
 
 def put_on(workspace: Path, names: Sequence[str]) -> tuple[str, ...]:
     """Put each of ``names`` on the project's list, as `makker plugins add`
-    does; the list. Raises ``PluginError`` for a name that is nothing."""
+    does; the list. Raises ``PluginError`` for a name that is nothing.
+
+    Adding a plugin is the user's yes to what it brings, unless it was named and
+    the name is a folder the project came with: that one can stand in for a
+    plugin the user knows, and waits for `makker plugins trust`."""
     entries = had = project_list(workspace)
     for name in names:
         entries = with_plugin(entries, name, workspace)
     if entries != had:
         for entry in entries[len(had) :]:
-            trust(workspace, entry)
+            item = plugin_folder.find(entry, workspace)
+            if plugin_folder.is_path(entry) or item.origin != plugin_folder.ORIGIN_PROJECT:
+                agree(workspace, item)
         save_project(workspace, entries)
     return entries
 
