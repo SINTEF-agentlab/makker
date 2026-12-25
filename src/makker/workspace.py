@@ -397,7 +397,7 @@ def update_workspace_config(workspace: Path, **changes: Any) -> None:
 def add_listed_packages(template_path: Path, env_dir: Path, held: Mapping[str, Path]) -> list[str]:
     """List in the environment in ``env_dir`` the packages the ``Project.toml``
     in ``template_path`` lists and it does not, with the bounds it has none
-    for (a plugin's own floor); a bound the environment has is kept.
+    for (a plugin's own floor); one it has is kept, for the caller to narrow.
 
     ``held`` says where the machine holds the packages Makker ships
     (``julia.prepared``): one of those is named at that place.
