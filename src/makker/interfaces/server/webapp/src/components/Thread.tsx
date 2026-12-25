@@ -157,16 +157,25 @@ export function Thread() {
   // After any content change, keep the view pinned to the bottom if it already was.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, busy, pending]);
+    if (el && started && stick.current) el.scrollTop = el.scrollHeight;
+  }, [items, busy, pending, started]);
   // Force the view to the bottom when the user sends a message, even if they had
   // scrolled up, so their prompt and the incoming reply are visible.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el) return;
     stick.current = true;
-    el.scrollTop = el.scrollHeight;
+    if (el && started) el.scrollTop = el.scrollHeight;
   }, [bottomPin]);
+  // The same as its height changes: a keyboard comes up, a phone is turned.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !started) return; // a new chat's welcome is read from its top
+    const watch = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [started]);
 
   return (
     <main className="conversation" ref={scroller} onScroll={onScroll}>

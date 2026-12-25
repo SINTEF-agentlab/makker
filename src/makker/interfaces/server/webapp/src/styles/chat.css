@@ -1050,14 +1050,14 @@ button.line:hover .line-chevron {
 /* Slash-command autocomplete and the model picker, floated above the composer. */
 .slash-menu {
   max-width: var(--maxw);
-  max-height: min(46vh, 440px);
+  /* Leaves the bar and the message box their room, also above a keyboard. */
+  max-height: min(46vh, 440px, calc(var(--app-h) - 12rem));
   overflow-y: auto;
   margin: 0 auto 0.4rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow);
-  overflow: hidden;
 }
 .slash-item {
   display: flex;
@@ -1104,4 +1104,3 @@ button.line:hover .line-chevron {
   margin-top: 0.25rem;
   border-top: 1px solid var(--border);
 }
-/* The model picker can be long, so let it scroll. */

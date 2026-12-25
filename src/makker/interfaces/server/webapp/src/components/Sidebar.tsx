@@ -43,7 +43,14 @@ function storedClosed(): string[] {
   }
 }
 
-export function Sidebar({ collapsed }: { collapsed: boolean }) {
+export function Sidebar({
+  collapsed,
+  onLeave,
+}: {
+  collapsed: boolean;
+  /** Something was chosen that leads out of the sidebar. */
+  onLeave?: () => void;
+}) {
   const history = useSel((s) => s.history);
   const versions = useSel((s) => s.versions);
   const sessionId = useSel((s) => s.sessionId);
@@ -76,19 +83,28 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
   // The open chat has no title yet: its project shows where it is.
   const fresh = !sessions.some((s) => s.id === sessionId);
 
+  const leave = (to: () => void) => () => {
+    onLeave?.();
+    to();
+  };
+
   return (
     <aside className={`sidebar${collapsed ? " collapsed" : ""}`}>
       <div className="sidebar-head" />
-      <button className="sidebar-new" title="Start a new chat" onClick={() => controller.newChat()}>
+      <button
+        className="sidebar-new"
+        title="Start a new chat"
+        onClick={leave(() => void controller.newChat())}
+      >
         <PlusIcon /> New chat
       </button>
-      <button className="sidebar-new sidebar-row" onClick={() => controller.openSkills()}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openSkills())}>
         <SkillsIcon /> Skills
       </button>
-      <button className="sidebar-new sidebar-row" onClick={() => controller.openPlugins()}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openPlugins())}>
         <PluginIcon /> Plugins
       </button>
-      <button className="sidebar-new sidebar-row" onClick={() => controller.openMcp()}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openMcp())}>
         <PlugIcon /> MCP servers
       </button>
       <div className="sidebar-section">{listed ? "Projects" : "Chats"}</div>
@@ -97,7 +113,9 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
           sessions.length === 0 ? (
             <div className="history-empty">No past sessions yet.</div>
           ) : (
-            sessions.map((s) => <ChatRow key={s.id} chat={s} current={s.id === sessionId} />)
+            sessions.map((s) => (
+              <ChatRow key={s.id} chat={s} current={s.id === sessionId} onLeave={onLeave} />
+            ))
           )
         ) : (
           projects.map((p) => (
@@ -107,12 +125,14 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
                 current={p.path === project}
                 closed={closed.includes(p.path)}
                 onToggle={() => toggle(p.path)}
+                onLeave={onLeave}
               />
               {closed.includes(p.path) ? null : (
                 <ProjectChats
                   chats={sessions.filter((s) => s.project === p.path)}
                   sessionId={sessionId}
                   fresh={fresh && p.path === project}
+                  onLeave={onLeave}
                 />
               )}
             </Fragment>
@@ -122,7 +142,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
           <button
             className="project-add"
             title="Work in another folder"
-            onClick={() => setOpening(true)}
+            onClick={leave(() => setOpening(true))}
           >
             <PlusIcon /> Open folder
           </button>
@@ -143,10 +163,12 @@ function ProjectChats({
   chats,
   sessionId,
   fresh,
+  onLeave,
 }: {
   chats: HistoryEntry[];
   sessionId: string | null;
   fresh: boolean;
+  onLeave?: () => void;
 }) {
   const [all, setAll] = useState(false);
   const shown =
@@ -160,7 +182,7 @@ function ProjectChats({
         </div>
       ) : null}
       {shown.map((c) => (
-        <ChatRow key={c.id} chat={c} current={c.id === sessionId} />
+        <ChatRow key={c.id} chat={c} current={c.id === sessionId} onLeave={onLeave} />
       ))}
       {shown.length < chats.length ? (
         <button className="project-more" onClick={() => setAll(true)}>
@@ -171,7 +193,15 @@ function ProjectChats({
   );
 }
 
-function ChatRow({ chat, current }: { chat: HistoryEntry; current: boolean }) {
+function ChatRow({
+  chat,
+  current,
+  onLeave,
+}: {
+  chat: HistoryEntry;
+  current: boolean;
+  onLeave?: () => void;
+}) {
   const controller = useController();
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -218,7 +248,10 @@ function ChatRow({ chat, current }: { chat: HistoryEntry; current: boolean }) {
         ref={open}
         className="history-open"
         title={chat.title}
-        onClick={() => controller.resume(chat.id, chat.project)}
+        onClick={() => {
+          onLeave?.();
+          void controller.resume(chat.id, chat.project);
+        }}
       >
         <div className="h-title">
           {state && (

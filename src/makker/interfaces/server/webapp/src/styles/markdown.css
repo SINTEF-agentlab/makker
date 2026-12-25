@@ -3,6 +3,10 @@
    HTML, so they are kept together and scoped under the `.markdown` container or the
    token class names the renderer emits. */
 
+/* A long path or address breaks rather than widen the conversation. */
+.markdown {
+  overflow-wrap: break-word;
+}
 .markdown > *:first-child {
   margin-top: 0;
 }

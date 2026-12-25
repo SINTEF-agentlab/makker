@@ -91,6 +91,7 @@ def artifact_wire_events(
                     record=(str(payload.get("path")) if payload.get("source_code") else None),
                     width=size_px[0],
                     height=size_px[1],
+                    authored=payload.get("authored_px"),
                     tool_call_id=payload.get("tool_call_id"),
                     file=payload.get("linked_from"),
                 )

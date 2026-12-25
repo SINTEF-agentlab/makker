@@ -1,0 +1,423 @@
+/* Phones and tablets: what changes under a finger, and in a narrow window. Last in
+   the cascade, so a rule here is an exception to the one that styles the thing. */
+
+/* ---- A touch screen: room for a finger, and nothing that waits for a hover ---- */
+@media (pointer: coarse) {
+  :root {
+    --btn: 40px;
+  }
+  html,
+  body {
+    font-size: 16px;
+    /* A list at its end stays there: no page reload pulled down with it. */
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+  /* iOS zooms the page in on a field with smaller text, and leaves it there. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  /* iOS reports a tap on plain text to nobody, and an open menu waits for one. */
+  .workspace {
+    cursor: pointer;
+  }
+  .conversation,
+  .sidebar-list,
+  .panel-body,
+  .modal,
+  .model-menu,
+  .ctx-view,
+  .slash-menu {
+    overscroll-behavior: contain;
+  }
+
+  .btn,
+  .ghost {
+    min-height: 40px;
+  }
+  .attach,
+  .send {
+    width: 40px;
+    height: 40px;
+  }
+  .composer {
+    padding-left: 0.4rem;
+  }
+  .composer textarea {
+    padding-block: 0.5rem;
+  }
+  /* Nothing to hover, so the way to send is lit. */
+  .send {
+    color: var(--accent);
+  }
+  .model-btn,
+  button.works-with,
+  .ctx-ring {
+    min-height: 36px;
+  }
+  .ctx-ring {
+    width: 36px;
+  }
+  .model-row {
+    min-height: 42px;
+  }
+  .slash-item,
+  .open-folder-item,
+  .skill-open,
+  .more-pick,
+  .file-row {
+    padding-block: 0.6rem;
+  }
+  .sidebar-new,
+  .project-open,
+  .project-add,
+  .project-more {
+    min-height: 42px;
+  }
+  .sidebar-new.sidebar-row {
+    margin-top: -0.5rem;
+  }
+  .history-open {
+    padding-block: 0.6rem;
+    padding-right: 2.6rem;
+  }
+  .history-more,
+  .project-act {
+    width: 38px;
+    height: 38px;
+    margin-right: 0;
+  }
+  .sidebar-update {
+    padding-block: 0.4rem;
+  }
+  .panel-row-main {
+    padding-block: 0.5rem;
+  }
+  .panel-more,
+  .panel-text-btn,
+  .panel-legend-btn,
+  .skill-text-btn,
+  .ctx-expand,
+  .ctx-compact,
+  .ctx-choices button {
+    min-height: 34px;
+  }
+  .panel-row-action,
+  .skill-delete,
+  .more-pin {
+    width: 2.4rem;
+    height: 2.4rem;
+  }
+  .skills-add-btn {
+    height: 38px;
+  }
+  .switch {
+    width: 40px;
+    height: 24px;
+  }
+  /* The switch keeps its looks and is met beside it too. */
+  .switch::before {
+    content: "";
+    position: absolute;
+    inset: -9px -6px;
+  }
+  .switch .knob {
+    width: 20px;
+    height: 20px;
+  }
+  .switch.on .knob {
+    transform: translateX(16px);
+  }
+  /* A line is met above and below its text, where it stands as it did. */
+  button.line {
+    padding-block: 0.6rem;
+    margin-block: -0.6rem;
+  }
+  .steps button.line {
+    margin-block: 0;
+  }
+  .thumb {
+    width: 48px;
+    height: 36px;
+    margin-block: -7px;
+  }
+  .tab {
+    padding-block: 0;
+  }
+  .tab .tab-open {
+    min-height: 38px;
+  }
+  .tab .tab-close {
+    width: 28px;
+    height: 28px;
+    margin-right: -0.3rem;
+  }
+  .canvas-head {
+    padding-block: 0.2rem;
+  }
+  /* What is dragged to resize a panel. */
+  .sidebar-grip,
+  .canvas-grip {
+    touch-action: none;
+  }
+  .sidebar-grip {
+    flex-basis: 21px;
+    margin: 0 -10px 0 -11px;
+  }
+  .canvas-grip {
+    left: -10px;
+    width: 21px;
+  }
+}
+@media (hover: none) {
+  /* A tap leaves its button hovered. */
+  .icon-btn:hover:not(.on, [aria-expanded="true"]) {
+    background: transparent;
+    color: var(--muted);
+  }
+  .more-pin,
+  .skill-delete,
+  .tab .tab-close {
+    opacity: 0.8;
+  }
+  .copy-btn {
+    padding: 0.3rem 0.6rem;
+    opacity: 1;
+  }
+}
+
+/* ---- The model menu's settings open in the menu: beside it there is no room, or
+   no pointer to get there. They take their room from the models above them. ---- */
+@media (max-width: 760px), (pointer: coarse) {
+  .model-menu {
+    overflow-y: auto;
+  }
+  .model-menu.model-sub {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    padding: 0 0 0.3rem;
+    border: 0;
+    border-radius: 0;
+    background: var(--surface-2);
+    box-shadow: none;
+  }
+  .model-setting-row [aria-expanded="true"] svg {
+    transform: rotate(90deg);
+  }
+}
+
+/* ---- A narrow window, or a phone on its side: one thing at a time (screen.ts has
+   the same condition) ---- */
+@media (max-width: 760px), (pointer: coarse) and (max-device-width: 500px), (pointer: coarse) and (max-device-height: 500px) {
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    background: #00000055;
+  }
+  .sidebar {
+    --sidebar-w: min(19rem, 84vw);
+    position: absolute;
+    z-index: 70;
+    background: var(--bg);
+    box-shadow: var(--shadow);
+  }
+  .sidebar-grip {
+    display: none;
+  }
+  .session-panel.over {
+    z-index: 70;
+    width: min(20rem, 88vw);
+  }
+  /* A menu opened from the sidebar lies over it. */
+  .model-menu.menu-over {
+    z-index: 85;
+  }
+  /* The bar keeps its place under the sidebar, and only the button of the panel
+     that is open shows. */
+  .topbar,
+  .sidebar-closed .topbar {
+    gap: 0.6rem;
+    padding-left: calc(0.7rem + var(--btn) + 0.5rem);
+  }
+  .workspace:not(.sidebar-closed) .panel-toggle,
+  .workspace:has(.session-panel.over) .sidebar-toggle {
+    display: none;
+  }
+  .brand {
+    margin-right: 0;
+  }
+  /* What Julia is doing takes the place of the plugins' names, on one line. */
+  .topbar:has(.warming) :is(.brand-rule, .works-with) {
+    display: none;
+  }
+  .topbar .actions {
+    min-width: 0;
+  }
+  .views-btn {
+    flex: none;
+  }
+  .warming {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .warming::before {
+    display: inline-block;
+    margin-right: 0.35rem;
+  }
+  .thread {
+    padding-inline: 0.9rem;
+  }
+  .composer-wrap {
+    padding: 0.4rem 0.6rem 0.5rem;
+  }
+  .composer-foot {
+    position: relative;
+    margin-top: 0.2rem;
+  }
+  .welcome {
+    margin-top: 7vh;
+  }
+  .welcome h1 {
+    font-size: 1.4rem;
+  }
+
+  /* The menus of the row under the message box take its whole width. */
+  .model-control,
+  .ctx-control {
+    position: static;
+  }
+  .model-control > .model-menu,
+  .ctx-view {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    max-height: min(34rem, calc(var(--app-h) - 9rem));
+  }
+
+  /* A name, and what it does under it. */
+  .slash-item,
+  .help-row {
+    flex-direction: column;
+    gap: 0;
+  }
+  .slash-item .slash-desc {
+    max-width: 100%;
+  }
+
+  /* The canvas covers it all, the buttons of the panels under it too. */
+  .canvas {
+    width: 100%;
+  }
+  .canvas-head {
+    padding-right: 0.3rem;
+  }
+  .tab {
+    max-width: 100%; /* its name gives way, not its close button */
+  }
+  .workspace:has(.canvas:not([hidden])) > .sidebar-toggle,
+  .workspace:has(.canvas:not([hidden])) .panel-toggle {
+    display: none;
+  }
+
+  .modal-backdrop {
+    padding: 0.5rem;
+  }
+  .modal {
+    max-height: calc(var(--app-h) - 1rem);
+    padding: 0.8rem 1rem 1rem;
+  }
+  .modal.skills-dialog,
+  .more-models {
+    height: calc(var(--app-h) - 1rem);
+  }
+  /* The picture gets the width, with the way to the others under it. */
+  .modal.viewer {
+    width: 100%;
+  }
+  .viewer-stage {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .viewer-stage img {
+    flex: 1 0 100%;
+    order: -1;
+    max-height: calc(var(--app-h) - 9rem);
+  }
+}
+/* A phone on its side: a dialog takes the height there is. */
+@media (max-height: 500px) {
+  .modal,
+  .modal.skills-dialog,
+  .more-models {
+    max-height: calc(var(--app-h) - 0.6rem);
+  }
+  .modal.skills-dialog,
+  .more-models {
+    height: calc(var(--app-h) - 0.6rem);
+  }
+  .modal-backdrop {
+    padding-block: 0.3rem;
+  }
+  .model-control > .model-menu,
+  .ctx-view {
+    max-height: calc(var(--app-h) - 5rem);
+  }
+  .model-control > .model-menu > .model-menu-list {
+    min-height: 7rem;
+  }
+  .welcome {
+    margin-top: 1rem;
+  }
+}
+
+/* A phone on its side with its keyboard up (screen.ts): room for the field alone. */
+[data-low] :is(.topbar, .sidebar-toggle, .panel-toggle, .slash-menu),
+[data-low] .composer-foot:not(:focus-within) {
+  display: none;
+}
+/* One in a menu or a list, laid over what is around it, which would clip it in Safari. */
+[data-low] :is(.model-menu, .sidebar, .sidebar-list):has(input:focus) {
+  overflow: visible;
+}
+[data-low] input:focus:not(.modal *) {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 90;
+  width: 100%;
+  height: var(--app-h);
+}
+[data-low] .composer-wrap {
+  padding-block: 1px;
+}
+[data-low] .composer {
+  padding-block: 0;
+}
+[data-low] .composer textarea {
+  max-height: calc(var(--app-h) - 4px);
+}
+[data-low] .modal-backdrop {
+  padding-block: 0;
+}
+[data-low] :is(.modal, .modal.skills-dialog, .more-models) {
+  height: var(--app-h);
+  max-height: none;
+  padding-block: 0;
+}
+[data-low] .modal:has(input:focus, textarea:focus) *:not(:focus, :has(:focus)) {
+  display: none;
+}
+[data-low] .modal * {
+  margin-block: 0;
+}
+[data-low] .modal :is(input, textarea):focus {
+  min-height: calc(var(--app-h) - 2px);
+}

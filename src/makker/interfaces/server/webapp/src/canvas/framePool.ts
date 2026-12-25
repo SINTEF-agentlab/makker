@@ -16,6 +16,7 @@ export interface PoolFrame {
   title: string;
   width?: number | null;
   height?: number | null;
+  authored?: [number, number] | null;
   nonce: number;
 }
 

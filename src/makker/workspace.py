@@ -80,7 +80,7 @@ def env_declares_warm_packages(env_dir: Path) -> bool:
 
 
 def _update_with_package_source(digest: hashlib._Hash, root: Path) -> None:
-    """Fold a package's ``.jl`` and ``.toml`` sources into ``digest``.
+    """Fold a package's sources (``.jl``, ``.toml`` and ``.js``) into ``digest``.
 
     Paths go in alongside contents, so a rename registers as a change. A root that
     is not a directory contributes nothing, which is what lets a caller pass a
@@ -90,7 +90,7 @@ def _update_with_package_source(digest: hashlib._Hash, root: Path) -> None:
     if not root.is_dir():
         return
     for path in sorted(root.rglob("*")):
-        if path.is_file() and path.suffix in (".jl", ".toml"):
+        if path.is_file() and path.suffix in (".jl", ".toml", ".js"):
             digest.update(str(path.relative_to(root)).encode("utf-8"))
             digest.update(b"\0")
             digest.update(path.read_bytes())

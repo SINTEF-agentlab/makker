@@ -35,6 +35,7 @@ export function LiveFrames({
             title={f.title}
             width={f.width}
             height={f.height}
+            authored={f.authored}
             mode={sized ? (view?.mode ?? "scale") : "fill"}
             active={active}
             token={f.nonce}

@@ -204,6 +204,8 @@ export class Controller {
   private unseen = new Set<string>();
   // True while a reconnect is in flight, so a second trigger does not start another.
   private recovering = false;
+  // The chat whose connection could not be got back.
+  private lost: string | null = null;
   // Bumped per reenter so a superseding one (e.g. a sidebar switch during a reconnect)
   // makes the older flow bail instead of the two clobbering each other's socket.
   private reenterSeq = 0;
@@ -244,9 +246,18 @@ export class Controller {
     // Re-read the session list when the tab comes back to the front: a host can
     // be evicted while the tab is in the background, which clears a live marker
     // this client is never told about.
+    //
+    // A phone cuts a hidden page's connection, and may have used up the tries to
+    // get it back before the page is looked at again.
+    const again = () => {
+      if (this.lost && this.lost === this.s.sessionId) void this.reconnect();
+    };
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") void this.refreshHistory();
+      if (document.visibilityState !== "visible") return;
+      void this.refreshHistory();
+      again();
     });
+    window.addEventListener("online", again);
     // Keep the server's canvas-size hint fresh across window resizes, so a plot
     // made mid-turn is shaped for the panel as it is now, not as it was when
     // the turn started. Debounced: only the settled size matters.
@@ -774,21 +785,23 @@ export class Controller {
   /** Re-run a dead view's recorded code so it comes back live, in place, and
    *  re-fitted: a fresh panel-size hint rides ahead on the same socket, and the
    *  server fits the replay to it exactly as it fits a new plot (full-size text
-   *  at the panel's size, width floored against squashing a wide layout). */
-  regenerate(viewId: string): void {
+   *  at the panel's size, width floored against squashing a wide layout).
+   *  Whether it began: a note in the chat says why it did not. */
+  regenerate(viewId: string): boolean {
     const view = this.s.views[viewId];
-    if (!view?.record) return;
+    if (!view?.record) return false;
     if (this.s.busy) {
       this.s.addSysNote("Finish the current turn before regenerating a plot.", "warn");
-      return;
+      return false;
     }
     if (!this.transport.isOpen()) {
       this.s.addSysNote("Not connected; reload the page and try again.", "warn");
-      return;
+      return false;
     }
     this.sendCanvasHint();
     this.transport.send({ type: "replot", record: view.record });
     this.s.beginWorking(); // the refreshed viz + turn_end (or an error) clears it
+    return true;
   }
 
   // The last stage size each view asked a refit for, so a request whose answer
@@ -1596,6 +1609,7 @@ export class Controller {
     // A chat that was still live comes back as it was, a running turn included:
     // nothing to say. One resumed from disk has lost its variables.
     this.arrivalNote = body.kernel_restarted === false ? null : RESTARTED_NOTE;
+    this.lost = null;
     this.transport.open(body.session_id);
     this.flushQueuedPrompt();
   }
@@ -1621,6 +1635,7 @@ export class Controller {
       }
     } catch {
       this.queuedPrompt = null;
+      this.lost = id;
       this.store.setState({ reconnecting: false, busy: false, working: false });
       this.s.addSysNote("Connection lost. Reload the page to continue.", "warn");
     } finally {

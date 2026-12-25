@@ -387,6 +387,16 @@ and deletes the `:glyph_data` plot attribute. It runs on WGLMakie 0.13.13 up to
 0.14 and falls back to `WithConfig` elsewhere; `tests/integration/web_views.jl`
 asserts CI's resolved version is in that range.
 
+WGLMakie takes no touch, so `add_touch!` there hands the figure's page `touch.js`,
+which turns fingers into the mouse, wheel and key events WGLMakie listens to on its
+canvas (`scene.screen.canvas`), and `touch_areas`, what lies where in the figure.
+
+WGLMakie stores letters, colour maps and volumes as 32-bit float textures with linear
+sampling, which iPhones cannot read: a figure there has no text. `float_textures.js`
+wraps WebGL's `texStorage`/`texSubImage`, in the order three.js calls them. Where the
+device lacks `OES_texture_float_linear` it keeps them as 16-bit floats, and data that
+16 bits cannot tell apart as 32-bit ones without smoothing.
+
 A film recorded while WGLMakie is active is drawn by CairoMakie:
 `julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each
 type in `Makie.FigureLike` that `invoke` Makie's own method for the whole

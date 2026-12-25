@@ -4,6 +4,8 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { isTouch } from "../screen";
+
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -31,7 +33,10 @@ export function Dialog({
     if (!dialog) return;
     const before = document.activeElement as HTMLElement | null;
     const focusable = () => [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    focusable()[0]?.focus();
+    const first = focusable()[0];
+    // A field would have a phone raise its keyboard over the dialog.
+    if (isTouch() && first?.matches("input, textarea")) dialog.focus();
+    else first?.focus();
     stack.push(dialog);
     const onKey = (e: KeyboardEvent) => {
       if (stack.at(-1) !== dialog) return;
@@ -67,6 +72,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={label}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         {children}

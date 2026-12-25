@@ -142,6 +142,14 @@ export function ReturnIcon() {
   );
 }
 
+export function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" {...stroke}>
+      <path d="M12 19V5M6 11l6-6 6 6" />
+    </svg>
+  );
+}
+
 export function StopIcon() {
   return (
     <svg viewBox="0 0 24 24" width="14" height="14">

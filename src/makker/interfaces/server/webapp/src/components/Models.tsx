@@ -10,6 +10,7 @@ import type { ModelInfo, ModelMenu, ModelSettings } from "../api";
 import { useController, useSel } from "../context";
 import { formatTokens } from "../format";
 import { CheckIcon, ChevronRight, CloseIcon, StarIcon } from "../icons";
+import { isTouch } from "../screen";
 
 const EFFORT_LABELS: Record<string, string> = {
   none: "None",
@@ -123,9 +124,10 @@ function ModelMenuPopover() {
 
   const openSetting = (setting: Setting, focus: boolean) => {
     setOpen(setting);
-    if (!focus) return;
     requestAnimationFrame(() => {
       const sub = ref.current?.querySelector<HTMLElement>(".model-sub");
+      sub?.scrollIntoView?.({ block: "nearest" }); // on a phone it is part of the menu
+      if (!focus) return;
       (sub?.querySelector<HTMLElement>("[aria-checked=true]") ?? menuItems(sub ?? null)[0])?.focus();
     });
   };
@@ -460,7 +462,7 @@ export function MoreModels() {
           type="search"
           placeholder="Search, or type provider:model"
           aria-label="Search models"
-          autoFocus
+          autoFocus={!isTouch()}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {

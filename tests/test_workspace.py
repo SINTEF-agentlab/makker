@@ -13,6 +13,7 @@ from makker.workspace import (
     add_listed_packages,
     env_declares_warm_packages,
     load_workspace_config,
+    package_source_digest,
     project_deps,
     resolve_julia_project,
     workspace_julia_env,
@@ -281,3 +282,15 @@ def test_workspace_config_lists_plugins_and_reads_the_older_key(tmp_path: Path) 
 def test_a_project_toml_that_is_not_utf8_lists_no_packages(tmp_path: Path) -> None:
     (tmp_path / "Project.toml").write_bytes('authors = ["J\u00f8rgen"]\n'.encode("latin-1"))
     assert project_deps(tmp_path) == {}
+
+
+@pytest.mark.parametrize("name", ["src/Pkg.jl", "Project.toml", "src/touch.js"])
+def test_a_change_to_any_source_of_a_julia_package_counts(tmp_path: Path, name: str) -> None:
+    # What a prepared environment is held up to date by: a script the package
+    # reads into the page is a source like its code.
+    source = tmp_path / name
+    source.parent.mkdir(exist_ok=True)
+    source.write_text("one", encoding="utf-8")
+    before = package_source_digest(tmp_path)
+    source.write_text("two", encoding="utf-8")
+    assert package_source_digest(tmp_path) != before
