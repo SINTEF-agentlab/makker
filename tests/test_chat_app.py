@@ -1564,7 +1564,7 @@ async def test_memory_edit_opens_editor_with_suspend(session: Session, monkeypat
 def test_resolve_editor_prefers_env_then_platform(monkeypatch) -> None:
     import shutil
 
-    from makker.interfaces.tui.app import _resolve_editor
+    from makker.interfaces.tui.command_handlers import _resolve_editor
 
     monkeypatch.setenv("VISUAL", "code --wait")
     monkeypatch.setenv("EDITOR", "vim")
