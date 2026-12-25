@@ -20,6 +20,7 @@ TOOL_STREAM_RENDER_INTERVAL = 0.1
 
 _MAX_PREVIEW_LINES = 120
 _MAX_PREVIEW_CHARS = 4000
+TRUNCATED = "\n... [preview truncated]"
 
 
 def truncate_preview(
@@ -27,7 +28,7 @@ def truncate_preview(
     *,
     max_lines: int = _MAX_PREVIEW_LINES,
     max_chars: int = _MAX_PREVIEW_CHARS,
-    marker: str = "\n... [preview truncated]",
+    marker: str = TRUNCATED,
 ) -> str:
     """Trim ``text`` to fit within ``max_lines``/``max_chars`` for inline previews."""
 
@@ -55,6 +56,16 @@ def fenced_block(text: str, *, language: str = "") -> str:
     fence = "`" * max(3, max((len(run) for run in runs), default=0) + 1)
     head = f"{fence}{language}" if language else fence
     return f"{head}\n{text}\n{fence}"
+
+
+def inline_code(text: str) -> str:
+    """``text`` as a Markdown code span, shown as it is whatever it contains."""
+
+    text = " ".join(text.splitlines()) or " "
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    # Markdown takes one space off each end, and a backtick there needs one between.
+    pad = " " if text[0] in "` " or text[-1] in "` " else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def shorten(text: str, limit: int) -> str:
