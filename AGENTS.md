@@ -97,6 +97,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/workspace.py`: workspace config
   (`.makker/config.toml`: `plugins`, `[plugin.<name>]`, an older
   `[simulator.<name>]` read), the paths of a project's Julia environment.
+- `src/makker/settings_files.py`: how every settings file (TOML or JSON) is read
+  and changed: in place, comments kept, one change at a time
+  (`file_lock.py`), and `SettingsFileError` for one that cannot be read.
 - `src/makker/session.py`: `Session`, the unit of work for one
   invocation.
 - `src/makker/message_queue.py`: `Session.queue`, what the user sends while a
@@ -118,7 +121,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
-  `added_dirs.py`, which records `/add-dir` folders);
+  `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
+  after a reply that was cut off or left a tool call broken, and `rate_limit.py`
+  waits out a provider's rate limit;
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
@@ -137,8 +142,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   agent's own work unless it unwraps them. Front ends get them through
   `agent/turns.py` (`TurnSubagentEvent`).
 - `src/makker/agent/subagent_repls.py`: the REPLs of the subagents at work, each
-  subagent's own, made in `session_host.py` at their first use and ended with its
-  `task` call. `session.julia` and `session.python` give whoever asks its own, so
+  subagent's own, made at their first use (`session_julia.py` starts the Julia ones)
+  and ended with its `task` call. `session.julia` and `session.python` give whoever asks its own, so
   a tool that runs in a subagent must read them from the session at each call, not
   keep them. `julia/threads.py` says how many may have Julia at once.
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
@@ -204,9 +209,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   Plugins standard's `plugin.json` and `mcp.json`, or Claude Code's layout),
   with a `plugin.toml` for what Makker adds; what each needs, its skills, its
   MCP servers, the plugins it brings along, and for one with a `julia_env/` a
-  Julia environment of its own. `finding.py` looks them up by name and reads a list of them one way,
-  and holds back the environment of a folder that came with the project until
-  the user agrees (`trust.py`). `environments.py` finds the plugins with an
+  Julia environment of its own. `finding.py` looks folders up by name, reads a
+  list of them one way, and holds back the environment of a folder that came
+  with the project until the user agrees (`trust.py`). `requirements.py` checks
+  what each needs. `environments.py` finds the plugins with an
   environment, each as the `Plugin` the Julia code works with. `base.py` has
   that class, one layer of a session (tools, skills, subagents, prompt text),
   and what installed packages publish under the `makker.plugins` entry point:
@@ -228,8 +234,11 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/session_host.py`: the one session bootstrap and turn-policy
   loop behind every front end. `SessionHost.start(plugins=[...])` takes
   `Plugin` objects an application makes in Python, beside the installed ones
-  and the project's list.
-- `src/makker/interfaces/`: `cli`, the Textual `tui`, and the `server`
+  and the project's list. `src/makker/session_julia.py` is how the session's
+  Julia, and a subagent's, comes up each time its REPL asks: environment, process
+  and warm-up.
+- `src/makker/interfaces/`: `cli`, the Textual `tui` (`app.py`, with its slash
+  commands in `command_handlers.py` and `/model` in `model_switch.py`), and the `server`
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
   the UI mount; `routes/` holds the REST routers by group (sessions, models, settings,

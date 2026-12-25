@@ -35,9 +35,11 @@ src/makker/
   workspace.py     workspace config (.makker/config.toml), the project's env paths
   session.py       Session: the unit of one invocation
   session_host.py  the session bootstrap and turn loop behind every front end
+  session_julia.py how a session's Julia comes up: environment, process, warm-up
   projects.py      the folders Makker has had sessions in
   models.py        provider metadata, model catalog
   credentials.py   user-global API-key storage
+  settings_files.py  reading and changing the settings files in place
   mcp_servers.py   the MCP servers a user adds
   display.py       display detection, managed Xvfb for headless plotting
   agent/           deepagents wiring: builder, prompts, tools, turns, memory
