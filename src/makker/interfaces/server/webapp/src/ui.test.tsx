@@ -18,6 +18,20 @@ function drive(store: { getState: () => { handle: (m: ServerMessage) => void } }
   });
 }
 
+describe("message box", () => {
+  it("leaves the keys of a word being composed to the input method", () => {
+    const { controller } = renderWithStore(<Composer />);
+    const send = vi.spyOn(controller, "send").mockReturnValue(true);
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "こんにちは" } });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 }); // Safari, as the word ends
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(send).toHaveBeenCalledWith("こんにちは");
+  });
+});
+
 describe("model control", () => {
   const luna = { id: "openai:gpt-6-luna", label: "GPT-6 Luna", provider: "openai", window: 1_050_000 };
   const sol = { id: "openai:gpt-6.2-sol", label: "GPT-6.2 Sol", provider: "openai", window: 1_050_000 };
