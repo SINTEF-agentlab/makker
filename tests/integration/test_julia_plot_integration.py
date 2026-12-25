@@ -72,7 +72,7 @@ def plot_display():
     GLMakie needs an OpenGL context; with none, its ``save`` *hard-crashes* the
     Julia process (a GL abort, not a catchable Julia error), surfaced as "the
     Julia kernel exited unexpectedly". Production gives the kernel a private Xvfb
-    display via ``display.managed_display`` (passed through ``DISPLAY``);
+    display via ``display.managed_display``, as the variables that name it;
     the test does the same, so it doesn't depend on the outer process owning one.
     Yields ``None`` when a real display is already present (use the ambient one).
     """
@@ -95,9 +95,8 @@ def stills(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
-def _plot_kernel_config(display: str | None, cwd: Path | None = None) -> KernelConfig:
-    env = {"DISPLAY": display} if display else None
-    return KernelConfig(julia_project=JUTULDARCY_ENV, env=env, cwd=cwd, load=(FIGURES_JL,))
+def _plot_kernel_config(display: dict[str, str] | None, cwd: Path | None = None) -> KernelConfig:
+    return KernelConfig(julia_project=JUTULDARCY_ENV, env=display, cwd=cwd, load=(FIGURES_JL,))
 
 
 def _julia_available() -> bool:
@@ -161,7 +160,9 @@ async def test_web_warmup_does_not_open_native_screens(plot_display) -> None:
     not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
-async def test_web_capture_preserves_backend_attributes_and_display_state(plot_display) -> None:
+async def test_web_capture_preserves_backend_attributes_and_display_state(
+    plot_display, tmp_path: Path
+) -> None:
     config = _plot_kernel_config(plot_display)
     async with JuliaKernel(config) as julia:
         loaded = await julia.eval("using Makker")
@@ -169,8 +170,7 @@ async def test_web_capture_preserves_backend_attributes_and_display_state(plot_d
         source = Path(__file__).with_name("web_capture.jl")
         result = await julia.eval(f'include(raw"{source.as_posix()}")')
         assert not result.error, result.error
-        # Exercise the generated cleanup block, including Julia's top-level scope
-        # and dollar interpolation, rather than only calling the helpers directly.
+        # The code a tool sends, with Julia's top-level scope and dollar interpolation.
         code = r"""
 web_capture_number = 123
 web_capture_function(x) = x + web_capture_number
@@ -180,7 +180,8 @@ WGLMakie.lines!(WGLMakie.Axis(web_capture_figure[1, 1]), 1:3)
 display(web_capture_figure)
 nothing
 """
-        rendered = await julia.eval("begin\n" + jl._web_figure_block(code) + "\nend")
+        page = {"png": tmp_path / "a.png", "html": tmp_path / "a.html"}
+        rendered = await julia.eval(jl.call("MakkerWebPlots.static", code, **page))
         assert not rendered.error, rendered.error
         persisted = await julia.eval(
             "@assert web_capture_function(1) == 124\n"
@@ -189,7 +190,7 @@ nothing
         )
         assert not persisted.error, persisted.error
         failed = await julia.eval(
-            "begin\n" + jl._web_figure_block('error("expected capture error")') + "\nend"
+            jl.call("MakkerWebPlots.static", 'error("expected capture error")', **page)
         )
         assert "expected capture error" in (failed.error or "")
         restored = await julia.eval(
@@ -202,11 +203,12 @@ nothing
     not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
-async def test_web_view_take_over(plot_display) -> None:
+@pytest.mark.parametrize("tests", ["web_views.jl", "web_plots.jl"])
+async def test_web_views_and_plots(plot_display, tests: str) -> None:
     async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
         loaded = await julia.eval("using Makker")
         assert not loaded.error, loaded.error
-        source = Path(__file__).with_name("web_views.jl")
+        source = Path(__file__).with_name(tests)
         checked = await julia.eval(f'include(raw"{source.as_posix()}")')
         assert not checked.error, checked.error
 
@@ -228,10 +230,10 @@ async def test_a_figures_controls_are_listed_and_set(plot_display) -> None:
     not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
     reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
 )
-async def test_dropped_routes_close_their_pages(plot_display, tmp_path, monkeypatch) -> None:
+async def test_dropped_routes_close_their_pages(plot_display, tmp_path) -> None:
     open_page = (
         "global page = WGLMakie.Bonito.Session(); "
-        'Makker.MakkerWebViews.view(page, Main.__MAKKER_WEB_FIGS__["{}"]); nothing'
+        'Makker.MakkerWebViews.view(page, Makker.MakkerPlots.shown_figure("{}")); nothing'
     )
     page_closed = "@assert WGLMakie.Bonito.isclosed(page)"
     code = "fig = WGLMakie.Figure(); WGLMakie.lines!(WGLMakie.Axis(fig[1, 1]), 1:3); fig"
@@ -239,20 +241,19 @@ async def test_dropped_routes_close_their_pages(plot_display, tmp_path, monkeypa
         session = _session(julia, tmp_path, "web-drop")
         tool = make_plot_julia_tool(session, surface="web")
         assert "served a live interactive plot" in await _plot(tool, code, "a")
-        secret = session.web_plot_secret or ""
-        route_a, route_b = jl.viz_route("a", secret), jl.viz_route("b", secret)
-        assert not (await julia.eval(open_page.format(route_a))).error
+        assert not (await julia.eval(open_page.format("a"))).error
         # A re-plot of the same slot replaces its figure.
         assert "served a live interactive plot" in await _plot(tool, code, "a")
         assert not (await julia.eval(page_closed)).error
         # Eviction past the cap, then closing the remaining plot.
-        monkeypatch.setattr(jl, "WEB_LIVE_ROUTE_CAP", 1)
-        assert not (await julia.eval(open_page.format(route_a))).error
+        assert not (await julia.eval("Makker.MakkerWebPlots.LIVE_CAP[] = 1")).error
+        assert not (await julia.eval(open_page.format("a"))).error
         assert "served a live interactive plot" in await _plot(tool, code, "b")
         assert not (await julia.eval(page_closed)).error
-        assert not (await julia.eval(open_page.format(route_b))).error
-        assert not (await julia.eval(jl.close_web_plots_call("b", secret))).error
-        result = await julia.eval(page_closed + "; @assert isempty(Main.__MAKKER_WEB_FIGS__)")
+        assert not (await julia.eval(open_page.format("b"))).error
+        close = jl.close_web_plots_call("b", session.web_plot_secret or "")
+        assert not (await julia.eval(close)).error
+        result = await julia.eval(page_closed + "; @assert isempty(Makker.MakkerPlots.WEB_FIGURES)")
         assert not result.error, result.error
         session.finalize()
 
@@ -628,9 +629,8 @@ async def test_reservoir_phase_selection(tmp_path: Path, plot_display) -> None:
                         'startswith(x.selection[], "Pressure"), fig.content)\n'
                         f'set_figure_view!("{slot}"; azimuth = 200, elevation = 60)\n'
                     )
-                route = jl.viz_route(slot, session.web_plot_secret or "")
                 verified = await julia.eval(
-                    f'let fig = Main.__MAKKER_WEB_FIGS__["{route}"], Makie = WGLMakie.Makie\n'
+                    f'let fig = Makker.MakkerPlots.shown_figure("{slot}"), Makie = WGLMakie.Makie\n'
                     f"{check}\nend"
                 )
                 assert not verified.error, f"{slot}: {verified.error}"
@@ -682,10 +682,9 @@ async def test_native_plotters_render_to_png(tmp_path: Path, plot_display, surfa
             elif surface == "web":
                 # A Cairo poster does not exercise browser serialization. Render each
                 # plotter into two pages; the second takes the figure over.
-                route = jl.viz_route(slot, session.web_plot_secret or "")
                 checked = await julia.eval(
                     "let B = WGLMakie.Bonito, V = Makker.MakkerWebViews\n"
-                    f'    fig = Main.__MAKKER_WEB_FIGS__["{route}"]\n'
+                    f'    fig = Makker.MakkerPlots.shown_figure("{slot}")\n'
                     "    pages = [B.Session(B.NoConnection(); asset_server = B.NoServer())\n"
                     "             for _ in 1:2]\n"
                     "    for page in pages\n"
@@ -700,41 +699,3 @@ async def test_native_plotters_render_to_png(tmp_path: Path, plot_display, surfa
                     failures.append(f"{slot}: web serialization: {checked.error}")
         session.finalize()
         assert not failures, "native plotters failed:\n" + "\n".join(failures)
-
-
-@pytest.mark.skipif(
-    not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
-    reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
-)
-async def test_pick_guard_still_applies_to_the_installed_wglmakie() -> None:
-    """The empty-buffer pick guard actually replaces the method it means to.
-
-    This one is a *canary over someone else's code*. The guard patches an upstream
-    bug -- WGLMakie's single-point `pick` indexes the pick buffer without checking it
-    is non-empty -- by redefining that method. Which means it is pinned to a signature
-    we do not own: rename `pick_native`, or resign `Makie.pick`, and the redefinition
-    stops applying.
-
-    Nothing would fail loudly if that happened. The plot still renders; the buffer is
-    still empty on the first click; the BoundsError comes back, propagates out of the
-    Observables notify, and every listener behind the picking handler is skipped -- so
-    a mouse button silently stops working in the browser and nothing points at why.
-
-    So assert dispatch actually lands on the replacement: if it resolves back into
-    WGLMakie's own picking.jl, the guard is inert and this fails while it is still
-    cheap to notice. When upstream checks the buffer itself, this test is the signal
-    to drop the guard rather than keep carrying it.
-    """
-
-    config = KernelConfig(julia_project=JUTULDARCY_ENV)
-    async with JuliaKernel(config) as julia:
-        loaded = await julia.eval("import WGLMakie")
-        assert not loaded.error, f"WGLMakie did not load: {loaded.error}"
-
-        result = await julia.eval(jl.PICK_EMPTY_BUFFER_GUARD)
-        assert not result.error, f"guard raised: {result.error}"
-        assert f"{jl.PICK_GUARD_MARKER}=ok" in (result.output or ""), (
-            "the pick guard no longer applies to this WGLMakie -- dispatch still lands "
-            "in its own picking.jl, so the empty-buffer BoundsError is back and the "
-            f"mouse button it kills is dead again. Julia said: {result.output!r}"
-        )

@@ -1,15 +1,15 @@
 """Native and web figure capture for Makker's plotting tools.
 
 A submodule of the Makker package (precompiled with it); the plot tool drives
-it as `Makker.MakkerPlots.capture(...)` after `using Makker`. Before
+it as `Makker.MakkerPlots.draw(code; ...)` after `using Makker`. Before
 each native plot it activates GLMakie (visible for an interactive window, offscreen
-otherwise; CairoMakie where GLMakie cannot open a screen), evaluates the user's expression, and hands the result to capture.
+otherwise; CairoMakie where GLMakie cannot open a screen), evaluates the user's code, and hands the result to capture.
 
 capture resolves a Makie Figure from whatever the plotter produced: a returned
 Figure or FigureAxisPlot, a controller with a `fig` property, a (fig, ax, plot)
 tuple, or, for plotters that open a window or call display and return an
 axis/screen/nothing, the figure Makie just drew (current_figure). It then saves
-that figure with GLMakie. The web path instead uses a scoped display to capture
+that figure with GLMakie. The web path (`MakkerWebPlots`) instead uses a scoped display to capture
 ordinary display(fig) calls while WGLMakie is active, without drawing a GL window
 or changing the plotter's transparency attributes. A file saved while WGLMakie is
 active is written by CairoMakie, and so are the frames of a film recorded then.
@@ -30,6 +30,24 @@ export capture, recapture, close_windows
 const SCREENS = Dict{String, Any}()   # key -> GLMakie screen
 const FIGURES = Dict{String, Any}()   # key -> Figure
 const LAST_KEY = Ref{String}("")      # most recently shown key (recapture default)
+
+# The figures served live to the browser, by route (`MakkerWebPlots`).
+const WEB_FIGURES = Dict{String, Makie.Figure}()
+
+"""Print what the Python side of a plot tool reads back (`plot_julia_src.reported`)."""
+report(name, value) = println("__MAKKER_PLOT__ ", name, "=", value)
+
+"""Say that this eval shows its own figure, so that the session's Julia does not also
+save a still picture of what the code displays (`figures.jl`)."""
+function own_figure!()
+    isdefined(Main, :MakkerFigures) && (Main.MakkerFigures.QUIET[] = true)
+    return nothing
+end
+
+"""Run `code` in Main a statement at a time, as at the prompt, and give its last value:
+its definitions stay, and a macro from a package it loads itself is defined by the time
+it is expanded."""
+run_in_main(code::AbstractString) = Core.eval(Main, Meta.parseall(code))
 
 """Whether GLMakie can open a screen here. Before 0.13.17 it takes the process
 down when there is no monitor (a Mac whose display sleeps, a box with none),
@@ -76,10 +94,8 @@ end
 """The figure a plot tool shows under `slot`, or nothing: a live web view's (kept
 by route, which ends in the slot; `plot_julia_src.viz_route`), else a window's."""
 function shown_figure(slot::AbstractString)
-    if isdefined(Main, :__MAKKER_WEB_FIGS__)
-        for (route, fig) in getglobal(Main, :__MAKKER_WEB_FIGS__)
-            endswith(route, "/viz/" * slot) && return fig
-        end
+    for (route, fig) in WEB_FIGURES
+        endswith(route, "/viz/" * slot) && return fig
     end
     return get(FIGURES, String(slot), nothing)
 end
@@ -246,6 +262,28 @@ function save_figure(
     return path
 end
 
+"""
+    draw(code; path, size = nothing, dpi = nothing, window = nothing)
+
+Run `code` with the native backend active, and save the figure it makes to `path`. With
+`window`, a key (the plot's slot), the figure is also shown in a live window, which the
+key can refresh, recapture or close later; reports `no_screen` where none can be opened.
+"""
+function draw(
+        code; path::AbstractString, size = nothing, dpi = nothing,
+        window::Union{Nothing, AbstractString} = nothing,
+    )
+    own_figure!()
+    open_window = activate_native!(visible = window !== nothing)
+    window === nothing || open_window || report("no_screen", true)
+    prev_figure = _current_fig()
+    value = run_in_main(code)
+    # The code may define methods and load packages: go on in the world it left.
+    return Base.invokelatest(
+        capture, value; path, size, dpi, open_window, window_key = something(window, ""), prev_figure
+    )
+end
+
 """Resolve a Makie Figure from value and save it to path. When open_window is set
 (an interactive session) the figure is also shown in a live window keyed by
 window_key; the file is written either way. prev_figure is current_figure() from
@@ -345,8 +383,9 @@ function recapture(; key::AbstractString = "", path)
     fig = get(FIGURES, k, nothing)
     fig isa Makie.Figure || error(
         "recapture: no interactive window" * (isempty(k) ? "" : " '$k'") *
-        " is open. Open one first with julia_plot (give it a slot to recapture it later).",
+        " is open. Open one first with plot_julia (give it a slot to recapture it later).",
     )
+    GLMakie.activate!(visible = false)
     _refresh_live_view(k, fig)   # render queued interactions before saving
     return save_figure(fig; path = path, update = false)
 end

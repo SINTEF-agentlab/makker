@@ -1,7 +1,7 @@
 module Makker
 
-# Makker's Julia runtime, the same for every plugin: figure capture (plots.jl),
-# a figure's controls (controls.jl), ensemble helpers (ensemble.jl), and a
+# Makker's Julia runtime, the same for every plugin: figure capture (plots.jl,
+# web_plots.jl), a figure's controls (controls.jl), ensemble helpers (ensemble.jl), and a
 # generic-Makie warm-up. A plugin's solve/plot warm-up lives in its own warm
 # package. See docs/architecture.md ("Plugins are data").
 
@@ -19,6 +19,7 @@ include("ensemble.jl")   # submodule MakkerEnsemble (Distributed addprocs + pmap
 include("plots.jl")      # submodule MakkerPlots (native and web figure capture)
 include("controls.jl")   # submodule MakkerControls (a figure's sliders, menus, camera)
 include("web_views.jl")  # submodule MakkerWebViews (live browser views)
+include("web_plots.jl")  # submodule MakkerWebPlots (web figures: size, server, poster)
 
 using .MakkerEnsemble: run_ensemble, warm_addprocs
 export run_ensemble, warm_addprocs
@@ -80,6 +81,23 @@ function warm_figure(build)
     return nothing
 end
 
+"""
+    warm_web_figure(build)
+
+`warm_figure` for the web surface: WGLMakie is active while `build` runs, where a
+package can choose other buffers and attributes, so a native figure does not warm it.
+"""
+function warm_web_figure(build)
+    fig = MakkerWebPlots.captured(build)
+    MakkerWebPlots.set_size!(fig, nothing, (1000, 700))
+    mktempdir() do dir
+        png = joinpath(dir, "poster.png")
+        MakkerWebPlots.save_poster(fig, png)
+        isfile(png) || error("CairoMakie could not draw the figure.")
+    end
+    return nothing
+end
+
 # Compile the live web view path: a first view, then a second that takes the figure
 # over and rebuilds WGLMakie's render data. An offline page serializes at once, with no
 # browser round trip. Best-effort: a failure here only costs first-view compile time.
@@ -88,11 +106,12 @@ function _warm_web()
     Bonito = WGLMakie.Bonito
     WGLMakie.activate!()
     fig = _warm_poster(WGLMakie)
+    MakkerWebPlots.set_size!(fig, nothing, (120, 90))
     WGLMakie.Makie.update_state_before_display!(fig)
     pages = [Bonito.Session(Bonito.NoConnection(); asset_server = Bonito.NoServer()) for _ in 1:2]
     try
         for page in pages
-            app = Bonito.App(s -> Bonito.DOM.div(MakkerWebViews.view(s, fig)))
+            app = Bonito.App(s -> MakkerWebPlots.page(MakkerWebViews.view(s, fig)))
             show(IOBuffer(), Bonito.session_dom(page, app))
         end
     catch
@@ -108,7 +127,7 @@ end
         CairoMakie.activate!()
         mktempdir() do dir
             CairoMakie.save(joinpath(dir, "warm-cairo.png"), _warm_draw(CairoMakie))
-            CairoMakie.save(joinpath(dir, "warm-poster.png"), _warm_poster(CairoMakie))
+            MakkerWebPlots.save_poster(_warm_poster(CairoMakie), joinpath(dir, "warm-poster.png"))
         end
     end
 end

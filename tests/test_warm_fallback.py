@@ -8,6 +8,7 @@ it, nothing tries it twice, and the user is told instead of reading "done".
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 import pytest
@@ -66,11 +67,10 @@ class _Kernel:
             return EvalResult(output="", error=PRECOMPILE_ERROR)
         if self.helpers_error and code.endswith("using Makker"):
             return EvalResult(output="", error=self.helpers_error)
-        if "MakkerPlots.capture" in code:
+        if "MakkerPlots.draw(" in code:
             from PIL import Image
 
-            line = next(line for line in code.splitlines() if "path = raw" in line)
-            Image.new("RGB", (8, 8)).save(line[line.index('raw"') + 4 : line.rindex('"')])
+            Image.new("RGB", (8, 8)).save(re.search(r'path = "([^"]+)"', code)[1])
         return EvalResult(output="")
 
     @property

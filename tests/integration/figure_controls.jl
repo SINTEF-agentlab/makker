@@ -92,14 +92,13 @@ end
         set_figure_control!("in-a-window", "Depth", 4)
         @test grid.sliders[2].value[] == 4
         delete!(Makker.MakkerPlots.FIGURES, "in-a-window")
-        had = isdefined(Main, :__MAKKER_WEB_FIGS__) ? copy(Main.__MAKKER_WEB_FIGS__) : nothing
-        @eval Main __MAKKER_WEB_FIGS__ = Dict{String, Any}("/secret/viz/on-a-page" => $fig)
+        Makker.MakkerPlots.WEB_FIGURES["/secret/viz/on-a-page"] = fig
         try
             set_figure_control!("on-a-page", "Depth", 5)
             @test grid.sliders[2].value[] == 5
             @test_throws "no plot is shown under the slot \"page\"" figure_controls("page")
         finally
-            had === nothing ? empty!(Main.__MAKKER_WEB_FIGS__) : (@eval Main __MAKKER_WEB_FIGS__ = $had)
+            delete!(Makker.MakkerPlots.WEB_FIGURES, "/secret/viz/on-a-page")
         end
     end
 end

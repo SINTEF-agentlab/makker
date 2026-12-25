@@ -59,27 +59,6 @@ function _warm_solve()
     return model, result
 end
 
-# Web plots are constructed with WGLMakie active. Warming a GL figure does not
-# compile this path: Jutul chooses different buffers and rendering attributes.
-function _warm_web_figure(build)
-    plots = Makker.MakkerPlots
-    capture = plots.start_web_capture()
-    fig = try
-        plots.web_figure(capture, build())
-    finally
-        plots.stop_web_capture(capture)
-    end
-    mktempdir() do dir
-        try
-            CairoMakie.activate!()
-            CairoMakie.save(joinpath(dir, "poster.png"), fig)
-        finally
-            WGLMakie.activate!()
-        end
-    end
-    return nothing
-end
-
 # The plotters behind julia_plot, on the types `_warm_solve` produces. They need a
 # GL context, so they are baked separately from the solve; a context-less precompile
 # (headless, no xvfb) skips them but still bakes _warm_solve.
@@ -91,9 +70,9 @@ end
 function _warm_plot(model, result)
     # Warm web construction before GL rendering so headless precompilation can
     # still cache it when there is no OpenGL context.
-    _warm_web_figure(() -> plot_reservoir(model))
-    _warm_web_figure(() -> plot_reservoir(model, result.states[end]))
-    _warm_web_figure(() -> plot_reservoir(model, result.states[end]; gui = false))
+    Makker.warm_web_figure(() -> plot_reservoir(model))
+    Makker.warm_web_figure(() -> plot_reservoir(model, result.states[end]))
+    Makker.warm_web_figure(() -> plot_reservoir(model, result.states[end]; gui = false))
     Makker.warm_figure(() -> plot_reservoir(model))
     Makker.warm_figure(() -> plot_reservoir(model, result.states[end]))
     Makker.warm_figure() do
