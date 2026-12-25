@@ -287,6 +287,11 @@ def test_a_call_that_names_its_environment_is_not_plain() -> None:
         ("echo '$(julia run.jl)'", []),
         ('echo "$(date) julia `date` julia"', []),
         (r'echo "\$(julia)"', []),
+        ("command julia run.jl", ["julia"]),
+        ("command -v julia", []),
+        ("if command -v julia >/dev/null; then echo yes; fi", []),
+        ("command -p -V julia && julia run.jl", ["julia"]),
+        ("which julia || type julia", []),
     ],
 )
 def test_an_interpreter_is_found_where_a_program_is_named(command: str, found: list[str]) -> None:

@@ -43,6 +43,8 @@ _BEFORE_A_PROGRAM = frozenset(
     {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
     | {"time", "nohup", "env", "exec", "command", "nice", "sudo", "timeout", "stdbuf"}
 )
+# After `command`: it looks the program up (`command -v julia`) and runs nothing.
+_LOOKUP = re.compile(r"-p?[vV]")
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _OPTION = re.compile(r"-|\d+(\.\d+)?[smhd]?$")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1(.*?\n).*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
@@ -74,16 +76,19 @@ def _commands(line: str) -> Iterator[list[str]]:
     except ValueError:  # a quote that does not close
         listed = re.sub(r"([;|&()`\n]+)", r" \1 ", line).split(" ")
     command: list[str] = []
+    before = ""
     for word in [*listed, ";"]:
         if not word:
             continue
         if not word.strip(";|&()`\n"):
             if command:
                 yield command
-            command = []
-        elif command or not (
-            word in _BEFORE_A_PROGRAM or _ASSIGNMENT.match(word) or _OPTION.match(word)
-        ):
+            command, before = [], ""
+        elif not command and before == "command" and _LOOKUP.match(word):
+            command = [before, word]
+        elif not command and word in _BEFORE_A_PROGRAM:
+            before = word
+        elif command or not (_ASSIGNMENT.match(word) or _OPTION.match(word)):
             command.append(word)
     for part in substituted:
         yield from _commands(part.removeprefix("$"))
