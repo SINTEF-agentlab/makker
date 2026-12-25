@@ -485,3 +485,31 @@ async def test_run_python_says_why_python_could_not_be_set_up(tmp_path: Path) ->
     assert reply.startswith("ERROR: Python could not be set up for this project")
     # Not the advice for a session that crashed: a reset does not bring uv.
     assert "reset_python" not in reply
+
+
+async def test_the_next_call_says_that_a_stopped_one_ended_in_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise all the agent sees is that its variables are not defined."""
+    import asyncio
+
+    from makker.kernel import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "_INTERRUPT_DRAIN_TIMEOUT", 0.5)
+    repl = PythonRepl(tmp_path, prepare=lambda _: (Path(sys.executable), None))
+    run = make_run_python_tool(_session(tmp_path, repl))
+    stubborn = (
+        "while True:\n    try:\n        time.sleep(60)\n    except KeyboardInterrupt:\n        pass"
+    )
+    try:
+        await _call(run, code="import time\nkept = 1")
+        stopped = asyncio.create_task(_call(run, code=stubborn))
+        await asyncio.sleep(0.4)
+        stopped.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+        reply = await _call(run, code="kept")
+        assert "NameError" in reply and "Python was restarted" in reply
+        assert "restarted" not in await _call(run, code="1 + 1")
+    finally:
+        await repl.aclose()

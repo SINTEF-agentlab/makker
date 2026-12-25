@@ -136,6 +136,9 @@ class Kernel:
         self._cancel_preserved_state = True
         self._generation = 0
         self._last_restart: KernelRestart | None = None
+        # What a restart that ended a stopped call has to say, read once by
+        # whoever reports it: nobody asked for that restart.
+        self.lost_note: str | None = None
         self._restart_callbacks: list[RestartCallback] = []
         # What the callbacks are doing to set the fresh process up; other evals wait.
         self._setups: list[asyncio.Future[object]] = []
@@ -224,6 +227,7 @@ class Kernel:
         """Record why the fresh process replaced the last one, and tell the callbacks."""
         restart = KernelRestart(time.time(), reason)
         self._last_restart = restart
+        self.lost_note = None
         token = _SETTING_UP.set(True)
         try:
             for callback in list(self._restart_callbacks):
@@ -431,6 +435,10 @@ class Kernel:
         self._cancel_preserved_state = False
         with contextlib.suppress(Exception):
             await self.restart(reason)
+            self.lost_note = (
+                f"{self.language} was restarted, since a call that was stopped would not "
+                "end. The variables and loaded packages it held are gone."
+            )
 
     @property
     def cancel_preserved_state(self) -> bool:
