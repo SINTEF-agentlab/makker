@@ -2780,6 +2780,37 @@ def test_upload_writes_to_workspace(tmp_path: Path) -> None:
     assert (tmp_path / "uploads" / "my_data.csv").read_bytes() == b"a,b\n1,2\n"
 
 
+def test_an_upload_never_replaces_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.interfaces.server.routes import artifacts
+
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        manager.get(sid).workspace = tmp_path  # type: ignore[union-attr]
+
+        def upload(name: str, data: bytes) -> Any:
+            return client.post(f"/sessions/{sid}/upload", files={"file": (name, data)})
+
+        names = ["å.csv", "ø.csv", "å.csv", "a\u030a.csv", "../a b?.csv"]
+        paths = [upload(n, str(i).encode()).json()["path"] for i, n in enumerate(names)]
+        assert paths == [
+            "uploads/å.csv",
+            "uploads/ø.csv",
+            "uploads/å-2.csv",
+            "uploads/å-3.csv",
+            "uploads/a_b_.csv",
+        ]
+        assert [(tmp_path / p).read_bytes() for p in paths] == [b"0", b"1", b"2", b"3", b"4"]
+
+        # One refused as too large leaves the file of its name alone.
+        monkeypatch.setattr(artifacts, "_MAX_UPLOAD_BYTES", 4)
+        assert upload("å.csv", b"too much").status_code == 413
+    assert (tmp_path / "uploads" / "å.csv").read_bytes() == b"0"
+    assert len(list((tmp_path / "uploads").iterdir())) == len(names)
+
+
 def test_resume_rejects_malformed_session_id(tmp_path: Path) -> None:
     # A client-supplied id that isn't the server-generated shape is refused before
     # any disk access, so it can't become a path traversal into mkdir.

@@ -4,9 +4,13 @@ context panels, and files uploaded into its workspace.
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import re
+import shutil
+import unicodedata
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, BinaryIO
 from urllib.parse import unquote
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -310,6 +314,28 @@ def get_context(session_id: str, manager: ManagerDep) -> dict[str, Any]:
         return context_report(log)
 
 
+_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+
+
+def _save_upload(folder: Path, name: str, source: BinaryIO) -> Path:
+    """Copy an upload into ``folder``, with a number in its name when that is taken."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stem, suffix = Path(name).stem, Path(name).suffix
+    for n in itertools.count(1):
+        dest = folder / (name if n == 1 else f"{stem}-{n}{suffix}")
+        try:
+            target = dest.open("xb")
+        except FileExistsError:
+            continue
+        try:
+            with target:
+                shutil.copyfileobj(source, target)
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+        return dest
+
+
 @router.post("/sessions/{session_id}/upload")
 async def upload_file(
     session_id: str, file: Annotated[UploadFile, File()], manager: ManagerDep
@@ -325,23 +351,12 @@ async def upload_file(
     if host is None:
         raise HTTPException(status_code=404, detail="no such session")
     ws = host.workspace or workspace_root()
-    # Basename only, then a conservative safe name (no path separators escape).
-    name = Path(file.filename or "upload").name
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", name).lstrip(".") or "upload"
-    dest = ws / "uploads" / safe
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    # Stream to disk with a size cap so a large upload can't exhaust memory
-    # (the whole server runs on one event loop).
-    max_bytes = 100 * 1024 * 1024
-    written = 0
-    with dest.open("wb") as fh:
-        while chunk := await file.read(1024 * 1024):
-            written += len(chunk)
-            if written > max_bytes:
-                fh.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="upload too large (max 100 MB)")
-            fh.write(chunk)
-    rel = f"uploads/{safe}"
+    if (file.size or 0) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="upload too large (max 100 MB)")
+    # Basename only, of letters and digits in any language (no path separators escape).
+    name = unicodedata.normalize("NFC", Path(file.filename or "upload").name)
+    safe = re.sub(r"[^\w.-]", "_", name).lstrip(".") or "upload"
+    saved = await asyncio.to_thread(_save_upload, ws / "uploads", safe, file.file)
+    rel = f"uploads/{saved.name}"
     host.session.trace.append(schema.UPLOAD, {"path": rel})
     return {"path": rel}
