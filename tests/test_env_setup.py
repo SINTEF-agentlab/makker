@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from makker import file_lock
 from makker.julia import env_setup, prepared
 
 
@@ -82,7 +83,7 @@ def test_windows_lock_retries_only_contention(
         if mode == 1 and len(calls) == 1:
             raise OSError(error, "lock failed")
 
-    monkeypatch.setattr(env_setup, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(file_lock, "os", SimpleNamespace(name="nt"))
     monkeypatch.setitem(
         sys.modules, "msvcrt", SimpleNamespace(LK_NBLCK=1, LK_UNLCK=2, locking=locking)
     )

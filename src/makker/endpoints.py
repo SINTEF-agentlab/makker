@@ -12,8 +12,8 @@ their limits, under the names LiteLLM's model info uses::
     supports_vision = true
 
 Its key is ``<NAME>_API_KEY`` in the global ``.env``, like every provider key (and the
-variable Inspect reads for ``openai-api/<name>/<model>``); a server that takes none
-needs none. A model id names the endpoint: ``gateway:vendor/model-a``. What the
+variable Inspect reads for ``openai-api/<name>/<model>``); for a server that takes
+none, any value. A model id names the endpoint: ``gateway:vendor/model-a``. What the
 file leaves out of a model's limits is asked of the server (LiteLLM's model info),
 and what neither says is assumed: a 200K window, images taken.
 """

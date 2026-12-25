@@ -980,10 +980,12 @@ def test_a_plugin_names_a_simulator_whose_julia_packages_the_project_gets(tmp_pa
 
 
 def test_opm_flow_comes_with_the_packages_of_its_3d_view() -> None:
+    from makker.workspace import project_deps
+
     opm = plugin_folder.read_folder(finding.BUNDLED_DIR / "opm")
     assert opm.julia_environments == ("jutuldarcy",) and opm.problems == ()
     [jutuldarcy] = environments.borrowed_by(opm)
-    listed = set(plugin_folder.project_deps(jutuldarcy.julia.env))
+    listed = set(project_deps(jutuldarcy.julia.env))
     assert set(opm.julia_packages) <= listed  # what the skill loads is what comes
     helper = opm.skill_dirs[0] / "opm-flow-results" / "flow_view.jl"
     assert "function flow_view(" in helper.read_text(encoding="utf-8")
