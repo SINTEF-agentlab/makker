@@ -26,6 +26,7 @@ import {
 } from "./api";
 import { framePool } from "./canvas/framePool";
 import { stageSize } from "./canvas/stageSize";
+import { copyText } from "./clipboard";
 import { draftOf, messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
 import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
@@ -1775,9 +1776,9 @@ export class Controller {
   private copyLast(): void {
     const last = [...this.s.items].reverse().find((it) => it.kind === "assistant");
     if (!last || last.kind !== "assistant") return this.s.addSysNote("No assistant message to copy yet.");
-    navigator.clipboard.writeText(last.text).then(
+    copyText(last.text).then(
       () => this.s.addSysNote("Copied the last reply to the clipboard."),
-      () => this.s.addSysNote("Could not access the clipboard.", "warn"),
+      () => this.s.addSysNote("Could not copy the last reply.", "warn"),
     );
   }
 

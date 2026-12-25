@@ -13,6 +13,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 import { withBase } from "./basePath";
+import { CopyablePre } from "./components/CopyablePre";
 import { decoded } from "./format";
 import { languageOf, tokenize, type Language } from "./highlight";
 import { normalizeMath, renderTex } from "./math";
@@ -25,39 +26,6 @@ if (typeof document !== "undefined" && document.fonts) {
       if (f.family.includes("KaTeX")) f.load().catch(() => {});
     });
   window.addEventListener("load", loadAll, { once: true });
-}
-
-function CopyButton({ targetRef }: { targetRef: React.RefObject<HTMLElement | null> }) {
-  const btn = useRef<HTMLButtonElement>(null);
-  return (
-    <button
-      ref={btn}
-      className="copy-btn"
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        const code = targetRef.current?.querySelector("code") ?? targetRef.current;
-        navigator.clipboard.writeText(code?.textContent ?? "").then(() => {
-          const el = btn.current;
-          if (!el) return;
-          el.textContent = "Copied";
-          setTimeout(() => (el.textContent = "Copy"), 1200);
-        });
-      }}
-    >
-      Copy
-    </button>
-  );
-}
-
-function Pre({ children }: { children?: ReactNode }) {
-  const ref = useRef<HTMLPreElement>(null);
-  return (
-    <pre ref={ref} style={{ position: "relative" }}>
-      {children}
-      <CopyButton targetRef={ref} />
-    </pre>
-  );
 }
 
 // Whether the text is still streaming in. A formula cut off mid-stream does not
@@ -139,7 +107,7 @@ const components: Components = {
   a: Link,
   pre: ({ node, children }) => {
     const tex = mathBlock(node);
-    return tex === null ? <Pre>{children}</Pre> : <Tex tex={tex} display />;
+    return tex === null ? <CopyablePre>{children}</CopyablePre> : <Tex tex={tex} display />;
   },
   code: ({ node: _node, className: cls, children, ...rest }) =>
     cls?.split(" ").includes("language-math") ? (
