@@ -50,7 +50,7 @@ def built() -> tuple[Path, Path, Path]:
 
 @pytest.fixture
 def display():
-    """A DISPLAY for the kernel, as production gives it."""
+    """The variables of a display for the kernel, as production gives them."""
 
     from makker.display import has_display, managed_display, xvfb_available
 
@@ -63,12 +63,12 @@ def display():
         yield value
 
 
-def _kernel(project: Path, display: str | None, image: Path | None) -> JuliaKernel:
+def _kernel(project: Path, display: dict[str, str] | None, image: Path | None) -> JuliaKernel:
     return JuliaKernel(
         KernelConfig(
             julia_project=project,
             sysimage=image,
-            env={"DISPLAY": display} if display else None,
+            env=display,
         )
     )
 

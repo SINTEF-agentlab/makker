@@ -4,8 +4,8 @@ The plotting tool always renders with GLMakie. The only environment-dependent
 choice is whether to open an on-screen window (a human is watching an interactive
 session on a machine with a display) or render offscreen to a file (a headless or
 one-shot run). Headless Linux still renders: the caller starts a private virtual
-X server (Xvfb) via :func:`managed_display` and points the Julia process at it
-through ``DISPLAY``, so GLMakie draws offscreen there.
+X server (Xvfb) via :func:`managed_display` and gives the Julia process the
+variables that lead to it, so GLMakie draws offscreen there.
 
 We launch ``Xvfb`` directly rather than via ``xvfb-run`` for the Julia *session*:
 ``xvfb-run`` runs its command with ``2>&1`` (stderr folded into stdout), which
@@ -19,11 +19,14 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import secrets
 import select
 import shutil
 import subprocess
+import tempfile
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 
 def has_display() -> bool:
@@ -64,8 +67,11 @@ def xvfb_available() -> bool:
 
 
 @contextlib.contextmanager
-def managed_display(*, screen: str = "1280x1024x24", timeout: float = 30.0) -> Iterator[str]:
-    """Start a private ``Xvfb`` server and yield its ``DISPLAY`` (e.g. ``":7"``).
+def managed_display(
+    *, screen: str = "1280x1024x24", timeout: float = 30.0
+) -> Iterator[dict[str, str]]:
+    """Start a private ``Xvfb`` server and yield the variables a program finds it by:
+    ``DISPLAY``, and ``XAUTHORITY`` for the cookie that keeps other users out.
 
     Gives headless GLMakie an OpenGL context without ``xvfb-run``; we launch
     ``Xvfb`` directly so the Julia process keeps its stdout and stderr on the
@@ -80,6 +86,21 @@ def managed_display(*, screen: str = "1280x1024x24", timeout: float = 30.0) -> I
 
     if not xvfb_available():
         raise RuntimeError("`Xvfb` is not on PATH")
+    with tempfile.TemporaryDirectory(prefix="makker-xvfb-") as folder:
+        cookie = Path(folder) / "Xauthority"
+        cookie.write_bytes(_cookie())
+        with _xvfb(cookie, screen, timeout) as display:
+            yield {"DISPLAY": display, "XAUTHORITY": str(cookie)}
+
+
+def _cookie() -> bytes:
+    """An Xauthority entry with a new cookie, for any host and display number."""
+    fields = (b"", b"", b"MIT-MAGIC-COOKIE-1", secrets.token_bytes(16))
+    return b"\xff\xff" + b"".join(len(f).to_bytes(2, "big") + f for f in fields)
+
+
+@contextlib.contextmanager
+def _xvfb(cookie: Path, screen: str, timeout: float) -> Iterator[str]:
     read_fd, write_fd = os.pipe()
     try:
         proc = subprocess.Popen(
@@ -92,7 +113,8 @@ def managed_display(*, screen: str = "1280x1024x24", timeout: float = 30.0) -> I
                 screen,
                 "-nolisten",
                 "tcp",
-                "-ac",
+                "-auth",
+                str(cookie),
             ],
             pass_fds=(write_fd,),
             stdout=subprocess.DEVNULL,

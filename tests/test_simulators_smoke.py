@@ -52,7 +52,7 @@ async def test_simulator_env_loads(plugin: Plugin) -> None:
 
 @pytest.fixture
 def warm_display():
-    """A DISPLAY for the warm package, faithful to production.
+    """The variables of a display for the warm package, faithful to production.
 
     Warm packages load GLMakie, whose module init needs an OpenGL context.
     Production gives the kernel a private Xvfb display via
@@ -86,8 +86,7 @@ async def test_simulator_warm_package_loads(plugin: Plugin, warm_display) -> Non
     if not _env_ready(plugin):
         pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
 
-    kernel_env = {"DISPLAY": warm_display} if warm_display else None
-    config = KernelConfig(julia_project=env, env=kernel_env)
+    config = KernelConfig(julia_project=env, env=warm_display)
     async with JuliaKernel(config) as julia:
         result = await julia.eval(f"using {plugin.julia.warm_package}")
         assert result.error is None, f"{plugin.name}: {result.error}"
@@ -117,8 +116,7 @@ async def test_simulator_warm_workload_runs(plugin: Plugin, warm_display) -> Non
     if not _env_ready(plugin):
         pytest.skip(f"{plugin.name} env not instantiated (run `Pkg.instantiate()` on {env})")
 
-    kernel_env = {"DISPLAY": warm_display} if warm_display else None
-    config = KernelConfig(julia_project=env, env=kernel_env)
+    config = KernelConfig(julia_project=env, env=warm_display)
     async with JuliaKernel(config) as julia:
         result = await julia.eval(f"using {plugin.julia.warm_package}")
         assert result.error is None, f"{plugin.name}: {result.error}"

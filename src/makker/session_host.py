@@ -1794,7 +1794,7 @@ def _record_mcp(session: Session, statuses: list[Any], model: Any) -> int | None
 
 
 def _add_headless_display(stack: AsyncExitStack, env: dict[str, str]) -> None:
-    """Start an Xvfb for this session (headless boxes) and set ``DISPLAY`` in ``env``.
+    """Start an Xvfb for this session (headless boxes) and put its variables in ``env``.
 
     The shared warm packages still load GLMakie for native capture and for
     packages that need it. On a machine with a real display this is a no-op;
@@ -1805,8 +1805,6 @@ def _add_headless_display(stack: AsyncExitStack, env: dict[str, str]) -> None:
     if not should_wrap_xvfb():
         return
     try:
-        display = stack.enter_context(managed_display())
+        env.update(stack.enter_context(managed_display()))
     except Exception as exc:  # missing/slow Xvfb must not break the session
         print(f"warning: could not start a virtual display for plotting ({exc}).", file=sys.stderr)
-        return
-    env["DISPLAY"] = display
