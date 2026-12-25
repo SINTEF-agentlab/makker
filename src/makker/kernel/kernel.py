@@ -502,9 +502,16 @@ class Kernel:
                 env=env,
                 **spawn_kwargs(),
             )
-        except FileNotFoundError as exc:
+        except OSError as exc:
             await self._teardown(graceful=False)  # close the listener / stderr log we opened
-            raise self._startup_error(f"`{command}` is not on PATH", log=False) from exc
+            cwd = self._config.cwd
+            if cwd is not None and not Path(cwd).is_dir():
+                why = f"the folder {cwd} does not exist"
+            elif isinstance(exc, FileNotFoundError):
+                why = f"`{command}` is not on PATH"
+            else:
+                why = str(exc)
+            raise self._startup_error(why, log=False) from exc
         # What the kernel's code starts (a simulator, a pool's workers, the
         # processes Julia compiles in) ends with it, and with this process too.
         self._tree = Tree(self._proc.pid)

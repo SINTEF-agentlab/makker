@@ -49,6 +49,14 @@ async def test_startup_error_for_a_missing_python() -> None:
     assert message.startswith("Python failed to start") and "no-such-python-xyz" in message
 
 
+async def test_startup_error_for_a_folder_that_is_gone(tmp_path: Path) -> None:
+    kernel = PythonKernel(PythonKernelConfig(cwd=tmp_path / "gone"))
+    with pytest.raises(KernelStartupError) as excinfo:
+        await kernel.__aenter__()
+    message = str(excinfo.value)
+    assert f"the folder {tmp_path / 'gone'} does not exist" in message and "PATH" not in message
+
+
 async def test_startup_error_quotes_what_python_said(tmp_path: Path) -> None:
     log = tmp_path / "python.log"
     config = PythonKernelConfig(extra_args=("-c", "raise SystemExit('boom at start')"))
