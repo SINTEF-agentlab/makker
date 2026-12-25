@@ -109,7 +109,7 @@ precompilation. Start from a shipped plugin's and adapt the workload:
 - The shared `Makker` package, imported inside that block too, and declared
   in the warm package's own `[deps]`. That makes it a dependency rather than a
   sibling, which is what lets a session load it by loading this one.
-- A `_warm()` function running the smallest representative solve and the
+- A `_warm()` function running the smallest representative solves and the
   plotters your skills teach. Build each figure under GLMakie and save it
   through GLMakie and CairoMakie, and build it once more with WGLMakie active
   (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
@@ -122,9 +122,12 @@ minutes, and the same for the first plot. Name it as `warm_package` in
 `plugin.toml`, and it is loaded in the background at session start. A plugin
 works without one, with a slow first solve.
 
-Four things are easy to get wrong here, and all of them fail silently:
+Five things are easy to get wrong here, and all of them fail silently:
 
 - Bake the plotter the skills teach, not a cheaper relative of it. The
+- Bake the models people build. Julia compiles a solver for the types of a
+  model, such as its fluid phases and its mesh, so a workload on another kind
+  of model leaves the first solve slow. Run a tiny one of each common kind.
   workload only warms the call it actually makes. A skill that teaches an
   interactive explorer is not served by baking the plain mesh plotter
   underneath it.
