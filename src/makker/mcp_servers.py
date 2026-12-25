@@ -19,7 +19,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -521,11 +521,14 @@ def safe_server_name(name: str) -> str:
     return re.sub(r"_{2,}", "_", _UNSAFE.sub("_", name)).strip("_")[:32]
 
 
-def mcp_tool_name(server: str, tool: str) -> str:
-    """The name the model calls a server's tool by."""
+def mcp_tool_name(server: str, tool: str, others: Collection[str] = ()) -> str:
+    """The name the model calls a server's tool by, unlike that of any of the server's
+    ``others``."""
     prefix = f"{TOOL_PREFIX}{safe_server_name(server)}__"
-    name = prefix + _UNSAFE.sub("_", tool)
-    if len(name) <= _TOOL_NAME_MAX:
+    safe = _UNSAFE.sub("_", tool)
+    name = prefix + safe
+    taken = safe != tool and any(_UNSAFE.sub("_", o) == safe for o in others if o != tool)
+    if len(name) <= _TOOL_NAME_MAX and not taken:
         return name
     digest = hashlib.sha256(tool.encode()).hexdigest()[:8]
     return name[: _TOOL_NAME_MAX - len(digest) - 1] + "_" + digest

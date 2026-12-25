@@ -63,6 +63,12 @@ def build() -> MCPServer:
         return os.getpid()
 
     @server.tool()
+    def crash() -> str:
+        """End the program in the middle of a call."""
+        print("out of memory", file=sys.stderr, flush=True)
+        os._exit(3)
+
+    @server.tool()
     def workdir() -> str:
         """Where the server runs."""
         return os.getcwd()

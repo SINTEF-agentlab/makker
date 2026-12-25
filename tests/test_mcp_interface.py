@@ -754,3 +754,18 @@ async def test_a_page_server_that_cannot_start_is_tried_again(monkeypatch) -> No
         assert (await pages.base_url()).endswith(pages.prefix)
     finally:
         await pages.aclose()
+
+
+async def test_a_kill_ends_a_build_and_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    from makker.interfaces.mcp import server
+
+    done: list[str] = []
+
+    class _Runtime:
+        async def aclose(self) -> None:
+            done.append("session closed")
+
+    monkeypatch.setattr("makker.julia.run.stop_running", lambda: done.append("build ended"))
+    monkeypatch.setattr(server.os, "_exit", lambda code: done.append(f"exit {code}"))
+    await server._terminate(_Runtime())
+    assert done == ["build ended", "session closed", "exit 0"]

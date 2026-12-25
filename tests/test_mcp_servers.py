@@ -155,6 +155,10 @@ def test_variables_expand_and_a_program_starts_in_the_workspace(
 def test_tool_names_carry_their_server() -> None:
     assert mcp_tool_name("viewer", "render") == "mcp__viewer__render"
     assert mcp_tool_name("my server.v2", "get.thing") == "mcp__my_server_v2__get_thing"
+    # Two tools whose names differ only in what a tool name cannot have.
+    both = ["get.data", "get_data"]
+    assert mcp_tool_name("s", "get_data", both) == "mcp__s__get_data"
+    assert mcp_tool_name("s", "get.data", both) not in ("mcp__s__get_data", "mcp__s__get.data")
     long = mcp_tool_name("server", "x" * 100)
     assert len(long) == 64 and long.startswith("mcp__server__x")
     assert mcp_tool_name("server", "x" * 100 + "a") != long
@@ -578,6 +582,29 @@ async def test_a_program_runs_in_the_workspace_and_stops_with_the_session(tmp_pa
             break
         await asyncio.sleep(0.1)
     assert not _alive(pid)
+
+
+async def test_a_server_that_stops_is_started_again_by_the_next_call(tmp_path: Path) -> None:
+    from makker.agent.mcp_tools import McpHub
+
+    hub = McpHub([_stdio("fixture")], workspace=tmp_path, log_dir=tmp_path / "logs")
+    (connected,) = await hub.ready()
+    session = _session(tmp_path)
+    tools = {t.name: t for t in (f(session) for f in hub.plugins()[0].tools)}
+    try:
+        crashed = await _call(tools["mcp__fixture__crash"], {})
+        assert crashed.status == "error" and "out of memory" in crashed.content
+        assert "the next call starts it again" in crashed.content
+        assert hub.statuses[0].state == FAILED
+        assert hub.plugins()  # an agent built now still has its tools
+
+        calls = [_call(tools["mcp__fixture__echo"], {"text": str(i)}) for i in range(3)]
+        assert [reply.content for reply in await asyncio.gather(*calls)] == ["0", "1", "2"]
+        assert hub.statuses == [connected]
+        first = (await _call(tools["mcp__fixture__pid"], {})).content
+        assert (await _call(tools["mcp__fixture__pid"], {})).content == first
+    finally:
+        await hub.aclose()
 
 
 async def test_a_call_can_be_stopped_and_the_server_answers_the_next(tmp_path: Path) -> None:

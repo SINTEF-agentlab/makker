@@ -377,9 +377,10 @@ The contacts:
 `langchain.mcp` is in beta and FastMCP's client moves fast.
 `agent/mcp_tools.py` builds each tool with `langchain.mcp.as_langchain_tool`,
 reads a failed call's text from `_MCPToolError.tool_content`, hands it
-a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`,
-and signs in through FastMCP's `OAuth`, its `TokenStorageAdapter` and
-`key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`
+a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`
+and which starts a stopped server again at the next call (told by the SDK's
+`ConnectionClosedError`), and signs in through FastMCP's `OAuth`, its
+`TokenStorageAdapter` and `key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`
 (cut short at the first refusal, before the SDK's discovery and client
 registration), `_initialize` (the authorization server's metadata, the SDK's
 `OAuthContext.oauth_metadata`, which `makker mcp login` stores beside the
