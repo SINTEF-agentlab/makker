@@ -21,7 +21,7 @@ import _providers
 from _providers import ANSWER, CALLS, PROVIDERS, SAID, SIGNATURE, THOUGHT, stand_in
 from makker.agent.builder import build_agent
 from makker.agent.turns import TurnReasoningDelta, TurnRunner, TurnTextDelta, TurnToolEvent
-from makker.lab.fakes import FakeJulia
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final, scripted_tool_call
 from makker.plugins.base import Plugin
 from makker.session import Session
 
@@ -89,6 +89,37 @@ async def test_a_call_that_is_not_written_whole_does_not_run(
     assert not [e for e in seen if isinstance(e, TurnToolEvent) and e.event == "finished"]
     assert json.dumps(requests[1]).count("could not be parsed") == len(CALLS)
     assert result.messages[-1].text == ANSWER
+
+
+async def test_nor_does_a_subagent_run_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_providers, "_arguments", lambda _args: '{"x": 1, "note": "cut sho')
+    ran: list[int] = []
+
+    @tool
+    def add(x: int) -> str:
+        """Add one to x."""
+        ran.append(x)
+        return str(x + 1)
+
+    task = {"description": "add", "subagent_type": "helper"}
+    main = make_scripted_model(
+        [scripted_tool_call(tool_name="task", args=task), scripted_final("done")]
+    )
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    with stand_in("compatible") as (model, requests):
+        helper = {
+            "name": "helper",
+            "description": "Adds.",
+            "system_prompt": "Add.",
+            "tools": [add],
+            "model": model,
+        }
+        plugin = Plugin(name="sums", subagents=(lambda _session: helper,))
+        agent, _ = build_agent(session, model=main, plugins=[plugin])
+        result = await TurnRunner(agent, thread_id="t", trace=session.trace).run_prompt("go")
+    session.finalize()
+    assert requests and not ran
+    assert result.messages[-1].text == "done"
 
 
 @pytest.mark.parametrize("before", PROVIDERS)

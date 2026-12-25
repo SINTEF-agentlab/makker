@@ -303,7 +303,9 @@ The contacts:
   (`agent/tool_events.py`), not from langgraph's tool events.
 - `agent/replies.py`: converts each finished reply to LangChain's standard blocks
   and marks it `output_version: "v1"`, the mark LangChain's clients go by. The
-  provider a model is comes from `_get_ls_params`. `tests/test_streamed_replies.py`
+  provider a model is comes from `_get_ls_params`. It hears the calls as they are
+  written through a callback in the runnable config, to drop the ones that are not
+  whole, which `astream` would run. `tests/test_streamed_replies.py`
   runs a chat on a stand-in of each provider's API and goes on with every other.
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that

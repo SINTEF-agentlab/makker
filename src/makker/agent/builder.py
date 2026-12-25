@@ -624,6 +624,13 @@ def build_backend(
     return backend
 
 
+def _keeping_replies(spec: dict[str, Any]) -> dict[str, Any]:
+    """A subagent with ``Replies``: it has none of the main agent's middleware."""
+    if "runnable" in spec or "graph_id" in spec:  # an agent built elsewhere
+        return spec
+    return {**spec, "middleware": [*spec.get("middleware", ()), Replies()]}
+
+
 def build_agent(
     session: Session,
     *,
@@ -689,7 +696,7 @@ def build_agent(
         if isinstance(approval_mode, ApprovalPolicy)
         else ApprovalPolicy(approval_mode)
     )
-    subagents = collect_subagents(active, session)
+    subagents = [_keeping_replies(spec) for spec in collect_subagents(active, session)]
     skills = skill_sources(
         workspace=session.workspace,
         plugins=collect_skill_dirs(active),

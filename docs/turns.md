@@ -63,6 +63,12 @@ Each provider writes a reply in blocks of its own. The `Replies` middleware
 blocks instead, so that a chat can go on with another provider's model, and a
 compaction counts the reasoning whichever provider wrote it.
 
+It also reads the text of each tool call as the model writes it. LangChain makes
+arguments of any text it can close off, so a call that was cut short would run
+with half of its code. Such a call is marked invalid and does not run, and the
+agent is asked to write it again (`agent/recovery.py`). A subagent that a plugin
+adds has the same middleware, so half a call does not run there either.
+
 ## Messages sent during a turn
 
 What the user sends while a turn runs goes into the session's queue
