@@ -703,17 +703,100 @@ async def test_tui_renders_reasoning_from_v3_event_stream(session: Session) -> N
         assert log.index(group) < log.index(assistant_blocks[0])
 
 
-async def test_tui_prompt_stays_compact_with_long_multiline_draft(session: Session) -> None:
+@pytest.mark.parametrize(("rows", "shown"), [(20, 8), (30, 10), (60, 20)])
+async def test_tui_prompt_stays_compact_with_long_multiline_draft(
+    session: Session, rows: int, shown: int
+) -> None:
     app = TUIApp(agent=_stub_agent(), session=session)
 
-    async with app.run_test(size=(100, 30)) as pilot:
+    async with app.run_test(size=(100, rows)) as pilot:
         prompt = app.query_one("#prompt", PromptTextArea)
         log = app.query_one("#log")
         prompt.load_text("\n".join(f"line {index}" for index in range(1, 25)))
         await pilot.pause()
 
-        assert log.size.height > prompt.size.height
-        assert prompt.size.height <= 10
+        assert prompt.outer_size.height == shown
+        assert log.outer_size.height >= rows // 3
+
+
+async def test_tui_long_paste_shows_as_one_line_and_is_sent_whole(session: Session) -> None:
+    from textual import events
+
+    from makker.lab.fakes import echo_agent
+
+    app = TUIApp(agent=echo_agent(), session=session)
+    log = "\n".join(f"step {index}" for index in range(1, 301))
+
+    def sent() -> list[str]:
+        return [
+            event.payload["content"]
+            for event in session.trace.iter_events()
+            if event.kind == "message_user"
+        ]
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        prompt = app.query_one("#prompt", PromptTextArea)
+        await pilot.press(*"why ")
+        app.post_message(events.Paste("a short one "))
+        app.post_message(events.Paste(log.replace("\n", "\r\n") + "\r\n"))
+        await pilot.pause()
+        assert prompt.value == "why a short one [Pasted text 1: 300 lines]"
+
+        # The mark goes as one character, and back with an undo.
+        await pilot.press("backspace")
+        assert prompt.value == "why a short one "
+        await pilot.press("ctrl+z")
+        assert prompt.value == "why a short one [Pasted text 1: 300 lines]"
+
+        await pilot.press("enter")
+        await wait_until_ready(app)
+        assert sent() == [f"why a short one {log}"]
+        (block,) = [b for b in app.query(MessageBlock) if b.border_title == "You"]
+        assert block._content == "why a short one [Pasted text 1: 300 lines]"
+
+        # A prompt from the history still stands for the whole text.
+        await pilot.press("ctrl+up", "!", "enter")
+        await wait_until_ready(app)
+        assert sent()[-1] == f"why a short one {log}!"
+
+
+@pytest.mark.parametrize(
+    ("keys", "left"),
+    [
+        (["ctrl+w"], "why "),
+        (["left", "backspace"], "why "),
+        (["home", *["right"] * 4, "delete"], "why "),
+        (["left", "left", "ctrl+k"], "why "),
+        (["left", "left", "ctrl+u"], ""),
+        (["left", "shift+left", "shift+left", "x"], "why x"),
+        (["left", "left", "x", "y"], "why [Pasted text 1: 300 lines]xy"),
+        (["left", "left", "shift+enter", "x"], "why [Pasted text 1: 300 lines]\nx"),
+    ],
+)
+async def test_tui_edits_a_paste_mark_as_a_whole(
+    session: Session, keys: list[str], left: str
+) -> None:
+    from textual import events
+
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test(size=(100, 30)) as pilot:
+        prompt = app.query_one("#prompt", PromptTextArea)
+        await pilot.press(*"why ")
+        app.post_message(events.Paste("\n".join(f"step {index}" for index in range(300))))
+        await pilot.pause()
+        await pilot.press(*keys)
+        assert prompt.value == left
+
+
+async def test_tui_sends_a_message_that_starts_with_a_path(session: Session) -> None:
+    from makker.lab.fakes import echo_agent
+
+    app = TUIApp(agent=echo_agent(), session=session)
+
+    async with app.run_test() as pilot:
+        await submit_prompt(pilot, "/home/me/run.log stops early")
+        shown = [block._content for block in app.query(MessageBlock) if block.border_title == "You"]
+        assert shown == ["/home/me/run.log stops early"]
 
 
 async def test_tui_multiline_submit_shows_user_message_immediately(session: Session) -> None:

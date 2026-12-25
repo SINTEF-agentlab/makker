@@ -5,6 +5,7 @@ The state machines are plain dataclasses with no Textual dependency.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -82,6 +83,13 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
 # A pending approval is resolved from the menu (arrow keys / Enter / Esc) or by
 # typing a reply; there are no approval slash commands.
 ALL_COMMANDS: tuple[SlashCommandSpec, ...] = BASE_COMMANDS
+
+
+def looks_like_command(text: str) -> bool:
+    """Whether ``text`` starts with one plain word after a slash, as a message
+    that starts with a path (``/home/me/run.log``) does not."""
+
+    return re.match(r"/[\w-]*(\s|$)", text) is not None
 
 
 def find_command(name: str) -> SlashCommandSpec | None:

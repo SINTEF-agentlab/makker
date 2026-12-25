@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Awaitable, Callable
 from typing import ClassVar
 
@@ -10,10 +11,20 @@ from textual import events
 from textual.binding import Binding
 from textual.message import Message
 from textual.widgets import TextArea
+from textual.widgets.text_area import Edit, EditResult, Location
+
+# A paste longer than this shows as one line in the prompt (as in the web UI).
+_PASTE_LINES = 30
+_PASTE_CHARS = 4_000
+_PASTE_MARK = re.compile(r"\[Pasted text \d+: [^\]]*\]")
 
 
 class PromptTextArea(TextArea):
-    """Chat-style prompt: Enter submits, Shift+Enter inserts a newline."""
+    """Chat-style prompt: Enter submits, Shift+Enter inserts a newline.
+
+    A long paste shows as a mark, ``[Pasted text 1: 300 lines]``, which stands for
+    the text until the prompt is submitted. An edit takes a mark as one character.
+    """
 
     DEFAULT_CSS = """
     PromptTextArea {
@@ -75,10 +86,14 @@ class PromptTextArea(TextArea):
     )
 
     class Submitted(Message):
-        """Posted when the user submits the prompt."""
+        """Posted when the user submits the prompt.
 
-        def __init__(self, value: str) -> None:
+        ``value`` is what the prompt showed; ``text`` has the pasted text in it.
+        """
+
+        def __init__(self, value: str, text: str) -> None:
             self.value = value
+            self.text = text
             super().__init__()
 
     class HistoryPrevious(Message):
@@ -96,6 +111,9 @@ class PromptTextArea(TextArea):
         self.placeholder = placeholder
         self._in_history = False
         self._skip_changed_events = 0
+        # The pasted text by its mark. Kept for the session, so a prompt recalled
+        # from the history has its text.
+        self._pastes: dict[str, str] = {}
         self._approval_nav_handler: Callable[[str], bool | Awaitable[bool]] | None = None
 
     def set_approval_nav_handler(
@@ -156,6 +174,44 @@ class PromptTextArea(TextArea):
     def action_insert_newline(self) -> None:
         self.insert("\n")
 
+    async def _on_paste(self, event: events.Paste) -> None:
+        text = event.text
+        pasted = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        lines = pasted.count("\n") + 1
+        if not self.read_only and (lines > _PASTE_LINES or len(pasted) > _PASTE_CHARS):
+            size = f"{lines:,} lines" if lines > 1 else f"{len(pasted):,} characters"
+            text = f"[Pasted text {len(self._pastes) + 1}: {size}]"
+            self._pastes[text] = pasted
+        # Textual runs the handler of every class in turn: this one stands for its own.
+        event.prevent_default()
+        await super()._on_paste(events.Paste(text))
+
+    def _full_text(self, value: str) -> str:
+        """``value`` with the pasted text in place of its marks."""
+        return _PASTE_MARK.sub(lambda mark: self._pastes.get(mark[0], mark[0]), value)
+
+    def edit(self, edit: Edit) -> EditResult:
+        """Make an edit, by any key or by code, that leaves no mark half there."""
+        top, bottom = edit.top, edit.bottom
+        first, last = self._mark_around(top), self._mark_around(bottom)
+        if top != bottom:
+            edit.from_location = first[0] if first else top
+            edit.to_location = last[1] if last else bottom
+        elif first:
+            # Text typed inside a mark goes after it, and the cursor with it.
+            edit.from_location = edit.to_location = first[1]
+            if self.cursor_location == top:
+                self.move_cursor(first[1])
+        return super().edit(edit)
+
+    def _mark_around(self, location: Location) -> tuple[Location, Location] | None:
+        """Where the mark that ``location`` is inside of starts and ends."""
+        row, col = location
+        for mark in _PASTE_MARK.finditer(self.document.get_line(row)):
+            if mark.start() < col < mark.end() and mark[0] in self._pastes:
+                return (row, mark.start()), (row, mark.end())
+        return None
+
     def clear(self) -> None:
         """Reset prompt text and scroll position after submit."""
         self.load_text("")
@@ -204,7 +260,7 @@ class PromptTextArea(TextArea):
             value = self.text.strip()
             if value:
                 self._in_history = False
-                self.post_message(self.Submitted(value))
+                self.post_message(self.Submitted(value, self._full_text(value)))
             return
 
         await super()._on_key(event)
