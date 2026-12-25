@@ -353,6 +353,38 @@ def test_create_session_requires_credential(
         assert client.post("/sessions", json={"model": "ollama:qwen3"}).status_code == 200
 
 
+def test_a_resume_without_the_models_key_asks_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The page opens its key prompt on this answer, as it does for a new chat.
+    from makker.session import sessions_root
+    from makker.trace import TraceLog
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    sid = _on_disk(default_session_id())
+    with TraceLog(sessions_root() / sid / "trace.sqlite") as log:
+        log.append("model", {"model": "openrouter:vendor/test-model"})
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        refused = client.post(f"/sessions/{sid}/resume", json={})
+        assert refused.status_code == 400
+        assert refused.json()["detail"]["error"] == "credential_required"
+        assert refused.json()["detail"]["env_var"] == "OPENROUTER_API_KEY"
+        assert manager.list_ids() == []
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        assert client.post(f"/sessions/{sid}/resume", json={}).status_code == 200
+
+
+def test_an_unknown_approval_mode_is_refused(tmp_path: Path) -> None:
+    sid = _on_disk(default_session_id())
+    with _client(echo_agent, tmp_path) as client:
+        for path in ("/sessions", f"/sessions/{sid}/resume"):
+            refused = client.post(path, json={"approval_mode": "never"})
+            assert refused.status_code == 400
+            assert "ask, workspace, auto" in refused.json()["detail"]
+        assert client.get("/sessions").json()["sessions"] == []
+
+
 def test_version_reports_the_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from makker import update_check
 

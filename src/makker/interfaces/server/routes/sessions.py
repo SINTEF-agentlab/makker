@@ -156,6 +156,16 @@ def _require_credential(model: str) -> None:
     )
 
 
+def _approval_mode(requested: str | None, default: str | None) -> str | None:
+    """The mode a request names, else ``default``; a 400 for one that is none."""
+    from makker.agent.approval import parse_approval_mode
+
+    try:
+        return parse_approval_mode(requested).value if requested else default
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/sessions/history")
 def session_history(
     manager: ManagerDep, limit: int = 40, workspace: str | None = None
@@ -269,8 +279,9 @@ async def create_session(
     # Refuse before standing up the kernel if the model has no key: the UI
     # shows a key prompt on this structured error, then retries the create.
     _require_credential(model)
-    # Likewise validate the host address up here, so a rejected one cannot
-    # leave a live session behind that no caller knows the id of.
+    # Likewise validate the rest up here, so a refusal cannot leave a live
+    # session behind that no caller knows the id of.
+    approval_mode = _approval_mode(req.approval_mode, defaults.new_session_approval())
     host_api = _host_api_url(req.host_api)
     try:
         if req.plugins:
@@ -280,7 +291,7 @@ async def create_session(
             await asyncio.to_thread(listing.put_on, workspace or workspace_root(), req.plugins)
         host = await manager.create(
             model=model,
-            approval_mode=req.approval_mode or defaults.new_session_approval(),
+            approval_mode=approval_mode,
             workspace=workspace,
             plugins=_request_plugins(req.tools, req.host_context),
         )
@@ -365,16 +376,19 @@ async def resume_session(
     state_dir, folder = stored
     # The folder its record is kept for is the one it ran in, and runs in again.
     workspace = request_folder(req.workspace or str(folder))
+    # The model it last ran, unless the request names one.
+    model = req.model or recorded_model(state_dir) or defaults.new_session_model(workspace)
+    _require_credential(model)
+    in_effect = resumed_approval(defaults.new_session_approval(), state_dir)
+    approval_mode = _approval_mode(req.approval_mode, in_effect)
     host_context = req.host_context
     if host_context is None:
         host_context = read_host_context(state_dir)
     try:
         host = await manager.resume(
             session_id,
-            # The model it last ran, unless the request names one.
-            model=req.model or recorded_model(state_dir) or defaults.model,
-            approval_mode=req.approval_mode
-            or resumed_approval(defaults.new_session_approval(), state_dir),
+            model=model,
+            approval_mode=approval_mode,
             workspace=workspace,
             plugins=_request_plugins(req.tools, host_context),
         )
