@@ -202,13 +202,14 @@ describe("composer", () => {
     type("then plot it", { ctrlKey: true });
     expect(composer.value).toBe("");
     const rows = () => within(screen.getByRole("list", { name: "Waiting for the agent" })).getAllByRole("listitem");
-    expect(rows().map((row) => row.textContent)).toEqual(["use metresNext step", "then plot itAfter this turn"]);
+    expect(rows().map((row) => row.textContent)).toEqual([
+      "use metresNext stepSend now",
+      "then plot itAfter this turnSend now",
+    ]);
 
     const [first, second] = store.getState().queue;
     const last = () => send.mock.calls.at(-1)?.[0];
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Next step" }));
-    expect(last()).toEqual({ type: "queued", id: first.id, action: "later" });
-    fireEvent.click(within(rows()[1]).getByRole("button", { name: "After this turn" }));
+    fireEvent.click(within(rows()[1]).getByRole("button", { name: "Send now" }));
     expect(last()).toEqual({ type: "queued", id: second.id, action: "now" });
     fireEvent.click(within(rows()[0]).getByRole("button", { name: "Cancel and edit" }));
     expect(last()).toEqual({ type: "queued", id: first.id, action: "edit" });

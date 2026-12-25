@@ -35,6 +35,10 @@ class Queued:
     running: bool = False
     # Not listed yet: see ``add``.
     brief: bool = False
+    # The user wants it read at once (``SessionHost.send_now``), and the turn was
+    # stopped for it.
+    now: bool = False
+    cut_in: bool = False
 
 
 class MessageQueue:
@@ -137,12 +141,15 @@ class MessageQueue:
                 return item
         return None
 
-    def set_after(self, id: str, after: bool) -> None:
-        """Have a message wait for the turn's end, or only for the next step."""
+    def hurry(self, id: str) -> Queued | None:
+        """Have a message wait for the next step only; ``None`` if it has gone, is a
+        command, or was hurried before."""
         for item in self._items:
-            if item.id == id and item.run is None:
-                item.after = after
+            if item.id == id and item.run is None and not item.now:
+                item.now, item.after = True, False
                 self._changed()
+                return item
+        return None
 
     def give_back(self) -> str:
         """Take the messages out, as one text for the user's message box. The

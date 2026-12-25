@@ -126,7 +126,7 @@ describe("the message box", () => {
     expect([box().value, pasted()]).toEqual(["", []]);
     const row = screen.getByRole("listitem");
     expect(row.textContent!.length).toBeLessThan(600);
-    expect(within(row).getByRole("button", { name: "After this turn" })).toBeInTheDocument();
+    expect(within(row).getByText("After this turn")).toBeInTheDocument();
 
     type("and this");
     paste(log(50));

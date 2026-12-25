@@ -15,7 +15,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -328,6 +328,8 @@ class Jobs:
         # Returns once something is worth ending a wait for: the user has sent the
         # agent a message, which it only sees when the call it waits in returns.
         self.cut_short: Callable[[], Awaitable[None]] | None = None
+        self._waits = 0  # under way, and none is to be: see ``let_go``
+        self._let_go = asyncio.Event()
 
     # ---- process jobs --------------------------------------------------------
 
@@ -542,12 +544,26 @@ class Jobs:
             await self.cut_short()
             await asyncio.sleep(CUT_SHORT_GRACE)
 
-        cut = {asyncio.ensure_future(message())} if self.cut_short is not None else set()
+        cut = {asyncio.ensure_future(self._let_go.wait())}
+        if self.cut_short is not None:
+            cut.add(asyncio.ensure_future(message()))
+        self._waits += 1
         try:
             await asyncio.wait({work, *cut}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            self._waits -= 1
             for waiting in cut:
                 waiting.cancel()
+
+    @contextlib.contextmanager
+    def let_go(self) -> Iterator[bool]:
+        """End the waits under way, and let none begin meanwhile: the work itself runs
+        on, also if the turn is stopped. Gives whether there was a wait to end."""
+        self._let_go.set()
+        try:
+            yield self._waits > 0
+        finally:
+            self._let_go.clear()
 
     def news(self) -> list[Job]:
         """Jobs of this session that ended since they were last reported on."""

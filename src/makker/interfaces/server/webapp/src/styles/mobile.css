@@ -114,8 +114,7 @@
   .ctx-choices button {
     min-height: 34px;
   }
-  .queue-btn,
-  button.queue-when {
+  .queue-btn {
     height: 38px;
     min-width: 38px;
   }

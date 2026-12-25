@@ -248,8 +248,10 @@ The `id` is the front end's own name for the message (the server makes one up
 without it). The server's `queue` messages list it while it waits, and `user` or
 `turn_start` names it when the agent gets it. Until then the user can change it, with
 `{"type": "queued", "id": "m1", "action": "edit"}`: `edit` takes it out of the queue
-and answers with `returned`, `remove` drops it, and `now` and `later` say
-whether it is due at the next step or after the turn. A cancel and a failed turn
+and answers with `returned`, `remove` drops it, and `now` has the agent read it
+at once. For that a wait for Julia, Python or a job ends and the work runs on. If
+the agent does something else, the turn is stopped (`turn_end` with `cancelled`)
+and the message starts the next one, with the others still waiting. A cancel and a failed turn
 send `returned` with every message that waited; the commands stay, and run. A
 command that could not be done, such as a switch to a model without a key, returns
 the messages behind it.

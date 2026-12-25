@@ -124,6 +124,9 @@ if TYPE_CHECKING:
     from makker.message_queue import Command
 
 _RESIZE_DEBOUNCE_SECONDS = 0.05
+# Enter sends a message, and again has the agent read it now. A key held a little
+# long, or pressed twice, is not meant as that.
+_SECOND_ENTER_S = 0.7
 # Most prior messages replayed into the log when resuming a session.
 _REPLAY_MAX_MESSAGES = 40
 # File types a clicked link opens in their viewer. Anything else is revealed in
@@ -320,6 +323,8 @@ class TUIApp(App[None]):
         # Held so the fire-and-forget titling task isn't garbage-collected mid-run.
         self._title_task: Any | None = None
         self._turn_worker: Any = None
+        # When a message was last put in the queue: see ``_SECOND_ENTER_S``.
+        self._queued_at = 0.0
         self._cancel_requested = False
         self._cancel_rendered = False
         self._julia_running_on_cancel = False
@@ -582,15 +587,21 @@ class TUIApp(App[None]):
         self._jump_to_latest()
 
     async def _handle_empty_prompt_key(self, key: str) -> bool:
-        """A key pressed in an empty prompt: it moves in the approval menu, or up
-        takes back the newest message or command that waits."""
+        """A key pressed in an empty prompt: it moves in the approval menu, or while
+        something waits, up takes back the newest and enter has the agent read it now."""
         if not self._approval_menu.visible or self._busy:
             waiting = [item for item in self._session.queue.items if not item.running]
-            if key != "up" or not waiting:
-                return False
-            self._session.queue.remove(waiting[-1].id)
-            self._put_back(waiting[-1].text)
-            return True
+            messages = [item for item in waiting if item.run is None]
+            if key == "up" and waiting:
+                self._session.queue.remove(waiting[-1].id)
+                self._put_back(waiting[-1].text)
+                return True
+            if key == "enter" and messages:
+                if time.monotonic() - self._queued_at > _SECOND_ENTER_S:
+                    now = self._host.send_now(messages[-1].id, self._stop_turn)
+                    self.run_worker(now, name="send now")
+                return True
+            return False
         if key == "up":
             self._approval_menu.action_move_up()
             return True
@@ -819,6 +830,7 @@ class TUIApp(App[None]):
 
         if self._under_way:
             self._session.queue.add(text, after=after)
+            self._queued_at = time.monotonic()
             return
         await self._begin_turn(text)
 
@@ -842,7 +854,7 @@ class TUIApp(App[None]):
         while not self._under_way and (item := self._session.queue.next()) is not None:
             if item.run is None:
                 self._session.queue.remove(item.id)
-                await self._begin_turn(item.text)
+                await self._begin_turn(item.text, cut_in=item.cut_in)
             elif not await self._session.queue.carry_out(item):
                 self._hand_back()
 
@@ -868,7 +880,7 @@ class TUIApp(App[None]):
         self._set_prompt_value(f"{text}\n\n{draft}" if draft.strip() else text)
         self._refresh_prompt_guide()
 
-    async def _begin_turn(self, text: str) -> None:
+    async def _begin_turn(self, text: str, *, cut_in: bool = False) -> None:
         self._session.adopt_title(text)
         self._busy = True
         self._turn_started = time.monotonic()
@@ -885,7 +897,7 @@ class TUIApp(App[None]):
         # Its own group: `exclusive` cancels every worker in the group, and the
         # warm-up watch, model switch and the like run in the default one.
         self._turn_worker = self.run_worker(
-            self._run_turn(text), exclusive=True, group="turn", name="turn"
+            self._run_turn(text, cut_in), exclusive=True, group="turn", name="turn"
         )
 
     async def _mount_user_message(self, text: str) -> None:
@@ -1316,11 +1328,13 @@ class TUIApp(App[None]):
         parts.append(display_session_id(self._session.session_id))
         self.sub_title = " · ".join(parts)
 
-    async def _run_turn(self, prompt: str) -> None:
+    async def _run_turn(self, prompt: str, cut_in: bool) -> None:
         self._set_status("thinking…")
         try:
             result = await self._host.drive_turn(
-                lambda: self._host.runner.run_prompt(prompt, on_message=self._render_message),
+                lambda: self._host.runner.run_prompt(
+                    prompt, cut_in=cut_in, on_message=self._render_message
+                ),
                 on_message=self._render_message,
             )
             await self._apply_turn_result(result)
@@ -1363,6 +1377,8 @@ class TUIApp(App[None]):
         await self._mark_running_tools_cancelled()
         self._reset_approval_state()
         await self._clear_approval_note()
+        if any(item.cut_in for item in self._session.queue.items):
+            return  # stopped for a message, which says so by coming next
         if self._julia_running_on_cancel:
             # The kernel interrupts the running eval (SIGINT) and keeps the session,
             # unless the eval was wedged and had to be restarted.
@@ -1380,9 +1396,14 @@ class TUIApp(App[None]):
         self._jump_to_latest()
 
     async def action_cancel_turn(self) -> None:
+        if self._busy and not self._cancel_requested:
+            self._hand_back()
+            await self._stop_turn()
+
+    async def _stop_turn(self) -> bool:
+        """Stop the running turn; whether there is one."""
         if not self._busy or self._cancel_requested:
-            return
-        self._hand_back()
+            return False
         self._cancel_requested = True
         self._julia_running_on_cancel = self._has_running_julia_tool()
         self._set_status(
@@ -1392,6 +1413,7 @@ class TUIApp(App[None]):
         if worker is not None:
             with contextlib.suppress(Exception):
                 worker.cancel()
+        return True
 
     def _has_running_julia_tool(self) -> bool:
         # A call the model is still writing has not reached Julia.
@@ -1906,8 +1928,9 @@ class TUIApp(App[None]):
         if self._busy:
             if value.strip():
                 return "Enter send at the agent's next step · Tab send after this turn"
-            edit = any(not item.running for item in self._session.queue.items)
-            return "Ctrl+G cancel" + (" · ↑ edit what waits" if edit else "")
+            waiting = [item for item in self._session.queue.items if not item.running]
+            now = " · Enter send it now" if any(item.run is None for item in waiting) else ""
+            return "Ctrl+G cancel" + (f"{now} · ↑ edit what waits" if waiting else "")
         if self._tools_expanded:
             tool_hint = " · Ctrl+O condense steps"
         elif any(block.expandable for block in self._tool_blocks):

@@ -3705,9 +3705,6 @@ async def test_what_is_sent_during_a_turn_is_taken_up_when_it_ends(tmp_path: Pat
         ("/model openai:x", True, True),
         ("on the new model", True, False),
     ]
-    # Due at the next step instead, and back: for the page to show.
-    await st.handle({"type": "queued", "id": "b", "action": "now"})
-    await st.handle({"type": "queued", "id": "b", "action": "later"})
     assert ran == []
 
     ends.put_nowait(None)
@@ -3782,6 +3779,36 @@ async def test_what_is_sent_while_a_command_runs_waits_and_can_be_taken_back(
     commands.put_nowait(True)
     await _soon(lambda: _sent(ws, "turn_start") == ["go on"])
     turns.put_nowait(None)
+    await _soon(lambda: not st.working)
+
+
+async def test_a_message_sent_now_stops_the_turn_and_comes_next(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    ends = _turns_that_wait(st)
+    await st.handle({"type": "prompt", "text": "first"})
+    await st.handle({"type": "prompt", "text": "then plot it", "after": True})
+    await st.handle({"type": "prompt", "text": "wait, use metres", "id": "m", "after": True})
+    await asyncio.sleep(0)  # the turn has begun
+    await st.handle({"type": "queued", "id": "m", "action": "now"})
+    await _soon(lambda: _sent(ws, "turn_start") == ["first", "wait, use metres"])
+    ended = [m for m in ws.sent if m["type"] == "turn_end"]
+    assert [m.get("cancelled") for m in ended] == [True]
+    # Unlike a stop, it leaves the others waiting.
+    assert _sent(ws, "returned") == [] and _sent(ws, "queue")[-1] == ["then plot it"]
+    ends.put_nowait(None)
+    await _soon(lambda: _sent(ws, "turn_start")[-1] == "then plot it")
+
+    # At an approval it ends the paused turn, with the approval unanswered.
+    ends.put_nowait(None)
+    await _soon(lambda: not st._turn_runs())
+    st._pending = [SimpleNamespace(value={}, id="a")]
+    await st.handle({"type": "prompt", "text": "not that", "id": "n", "after": True})
+    await asyncio.sleep(0.05)
+    assert _sent(ws, "turn_start")[-1] == "then plot it"
+    await st.handle({"type": "queued", "id": "n", "action": "now"})
+    await _soon(lambda: _sent(ws, "turn_start")[-1] == "not that")
+    assert "interrupt_resolved" in [m["type"] for m in ws.sent]
+    ends.put_nowait(None)
     await _soon(lambda: not st.working)
 
 

@@ -20,6 +20,7 @@ import inspect
 import os
 import shutil
 import sys
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -146,6 +147,10 @@ CHANGING = "the session is changing its plugins or tools: try again when that is
 
 # How often a change of plugins made while a turn ran looks for the turn's end.
 _IDLE_POLL_S = 0.5
+
+# How long the agent has to read a message once its waits have been let go of,
+# before the turn is stopped for it: something else in the step still runs.
+_LET_GO_S = 1.5
 
 # What a Julia call is told when it arrives before the packages are built.
 COMPILING = (
@@ -707,6 +712,25 @@ class SessionHost:
             [plugin for plugin in own if plugin.name not in had - left_out],
             [plugin for plugin in borrowed if plugin.name not in had],
         )
+
+    async def send_now(self, item_id: str, stop: Callable[[], Awaitable[bool]]) -> None:
+        """Have the agent read a message that waits at once, not at its next step.
+
+        If all it does is wait for Julia, Python or a job, it stops waiting, and
+        reads the message while that runs on. Anything else (it thinks, or runs a
+        shell command) ends only with the turn. ``stop`` stops that and says whether
+        one ran: the front end then starts the next turn with the message.
+        """
+        queue, jobs = self.session.queue, self.session.jobs
+        if (item := queue.hurry(item_id)) is None:
+            return
+        with jobs.let_go() if jobs is not None else contextlib.nullcontext(False) as waited:
+            deadline = time.monotonic() + (_LET_GO_S if waited else 0)
+            while item in queue.items and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if item in queue.items:
+                item.cut_in = True
+                item.cut_in = await stop()
 
     def recheck_plugins(self) -> None:
         """Have the agent told anew what its plugins need, once no turn runs: the

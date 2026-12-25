@@ -785,29 +785,29 @@ button.line:hover .line-chevron {
   white-space: nowrap;
   color: var(--text);
 }
-.queue-when {
+.queue-when,
+.queue-btn {
   flex: none;
-  margin-left: 0.2rem;
+  display: grid;
+  place-items: center;
+  height: 28px;
   padding: 0 0.4rem;
   font-size: 0.78rem;
+  line-height: 1;
 }
-button.queue-when,
 .queue-btn {
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  height: 28px;
-  padding: 0 0.4rem;
-  flex: none;
-  display: grid;
-  place-items: center;
 }
-button.queue-when:hover,
 .queue-btn:hover {
   background: var(--surface-2);
   color: var(--text);
+}
+.queue-btn.queue-now {
+  color: var(--accent);
 }
 /* The text input: a seamless, borderless field inside the composer shell. */
 .composer textarea {

@@ -12,7 +12,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from makker import message_queue
 from makker.agent.builder import build_agent
-from makker.agent.queued import JOINED, message_for_this_agent
+from makker.agent.queued import CUT_IN, JOINED, message_for_this_agent
 from makker.agent.turns import TurnToolEvent, TurnUserMessage
 from makker.jobs import manager as jobs_module
 from makker.jobs.manager import Jobs, StillRunning
@@ -34,12 +34,14 @@ def test_a_message_waits_for_the_next_step_or_for_the_turn_to_end() -> None:
     queue.on_joined = joined.append
     queue.add("then plot it", after=True)
     queue.add("use metres")
-    queue.add("and bar", id="b")
-    queue.set_after("b", True)
+    queue.add("and bar", id="b", after=True)
 
     assert _texts(queue.take()) == ["use metres"] == _texts(joined)
     assert queue.take() == []
     assert _texts(queue.items) == ["then plot it", "and bar"]
+    hurried = queue.hurry("b")
+    assert hurried is not None and queue.hurry("b") is None  # once
+    assert _texts(queue.take()) == ["and bar"]
 
 
 def test_a_message_meant_for_the_turn_that_ended_comes_before_the_others() -> None:
@@ -68,7 +70,7 @@ async def test_a_message_behind_a_command_waits_for_it_too() -> None:
 
     command = queue.next()
     assert command is not None
-    queue.set_after(command.id, False)  # a command has no next step to go to
+    assert queue.hurry(command.id) is None  # a command has no next step to go to
     assert queue.take() == []
     await queue.carry_out(command)
     assert ran == [True] and not queue.busy
@@ -372,6 +374,89 @@ async def test_a_message_does_not_end_the_waits_of_a_subagent() -> None:
     queue.add("how far is it?")
     await agent.ainvoke({"messages": [HumanMessage("go")]})
     assert cut == [True, False]
+
+
+async def test_a_message_sent_now_has_the_agent_let_go_of_a_simulation(tmp_path: Path) -> None:
+    model = _Recording(
+        responses=[
+            scripted_tool_call(tool_name="run_julia", args={"code": "simulate()"}),
+            scripted_final("In metres."),
+        ],
+        calls=[],
+    )
+    host = _host(tmp_path, model, lambda _code: EvalResult(output="done"))
+    simulating, release = asyncio.Event(), asyncio.Event()
+    evaluate = host.session.julia.eval
+
+    async def simulate(*args: Any, **kwargs: Any) -> Any:
+        simulating.set()
+        await release.wait()
+        return await evaluate(*args, **kwargs)
+
+    host.session.julia.eval = simulate  # type: ignore[method-assign]
+    jobs = host.session.jobs = Jobs(tmp_path, session_id="s", eval_wait=60)
+
+    async def stop() -> bool:
+        raise AssertionError("letting go was enough")
+
+    try:
+        turn = asyncio.ensure_future(host.drive_turn(lambda: host.runner.run_prompt("simulate")))
+        await simulating.wait()
+        host.session.queue.add("use metres", id="m", after=True)
+        # Well before the 5 s a call about to end is given otherwise.
+        await asyncio.wait_for(host.send_now("m", stop), 2)
+        await turn
+        assert _shape(model.calls[-1])[-1] == "use metres" + JOINED
+        assert [job.task.done() for job in jobs.eval_jobs()] == [False]  # it runs on
+    finally:
+        release.set()
+        await jobs.aclose()
+        await host.aclose()
+
+
+async def test_a_message_sent_now_stops_what_would_not_let_go(tmp_path: Path) -> None:
+    thinking = asyncio.Event()
+
+    class _Thinking(_Recording):
+        async def _agenerate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> Any:
+            if not self.calls:
+                self.calls.append(list(messages))
+                thinking.set()
+                await asyncio.Event().wait()
+            return self._generate(messages, *args, **kwargs)
+
+    model = _Thinking(responses=[scripted_final("In metres.")], calls=[])
+    host = _host(tmp_path, model, lambda _code: EvalResult(output="done"))
+    queue = host.session.queue
+    turn = asyncio.ensure_future(host.drive_turn(lambda: host.runner.run_prompt("simulate")))
+
+    async def stop() -> bool:
+        return turn.cancel()
+
+    try:
+        await thinking.wait()
+        queue.add("use metres", id="m")
+        await host.send_now("m", stop)
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        # It is still there for the next turn, which tells the agent to go on after.
+        (item,) = queue.items
+        assert item.cut_in and queue.remove("m") is item
+        await host.drive_turn(lambda: host.runner.run_prompt(item.text, cut_in=True))
+        assert _shape(model.calls[-1]) == ["simulate", "use metres" + CUT_IN]
+        said = host.session.trace.events_of(schema.MESSAGE_USER)
+        assert [event.payload["content"] for event in said] == ["simulate", "use metres"]
+
+        # With no turn to stop, as while a command is carried out, it only waits.
+        async def nothing_runs() -> bool:
+            return False
+
+        queue.clear()
+        queue.add("and feet", id="n", after=True)
+        await host.send_now("n", nothing_runs)
+        assert [(i.text, i.after, i.cut_in) for i in queue.items] == [("and feet", False, False)]
+    finally:
+        await host.aclose()
 
 
 async def test_a_call_about_to_end_gives_its_result_though_a_message_waits() -> None:

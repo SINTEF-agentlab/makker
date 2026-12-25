@@ -57,6 +57,12 @@ model may answer only the last. A long REPL call or `wait_job` would keep the
 message waiting, so it ends the wait (not the work, which goes on as a
 [job](jobs.md)).
 
+The user can also have a message read at once (`SessionHost.send_now`). A wait for
+Julia, Python or a job then ends without the few seconds it is otherwise given to
+finish. If the agent does something else, such as think or run a shell command, the
+turn is stopped and the message starts the next one. Its line asks the agent to do
+again what was cut off: without that, models reported the call as failed.
+
 A message for after the turn, and a command that needs the agent at rest,
 stay in the queue until the turn has ended. The front end then carries out the
 commands and starts the next turn with the first message. A turn that is

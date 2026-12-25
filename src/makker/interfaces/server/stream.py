@@ -413,10 +413,11 @@ class _SessionStream:
 
     async def _change_queued(self, item_id: str, action: Any) -> None:
         """What the user does with a message that waits: ``edit`` puts it back in
-        the message box, ``remove`` drops it, ``now`` and ``later`` say when it is
-        due. One the agent has taken up meanwhile is left alone."""
-        if action in ("now", "later"):
-            self._queue.set_after(item_id, action == "later")
+        the message box, ``remove`` drops it, ``now`` has the agent read it at once.
+        One the agent has taken up meanwhile is left alone."""
+        if action == "now":
+            # A task of its own: it can take a moment.
+            self._queue_task(self._host.send_now(item_id, self._stop))
         elif action in ("edit", "remove"):
             item = self._queue.remove(item_id)
             if item is not None and action == "edit":
@@ -473,12 +474,12 @@ class _SessionStream:
                 return
             if item.run is None:
                 self._queue.remove(item.id)
-                await self._begin_turn(item.text, item.id)
+                await self._begin_turn(item.text, item.id, cut_in=item.cut_in)
             elif not await self._queue.carry_out(item):
                 self._returning = True
         self._returning = False
 
-    async def _begin_turn(self, text: str, message_id: str | None) -> None:
+    async def _begin_turn(self, text: str, message_id: str | None, *, cut_in: bool = False) -> None:
         # Name the session from its first prompt, like the CLI/TUI do, so it reads
         # well in the history list. Idempotent (only the first prompt sets it).
         with contextlib.suppress(Exception):
@@ -486,7 +487,8 @@ class _SessionStream:
         # The runner is read when the turn starts: a plugin change the host
         # applies first builds a new one.
         self._spawn(
-            lambda: self._host.runner.run_prompt(text, on_message=self._on_message), prompt=text
+            lambda: self._host.runner.run_prompt(text, cut_in=cut_in, on_message=self._on_message),
+            prompt=text,
         )
         await self._send(protocol.turn_start_to_wire(text, message_id))
 
@@ -1173,22 +1175,28 @@ class _SessionStream:
         command under way goes on, and its end is the answer.
         """
         await self._hand_back()
+        if not await self._stop() and not self._queue.busy:
+            await self._send(protocol.turn_cancelled_to_wire())
+            self._queue_task(self._go_on())
+
+    async def _stop(self) -> bool:
+        """Stop the turn that runs, or that waits at an approval; whether there is one."""
         task = self._turn
         if task is not None and not task.done():
             # The turn answers for itself as it unwinds, which another cancel
             # meanwhile would cut short.
             if not task.cancelling():
                 task.cancel()
-            return
-        if self._queue.busy:
-            return
-        if self._pending:
-            with contextlib.suppress(Exception):
-                await self._host.runner.drop_interrupts()
-            self._pending = []
-            await self._send(protocol.interrupt_resolved_to_wire())
+            return True
+        if self._queue.busy or not self._pending:
+            return False
+        with contextlib.suppress(Exception):
+            await self._host.runner.drop_interrupts()
+        self._pending = []
+        await self._send(protocol.interrupt_resolved_to_wire())
         await self._send(protocol.turn_cancelled_to_wire())
         self._queue_task(self._go_on())
+        return True
 
 
 # How much of a prompt the server log shows: enough to tell which log lines a

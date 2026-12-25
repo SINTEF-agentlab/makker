@@ -160,18 +160,24 @@ class TurnRunner:
         self,
         prompt: str,
         *,
+        cut_in: bool = False,
         on_message: MessageCallback | None = None,
     ) -> TurnRunResult:
+        """Run a turn on what the user said. With ``cut_in`` the one before was stopped
+        for it, and the agent is told to go on with that work after."""
         if self._news is not None and (news := self._news()):
             await self.add_user_action(news)
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": prompt})
+        note = ""
+        if cut_in:
+            from makker.agent.queued import CUT_IN as note
         # ``skills_metadata: None`` has the skills middleware list the skill
         # folders again, so a skill added or removed since the last message counts.
         # A message that starts with ``/name`` pins that skill: its instructions
         # join the conversation whether or not the model would have read them.
         stream_input: dict[str, Any] = {
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": prompt + note}],
             "skills_metadata": None,
         }
         if pinned := pinned_skill_names(prompt):

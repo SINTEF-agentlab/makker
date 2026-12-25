@@ -15,16 +15,17 @@ export function Queue() {
           <span className="queue-text" title={text.slice(0, 500)}>
             {text.slice(0, 500)}
           </span>
-          {command ? (
-            <span className="queue-when">{running ? "Running…" : "After this turn"}</span>
-          ) : (
+          <span className="queue-when">
+            {running ? "Running…" : after ? "After this turn" : "Next step"}
+          </span>
+          {command ? null : (
             <button
               type="button"
-              className="queue-when"
-              title={after ? "Send at the agent's next step" : "Send after this turn"}
-              onClick={() => controller.changeQueued(id, after ? "now" : "later")}
+              className="queue-btn queue-now"
+              title="The agent stops what it is doing to read this. Simulations run on."
+              onClick={() => controller.changeQueued(id, "now")}
             >
-              {after ? "After this turn" : "Next step"}
+              Send now
             </button>
           )}
           {running ? null : (

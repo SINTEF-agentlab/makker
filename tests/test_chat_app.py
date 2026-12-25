@@ -2120,6 +2120,36 @@ async def test_tab_sends_a_skill_call_for_after_the_turn(session: Session) -> No
         await wait_until_ready(app)
 
 
+async def test_enter_again_has_the_agent_read_the_message_now(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.interfaces.tui import app as tui
+
+    agent = _WaitingAgent()
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+        await _type(pilot, "then plot it", "tab")
+        await _type(pilot, "use metres", "tab")
+        assert "Enter send it now" in app.query_one("#prompt-guide", PromptGuide).message
+        await pilot.press("enter")  # a key held a little long is not meant as that
+        assert [i.after for i in session.queue.items] == [True, True]
+
+        monkeypatch.setattr(tui, "_SECOND_ENTER_S", 0)
+        await pilot.press("enter")
+        await _soon(pilot, lambda: agent.prompts[-1].startswith("use metres\n\n[harness]"))
+        assert [i.text for i in session.queue.items] == ["then plot it"]
+        said = [b.content_text for b in app.query(MessageBlock) if b.border_title == "You"]
+        assert said == ["first", "use metres"]
+        assert not any("cancelled" in b.content_text for b in app.query(MessageBlock))
+        for _ in range(2):
+            agent.end.release()
+        await _soon(pilot, lambda: agent.prompts[-1] == "then plot it")
+        await wait_until_ready(app)
+
+
 async def test_cancelling_puts_what_waits_back_in_the_prompt(session: Session) -> None:
     agent = _WaitingAgent()
     app = TUIApp(agent=agent, session=session)

@@ -26,6 +26,14 @@ JOINED = (
     "first, then go on with what you were doing, unless it changes that."
 )
 
+# For one the turn was stopped for. A call that was cut off says only that it has no
+# result, and the agent then reports that instead of making it again.
+CUT_IN = (
+    "\n\n[harness] The user had you stop to read this. Answer it or act on it first, "
+    "then go on with what you were doing, and do again what was cut off, unless it "
+    "changes that."
+)
+
 
 async def message_for_this_agent(queue: MessageQueue) -> None:
     """Return once a message waits for the next step of the agent that asks.

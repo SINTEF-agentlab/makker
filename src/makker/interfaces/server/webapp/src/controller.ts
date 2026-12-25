@@ -974,14 +974,14 @@ export class Controller {
     });
   }
 
-  /** Change a message that waits: back into the message box, away, or when it is due. */
-  changeQueued(id: string, action: "edit" | "remove" | "now" | "later"): void {
+  /** Take a message that waits back into the message box, drop it, or send it now. */
+  changeQueued(id: string, action: "edit" | "remove" | "now"): void {
     const prompt = this.held.find((held) => held.id === id);
     if (!prompt) return void this.transport.send({ type: "queued", id, action });
     // It has not been sent yet, for want of a connection: changed here.
-    if (action === "now" || action === "later") {
-      const after = (prompt.after = action === "later");
-      const queue = this.s.queue.map((item) => (item.id === id ? { ...item, after } : item));
+    if (action === "now") {
+      prompt.after = false;
+      const queue = this.s.queue.map((item) => (item.id === id ? { ...item, after: false } : item));
       return this.store.setState({ queue });
     }
     this.held = this.held.filter((held) => held !== prompt);

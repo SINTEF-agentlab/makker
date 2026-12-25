@@ -195,14 +195,16 @@ describe("session lifecycle", () => {
     const { store, controller } = setup();
     const returned = vi.fn();
     controller.setComposerSink(null, returned);
-    for (const text of ["simulate", "dropped", "changed", "then plot it"]) controller.send(text);
-    const [dropped, changed, later] = store.getState().queue;
+    for (const text of ["simulate", "dropped", "changed"]) controller.send(text);
+    controller.send("then plot it", [], true);
+    controller.send("use metres", [], true);
+    const [dropped, changed, later, now] = store.getState().queue;
 
     controller.changeQueued(dropped.id, "remove");
     controller.changeQueued(changed.id, "edit");
-    controller.changeQueued(later.id, "later");
+    controller.changeQueued(now.id, "now");
     expect(returned.mock.calls).toEqual([[{ text: "changed", pastes: [] }]]);
-    expect(store.getState().queue).toEqual([{ ...later, after: true }]);
+    expect(store.getState().queue).toEqual([later, { ...now, after: false }]);
 
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const [socket] = FakeSocket.all;
@@ -211,8 +213,9 @@ describe("session lifecycle", () => {
     expect(socket.sent.map((m) => [m.text, m.after])).toEqual([
       ["simulate", undefined],
       ["then plot it", true],
+      ["use metres", false],
     ]);
-    expect(store.getState().queue).toMatchObject([{ text: "then plot it", after: true }]);
+    expect(store.getState().queue).toMatchObject([{ text: "then plot it" }, { text: "use metres" }]);
   });
 
   it("tells how a command went that ended while the page was elsewhere", async () => {

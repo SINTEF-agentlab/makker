@@ -196,7 +196,7 @@ export type ClientMessage =
    *  for the turn to end. `id` names it in the answers. */
   | { type: "prompt"; text: string; id?: string; after?: boolean }
   /** Change what waits: back into the message box, away, or when it is due. */
-  | { type: "queued"; id: string; action: "edit" | "remove" | "now" | "later" }
+  | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
   | {
