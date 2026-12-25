@@ -215,6 +215,8 @@ class _SessionStream:
             await self._refit(message)
         elif kind == "popout_closed":
             await self._close_popout(str(message.get("url") or ""))
+        elif kind == "typing":
+            self._host.wake_julia()
         elif kind == "ui_event":
             payload = message.get("payload")
             # The canvas-size hint doubles as live session state: plot_julia

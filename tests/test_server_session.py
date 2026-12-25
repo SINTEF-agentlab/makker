@@ -724,6 +724,70 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     assert kernel.restart_count == 1 and len(warmups) == 2
 
 
+@pytest.mark.parametrize("writes", ["typing", "turn"])
+async def test_a_chat_opened_again_starts_julia_once_someone_writes(
+    monkeypatch, tmp_path: Path, writes: str
+) -> None:
+    """Most are only read, and Julia with a simulator takes 2 GB."""
+    import makker.kernel as kernel_mod
+    from makker.agent import builder as builder_mod
+    from makker.julia import prepared
+    from makker.julia import requirements as requirements_mod
+    from makker.julia import warmup as warmup_mod
+    from makker.plugins import base as plugins_mod
+
+    kernels: list[FakeJulia] = []
+    monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        kernel_mod, "JuliaKernel", lambda config: kernels.append(FakeJulia()) or kernels[-1]
+    )
+    monkeypatch.setattr(warmup_mod, "start_warmup", lambda *a, **kw: None)
+    monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
+    monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
+    monkeypatch.setattr(prepared, "project_env", lambda ws, plugins: prepared.Made(ws))
+    monkeypatch.setattr(prepared, "due", lambda *args: False)
+
+    async def start(surface: str = "web", **kwargs: Any) -> SessionHost:
+        plugins = [make_fake_plugin(tmp_path)]
+        return await SessionHost.start(
+            workspace=tmp_path, state_root=tmp_path, surface=surface, plugins=plugins, **kwargs
+        )
+
+    host = await start(julia=True)
+    host.session.trace.append("message_user", {"content": "hello"})
+    await asyncio.wait([host.warmup_task])
+    assert len(kernels) == 1  # a new session's starts at once
+    await host.aclose()
+
+    again = await start(julia=True, session_id=host.session_id, resume=True)
+    try:
+        await asyncio.sleep(0)
+        assert again.warmup_task is None and len(kernels) == 1
+        if writes == "typing":
+            await _stream(_FakeWS(), again).handle({"type": "typing"})
+        else:
+            with pytest.raises(RuntimeError, match="no turn"):
+                await again.drive_turn(_no_turn)
+        await asyncio.wait([again.warmup_task])
+        again.wake_julia()  # and only once
+        assert len(kernels) == 2
+    finally:
+        await again.aclose()
+
+    # In the terminal a chat is opened to go on with it.
+    terminal = await start("tui", julia=True, session_id=host.session_id, resume=True)
+    try:
+        await asyncio.wait([terminal.warmup_task])
+        assert len(kernels) == 3
+    finally:
+        await terminal.aclose()
+
+
+async def _no_turn() -> None:
+    raise RuntimeError("no turn")
+
+
 async def test_a_session_that_fails_to_start_leaves_nothing_to_resume(
     monkeypatch, tmp_path: Path
 ) -> None:

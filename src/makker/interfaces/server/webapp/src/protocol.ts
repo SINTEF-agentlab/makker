@@ -214,6 +214,8 @@ export type ClientMessage =
   | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
+  /** The first letter of a message: a chat opened again starts its Julia now. */
+  | { type: "typing" }
   | {
       type: "command";
       command: "set_model" | "set_approval" | "add_dir" | "compact" | "restart_repl";

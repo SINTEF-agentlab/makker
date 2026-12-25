@@ -213,6 +213,9 @@ class SessionHost:
         # Background Julia warm-up (load warm package, set GLMakie offscreen); held
         # so it can be cancelled on teardown. Set by ``start``.
         self.warmup_task: Any | None = None
+        # Starts Julia behind the session, where a plugin brings its packages; set
+        # by ``start`` and called by ``wake_julia``.
+        self._begin_julia: Callable[[], Any] | None = None
         # Stops the warm-up from running again after a restart; set by ``start``.
         self.stop_rewarming: Callable[[], None] = lambda: None
 
@@ -921,6 +924,16 @@ class SessionHost:
     def session_id(self) -> str:
         return self.session.session_id
 
+    def wake_julia(self) -> None:
+        """Make Julia ready behind the session, if nothing has yet.
+
+        Done as a session starts, except in a chat opened again in the browser. Most
+        of those are only read, and Julia with a simulator takes 2 GB, so there it
+        waits for the first letter or turn.
+        """
+        if self._begin_julia is not None and self.warmup_task is None:
+            self.warmup_task = self._begin_julia()
+
     @property
     def package_sources(self) -> list[Any]:
         """The env's resolved package sources (read-only depot guard inputs)."""
@@ -973,6 +986,7 @@ class SessionHost:
             self.session.queue.on_joined = lambda item: telling.add(
                 asyncio.ensure_future(_told(on_message, TurnUserMessage(item.text, item.id)))
             )
+        self.wake_julia()
         try:
             # A change that still waits: one whose rebuild failed, say.
             if self.plugins_waiting and not await self.pending_interrupts():
@@ -1438,7 +1452,9 @@ class SessionHost:
         if julia_repl is not None and julia_plugins(entries):
             # A plugin brings Julia packages: Julia is made ready now, behind the
             # session. Its packages are compiled where they are not, then loaded.
-            host.warmup_task = julia_repl.begin()
+            host._begin_julia = julia_repl.begin
+            if not (resume and surface == "web"):
+                host.wake_julia()
         return host
 
 

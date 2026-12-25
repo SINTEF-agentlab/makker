@@ -110,6 +110,15 @@ describe("model control", () => {
     expect(send).toHaveBeenCalledWith({ type: "command", command: "set_model", arg: "" });
   });
 
+  it("tells the server at the first letter of a message, which starts a reopened chat's Julia", () => {
+    const { controller } = renderWithStore(<Composer />);
+    const send = vi.spyOn(controller.transport, "send").mockReturnValue(true);
+    const box = screen.getByLabelText("Message");
+    fireEvent.change(box, { target: { value: "R" } });
+    fireEvent.change(box, { target: { value: "Run" } });
+    expect(send.mock.calls).toEqual([[{ type: "typing" }]]);
+  });
+
   it("lists a local model's context sizes with their memory, and takes a typed size", async () => {
     const unmeasured = {
       settings: { effort: null, output: null, context: null },

@@ -220,6 +220,7 @@ answers every pending request), a cancel to stop a running turn, a command to ch
 or run a session action (`set_model`, `set_approval`, `add_dir`, `compact`,
 `restart_repl` with `julia` or `python`), a plot replay (`replot`, below), a
 re-fit of a live view (`refit`, below), a popout-window close (`popout_closed`),
+`typing` when someone begins a message (a chat opened again starts its Julia then),
 a change to the host application's selection (`host_context`, see
 [embedding](#embedding-the-host-applications-selection)), and a user-interface
 event, described next. A model switch rebuilds the agent in place, so it

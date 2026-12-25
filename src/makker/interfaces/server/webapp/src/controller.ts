@@ -566,6 +566,12 @@ export class Controller {
 
   // --- composing / sending --------------------------------------------------
 
+  /** Tell the server a message is being written: a chat opened again starts its
+   *  Julia now, so that it is ready when the message arrives. */
+  startedTyping(): void {
+    this.transport.send({ type: "typing" });
+  }
+
   /** Send what the user typed, with what they pasted beside it. While a turn runs it
    *  waits for the agent's next step, or with `after` for the turn to end. False when
    *  it was not taken (there is no such command, or it is too large), so the composer
