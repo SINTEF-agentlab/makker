@@ -58,8 +58,9 @@ This file is safe to commit: API keys never go here, and the approval mode
 is never the folder's to set.
 
 Opening a folder runs its Julia environment, the way `julia --project` does:
-its packages, and a system image if it has one, run as you. So open a folder
-from someone else only if you would run its code. A plugin folder that came
+its packages, and a system image if it has one, run as you. Its Python
+environment, `.makker/python-env/`, runs at the first Python call. So open a
+folder from someone else only if you would run its code. A plugin folder that came
 with the project (in `.makker/plugins/`, or named by its path in the config)
 is used without its Julia environment and its MCP servers until you agree:
 `makker plugins trust <name>` is the yes, and so is adding it by its path. The servers in a folder's `.mcp.json` wait for
