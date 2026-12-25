@@ -41,7 +41,9 @@ kinds of part:
   (`agent/tool_events.py`) puts each call's start, live output and end on the
   stream. It sits around the trace recorder, so a front end hears the same result,
   with the same status, that the trace holds. The live output of `run_julia` and
-  `run_python` reaches the front end this way while a long call runs.
+  `run_python` reaches the front end this way while a long call runs. A reply that
+  breaks off is ended here too (`agent/replies.py`), so that a new attempt is shown
+  apart from it.
 - `values`: the conversation after each step. The model's finished reply, with the
   calls it asks for, is read from here, and so is an approval that paused the
   graph: the result then carries the pending requests instead of a final answer.
@@ -50,7 +52,16 @@ Events come in the order things happen. Calls made together run together, and ea
 one's end is shown when it ends. A turn that is stopped, or whose front end fails,
 closes the stream first, so no tool is left running. The results of the calls that
 had finished by then stay in the conversation, and the model is told at the next
-message that the others did not complete.
+message that the others did not complete. The web server ends a stopped turn
+in the background: the page shows that it is stopping until a slow call has
+ended.
+
+## How a reply is kept
+
+Each provider writes a reply in blocks of its own. The `Replies` middleware
+(`agent/replies.py`) keeps every finished reply in LangChain's standard content
+blocks instead, so that a chat can go on with another provider's model, and a
+compaction counts the reasoning whichever provider wrote it.
 
 ## Messages sent during a turn
 

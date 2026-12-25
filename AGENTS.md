@@ -117,8 +117,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
-  `replies.py`, which leaves out of a request what only another
-  provider can read, and `added_dirs.py`, which records `/add-dir` folders);
+  `replies.py`, which keeps each reply in LangChain's standard blocks, and
+  `added_dirs.py`, which records `/add-dir` folders);
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
@@ -301,6 +301,10 @@ The contacts:
   drives one tool call through the real graph and requires the parts the fakes
   make. Tool calls reach the stream from our own middleware
   (`agent/tool_events.py`), not from langgraph's tool events.
+- `agent/replies.py`: converts each finished reply to LangChain's standard blocks
+  and marks it `output_version: "v1"`, the mark LangChain's clients go by. The
+  provider a model is comes from `_get_ls_params`. `tests/test_streamed_replies.py`
+  runs a chat on a stand-in of each provider's API and goes on with every other.
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.

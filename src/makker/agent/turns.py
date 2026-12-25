@@ -303,15 +303,15 @@ class _TurnReader:
 
     The one place that knows what the graph streams: ``messages`` parts carry the
     model's reply as it is written, ``custom`` parts the tool calls as they run
-    (``ToolEvents``), and ``values`` parts the conversation so far and any approval
-    the turn waits for.
+    (``ToolEvents``) and the end of a reply that broke off (``Replies``), and
+    ``values`` parts the conversation so far and any approval the turn waits for.
     """
 
     def __init__(self) -> None:
         self.messages: list[BaseMessage] = []
         self.interrupts: list[Any] = []
         self._replying = False  # a reply has begun and is not in the conversation yet
-        self._composing: set[str] = set()
+        self._composing: set[str] = set()  # the calls it has named so far
 
     def read(self, part: dict[str, Any]) -> Iterator[Any]:
         data = part["data"]
@@ -322,12 +322,14 @@ class _TurnReader:
         elif part["type"] == "custom":
             if isinstance(data, TurnToolEvent):
                 yield data
+            elif isinstance(data, TurnTextEnd) and self._replying:
+                yield from self._reply_ends()
         elif part["type"] == "values":
             self.messages = [m for m in data.get("messages") or () if isinstance(m, BaseMessage)]
             self.interrupts.extend(part.get("interrupts") or ())
             if self._replying:
-                self._replying = False
-                yield from self._reply_done()
+                yield from self._calls_requested()
+                yield from self._reply_ends()
 
     def _reply(self, message: AIMessage) -> Iterator[Any]:
         """The model's reply: a chunk of it, or all of it from a model that does not stream."""
@@ -345,13 +347,17 @@ class _TurnReader:
                 self._composing.add(call_id)
                 yield TurnToolEvent("composing", name, call_id)
 
-    def _reply_done(self) -> Iterator[Any]:
+    def _calls_requested(self) -> Iterator[Any]:
         """The calls as the conversation has them, rather than put together from
         chunks: a reply that broke off and was tried again has chunks of both."""
         last = self.messages[-1] if self.messages else None
         for call in last.tool_calls if isinstance(last, AIMessage) else ():
             if call["id"] and call["name"]:
                 yield TurnToolEvent("requested", call["name"], call["id"], call["args"])
+
+    def _reply_ends(self) -> Iterator[Any]:
+        self._replying = False
+        self._composing.clear()
         yield TurnTextEnd()
 
 
