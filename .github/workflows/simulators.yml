@@ -250,10 +250,11 @@ jobs:
           uv run makker plugins add jutuldarcy --workspace "$RUNNER_TEMP/ws"
 
       # PackageCompiler writes the image from one process, which needs more than the
-      # runner's 16 GB (a Mac build held 26 GB), so every build swaps.
+      # runner's 16 GB (a Mac build held 26 GB), so every build swaps. Capped as below,
+      # one used 24 GB of swap.
       - name: Add swap
         run: |
-          sudo fallocate -l 24G /swapfile-ci
+          sudo fallocate -l 32G /swapfile-ci
           sudo chmod 600 /swapfile-ci
           sudo mkswap /swapfile-ci
           sudo swapon /swapfile-ci
