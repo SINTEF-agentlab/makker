@@ -6,11 +6,18 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from itertools import groupby
 from typing import Any
 
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.callbacks import AsyncCallbackHandler
-from langchain_core.messages import AIMessage, AIMessageChunk, InvalidToolCall, ToolCallChunk
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    InvalidToolCall,
+    ToolCallChunk,
+    ToolMessage,
+)
 from langchain_core.runnables.config import (
     ensure_config,
     merge_configs,
@@ -35,9 +42,11 @@ class Replies(AgentMiddleware):
     async def awrap_model_call(
         self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]
     ) -> ModelResponse:
+        messages = _in_call_order(request.messages)
         # What OpenAI's client says its provider is, for Azure and any other server too.
         if request.model._get_ls_params().get("ls_provider") in ("openai", "azure"):
-            request = request.override(messages=[_for_openai(m) for m in request.messages])
+            messages = [_for_openai(m) for m in messages]
+        request = request.override(messages=messages)
         written = _Written()
         try:
             with _heard_by(written):
@@ -157,3 +166,21 @@ def _for_openai(message: Any) -> Any:
         if block["type"] != "non_standard"
     ]
     return message.model_copy(update={"content": content})
+
+
+def _in_call_order(messages: Sequence[Any]) -> list[Any]:
+    """``messages`` with the results of each reply in the order of its calls.
+
+    Gemini is not told which call a result is for, so it goes by the order. In a turn
+    that was stopped, the calls that were cut short are answered ahead of the ones that
+    had finished (``PatchToolCallsMiddleware``).
+    """
+    ordered: list[Any] = []
+    for results, group in groupby(messages, lambda m: isinstance(m, ToolMessage)):
+        run = list(group)
+        if results and ordered and isinstance(ordered[-1], AIMessage):
+            calls = [*ordered[-1].tool_calls, *ordered[-1].invalid_tool_calls]
+            place = {call["id"]: n for n, call in enumerate(calls)}
+            run.sort(key=lambda m: place.get(m.tool_call_id, len(place)))
+        ordered += run
+    return ordered

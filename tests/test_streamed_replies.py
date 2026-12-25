@@ -3,6 +3,7 @@ other provider can be sent: the user can switch a chat to another model."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.tools import tool
@@ -33,10 +34,12 @@ def add(x: int) -> str:
 
 
 @contextmanager
-def _chat(tmp_path: Path, model: Any, saver: InMemorySaver | None = None) -> Iterator[TurnRunner]:
+def _chat(
+    tmp_path: Path, model: Any, saver: InMemorySaver | None = None, tool: Any = add
+) -> Iterator[TurnRunner]:
     """A chat of the full agent on ``model``, which goes on from what ``saver`` holds."""
     session = Session.create(julia=FakeJulia(), state_root=tmp_path)
-    plugin = Plugin(name="sums", tools=(lambda _session: add,))
+    plugin = Plugin(name="sums", tools=(lambda _session: tool,))
     try:
         agent, _ = build_agent(session, model=model, checkpointer=saver, plugins=[plugin])
         yield TurnRunner(agent, thread_id="t", trace=session.trace)
@@ -89,6 +92,37 @@ async def test_a_call_that_is_not_written_whole_does_not_run(
     assert not [e for e in seen if isinstance(e, TurnToolEvent) and e.event == "finished"]
     assert json.dumps(requests[1]).count("could not be parsed") == len(CALLS)
     assert result.messages[-1].text == ANSWER
+
+
+@pytest.mark.parametrize("slow", [1, 2])
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_results_are_sent_in_the_order_of_their_calls(
+    tmp_path: Path, provider: str, slow: int
+) -> None:
+    """Gemini is sent no ids, so it would take one call's result for the other's."""
+
+    @tool
+    async def add(x: int) -> str:
+        """Add one to x."""
+        await asyncio.sleep(60 if x == slow else 0)
+        return f"{x} and one is {x + 1}"
+
+    with (
+        stand_in(provider) as (model, requests),
+        _chat(tmp_path, model, InMemorySaver(), tool=add) as chat,
+    ):
+        turn = asyncio.create_task(chat.run_prompt("go"))
+        async with asyncio.timeout(20):
+            while not any(isinstance(m, ToolMessage) for m in await chat.messages()):
+                await asyncio.sleep(0.01)
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        await chat.run_prompt("again")
+
+    sent = json.dumps(requests[-1])
+    finished, stopped = sent.index(f"{3 - slow} and one is"), sent.index("did not complete")
+    assert (finished < stopped) is (slow == 2)
 
 
 async def test_nor_does_a_subagent_run_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

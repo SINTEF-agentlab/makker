@@ -69,6 +69,10 @@ with half of its code. Such a call is marked invalid and does not run, and the
 agent is asked to write it again (`agent/recovery.py`). A subagent that a plugin
 adds has the same middleware, so half a call does not run there either.
 
+Each request has the results of a reply in the order of its calls. Gemini is not told
+which call a result is for, and a stopped or partly rejected step would otherwise
+have them in another order.
+
 ## Messages sent during a turn
 
 What the user sends while a turn runs goes into the session's queue
