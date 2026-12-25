@@ -810,6 +810,23 @@ def test_unbound_server_starts_a_session_without_a_simulator(tmp_path: Path) -> 
         assert client.post("/sessions", json={}).status_code == 200
 
 
+@pytest.fixture
+def no_wait_for_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session no page has connected to yet can be evicted at once."""
+    monkeypatch.setattr("makker.interfaces.server.manager.CONNECT_WITHIN_S", 0.0)
+
+
+async def test_a_session_just_opened_waits_for_its_page(tmp_path: Path) -> None:
+    """Pages that open together past the cap do not close each other's sessions."""
+    manager = _manager(echo_agent, tmp_path, max_live=1)
+    a, b = await manager.create(), await manager.create()
+    assert await manager.acquire(a.session_id) is a and await manager.acquire(b.session_id) is b
+    a.detach()  # its page has come and gone
+    await manager.create()
+    assert a.session_id not in manager.list_ids() and b.session_id in manager.list_ids()
+
+
+@pytest.mark.usefixtures("no_wait_for_pages")
 def test_manager_caps_live_sessions(tmp_path: Path) -> None:
     # Each live session pins a Julia kernel, so the manager keeps only the most
     # recent ``max_live`` and closes the rest (they stay resumable on disk).
@@ -820,6 +837,7 @@ def test_manager_caps_live_sessions(tmp_path: Path) -> None:
     assert set(live) == {ids[1], ids[2]}  # the oldest was evicted
 
 
+@pytest.mark.usefixtures("no_wait_for_pages")
 async def test_eviction_skips_attached_sessions(tmp_path: Path) -> None:
     # A session a client is connected to must not be torn down mid-turn: eviction
     # skips attached hosts and takes the oldest idle one instead, even when the
@@ -2533,6 +2551,7 @@ def test_opening_a_session_does_not_reorder_the_list(tmp_path: Path) -> None:
         assert order() == [older, newer]
 
 
+@pytest.mark.usefixtures("no_wait_for_pages")
 def test_live_marker_follows_the_kernel_budget(tmp_path: Path) -> None:
     # Only DEFAULT_MAX_LIVE hosts (and so Julia kernels) are kept at once, so most
     # of a long history can never be live: opening one evicts the oldest, which

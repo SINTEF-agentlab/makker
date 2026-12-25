@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -53,6 +54,10 @@ def max_live_from_env() -> int | None:
     except ValueError:
         return None
     return value if value > 0 else None
+
+# How long a session opened for a page is kept for it to connect. Without this, tabs
+# that open together past the cap close each other's sessions, over and over.
+CONNECT_WITHIN_S = 10.0
 
 
 def _configured_max_live() -> int:
@@ -173,6 +178,8 @@ class SessionManager:
         self._starting = 0
         # Resumes in flight, by session id; see ``resume``.
         self._resuming: dict[str, asyncio.Future[SessionHost]] = {}
+        # Until when a session is kept for the page that has just opened it.
+        self._expected: dict[str, float] = {}
         # Sessions off the list whose REPLs and database are still closing.
         self._closing: dict[str, asyncio.Task[None]] = {}
 
@@ -239,15 +246,13 @@ class SessionManager:
         """Add ``host`` as the most-recent session, then close any it displaces.
 
         A host already registered under this id (a re-resume) is replaced and the
-        stale one closed, and anything beyond ``max_live`` is evicted oldest-first
-        — skipping any host a client is still connected to, any still running a
-        turn after its connection went away, any whose turn waits for an
-        approval, and any whose jobs still run (they would end with it), so an
-        in-use kernel is never torn down
-        mid-turn (if every live host is spoken for, the cap is exceeded rather than
-        killing an active one). Kernels are torn down outside the lock so
-        a slow shutdown can't block other sessions; eviction never raises (a closed
-        kernel stays resumable on disk).
+        stale one closed, and anything beyond ``max_live`` is evicted oldest-first,
+        but for a host in use: one a client is connected to or is about to, one
+        still running a turn after its connection went away or waiting for an
+        approval, and one whose jobs still run (they would end with it). If every
+        live host is, the cap is exceeded rather than killing one. Kernels are torn
+        down outside the lock so a slow shutdown can't block other sessions; eviction
+        never raises (a closed kernel stays resumable on disk).
         """
         to_close: list[asyncio.Task[None]] = []
         async with self._lock:
@@ -256,7 +261,8 @@ class SessionManager:
                 to_close.append(self._retire(stale))
             self._hosts[host.session_id] = host
             self._hosts.move_to_end(host.session_id)  # newest → most-recently-used end
-            most = self._max_live
+            most, now = self._max_live, time.monotonic()
+            self._expected = {sid: end for sid, end in self._expected.items() if end > now}
             while len(self._hosts) > most:
                 victim = next(
                     (
@@ -266,12 +272,14 @@ class SessionManager:
                             h.attached or h.busy or h.changing or h.holds_work or h.awaits_approval
                         )
                         and h is not host
+                        and h.session_id not in self._expected
                     ),
                     None,
                 )
                 if victim is None:  # everything else is in use; keep them all
                     break
                 to_close.append(self._retire(victim))
+            self._expected[host.session_id] = now + CONNECT_WITHIN_S
         await asyncio.gather(*to_close, return_exceptions=True)
 
     def _retire(self, host: SessionHost) -> asyncio.Task[None]:
@@ -311,6 +319,7 @@ class SessionManager:
             if host is None or host.attached:
                 return None
             host.attach()
+            self._expected.pop(session_id, None)
             self._hosts.move_to_end(session_id)
             return host
 
@@ -319,6 +328,7 @@ class SessionManager:
         from eviction the same way a fresh create/resume would."""
         if session_id in self._hosts:
             self._hosts.move_to_end(session_id)
+            self._expected[session_id] = time.monotonic() + CONNECT_WITHIN_S
 
     def list_ids(self) -> list[str]:
         return list(self._hosts)
