@@ -26,9 +26,11 @@ import stat
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -102,6 +104,18 @@ class Skill:
     # False for a skill only the user calls up (``disable-model-invocation: true``):
     # the agent isn't offered it, and ``/name`` still pins it.
     model_invocable: bool = True
+
+
+def _timestamp(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> Any:
+    """A date that is none (``2026-13-45``) stays text. PyYAML raises ``ValueError``
+    for it, which deepagents' loader does not catch: every turn would fail."""
+    try:
+        return loader.construct_yaml_timestamp(node)
+    except ValueError:
+        return loader.construct_scalar(node)
+
+
+yaml.SafeLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp)
 
 
 def read_skill(skill_md: Path, source: str = "") -> Skill:
@@ -282,6 +296,19 @@ class SkillInstallError(Exception):
     """A skill that can't be installed, with the reason in words for the user."""
 
 
+@contextmanager
+def _placing(dest_root: Path, what: str) -> Iterator[Path]:
+    """A folder to put skills in. They land in ``dest_root`` once all are whole."""
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".installing-", dir=dest_root) as staging:
+            yield Path(staging)
+            for folder in list(Path(staging).iterdir()):
+                folder.rename(dest_root / folder.name)
+    except OSError as exc:
+        raise SkillInstallError(f"couldn't save {what}: {exc}") from exc
+
+
 def install_skills(source: Path, dest_root: Path) -> list[Skill]:
     """Copy the skill(s) at ``source`` into ``dest_root``, each in a folder named for it.
 
@@ -316,20 +343,15 @@ def install_skills(source: Path, dest_root: Path) -> list[Skill]:
                 raise SkillInstallError(
                     f"a skill named {skill.name!r} is already in {dest_root}; remove it first"
                 )
-        installed = []
-        for skill, folder in skills:
-            dest = dest_root / skill.name
-            try:
-                dest_root.mkdir(parents=True, exist_ok=True)
+        with _placing(dest_root, ", ".join(names)) as staging:
+            for skill, folder in skills:
                 if folder is None:
-                    dest.mkdir()
-                    shutil.copyfile(skill.path, dest / SKILL_FILE)
+                    (staging / skill.name).mkdir()
+                    shutil.copyfile(skill.path, staging / skill.name / SKILL_FILE)
                 else:
-                    shutil.copytree(folder, dest, ignore=shutil.ignore_patterns(".git"))
-            except OSError as exc:
-                raise SkillInstallError(f"couldn't copy {skill.name}: {exc}") from exc
-            installed.append(read_skill(dest / SKILL_FILE))
-        return installed
+                    ignore = shutil.ignore_patterns(".git")
+                    shutil.copytree(folder, staging / skill.name, ignore=ignore)
+        return [read_skill(dest_root / name / SKILL_FILE) for name in names]
 
 
 def write_skill(dest_root: Path, name: str, description: str, body: str) -> Skill:
@@ -343,13 +365,11 @@ def write_skill(dest_root: Path, name: str, description: str, body: str) -> Skil
         raise SkillInstallError(f"a skill named {name!r} is already in {dest_root}")
     fields = {"name": name, "description": description}
     meta = yaml.safe_dump(fields, sort_keys=False, allow_unicode=True, width=10_000)
-    path = dest_root / name / SKILL_FILE
-    try:
-        path.parent.mkdir(parents=True)
-        path.write_text(f"---\n{meta}---\n\n{body.strip()}\n", encoding="utf-8")
-    except OSError as exc:
-        raise SkillInstallError(f"couldn't save {name}: {exc}") from exc
-    return read_skill(path)
+    with _placing(dest_root, name) as staging:
+        (staging / name).mkdir()
+        text = f"---\n{meta}---\n\n{body.strip()}\n"
+        (staging / name / SKILL_FILE).write_text(text, encoding="utf-8")
+    return read_skill(dest_root / name / SKILL_FILE)
 
 
 def _skill_files(folder: Path) -> list[Path]:
