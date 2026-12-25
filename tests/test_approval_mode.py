@@ -93,6 +93,13 @@ def test_the_gate_answers_once_per_tool_call(tmp_path: Path) -> None:
     assert policy.gate(_call("write_file", file_path="model.jl"))  # same call: still asks
     assert not policy.gate(_call("write_file", "call-2", file_path="model.jl"))
 
+    # Another call under an id already answered, as from a model server that numbers
+    # the calls of every reply from 0, is asked about on its own.
+    policy.mode = ApprovalMode.WORKSPACE
+    assert not policy.gate(_call("write_file", "call_0", file_path="model.jl"))
+    assert policy.gate(_call("execute", "call_0", command="ls"))
+
+    policy.mode = ApprovalMode.AUTO
     policy.settled()
     assert not policy.gate(_call("write_file", file_path="model.jl"))
 

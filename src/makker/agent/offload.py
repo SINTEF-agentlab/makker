@@ -101,7 +101,7 @@ class ToolResultOffloadMiddleware(AgentMiddleware):
             or message.name in _NEVER_OFFLOAD
         ):
             return None
-        path = f"{self._folder}/{sanitize_tool_call_id(message.tool_call_id or message.id)}"
+        path = f"{self._folder}/{sanitize_tool_call_id(message.id)}"
         written = await self._backend.awrite(path, content)
         if written is None or getattr(written, "error", None):
             return None

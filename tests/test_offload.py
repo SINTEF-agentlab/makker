@@ -71,9 +71,9 @@ async def test_moves_the_oldest_results_to_files_and_keeps_the_newest(tmp_path: 
         # Each leaves its path and a preview; the file has the full text.
         first = moved[0]
         assert first.content.startswith("[Moved out of the conversation to save context.")
-        assert "/state/large_tool_results/c0" in first.content
+        assert "/state/large_tool_results/t0" in first.content
         assert "line 0 of result 0" in first.content
-        assert backend.files["/state/large_tool_results/c0"] == messages[2].content
+        assert backend.files["/state/large_tool_results/t0"] == messages[2].content
         (event,) = [e.payload for e in trace.iter_events() if e.kind == "context_offload"]
         assert event["count"] == len(moved) and event["freed_tokens"] > 0
 
