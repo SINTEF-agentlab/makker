@@ -18,7 +18,8 @@ cells they are connected to at the last step read), `days` and `dates` of the
 steps, and `skipped`, which says what the files hold that was not read.
 """
 function flow_results(case::AbstractString; steps = missing)
-    case = first(splitext(case))
+    # A file of the run names it too, but `CASE_PERM0.5` has no extension to cut.
+    isfile(case * ".EGRID") || (case = first(splitext(case)))
     skipped = String[]
     egrid = read_egrid(case * ".EGRID")
     mesh = mesh_from_grid_section(egrid)
