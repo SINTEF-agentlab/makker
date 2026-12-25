@@ -263,6 +263,9 @@ export class Controller {
     this.watchHostContext();
     if (back?.session && open && open.path === back.project) {
       await this.comeBack(back.session, open.path);
+    } else if (this.s.sessionId) {
+      // A message sent while the page started up has opened its chat already.
+      this.rememberPlace();
     } else if (!needsFolder) {
       // Without a folder there is nowhere to start: the sidebar asks for one.
       await this.startSession();
