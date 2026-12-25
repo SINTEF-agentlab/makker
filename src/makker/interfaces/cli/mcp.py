@@ -24,14 +24,15 @@ from makker.mcp_servers import (
     McpConfigError,
     ServerEntry,
     add_server,
+    config_file,
     disabled_servers,
     load_servers,
-    project_config_file,
+    read_servers,
     remove_server,
+    set_server_allowed,
     set_server_enabled,
-    transport_of,
+    target_of,
     trust_server,
-    user_config_file,
 )
 from makker.paths import tilde, workspace_root
 from makker.settings_files import SettingsFileError
@@ -166,7 +167,7 @@ def main(argv: list[str]) -> int:
         if args.verb == "get":
             return _get(args.name, ws)
         if args.verb == "remove":
-            return _remove(args.name, _file(args.scope, ws))
+            return _remove(args.name, _project(args.scope, ws))
         if args.verb in ("enable", "disable"):
             return _toggle(args.name, ws, enabled=args.verb == "enable")
         if args.verb in ("allow", "ask"):
@@ -181,8 +182,8 @@ def main(argv: list[str]) -> int:
     return 2
 
 
-def _file(scope: str, ws: Path) -> Path:
-    return project_config_file(ws) if scope == "project" else user_config_file()
+def _project(scope: str, ws: Path) -> Path | None:
+    return ws if scope == "project" else None
 
 
 def _pairs(items: list[str], sep: str, what: str) -> dict[str, str]:
@@ -216,7 +217,7 @@ def _add(args: argparse.Namespace, ws: Path) -> int:
         config = {"type": args.transport, "url": args.target}
         if args.header:
             config["headers"] = _pairs(args.header, ":", "--header")
-    return _save(args.name, config, _file(args.scope, ws))
+    return _save(args.name, config, _project(args.scope, ws))
 
 
 def _add_json(args: argparse.Namespace, ws: Path) -> int:
@@ -231,17 +232,14 @@ def _add_json(args: argparse.Namespace, ws: Path) -> int:
         config = servers[args.name]
     if not isinstance(config, dict):
         raise McpConfigError("the entry must be a JSON object")
-    return _save(args.name, config, _file(args.scope, ws))
+    return _save(args.name, config, _project(args.scope, ws))
 
 
-def _save(name: str, config: dict[str, Any], path: Path) -> int:
-    replaced = name in _servers_in(path)
-    add_server(name, config, path=path)
+def _save(name: str, config: dict[str, Any], project: Path | None) -> int:
+    replaced = name in read_servers(config_file(project))
+    path = add_server(name, config, project=project)
     print(f"{'Replaced' if replaced else 'Added'} {name} in {tilde(path)}.")
-    if path.name == ".mcp.json":
-        # You added it yourself, so it is trusted as it is; a change by anyone
-        # else (a pull, say) asks again.
-        trust_server(path.parent, ServerEntry(name, config))
+    if project is not None:
         print("It belongs to this folder, and other agents that read .mcp.json use it too.")
     else:
         print("Makker starts it in every folder, from the next session.")
@@ -250,14 +248,9 @@ def _save(name: str, config: dict[str, Any], path: Path) -> int:
     return 0
 
 
-def _servers_in(path: Path) -> dict[str, Any]:
-    from makker.mcp_servers import read_servers
-
-    return read_servers(path)
-
-
-def _remove(name: str, path: Path) -> int:
-    if not remove_server(name, path=path):
+def _remove(name: str, project: Path | None) -> int:
+    path = config_file(project)
+    if not remove_server(name, project=project):
         print(f"error: {name} is not in {tilde(path)}.", file=sys.stderr)
         return 1
     print(f"Removed {name} from {tilde(path)}.")
@@ -279,8 +272,6 @@ def _toggle(name: str, ws: Path, *, enabled: bool) -> int:
 
 
 def _allow(name: str, ws: Path, *, allow: bool) -> int:
-    from makker.mcp_servers import set_server_allowed
-
     if allow and _find(name, ws).origin == ORIGIN_PROJECT:
         print(
             f"error: {name} is this folder's server. Another folder's {name} would be another"
@@ -333,7 +324,7 @@ def _sign_in(name: str, ws: Path, *, sign_in: bool) -> int:
 
 def _get(name: str, ws: Path) -> int:
     entry = _find(name, ws)
-    print(f"{entry.name}  ({_where(entry)}, {transport_of(entry.config)})")
+    print(f"{entry.name}  ({entry.origin}, {entry.transport})")
     if not entry.enabled:
         print("  off")
     print(json.dumps(dict(entry.config), indent=2))
@@ -364,11 +355,8 @@ def _list(ws: Path, *, connect: bool) -> int:
             state = f"{count} tool{'s' if count != 1 else ''}"
         else:
             state = status.state + (f": {status.detail}" if status.detail else "")
-        target = entry.config.get("url") or " ".join(
-            [str(entry.config.get("command", "")), *map(str, entry.config.get("args") or ())]
-        )
-        print(f"{entry.name:<{width}}{_where(entry):<9}{state}")
-        print(f"{'':<{width}}{target}")
+        print(f"{entry.name:<{width}}{entry.origin:<9}{state}")
+        print(f"{'':<{width}}{target_of(entry.config)}")
     return 0
 
 
@@ -381,9 +369,3 @@ async def check_servers(entries: list[ServerEntry], ws: Path) -> list[Any]:
             return await hub.ready()
         finally:
             await hub.aclose()
-
-
-def _where(entry: ServerEntry) -> str:
-    if entry.origin == ORIGIN_PROJECT:
-        return "project"
-    return entry.origin

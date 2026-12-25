@@ -207,6 +207,11 @@ def project_config_file(workspace: Path) -> Path:
     return workspace / PROJECT_FILE
 
 
+def config_file(project: Path | None) -> Path:
+    """The file of the folder ``project``, or without one the user's own."""
+    return user_config_file() if project is None else project_config_file(project)
+
+
 def read_servers(path: Path) -> dict[str, dict[str, Any]]:
     """The ``mcpServers`` of a config file (empty when the file does not exist).
 
@@ -339,23 +344,28 @@ def trust_server(workspace: Path, entry: ServerEntry, trusted: bool = True) -> N
     set_trusted(workspace, trust_item(entry.name), entry.digest if trusted else None)
 
 
-def add_server(name: str, config: Mapping[str, Any], *, path: Path | None = None) -> Path:
-    """Add or replace a server in the user file (or ``path``). Returns the file."""
+def add_server(name: str, config: Mapping[str, Any], *, project: Path | None = None) -> Path:
+    """Add or replace a server in the user file, or in the folder ``project``'s own,
+    where it is trusted as it is now: a change by anyone else asks again. Returns the
+    file."""
     check_name(name)
     problems = entry_problems(config)
     if problems:
         raise McpConfigError("; ".join(problems))
-    target = path or user_config_file()
+    target = config_file(project)
     with _changing(target) as servers:
         if servers.get(name) != dict(config):
             _forget_allow(name, target)
         servers[name] = dict(config)
+    if project is not None:
+        trust_server(project, ServerEntry(name, config))
     return target
 
 
-def remove_server(name: str, *, path: Path | None = None) -> bool:
-    """Remove a server from the user file (or ``path``). False when it was not there."""
-    target = path or user_config_file()
+def remove_server(name: str, *, project: Path | None = None) -> bool:
+    """Remove a server from the user file, or from the folder ``project``'s own. False
+    when it was not there."""
+    target = config_file(project)
     if name not in read_servers(target):
         return False
     with _changing(target) as servers:
@@ -402,6 +412,12 @@ def transport_of(config: Mapping[str, Any]) -> str:
     if isinstance(url, str):
         return "sse" if re.search(r"/sse(/|\?|&|$)", url.split("://", 1)[-1]) else "http"
     return "stdio"
+
+
+def target_of(config: Mapping[str, Any]) -> str:
+    """What an entry starts or reaches, in one line: its command, or its URL."""
+    command = [config.get("command", ""), *(config.get("args") or ())]
+    return str(config.get("url") or " ".join(map(str, command)))
 
 
 def check_name(name: str) -> None:

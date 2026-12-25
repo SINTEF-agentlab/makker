@@ -266,9 +266,9 @@ def compute_unified_diff(before: str, after: str, display_path: str) -> str | No
 
 def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
     """What the plugin is and what it starts, which is what the approval is for."""
-    from makker.plugins import finding
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.mcp_servers import target_of
+    from makker.plugins import finding, listing
+    from makker.plugins.folder import JULIA_ENV
 
     entry = listing.entry_for(name, workspace_root)
     offer = next((o for o in listing.offers(workspace_root, (entry,)) if o.name == entry), None)
@@ -276,13 +276,11 @@ def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
         return [f"There is no plugin named {inline_code(name)}."]
     folder = finding.find(entry, workspace_root)
     lines = [f"{inline_code(offer.label)}, from {inline_code(str(folder.path))}.", ""]
-    if (folder.path / plugin_folder.JULIA_ENV / "Project.toml").is_file():
+    if (folder.path / JULIA_ENV / "Project.toml").is_file():
         lines.append("Its Julia packages are installed in the project, and compiled.")
     for server, config in folder.servers.items():
-        command = " ".join([str(config.get("command", "")), *map(str, config.get("args") or ())])
         lines.append(
-            f"Starts the MCP server {inline_code(server)}: "
-            + inline_code(str(config.get("url") or command))
+            f"Starts the MCP server {inline_code(server)}: {inline_code(target_of(config))}"
         )
     if offer.description:
         lines += ["", f"It says of itself: {inline_code(offer.description)}"]

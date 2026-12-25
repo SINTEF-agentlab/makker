@@ -10,6 +10,7 @@ already do through the agent's shell.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -20,17 +21,16 @@ from makker.mcp_servers import (
     ORIGIN_PROJECT,
     ServerEntry,
     add_server,
+    config_file,
     disabled_servers,
     load_servers,
-    project_config_file,
     read_servers,
     remove_server,
     safe_server_name,
     set_server_allowed,
     set_server_enabled,
-    transport_of,
+    target_of,
     trust_server,
-    user_config_file,
 )
 from makker.paths import workspace_root
 from makker.plugins import listing
@@ -75,19 +75,17 @@ def _listing(host: Any) -> dict[str, Any]:
         status = statuses.get(entry.name)
         if status is not None and status.digest != entry.digest:
             status = None
-        config = entry.config
         servers.append(
             {
                 "name": entry.name,
                 "origin": entry.origin,
-                "transport": transport_of(config),
-                "target": config.get("url")
-                or " ".join([str(config.get("command", "")), *map(str, config.get("args") or ())]),
+                "transport": entry.transport,
+                "target": target_of(entry.config),
                 "enabled": entry.enabled,
                 "trusted": entry.trusted,
                 "allowed": f"mcp:{safe_server_name(entry.name)}" in allowed,
                 # The entry itself, for the user to read before trusting it.
-                "config": dict(config),
+                "config": dict(entry.config),
                 "digest": entry.digest,
                 # How it fared in this session; "" when the config changed since.
                 "state": status.state if status else "",
@@ -100,7 +98,7 @@ def _listing(host: Any) -> dict[str, Any]:
         # Started with --no-mcp: changes are saved, and used from the next session.
         "off": host.mcp_launch is None,
         "problem": problem,
-        "files": {"user": str(user_config_file()), "project": str(project_config_file(workspace))},
+        "files": {"user": str(config_file(None)), "project": str(config_file(workspace))},
     }
 
 
@@ -114,10 +112,11 @@ async def _restart(host: Any, change: Any = None) -> dict[str, Any]:
     return _listing(host)
 
 
-def _file(workspace: Any, scope: str) -> Any:
+def _project(host: Any, scope: str) -> Path | None:
+    """The folder whose own file a change of ``scope`` is for; none for the user's."""
     if scope not in ("user", "project"):
         raise HTTPException(status_code=400, detail=f"unknown scope {scope!r}")
-    return project_config_file(workspace) if scope == "project" else user_config_file()
+    return (host.workspace or workspace_root()) if scope == "project" else None
 
 
 @router.get("/sessions/{session_id}/mcp")
@@ -128,13 +127,10 @@ def list_servers(session_id: str, manager: ManagerDep) -> dict[str, Any]:
 @router.post("/sessions/{session_id}/mcp")
 async def add(session_id: str, req: NewServer, manager: ManagerDep) -> dict[str, Any]:
     host = require_host(manager, session_id)
-    workspace = host.workspace or workspace_root()
-    path = _file(workspace, req.scope)
+    project = _project(host, req.scope)
 
     def add_it() -> None:
-        add_server(req.name, req.config, path=path)
-        if req.scope == "project":
-            trust_server(workspace, ServerEntry(req.name, req.config, origin=ORIGIN_PROJECT))
+        add_server(req.name, req.config, project=project)
         if req.name in disabled_servers():
             set_server_enabled(req.name, True)
 
@@ -180,10 +176,10 @@ async def delete(
     session_id: str, name: str, manager: ManagerDep, scope: str = "user"
 ) -> dict[str, Any]:
     host = require_host(manager, session_id)
-    path = _file(host.workspace or workspace_root(), scope)
-    if name not in read_servers(path):
+    project = _project(host, scope)
+    if name not in read_servers(config_file(project)):
         raise HTTPException(status_code=404, detail=f"no server named {name!r} there")
-    return await _restart(host, lambda: remove_server(name, path=path))
+    return await _restart(host, lambda: remove_server(name, project=project))
 
 
 @router.post("/sessions/{session_id}/mcp/restart")
