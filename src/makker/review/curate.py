@@ -76,9 +76,9 @@ async def _match_findings(
     try:
         from langchain_core.messages import HumanMessage, SystemMessage
 
-        from makker.models import plain_chat_model
+        from makker.agent.builder import chat_model
 
-        reply = await plain_chat_model(model_id).ainvoke(
+        reply = await chat_model(model_id).ainvoke(
             [
                 SystemMessage(content=_SYSTEM),
                 HumanMessage(content=_decisions_prompt(findings, issues)),

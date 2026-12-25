@@ -928,7 +928,8 @@ class SessionHost:
         """Summarize older turns to free context now.
 
         Returns the note to show and the ``CompactResult`` (``None`` when there
-        was nothing to compact).
+        was nothing to compact). It counts as a turn: the session is ``busy``.
+        Raises ``HostBusy`` beside a turn, or before an approval is answered.
         """
         from makker.agent.summarization import (
             COMPACTION_NOTE,
@@ -936,13 +937,22 @@ class SessionHost:
             compact_thread,
         )
 
-        result = await compact_thread(
-            self.agent,
-            thread_id=self.session.session_id,
-            model=self._model or DEFAULT_MODEL,
-            backend=self.backend,
-            trace=self.session.trace,
-        )
+        if self._driving:
+            raise HostBusy("wait for the turn to end, then try again")
+        self._driving += 1
+        try:
+            # It rewrites the conversation, which would drop the paused call.
+            if await self.pending_interrupts():
+                raise HostBusy("answer the pending approval before compacting")
+            result = await compact_thread(
+                self.agent,
+                thread_id=self.session.session_id,
+                model=self._model or DEFAULT_MODEL,
+                backend=self.backend,
+                trace=self.session.trace,
+            )
+        finally:
+            self._driving -= 1
         if result is None:
             return (
                 f"Nothing to compact yet: the newest {MANUAL_KEEP_MESSAGES} messages are kept.",
@@ -1077,7 +1087,7 @@ class SessionHost:
             with contextlib.suppress(Exception):
                 self._keep_linked_pictures(said)
             if not result.interrupts:
-                self.turn_settled()
+                await self._settle_turn()
                 if self.plugins_waiting:
                     await self._apply_changed_plugins()
             return result
@@ -1090,7 +1100,7 @@ class SessionHost:
         for event in self.session.trace.events_after(since, kinds=(MESSAGE_ASSISTANT,)):
             keep_linked_pictures(self.session, str(event.payload.get("content") or ""))
 
-    def turn_settled(self) -> None:
+    async def _settle_turn(self) -> None:
         """End-of-turn duties once no approval is pending (best-effort).
 
         Rewrites any report's sidecar transcript so it includes the model's
@@ -1098,7 +1108,8 @@ class SessionHost:
         """
         self.approval.settled()
         with contextlib.suppress(Exception):
-            self.session.refresh_report_transcripts()
+            # Off the event loop: it reads and renders the whole session.
+            await asyncio.to_thread(self.session.refresh_report_transcripts)
 
     def maybe_title(self, on_titled: Any = None) -> asyncio.Task[None] | None:
         """After the first turn, upgrade the first-prompt title to an LLM one.
@@ -1112,24 +1123,16 @@ class SessionHost:
         """
         if self.titled:
             return None
-        events = self.session.trace.iter_events()
-        user_msgs = [
-            e for e in events if e.kind == schema.MESSAGE_USER and not e.payload.get("joined")
-        ]
-        if len(user_msgs) != 1:
+        trace = self.session.trace
+        asked = [e for e in trace.events_of(schema.MESSAGE_USER) if not e.payload.get("joined")]
+        self.titled = bool(asked)
+        if len(asked) != 1:
             return None
-        self.titled = True
-        first_user = str(user_msgs[0].payload.get("content", "")).strip()
+        first_user = str(asked[0].payload.get("content", "")).strip()
         if not first_user:
             return None
-        first_reply = next(
-            (
-                str(e.payload.get("content", "")).strip()
-                for e in events
-                if e.kind == schema.MESSAGE_ASSISTANT
-            ),
-            "",
-        )
+        replies = trace.events_of(schema.MESSAGE_ASSISTANT)
+        first_reply = str(replies[0].payload.get("content", "")).strip() if replies else ""
         conversation = f"User: {first_user}\n\nAssistant: {first_reply}"
         return asyncio.create_task(self._retitle(conversation, on_titled))
 
@@ -1172,11 +1175,13 @@ class SessionHost:
             # teardown below (the CLI path awaits here too).
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._warmup_task
-        if self._exit_stack is not None:
-            await self._exit_stack.aclose()
-            self._exit_stack = None
-        with contextlib.suppress(Exception):
-            self.session.finalize()
+        stack, self._exit_stack = self._exit_stack, None
+        try:
+            if stack is not None:
+                await stack.aclose()
+        finally:
+            with contextlib.suppress(Exception):
+                self.session.finalize()
 
     @classmethod
     async def start(

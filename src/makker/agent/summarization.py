@@ -12,6 +12,7 @@ non-mutating and recoverable.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -105,7 +106,7 @@ async def compact_thread(
     middleware = SummarizationMiddleware(
         # Built as the session's own: LangChain knows no endpoint the user configured,
         # and none of Makker's settings for the others.
-        model=chat_model(model),
+        model=await asyncio.to_thread(chat_model, model),
         backend=backend,
         keep=_MANUAL_KEEP,
         trim_tokens_to_summarize=None,

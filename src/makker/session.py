@@ -667,13 +667,15 @@ class Session:
 
         Called when a turn settles (no pending interrupts), so the linked
         transcript includes the model's closing message. Best-effort: a write
-        failure must never disturb the turn loop.
+        failure must never disturb the turn loop. Runs in a thread, so it reads
+        the trace through a connection of its own.
         """
         if not self.reports:
             return
         from makker.transcript.report import write_sidecar_transcript
 
-        events = list(self.trace.iter_events())
+        with TraceLog.open_readonly(self.trace.path) as trace:
+            events = trace.iter_events()
         for directory in {report.parent for report in self.reports}:
             with contextlib.suppress(OSError):
                 write_sidecar_transcript(directory, events)

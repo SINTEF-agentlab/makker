@@ -34,20 +34,19 @@ async def test_generate_title_uses_the_model(monkeypatch) -> None:
         async def ainvoke(self, _messages):
             return _Resp()
 
-    import langchain.chat_models as cm
-
-    monkeypatch.setattr(cm, "init_chat_model", lambda _id: _Model())
+    # Built as the session's model is, so an endpoint or a local model works too.
+    monkeypatch.setattr("makker.agent.builder.chat_model", lambda _id: _Model())
     title = await generate_session_title("anthropic:claude", "User: sweep\nAssistant: done")
     assert title == "Immiscible Injector Producer Sweep"
 
 
 def test_a_call_outside_the_agent_asks_the_ollama_the_user_named(monkeypatch) -> None:
-    from makker.models import plain_chat_model
+    from makker.agent.builder import chat_model
     from makker.user_config import update_user_config
 
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     update_user_config(ollama_host="http://gpu:11434")
-    assert plain_chat_model("ollama:qwen3:0.6b").base_url == "http://gpu:11434"
+    assert chat_model("ollama:qwen3:0.6b").base_url == "http://gpu:11434"
 
 
 @pytest.mark.asyncio
@@ -55,7 +54,5 @@ async def test_generate_title_swallows_model_errors(monkeypatch) -> None:
     def _boom(_id):
         raise RuntimeError("no api key")
 
-    import langchain.chat_models as cm
-
-    monkeypatch.setattr(cm, "init_chat_model", _boom)
+    monkeypatch.setattr("makker.agent.builder.chat_model", _boom)
     assert await generate_session_title("anthropic:claude", "User: hi\nAssistant: yo") is None

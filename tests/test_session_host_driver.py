@@ -79,7 +79,6 @@ async def test_maybe_title_skips_later_turns(tmp_path: Path) -> None:
     await host.runner.run_prompt("two")
 
     assert host.maybe_title() is None
-    assert host.titled is False  # never claimed, so a fresh host could still title
 
 
 async def test_a_local_model_is_sized_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,3 +123,43 @@ async def test_a_local_model_is_sized_off_the_event_loop(monkeypatch: pytest.Mon
     await SessionHost.measure_model("ollama:glm-5.1:cloud", on_wait=note)
     await SessionHost.measure_model("openai:gpt-test", on_wait=note)
     assert len(sized) == 1 and notes == ["measuring"]
+
+
+async def test_compacting_counts_as_a_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from makker.agent import summarization
+    from makker.session_host import HostBusy
+
+    host = _host(interrupt_agent(), tmp_path)
+    busy = []
+
+    async def compact_thread(agent, **_kwargs):
+        busy.append(host.busy)
+        with pytest.raises(HostBusy):
+            await host.compact()
+
+    monkeypatch.setattr(summarization, "compact_thread", compact_thread)
+    assert (await host.compact())[1] is None
+    assert busy == [True] and not host.busy
+
+    await host.drive_turn(lambda: host.runner.run_prompt("do it"))
+    with pytest.raises(HostBusy, match="pending approval"):
+        await host.compact()
+    assert not host.busy
+
+
+async def test_a_session_is_marked_ended_when_closing_a_repl_fails(tmp_path: Path) -> None:
+    from contextlib import AsyncExitStack
+
+    from makker.trace import TraceLog
+
+    host = _host(echo_agent(), tmp_path)
+    host._exit_stack = AsyncExitStack()
+
+    async def broken_kernel() -> None:
+        raise OSError("the kernel is gone")
+
+    host._exit_stack.push_async_callback(broken_kernel)
+    with pytest.raises(OSError):
+        await host.aclose()
+    with TraceLog.open_readonly(host.session.trace.path) as trace:
+        assert trace.iter_events()[-1].kind == "session_end"

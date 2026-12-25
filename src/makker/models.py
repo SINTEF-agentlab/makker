@@ -170,17 +170,6 @@ def resolve_model(
     )
 
 
-def plain_chat_model(model_id: str) -> Any:
-    """The model as its provider builds it, for one call outside the agent."""
-    from langchain.chat_models import init_chat_model
-
-    if provider_of(model_id) != "ollama":
-        return init_chat_model(model_id)
-    from makker import ollama_client
-
-    return init_chat_model(model_id, base_url=ollama_client.host())
-
-
 def model_profile(model_id: str) -> dict:
     """The provider package's bundled profile for the model (``{}`` when unknown).
 
