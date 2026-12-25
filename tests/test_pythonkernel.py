@@ -231,6 +231,36 @@ async def test_a_cancelled_computation_is_interrupted_and_keeps_state() -> None:
         assert (await k.eval("n > 0")).value_repr == "True"
 
 
+async def test_a_cancelled_eval_finishes_its_cleanup() -> None:
+    """Also when it is cancelled again meanwhile: the session is not restarted."""
+    slow = (
+        "log = []\ntry:\n    time.sleep(60)\nfinally:\n"
+        "    log.append('in'); time.sleep(1); log.append('out')"
+    )
+    async with PythonKernel() as k:
+        await k.eval("import time")
+        task = asyncio.create_task(k.eval(slow))
+        await asyncio.sleep(0.4)
+        task.cancel()
+        await asyncio.sleep(0.3)
+        assert await _cancel(task) < 5
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("log")).value_repr == "['in', 'out']"
+
+
+@pytest.mark.parametrize("last", ["1", "time.sleep(60)"])
+async def test_an_interrupt_reaches_a_hook_that_takes_long(last: str) -> None:
+    """A figure that is slow to draw, also after the code itself was stopped."""
+    async with PythonKernel() as k:
+        await k.eval("import time\nslow = False")
+        await k.eval("__after_eval__.append(lambda value: slow and time.sleep(60))")
+        task = asyncio.create_task(k.eval(f"slow = True\n{last}"))
+        await asyncio.sleep(0.4)
+        assert await _cancel(task) < 5
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("slow = False\n21 * 2")).output == "42"
+
+
 async def test_a_kernel_closed_while_a_cancelled_eval_recovers_starts_no_process_again() -> None:
     k = PythonKernel()
     await k.__aenter__()

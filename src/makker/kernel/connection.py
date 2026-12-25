@@ -5,10 +5,11 @@ length-prefixed frames; the language's server (``server.jl``, ``server.py``) is
 the other end and they must agree on the header format: an ASCII line
 ``"TYPE [args...] NBYTES\\n"`` followed by exactly NBYTES raw payload bytes.
 A single reader task demultiplexes frames:
-``OUT`` feeds the in-flight eval's buffers and live sink, ``RES`` resolves its
-future. An eval therefore has exactly one completion event, and "all output
-arrived before the result" is guaranteed by TCP ordering plus the server's
-drain step; there is nothing to stitch together here.
+``OUT`` feeds the in-flight eval's buffers and live sink, ``INT`` says that it
+was interrupted, ``RES`` resolves its future. An eval therefore has exactly one
+completion event, and "all output arrived before the result" is guaranteed by
+TCP ordering plus the server's drain step; there is nothing to stitch together
+here.
 
 The kernel process's own stdout/stderr pipes carry no protocol: log pumps tail
 them for startup diagnostics (the boot preamble, a crash banner) and append
@@ -50,6 +51,7 @@ class PendingEval:
 
     exec_id: int
     future: asyncio.Future[tuple[str, bytes]]  # (status, result payload)
+    interrupted: asyncio.Future[None]  # done once the server says it interrupted this
     on_chunk: OnChunk | None = None
     out: bytearray = field(default_factory=bytearray)
     err: bytearray = field(default_factory=bytearray)
@@ -124,9 +126,11 @@ class KernelConnection:
         """Register the next eval; its frames route to the returned record."""
         if self._current is not None:
             raise RuntimeError("an eval is already in flight")
+        loop = asyncio.get_running_loop()
         pending = PendingEval(
             exec_id=self._next_id,
-            future=asyncio.get_running_loop().create_future(),
+            future=loop.create_future(),
+            interrupted=loop.create_future(),
             on_chunk=on_chunk,
         )
         self._next_id += 1
@@ -191,6 +195,8 @@ class KernelConnection:
                     self._route_output(parts[1].decode("ascii", "replace"), body)
                 elif kind == b"RES" and len(parts) == 4:
                     self._route_result(int(parts[1]), parts[2].decode("ascii", "replace"), body)
+                elif kind == b"INT" and len(parts) == 3:
+                    self._note_interrupt(int(parts[1]))
                 elif kind == b"RDY" and len(parts) == 3 and not self._ready.done():
                     self._ready.set_result(parts[1].decode("ascii", "replace"))
         except (asyncio.IncompleteReadError, ConnectionError, OSError, ValueError) as exc:
@@ -229,6 +235,11 @@ class KernelConnection:
         self._current = None
         if not pending.future.done():
             pending.future.set_result((status, body))
+
+    def _note_interrupt(self, exec_id: int) -> None:
+        pending = self._current
+        if pending is not None and pending.exec_id == exec_id and not pending.interrupted.done():
+            pending.interrupted.set_result(None)
 
     def _poison(self) -> None:
         """Wake every waiter with "the kernel exited" instead of hanging."""

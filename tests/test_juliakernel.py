@@ -665,6 +665,24 @@ async def test_a_cancelled_wait_is_interrupted_whatever_else_runs() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_a_cancelled_eval_finishes_its_cleanup() -> None:
+    """An ensemble ends its workers in such a `finally`. Also when the eval is
+    cancelled again meanwhile: the session is not restarted."""
+    async with JuliaKernel() as k:
+        await k.eval('log = String[]; tidy() = (push!(log, "in"); sleep(1); push!(log, "out"))')
+        task = asyncio.create_task(k.eval("try; sleep(60); finally; tidy(); end"))
+        await asyncio.sleep(1.0)
+        task.cancel()
+        await asyncio.sleep(0.5)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("join(log, ' ')")).output == '"in out"'
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_a_cancelled_computation_is_interrupted_by_the_signal() -> None:
     """An eval that computes without yielding is reached by the SIGINT follow-up."""
     async with JuliaKernel(KernelConfig()) as k:

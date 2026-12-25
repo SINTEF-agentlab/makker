@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import sys
 from pathlib import Path
@@ -224,6 +225,28 @@ async def test_figures_reach_the_user_whatever_backend_the_code_picks(tmp_path: 
         await repl.restart()
         await repl.eval(agg + "plt.plot([4])")
         assert len(repl.take_figures()) == 3
+    finally:
+        await repl.aclose()
+
+
+@pytest.mark.usefixtures("matplotlib_ready")
+async def test_a_stop_while_figures_are_drawn_leaves_none_of_them_open(tmp_path: Path) -> None:
+    prepare, _ = _this_python()
+    repl = PythonRepl(tmp_path, prepare=prepare, figures_dir=tmp_path / "figures")
+    slow = (
+        "import time\nimport matplotlib.pyplot as plt\nfrom matplotlib.figure import Figure\n"
+        "save = Figure.savefig\nFigure.savefig = lambda *_, **__: time.sleep(60)\n"
+        "for i in range(3):\n    plt.figure(); plt.plot([i])"
+    )
+    try:
+        await repl.eval("import matplotlib.pyplot")
+        call = asyncio.create_task(repl.eval(slow))
+        await asyncio.sleep(1)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert (await repl.eval("Figure.savefig = save\nplt.get_fignums()")).output == "[]"
+        assert repl.take_figures() == []
     finally:
         await repl.aclose()
 

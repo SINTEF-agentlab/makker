@@ -31,9 +31,10 @@
 # Interrupts: on INT the reader signals the main thread itself, which reaches an
 # eval that computes and one that waits in a system call alike. The parent
 # follows up with SIGINT (CTRL_BREAK on Windows) to the process group, which also
-# reaches the processes the eval started. Either way the handler below raises
-# KeyboardInterrupt only while an eval is running, so a late signal cannot tear
-# a result from its output or end the loop. Python takes an interrupt between
+# reaches the processes the eval started. Whichever comes first, the handler below
+# raises KeyboardInterrupt, only while an eval is running, so a late signal cannot
+# tear a result from its output or end the loop, and only once, so the second does
+# not cut short the cleanup the first began. Python takes an interrupt between
 # bytecodes: a long call inside C code is not stopped until it returns.
 
 import ast
@@ -89,6 +90,7 @@ AFTER_EVAL = []
 
 class State:
     accept = False  # whether an interrupt may be raised in the main thread now
+    raised = False  # whether one was, in the code that runs now
     current = None  # the id of the eval that is running
     cancelled = None  # the id of an eval interrupted before it started
 
@@ -98,7 +100,8 @@ LOCK = threading.Lock()  # guards `current` and `cancelled` between the reader a
 
 
 def on_interrupt(signum, frame):
-    if STATE.accept:
+    if STATE.accept and not STATE.raised:
+        STATE.raised = True
         raise KeyboardInterrupt
 
 
@@ -270,6 +273,17 @@ class Session:
         return result
 
 
+def after_eval(session):
+    value, session.value = session.value, None
+    for hook in list(AFTER_EVAL):
+        try:
+            hook(value)
+        except KeyboardInterrupt:
+            raise
+        except BaseException:
+            traceback.print_exc()  # into this eval's output
+
+
 def evaluate(session, eval_id, code):
     """Run one eval; return (status, payload). Interrupts are let in only here."""
     try:
@@ -278,8 +292,14 @@ def evaluate(session, eval_id, code):
                 return "int", ""  # an INT that came before its eval started
             STATE.current = eval_id
         try:
-            STATE.accept = True
-            return "ok", session.run(code)
+            STATE.raised, STATE.accept = False, True
+            try:
+                return "ok", session.run(code)
+            finally:
+                # The hooks are part of the eval, so an interrupt reaches them,
+                # also the signal that follows one that stopped the code.
+                STATE.raised = False
+                after_eval(session)
         finally:
             STATE.accept = False
     except KeyboardInterrupt:
@@ -472,13 +492,6 @@ def main():
             STATE.current = None
         # The code may have installed a handler of its own and left it.
         signal.signal(signal.SIGINT, on_interrupt)
-        value, session.value = session.value, None
-        for hook in list(AFTER_EVAL):
-            try:
-                hook(value)
-            except BaseException:
-                traceback.print_exc()  # into this eval's output
-        del value
         drain()
         sendframe("RES", (eval_id, status), cap_payload(payload))
 
