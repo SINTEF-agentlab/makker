@@ -286,6 +286,35 @@ describe("composer", () => {
     expect(stop).toHaveBeenCalled();
   });
 
+  it("says at once that a turn is stopping, until it has stopped", () => {
+    const { store, controller } = renderWithStore(
+      <>
+        <Thread />
+        <Composer />
+      </>,
+    );
+    const send = vi.spyOn(controller["transport"], "send").mockReturnValue(true);
+    const call = { type: "tool", name: "run_julia", label: "Ran Julia", tool_call_id: "c1" } as const;
+    act(() => store.getState().startTurn("simulate"));
+    drive(store, { ...call, event: "started", args: { code: "solve()" } });
+    expect(screen.queryByText("Stopping")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(send).toHaveBeenCalledWith({ type: "cancel" });
+    expect(screen.getByText("Stopping")).toBeTruthy();
+    // A stop that got no answer can be asked for again.
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(send).toHaveBeenCalledTimes(2);
+
+    drive(store, { type: "turn_end", text: "", cancelled: true });
+    // A command that waited runs now, and a stop does not end it.
+    const compact = { id: "q1", text: "/compact", after: true, command: true, running: true };
+    drive(store, { type: "queue", items: [compact] });
+    expect(screen.queryByText("Stopping")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.queryByText("Stopping")).toBeNull();
+  });
+
   it("shows the approval mode, and changes it from its menu", () => {
     const { store, controller } = renderWithStore(<Composer />);
     const change = vi.spyOn(controller, "setApproval").mockImplementation(() => {});

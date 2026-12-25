@@ -398,11 +398,21 @@ function RunningStep({ step, since }: { step: ToolStep; since: number | null }) 
  *  the steps it continues, and stays to the end of the turn, so a quiet stretch
  *  never reads as a hang. `steps` are the turn's newest group, if it ends in one;
  *  `since` is when the agent last finished something, which a line that says it
- *  is working or thinking is timed from. */
+ *  is working or thinking is timed from, and `stopping` when the user asked it to stop. */
 export const Status = memo(
-  function Status({ steps, since }: { steps: Step[]; since: number | null }) {
-    const quiet = useElapsed(since, true);
-    const { label, what, step } = liveActivity(steps);
+  function Status({
+    steps,
+    since,
+    stopping = null,
+  }: {
+    steps: Step[];
+    since: number | null;
+    stopping?: number | null;
+  }) {
+    const quiet = useElapsed(stopping ?? since, true);
+    const { label, what, step } = stopping
+      ? { label: "Stopping", what: "", step: undefined }
+      : liveActivity(steps);
     return (
       <div className="status">
         {step ? (
@@ -418,7 +428,7 @@ export const Status = memo(
       </div>
     );
   },
-  (a, b) => a.since === b.since && sameSteps(a.steps, b.steps),
+  (a, b) => a.since === b.since && a.stopping === b.stopping && sameSteps(a.steps, b.steps),
 );
 
 /** The agent's plan, shown once while it works and updated in place. */

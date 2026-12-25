@@ -3296,6 +3296,38 @@ async def test_cancel_answers_even_with_no_turn_running(tmp_path: Path) -> None:
     assert ws.sent[0]["cancelled"] is True
 
 
+async def test_a_slow_stop_does_not_hold_up_the_socket(tmp_path: Path) -> None:
+    # A REPL can take ten seconds and more to stop what it runs. Asking again must
+    # not cut that short, and the page's other messages are read meanwhile.
+    st, ws, session = _plot_state(tmp_path)
+    started, may_stop = asyncio.Event(), asyncio.Event()
+
+    async def slow_to_stop(*_args: Any, **_kwargs: Any) -> Any:
+        try:
+            started.set()
+            await asyncio.sleep(30)
+        finally:
+            await may_stop.wait()
+
+    st._host.drive_turn = slow_to_stop  # type: ignore[assignment]
+    await st._start_prompt("go")
+    await started.wait()
+    async with asyncio.timeout(5):
+        for _ in range(2):
+            await st.handle({"type": "cancel"})
+        await st.handle({"type": "ui_event", "payload": {"kind": "seen"}})
+    assert st._host.busy
+    assert not [m for m in ws.sent if m["type"] == "turn_end"]
+    assert [e.payload for e in session.trace.events_of("ui_event")] == [
+        {"payload": {"kind": "seen"}}
+    ]
+
+    may_stop.set()
+    await asyncio.wait({st._turn}, timeout=5)
+    assert [m["cancelled"] for m in ws.sent if m["type"] == "turn_end"] == [True]
+    assert not st._host.busy
+
+
 async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -> None:
     # The page shows "warming up Julia" from the snapshot. An idle session sends
     # nothing else, so without `warm` the hint stayed until the next turn.
