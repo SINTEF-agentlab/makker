@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from makker.interfaces.server import protocol
@@ -218,9 +219,7 @@ def session_history(
 
 
 @router.get("/sessions/{session_id}/messages")
-def session_messages(
-    session_id: str, manager: ManagerDep, base_path: BasePathDep
-) -> dict[str, Any]:
+def session_messages(session_id: str, manager: ManagerDep, base_path: BasePathDep) -> Response:
     """The full conversation for replay on resume, in the live wire shape.
 
     Emits the same message types the WebSocket streams during a turn — user
@@ -246,7 +245,7 @@ def session_messages(
     bp = host.session.base_path if host is not None else base_path
     routes = host.session.live_routes if live else None
     messages = replay_events(events, session_id, live=live, live_routes=routes, base_path=bp)
-    return {"messages": messages}
+    return Response(protocol.wire_json({"messages": messages}), media_type="application/json")
 
 
 def _refuse_while_updating(updater: Updater) -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import socket
 from collections.abc import Callable
@@ -923,8 +924,8 @@ class _FakeWS:
     def __init__(self) -> None:
         self.sent: list[dict] = []
 
-    async def send_json(self, message: dict) -> None:
-        self.sent.append(message)
+    async def send_text(self, message: str) -> None:
+        self.sent.append(json.loads(message))
 
 
 def _stream(ws: _FakeWS, host: Any) -> Any:
@@ -2817,6 +2818,33 @@ def test_resume_rejects_malformed_session_id(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
         resp = client.post("/sessions/foo%24bar/resume", json={})
     assert resp.status_code == 404
+
+
+def test_a_number_json_cannot_say_reaches_the_page_as_text(tmp_path: Path) -> None:
+    # A failed run is often recorded as rmse=NaN. A bare NaN is no JSON: the browser
+    # would drop the whole message, and with a snapshot the whole chat.
+    from makker.trace import TraceLog
+
+    metrics = {"rmse": float("nan"), "peak": float("inf"), "steps": 3, "name": "a"}
+    said = {"rmse": "NaN", "peak": "Infinity", "steps": 3, "name": "a"}
+
+    def strict(text: str) -> Any:
+        return json.loads(text, parse_constant=lambda name: pytest.fail(f"bare {name}"))
+
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
+        call = {"id": "c1", "name": "record_attempt", "args": {"metrics": metrics}}
+        with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
+            log.append("message_user", {"content": "calibrate"})
+            log.append("tool_call", call)
+        with client.websocket_connect(f"/sessions/{sid}/stream") as ws:
+            snapshot = strict(ws.receive_text())
+        listed = strict(client.get(f"/sessions/{sid}/messages").text)
+    for messages in (snapshot["messages"], listed["messages"]):
+        calls = [m["args"]["metrics"] for m in messages if m.get("args")]
+        assert calls and all(call == said for call in calls)
 
 
 def test_messages_rejects_malformed_session_id(tmp_path: Path) -> None:

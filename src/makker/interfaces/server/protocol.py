@@ -17,6 +17,8 @@ loading the web server stack.
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from collections.abc import Sequence
 from datetime import datetime
@@ -66,6 +68,7 @@ __all__ = [
     "ui_command",
     "viz_to_wire",
     "warm_to_wire",
+    "wire_json",
 ]
 
 # Bumped when a message kind or field changes shape incompatibly. Front ends
@@ -73,6 +76,27 @@ __all__ = [
 # 2: every connection opens with a ``snapshot``; a model switch is confirmed (``model``).
 # 3: ``context`` (the context meter, also in the snapshot) replaces ``usage``.
 PROTOCOL_VERSION = 3
+
+
+def wire_json(message: Any) -> str:
+    """``message`` as JSON, with ``NaN`` and the infinities as text.
+
+    JSON has no such numbers, and a browser drops the whole message over one.
+    """
+
+    def spelled(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: spelled(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [spelled(item) for item in value]
+        if isinstance(value, float) and not math.isfinite(value):
+            return json.dumps(value)
+        return value
+
+    try:
+        return json.dumps(message, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        return json.dumps(spelled(message), ensure_ascii=False, allow_nan=False)
 
 
 def credential_required_to_wire(*, provider: str, label: str, env_var: str) -> dict[str, Any]:

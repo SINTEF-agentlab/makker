@@ -1231,7 +1231,7 @@ def _log_prompt(session_id: str, text: str) -> None:
 async def _safe_send(websocket: WebSocket, message: dict[str, Any]) -> bool:
     """Send a JSON message; ``False`` for a socket that is already closing."""
     try:
-        await websocket.send_json(message)
+        await websocket.send_text(protocol.wire_json(message))
     except Exception:
         return False
     return True
