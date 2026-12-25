@@ -94,6 +94,26 @@ async def test_skips_small_results_and_ones_referred_to_by_value() -> None:
     assert await middleware._move(attempt) is None
 
 
+async def test_only_the_newest_pictures_stay_once_there_are_many() -> None:
+    middleware = ToolResultOffloadMiddleware(_BUDGET, _Backend(), None)
+    picture = {"type": "image", "mime_type": "image/png", "base64": "iVBOR"}
+
+    def plots(count: int) -> dict:
+        content = [{"type": "text", "text": "saved at plot.png"}, picture]
+        results = [
+            ToolMessage(content=content, tool_call_id=f"c{i}", id=f"t{i}") for i in range(count)
+        ]
+        return {"messages": [HumanMessage(content="go", id="h"), *results]}
+
+    assert await middleware.abefore_model(plots(20), None) is None
+    update = await middleware.abefore_model(plots(21), None)
+    assert update is not None
+    assert [m.id for m in update["messages"]] == [f"t{i}" for i in range(11)]
+    for message in update["messages"]:
+        assert message.content[0]["text"] == "saved at plot.png"
+        assert picture not in message.content
+
+
 def test_context_used_counts_from_the_last_measured_call() -> None:
     measured = AIMessage(
         content="",
