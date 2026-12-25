@@ -134,6 +134,30 @@ def test_the_session_model_reaches_the_endpoint(
     assert keyless.openai_api_key.get_secret_value() == "none"
 
 
+async def test_compact_uses_the_model_the_session_runs_on(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LangChain cannot make one of the endpoint's name."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from makker.agent import summarization
+
+    class Built(Exception):
+        """Raised with the model, in place of the summary."""
+
+    def build(_self: Any, model: Any, **_kwargs: Any) -> None:
+        raise Built(model)
+
+    monkeypatch.setattr(summarization.SummarizationMiddleware, "__init__", build)
+    state = SimpleNamespace(values={})
+    agent = SimpleNamespace(aget_state=AsyncMock(return_value=state), aupdate_state=AsyncMock())
+    with pytest.raises(Built) as built:
+        await summarization.compact_thread(agent, thread_id="t", model="my-lab:qwen", backend=None)
+    (model,) = built.value.args
+    assert (model.model_name, model.openai_api_base) == ("qwen", "http://localhost:8000/v1")
+
+
 def test_the_reasoning_a_server_sends_is_kept(configured: None) -> None:
     from makker.agent.openai_compatible import ChatOpenAICompatible
     from makker.trace.messages import reasoning_to_str

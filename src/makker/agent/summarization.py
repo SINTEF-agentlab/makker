@@ -22,6 +22,7 @@ from deepagents.middleware.summarization import (
 )
 from langchain_core.messages.utils import count_tokens_approximately
 
+from makker.agent.builder import chat_model
 from makker.trace import TraceLog
 from makker.trace.schema import CONTEXT_COMPACTION, compaction_payload
 
@@ -102,7 +103,9 @@ async def compact_thread(
     prior_event = values.get("_summarization_event")
 
     middleware = SummarizationMiddleware(
-        model=model,
+        # Built as the session's own: LangChain knows no endpoint the user configured,
+        # and none of Makker's settings for the others.
+        model=chat_model(model),
         backend=backend,
         keep=_MANUAL_KEEP,
         trim_tokens_to_summarize=None,
