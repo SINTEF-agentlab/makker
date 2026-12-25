@@ -310,7 +310,8 @@ def test_a_project_download_leaves_its_keys_out(folders: tuple[Path, Path], serv
 
     here, _ = folders
     client, _ = server
-    (here / ".env").write_text("OPENAI_API_KEY=secret\n", encoding="utf-8")
+    for name in (".env", ".env.local", ".mcp.json"):
+        (here / name).write_text("OPENAI_API_KEY=secret\n", encoding="utf-8")
     (here / "case").mkdir()
     (here / "case" / ".env").write_text("STEPS=4\n", encoding="utf-8")
 
@@ -318,8 +319,8 @@ def test_a_project_download_leaves_its_keys_out(folders: tuple[Path, Path], serv
 
     with zipfile.ZipFile(io.BytesIO(got.content)) as archive:
         names = set(archive.namelist())
-    # Only the file Makker reads keys from; a run's own settings come along.
-    assert "here/.env" not in names and "here/case/.env" in names
+    # Only the project's own files with keys; a run's own settings come along.
+    assert names == {"here/case/.env"}
 
 
 def test_a_file_that_grows_while_it_is_read_is_cut_where_it_ended_before(tmp_path: Path) -> None:

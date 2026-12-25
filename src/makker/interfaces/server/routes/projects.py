@@ -26,8 +26,8 @@ router = APIRouter()
 _MAX_FOLDERS = 40
 # What an archive of a project leaves out: the Python environment, which is
 # large and made again on the machine that needs it, git's own folder, and the
-# file Makker reads the provider keys from.
-_NOT_ARCHIVED = (Path(".makker") / "python-env", Path(".git"), Path(".env"))
+# files that can hold keys (with every ``.env.*``).
+_NOT_ARCHIVED = (Path(".makker") / "python-env", Path(".git"), Path(".env"), Path(".mcp.json"))
 
 
 class OpenProject(BaseModel):
@@ -100,7 +100,8 @@ def download_project(path: str) -> StreamingResponse:
     if not folder.is_absolute() or folder.resolve() not in listed:
         raise HTTPException(status_code=404, detail="There is no such project.")
     folder = folder.resolve()
-    return download(folder.name or "project", folder, skip=_NOT_ARCHIVED)
+    keys = {Path(p.name) for p in folder.glob(".env.*")}
+    return download(folder.name or "project", folder, skip={*_NOT_ARCHIVED, *keys})
 
 
 @router.get("/folders")

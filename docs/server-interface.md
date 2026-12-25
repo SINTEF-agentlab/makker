@@ -115,7 +115,7 @@ second is refused while the first is open.
 | `GET` | `/projects` | The folders with sessions: the server's own first (`launch`), then the others, the one used last first. Each has `path` and `name` |
 | `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists. The home folder is refused |
 | `DELETE` | `/projects?path=` | Take a folder off the list. Its sessions and files stay |
-| `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git` and `.env` |
+| `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git`, `.env`, `.env.*` and `.mcp.json` |
 | `GET` | `/folders?prefix=` | The folders a path typed so far can go on to, for a path field: `/data/re` gives the folders of `/data` whose names start with `re` |
 | `POST` | `/sessions/{id}/resume` | Reopen an earlier session (reattaches if still live, else starts it again from disk; `kernel_restarted` says which) |
 | `DELETE` | `/sessions/{id}` | Close a live session; its record stays and can be resumed. Answers 409 while a connection holds it, a turn runs or its jobs still run. `?force=true` is the user stopping it: a running turn is cancelled first, its jobs end with it, and only a connection that still holds it gives the 409 |
