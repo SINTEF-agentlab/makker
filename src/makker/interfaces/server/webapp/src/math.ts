@@ -16,7 +16,7 @@ const BLANK_LINE = /\n[ \t]*\n/y;
 const NOT_CLOSED = -1;
 const OPEN_AT_END = -2;
 
-function prefixEnd(md: string, at: number): number {
+export function prefixEnd(md: string, at: number): number {
   PREFIX.lastIndex = at;
   PREFIX.exec(md);
   return PREFIX.lastIndex;
@@ -28,13 +28,13 @@ function blankLineAt(md: string, at: number): boolean {
   return BLANK_LINE.test(md);
 }
 
-function lineEnd(md: string, at: number): number {
+export function lineEnd(md: string, at: number): number {
   const nl = md.indexOf("\n", at);
   return nl === -1 ? md.length : nl;
 }
 
 /** End of a fenced code block or bare $$ block opening at `at`, or -1. */
-function fenceEnd(md: string, at: number): number {
+export function fenceEnd(md: string, at: number): number {
   FENCE.lastIndex = at;
   const m = FENCE.exec(md);
   if (!m) return -1;
