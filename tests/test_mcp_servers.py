@@ -204,7 +204,8 @@ def test_mcp_tools_ask_outside_auto_mode_and_one_server_can_be_allowed() -> None
 
     gated = interrupt_on_config(ask, tools=["run_julia", "mcp__viewer__render"])
     assert "run_julia" not in gated
-    assert gated["mcp__viewer__render"]["description"] == "Call render on the viewer MCP server."
+    said = gated["mcp__viewer__render"]["description"](None, {}, None)
+    assert said == "Call render on the viewer MCP server."
     assert always_allow_label({"mcp:viewer"}) == "viewer"
     assert always_allow_label({"file_edits"}) == "file edits in this workspace"
     # Allowed by the name the user knows; the gate reads the name in the tool's.

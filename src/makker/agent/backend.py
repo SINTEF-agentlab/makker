@@ -10,6 +10,7 @@ drive-absolute glob patterns.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
@@ -23,10 +24,12 @@ from deepagents.backends.protocol import (
     GlobResult,
     WriteResult,
 )
+from deepagents.backends.utils import sanitize_tool_call_id
 
 from makker.agent.real_paths import split_windows_glob
 from makker.jobs.runner import for_shell, line_break_refusal
 from makker.python.env import activated, env_python, python_env_dir
+from makker.trace.subagents import current_task
 
 _BLOCKED_INTERPRETERS = frozenset({"julia"})
 # What the shell refuses when it is told to keep Python in the session's REPL.
@@ -42,8 +45,6 @@ def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]
     The bench scorers audit recorded execute calls with it; the backend's guard
     refuses only the plain calls among them (:func:`plain_invocations`).
     """
-    import re
-
     for segment in re.split(r"[;|&]+|\$\(", command):
         head = segment.strip().split()
         if head and Path(head[0]).name in names:
@@ -56,8 +57,6 @@ def plain_invocations(command: str) -> list[str]:
     this project: ``julia`` with no ``--project``, or ``python`` and ``pip`` by
     their bare names. ``julia --project=<folder>`` and a ``python`` by its path
     name theirs."""
-    import re
-
     found = []
     for segment in re.split(r"[;|&]+|\$\(", command):
         head = segment.strip().split()
@@ -109,7 +108,25 @@ class WorkspaceCompositeBackend(CompositeBackend):
     pattern plus a base path (see :func:`split_windows_glob`): ``pathlib``'s
     ``rglob`` rejects absolute patterns, so the absolute ``glob`` form the skills
     use silently matches nothing on Windows otherwise. A no-op off Windows.
+
+    It also keeps each subagent's large tool results in a folder of its own. The
+    file of one is named by its call's id, by deepagents and by ``offload`` alike,
+    and two subagents can have a call with the same id.
     """
+
+    def _own_result(self, path: str) -> str:
+        results = f"{self.artifacts_root.rstrip('/')}/large_tool_results/"
+        task = current_task() if path.startswith(results) else None
+        if task is None:
+            return path
+        folder = re.sub(r"[^\w-]", "_", sanitize_tool_call_id(task))
+        return f"{results}{folder}/{path.removeprefix(results)}"
+
+    def write(self, file_path: str, content: str) -> WriteResult:
+        return super().write(self._own_result(file_path), content)
+
+    async def awrite(self, file_path: str, content: str) -> WriteResult:
+        return await super().awrite(self._own_result(file_path), content)
 
     def glob(self, pattern: str, path: str | None = None) -> GlobResult:
         pattern, path = split_windows_glob(pattern, path)

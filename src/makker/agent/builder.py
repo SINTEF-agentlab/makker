@@ -5,8 +5,8 @@ This module wires everything ``create_deep_agent`` needs in one place:
 - ``build_backend``: the real-path CompositeBackend over the workspace
   (skills, memory, package source, and added folders all at their real paths).
 - ``register_provider_profiles``: ``HarnessProfile`` registration per
-  provider (disables the default general-purpose subagent; all prompt text
-  lives in ``agent.prompts``).
+  provider (our text for two of deepagents' tools; all prompt text lives in
+  ``agent.prompts``).
 - ``build_agent``: the entry point used by the CLI/TUI. Returns the agent
   together with its live backend, so callers can add extra folders
   mid-session (``/add-dir``).
@@ -14,6 +14,7 @@ This module wires everything ``create_deep_agent`` needs in one place:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -22,12 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from deepagents import (
-    GeneralPurposeSubagentProfile,
-    HarnessProfile,
-    create_deep_agent,
-    register_harness_profile,
-)
+from deepagents import HarnessProfile, create_deep_agent, register_harness_profile
 from deepagents.backends import CompositeBackend
 from deepagents.middleware.filesystem import EXECUTE_TOOL_DESCRIPTION
 from deepagents.middleware.summarization import SummarizationMiddleware
@@ -49,6 +45,7 @@ from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.replies import Replies
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
+from makker.agent.subagents import TASK_DESCRIPTION, session_subagents
 from makker.agent.tool_events import ToolEvents
 from makker.agent.tools import session_tools
 from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budget
@@ -64,7 +61,7 @@ from makker.plugins.base import (
     select_for_surface,
 )
 from makker.session import Session
-from makker.trace import TraceRecorder
+from makker.trace import SubagentRecorder, TraceRecorder
 from makker.trace.schema import MODEL, model_payload
 
 __all__ = [
@@ -155,9 +152,9 @@ def register_provider_profiles() -> None:
     """Register the base HarnessProfile for every provider, once per process.
 
     deepagents has no wildcard profile key, so the same profile is registered
-    under each provider in ``models.PROVIDERS``. The profile disables the
-    stock general-purpose subagent and corrects one phrase of ``execute``'s
-    description; the prompt's rules live in ``agent.prompts``.
+    under each provider in ``models.PROVIDERS``. The profile corrects one phrase
+    of ``execute``'s description and has our own text for ``task``; the prompt's
+    rules live in ``agent.prompts``.
 
     Parallel tool calls are a first-class capability (the tool node runs them
     concurrently) and we do not suppress them per provider: local models emit
@@ -171,8 +168,7 @@ def register_provider_profiles() -> None:
         return
 
     profile = HarnessProfile(
-        general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-        tool_description_overrides={"execute": EXECUTE_ON_THE_MACHINE},
+        tool_description_overrides={"execute": EXECUTE_ON_THE_MACHINE, "task": TASK_DESCRIPTION},
     )
     # Built instances resolve by the provider they report, which can differ from
     # the spec prefix (AzureChatOpenAI reports "azure"), so aliases register too.
@@ -624,13 +620,6 @@ def build_backend(
     return backend
 
 
-def _keeping_replies(spec: dict[str, Any]) -> dict[str, Any]:
-    """A subagent with ``Replies``: it has none of the main agent's middleware."""
-    if "runnable" in spec or "graph_id" in spec:  # an agent built elsewhere
-        return spec
-    return {**spec, "middleware": [*spec.get("middleware", ()), Replies()]}
-
-
 def build_agent(
     session: Session,
     *,
@@ -696,7 +685,6 @@ def build_agent(
         if isinstance(approval_mode, ApprovalPolicy)
         else ApprovalPolicy(approval_mode)
     )
-    subagents = [_keeping_replies(spec) for spec in collect_subagents(active, session)]
     skills = skill_sources(
         workspace=session.workspace,
         plugins=collect_skill_dirs(active),
@@ -721,22 +709,55 @@ def build_agent(
     if recorded != session.model_recorded:
         session.trace.append(MODEL, recorded)
         session.model_recorded = recorded
+    prompt = functools.partial(
+        assemble_session_prompt,
+        active,
+        python=session.python is not None,
+        julia=session.julia is not None,
+        open_windows=session.open_windows,
+        resumed=session.resumed,
+        workspace=session.workspace or workspace_root(),
+        package_sources={src.name: src.path for src in package_sources or ()},
+        apart=_apart(session),
+        surface=surface,
+        jobs=jobs,
+    )
+
+    def sending() -> list[Any]:
+        # Inside the recorder, which sees one call however often it is tried.
+        return [
+            ModelRetryMiddleware(retry_on=_rate_limited, on_failure="error", **_RATE_LIMIT_RETRY),
+            Replies(),
+        ]
+
+    def subagent_middleware(on_session_model: bool) -> list[Any]:
+        # The agent's own middleware as far as it applies. What is sized for the
+        # session's model stays out of a subagent on another, which keeps
+        # deepagents' summarizer.
+        sized = []
+        if on_session_model:
+            sized.append(ToolResultOffloadMiddleware(budget, backend, None))
+            if built is not None:
+                sized.append(_summarizer(built, backend, budget))
+        return [
+            *sized,
+            InvalidToolCallRecoveryMiddleware(),
+            SubagentRecorder(session.trace),
+            *sending(),
+        ]
+
+    subagents = session_subagents(
+        collect_subagents(active, session),
+        tools=tools,
+        prompt=prompt(subagent=True),
+        skills=MakkerSkillsMiddleware(backend=backend, sources=skills),
+        middleware=subagent_middleware,
+    )
     agent = create_deep_agent(
         model=resolved_model,
         backend=backend,
         tools=tools,
-        system_prompt=assemble_session_prompt(
-            active,
-            python=session.python is not None,
-            julia=session.julia is not None,
-            open_windows=session.open_windows,
-            resumed=session.resumed,
-            workspace=session.workspace or workspace_root(),
-            package_sources={src.name: src.path for src in package_sources or ()},
-            apart=_apart(session),
-            surface=surface,
-            jobs=jobs,
-        ),
+        system_prompt=prompt(),
         skills=skills,
         subagents=subagents,
         interrupt_on=interrupt_on_config(policy, tools=[tool.name for tool in tools]),
@@ -776,11 +797,7 @@ def build_agent(
                         backend=backend, sources=skills
                     ).modify_request,
                 ),
-                # Inside the recorder, which sees one call however often it is tried.
-                ModelRetryMiddleware(
-                    retry_on=_rate_limited, on_failure="error", **_RATE_LIMIT_RETRY
-                ),
-                Replies(),
+                *sending(),
             )
             if m is not None
         ],

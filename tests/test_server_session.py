@@ -1417,6 +1417,24 @@ async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) ->
     assert sorted(m["payload"]["p"] for m in ws.sent[2:]) == [3, 4]
 
 
+async def test_side_outputs_are_sent_once_when_two_calls_end_together(tmp_path: Path) -> None:
+    from makker.trace import schema
+
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    sent: list[str] = []
+
+    class SlowWS(_FakeWS):
+        async def send_json(self, message: dict) -> None:
+            await asyncio.sleep(0)  # a send lets others run
+            sent.append(message["action"])
+
+    st = _stream(SlowWS(), SessionHost(session=session, agent=None))
+    for action in ("a", "b", "c"):
+        session.trace.append(schema.UI_COMMAND, {"action": action, "payload": {}})
+    await asyncio.gather(st._flush_side_outputs(), st._flush_side_outputs())
+    assert sent == ["a", "b", "c"]
+
+
 def test_artifact_wire_events_png_and_html() -> None:
     payloads = [
         {"path": "artifacts/plot.png", "mime": "image/png", "caption": "fig"},
@@ -3492,6 +3510,49 @@ async def test_a_socket_attaching_mid_turn_sees_all_of_it(tmp_path: Path) -> Non
     st.detach(second_ws)
     await st.attach(third_ws)
     assert third_ws.sent[0]["busy"] is False and third_ws.sent[0]["turn"] == []
+
+
+async def test_a_socket_attaching_mid_turn_sees_what_its_subagents_do(tmp_path: Path) -> None:
+    from makker.agent.turns import TurnSubagentEvent, TurnToolEvent
+    from makker.lab.fakes import make_event
+
+    st, first_ws, session = _plot_state(tmp_path)
+    halfway = asyncio.Event()
+    go_on = asyncio.Event()
+    result = {"tool_call_id": "j", "name": "plot_julia", "content": "Figure shown"}
+
+    async def turn(_start: Any, *, on_message: Any) -> Any:
+        await on_message(TurnToolEvent("started", "task", "t1", {"description": "Plot it"}))
+        call = {"id": "j", "name": "plot_julia", "args": {}}
+        await on_message(TurnSubagentEvent("t1", make_event(1, "tool_call", call)))
+        halfway.set()
+        await go_on.wait()
+        session.trace.append(
+            "artifact", {"path": "artifacts/new.png", "caption": "New", "tool_call_id": "j"}
+        )
+        await on_message(TurnSubagentEvent("t1", make_event(2, "tool_result", result)))
+        await on_message(TurnToolEvent("finished", "task", "t1", content="Plotted"))
+        return SimpleNamespace(interrupts=[], messages=[])
+
+    st._host.drive_turn = turn  # type: ignore[assignment]
+    st._host.maybe_title = lambda _cb: None  # type: ignore[assignment]
+    await st._start_prompt("plot it")
+    await halfway.wait()
+    st.detach(first_ws)
+    ws = _FakeWS()
+    await st.attach(ws)
+    snapshot = ws.sent[0]
+    [step] = [m for m in snapshot["turn"] if m["type"] == "subagent"]
+    assert (step["task"], step["message"]["event"]) == ("t1", "requested")
+    # Its clock carries on from when it began.
+    assert snapshot["started_at"] <= step["message"]["at"] <= snapshot["now"]
+
+    go_on.set()
+    await st._turn
+    # What it made is shown as soon as its call has ended, not when the subagent has.
+    after = [m["type"] for m in ws.sent[1:]]
+    made = next(i for i, kind in enumerate(after) if kind in ("viz", "artifact"))
+    assert after.index("subagent") < made < after.index("tool")
 
 
 # --- renaming, stopping and deleting sessions -------------------------------

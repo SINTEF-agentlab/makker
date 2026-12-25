@@ -362,3 +362,32 @@ def test_a_failed_plot_recorded_before_failures_had_a_status_replays_as_failed()
         "finished",
         "finished",
     ]
+
+
+def test_what_a_subagent_does_is_sent_with_the_call_it_works_for() -> None:
+    """Live it is a message of its own, so that no client takes it for the agent's."""
+    from makker.agent.turns import TurnSubagentEvent
+    from makker.lab.fakes import make_event
+    from makker.trace import schema
+
+    def wire(kind: str, payload: dict) -> dict | None:
+        return protocol.to_wire(TurnSubagentEvent("t1", make_event(1, kind, payload)))
+
+    call = {"id": "c1", "name": "run_julia", "args": {"code": "1"}}
+    sent = wire(schema.TOOL_CALL, call)
+    assert sent is not None and (sent["type"], sent["task"]) == ("subagent", "t1")
+    message = sent["message"]
+    assert (message["event"], message["label"], message["args"]) == (
+        "requested",
+        "Julia",
+        {"code": "1"},
+    )
+    assert "at" not in message  # the page times a live event as it arrives
+    failed = {"tool_call_id": "c1", "name": "run_julia", "content": "no", "status": "error"}
+    ended = wire(schema.TOOL_RESULT, failed)
+    assert ended is not None and ended["message"]["event"] == "error"
+    said = wire(schema.MESSAGE_ASSISTANT, {"content": "Two wells."})
+    assert said is not None
+    assert said["message"] == {"type": "assistant", "text": "Two wells."}
+    assert wire(schema.MESSAGE_ASSISTANT, {"content": " "}) is None
+    assert wire(schema.MODEL_USAGE, {"input_tokens": 1}) is None

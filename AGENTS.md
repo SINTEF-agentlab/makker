@@ -129,6 +129,13 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `prompts.py`: one text for every session, from sections (how to work, where
   it works, Julia, Python, what the user sees, then one section of the same
   form per plugin; each rule stated once, there or in a tool's description).
+- `src/makker/agent/subagents.py`: the subagents behind the `task` tool (the
+  general-purpose one every session has, then the plugins') and the tool's
+  text. What one does is recorded wrapped in `subagent` events by
+  `trace/recorder.py`'s `SubagentRecorder`; `trace/subagents.py` says whose work
+  is running and unwraps the events. A reader of the trace sees only the
+  agent's own work unless it unwraps them. Front ends get them through
+  `agent/turns.py` (`TurnSubagentEvent`).
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and
@@ -317,8 +324,10 @@ The contacts:
   a streamed reasoning detail's `format` once instead of concatenated. Tests exercise
   the real SDK with mocked HTTP for ordinary and streaming requests.
 - `agent/backend.py`: subclasses `CompositeBackend` (overriding `glob` for
-  Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
-  `delete` to refuse depot writes, and the private `_execute` to refuse a plain
+  Windows drive patterns, and `write` so that a subagent's large results, which
+  deepagents writes to `large_tool_results/`, get a folder of their own) and
+  `LocalShellBackend` (overriding `write`/`edit`/`delete` to refuse depot
+  writes, and the private `_execute` to refuse a plain
   `julia` (one without `--project`) and, in a session with a Python REPL, a
   bare `python` or `pip` that is not the project's, reading `cwd` to resolve
   relative paths). `_env`, which `_execute` reads for each command, is a property
@@ -342,14 +351,17 @@ The contacts:
   again when a message that joined the turn (`agent/queued.py`) asks for it. It
   also quiets the stock loader's logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
   `tests/test_skills.py` checks both against the real middleware.
-- `agent/queued.py`: reads `lc_agent_name` from the run's metadata to tell a
-  subagent's tool call from the main agent's, which has none. A test in
-  `tests/test_message_queue.py` drives a real subagent.
 - `agent/builder.py`: builds `execute`'s description from deepagents'
   `EXECUTE_TOOL_DESCRIPTION`, replacing its phrase "in an isolated sandbox"
   (Makker's shell is the user's machine); a canary fails when the phrase moves.
-  The todo list is LangChain's `TodoListMiddleware` with its own tool text and
+  `task`'s description is replaced whole (`agent/subagents.py`), keeping
+  deepagents' `{available_agents}` field. The todo list is LangChain's
+  `TodoListMiddleware` with its own tool text and
   its prompt section left out (`wrap_model_call` passes the request through).
+- `trace/subagents.py`: reads `lc_subagent_tool_call_id`, which deepagents puts
+  in a subagent's run config, to tell which `task` call a subagent works for. If
+  it moves, a subagent's work is recorded as the agent's own; a canary checks it,
+  and `tests/test_subagents.py` drives the real `task` tool.
 - `tests/test_builder.py`: imports
   `deepagents.profiles.harness.harness_profiles._harness_profile_for_model`
   to assert our profile resolves for built model instances. It also pins the

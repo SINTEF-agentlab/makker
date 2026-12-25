@@ -136,10 +136,11 @@ is named after the plugins the project lists, and offers their starter prompts.
 The **overview** button, at the right end of the chat's top row, turns on a
 panel with an overview of the chat, between the chat and the side panel. It
 stays off until you turn it on, the button stays where it is as the panel
-opens and closes, and while the panel is off the button counts the jobs that
-are going. Where the window leaves the chat too little room beside it, the
-panel steps aside and comes back when there is room; turned on there, it lies
-over the chat. The panel shows:
+opens and closes, and while the panel is off the button counts the jobs and
+subagents that are going. Where the window leaves the chat too little room
+beside it, the panel steps aside and comes back when there is room; turned on
+there, it lies over the chat, and makes way for what you open from it. The
+panel shows:
 
 - **Environment**: the project (a click opens its folder's tree), the plugins
   that are on, Julia and Python with whether each runs (as it starts, during a
@@ -154,6 +155,10 @@ over the chat. The panel shows:
 - **Context**: how full it is, split by what fills it, how much is left before
   it is compacted, and **Compact**. The tool results open to the largest of
   them; the memory and the skills open where they are.
+- **Subagents**, once the agent has used one: those at work first, with what each
+  does now, then those that ended. A click on one opens it in the canvas: its
+  task, its steps and replies as they come, and its report
+  ([subagents](subagents.md)).
 - **Jobs**, once there is one: what runs or waits first, then what ended. A
   click on one shows its command and the end of its output, which follows a job
   that runs, and **Stop** ends a command that runs or waits.

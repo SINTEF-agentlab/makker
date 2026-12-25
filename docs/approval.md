@@ -26,7 +26,8 @@ your decision. Calls the mode allows run without a pause, so a card only ever
 holds what needs a decision. Typing a reply instead of choosing declines the
 request and gives the agent your text as the reason. When several requests
 are pending at once, the card shows them all and one decision answers every
-one. Every request and decision is recorded in the trace (`hitl_request`,
+one. A [subagent](subagents.md)'s call is gated as the agent's own, and its card
+names the subagent. Every request and decision is recorded in the trace (`hitl_request`,
 `hitl_response`).
 
 A card that holds only edits to files inside the workspace offers "always

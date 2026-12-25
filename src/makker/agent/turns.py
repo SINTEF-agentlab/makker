@@ -9,7 +9,7 @@ to remember.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Container, Iterator
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any
@@ -19,7 +19,7 @@ from langgraph.constants import END
 from langgraph.types import Command
 
 from makker.agent.skills import pinned_skill_names
-from makker.trace import TraceLog
+from makker.trace import Event, TraceLog
 from makker.trace.messages import content_to_str
 from makker.trace.schema import (
     CONTEXT_COMPACTION,
@@ -30,6 +30,7 @@ from makker.trace.schema import (
     NO_REPLY_NOTE,
     TURN_NO_REPLY,
 )
+from makker.trace.subagents import task_of, tasks_under_way, unwrapped
 
 MessageCallback = Callable[[Any], Awaitable[None] | None]
 ResumePayload = dict[str, dict[str, list[dict[str, str]]]]
@@ -88,6 +89,18 @@ class TurnToolEvent:
     tool_call_id: str | None = None
     args: dict[str, Any] | None = None
     content: str = ""
+
+
+@dataclass(frozen=True)
+class TurnSubagentEvent:
+    """A subagent said something, made a call, or got its result.
+
+    ``task`` is the id of the ``task`` call it works for, and ``event`` the trace
+    event, as the agent's own would be.
+    """
+
+    task: str
+    event: Event
 
 
 @dataclass(frozen=True)
@@ -197,6 +210,9 @@ class TurnRunner:
         re-surface an approval that an earlier (dropped) connection left pending,
         instead of orphaning the paused turn. Returns ``[]`` when nothing is pending
         or the agent does not expose its state.
+
+        One answered inside a subagent stays in that state until the subagent ends,
+        also when the turn was stopped before it did: the trace says it was answered.
         """
         aget_state = getattr(self._agent, "aget_state", None)
         if aget_state is None:
@@ -207,11 +223,23 @@ class TurnRunner:
             for task in getattr(snapshot, "tasks", ()) or ()
             for interrupt in getattr(task, "interrupts", ()) or ()
         ]
-        return _dedup_interrupts(raw)
+        pending = _dedup_interrupts(raw)
+        if not pending or self._trace is None:
+            return pending
+        answered = {e.payload.get("interrupt_id") for e in self._trace.events_of(HITL_RESPONSE)}
+        return [i for i in pending if i.interrupt_id not in answered]
 
     async def drop_interrupts(self) -> None:
         """End a turn that is paused on an approval, with the approval unanswered."""
+        pending = await self.pending_interrupts()
         await self._agent.aupdate_state(self._config, None, as_node=END)
+        if self._trace is not None:
+            # Else a subagent that asked would still be waiting, as the trace has it.
+            stopped = {"decisions": [{"type": "stopped"}]}
+            for interrupt in pending:
+                self._trace.append(
+                    HITL_RESPONSE, {"interrupt_id": interrupt.interrupt_id, "payload": stopped}
+                )
 
     async def messages(self) -> list[BaseMessage]:
         """The conversation as checkpointed, which is what a stopped turn leaves."""
@@ -259,7 +287,8 @@ class TurnRunner:
         on_message: MessageCallback | None,
     ) -> TurnRunResult:
         notes = _ContextWatch(self._trace, on_message)
-        reader = _TurnReader()
+        # A subagent that goes on after an approval has started already.
+        reader = _TurnReader(tasks_under_way(self._trace) if self._trace is not None else ())
         stream = self._agent.astream(
             stream_input,
             self._config,
@@ -303,11 +332,13 @@ class _TurnReader:
 
     The one place that knows what the graph streams: ``messages`` parts carry the
     model's reply as it is written, ``custom`` parts the tool calls as they run
-    (``ToolEvents``) and the end of a reply that broke off (``Replies``), and
-    ``values`` parts the conversation so far and any approval the turn waits for.
+    (``ToolEvents``), what subagents do (``SubagentRecorder``) and the end of a reply
+    that broke off (``Replies``), and ``values`` parts the conversation so far and any
+    approval the turn waits for.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, started: Container[str | None] = ()) -> None:
+        self._started = started  # the calls whose start was told in an earlier run
         self.messages: list[BaseMessage] = []
         self.interrupts: list[Any] = []
         self._replying = False  # a reply has begun and is not in the conversation yet
@@ -321,7 +352,10 @@ class _TurnReader:
                 yield from self._reply(message)
         elif part["type"] == "custom":
             if isinstance(data, TurnToolEvent):
-                yield data
+                if data.event != "started" or data.tool_call_id not in self._started:
+                    yield data
+            elif isinstance(data, Event):
+                yield TurnSubagentEvent(str(task_of(data)), unwrapped(data))
             elif isinstance(data, TurnTextEnd) and self._replying:
                 yield from self._reply_ends()
         elif part["type"] == "values":

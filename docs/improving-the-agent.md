@@ -11,7 +11,7 @@ to verify the change did anything, is most of the work.
 | What a session in one field works with | A [plugin](plugins.md): its hints, skills, packages and programs (`plugin.toml`) |
 | Domain knowledge for a kind of task | A skill (`plugins/bundled/*/skills/`, `skills/`) |
 | Behavior that must be guaranteed, not requested | A tool that does the right thing (`agent/tools.py` and the modules beside it) |
-| A separate context for a sub-task | A subagent (a `Plugin`'s `subagents`) |
+| A sub-task that needs instructions of its own | A [subagent](subagents.md) (a `Plugin`'s `subagents`) |
 | Facts about one user's setup or preferences | Workspace memory (the agent maintains it) |
 | A package's own ergonomics | Upstream change to the package |
 
@@ -42,11 +42,11 @@ text asking for discipline is the weakest version of every one of these.
 
 ## Subagents
 
-A `Plugin` made in Python can contribute subagents via `subagents`: each factory
-takes the session and returns a deepagents subagent spec. Use one when a
-sub-task benefits from its own context window and toolset (a long literature
-lookup, a parameter sweep with noisy output). None of the shipped plugins
-has one yet, but the seam exists.
+Every session has a general-purpose [subagent](subagents.md), so a sub-task that
+only needs a context window of its own (a long lookup, noisy output) needs
+nothing added. When the agent uses one is up to the `task` tool's description
+(`agent/subagents.py`). Add one with a `Plugin`'s `subagents` when the sub-task
+needs instructions or a toolset of its own.
 
 ## Memory
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from langchain.agents.middleware.types import (
@@ -25,12 +25,16 @@ from makker.trace.schema import (
     MESSAGE_ASSISTANT,
     MESSAGE_REASONING,
     MODEL_USAGE,
+    SUBAGENT,
+    TASK_TOOL,
     TOOL_CALL,
     TOOL_RESULT,
     compaction_payload,
+    subagent_payload,
     tool_call_payload,
     tool_result_payload,
 )
+from makker.trace.subagents import current_task, subagent_listener, tasks_under_way
 
 
 class TraceRecorder(AgentMiddleware):
@@ -119,30 +123,11 @@ class TraceRecorder(AgentMiddleware):
         messages = (
             state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
         )
-        if not messages:
-            return None
-        last = messages[-1]
-        if not isinstance(last, AIMessage):
-            return None
-        # ``content_blocks`` normalizes provider-specific shapes (e.g. OpenAI
-        # keeps reasoning summaries under a raw ``summary`` key that the
-        # projection helpers don't know about).
-        blocks = getattr(last, "content_blocks", None) or last.content
-        reasoning = reasoning_to_str(blocks)
-        if reasoning.strip():
-            self._trace.append(MESSAGE_REASONING, {"content": reasoning})
-        content = content_to_str(blocks)
-        if content.strip():
-            self._trace.append(MESSAGE_ASSISTANT, {"content": content})
-        usage = getattr(last, "usage_metadata", None)
-        if usage:
-            # Token accounting per model turn; cost and efficiency analyses
-            # read these events instead of re-deriving counts from text. The
-            # context view reads what the request held from ``context``.
-            payload = dict(usage)
-            if self._measured is not None:
+        for kind, payload in _reply_events(messages):
+            if kind == MODEL_USAGE and self._measured is not None:
+                # The context view reads what the request held from ``context``.
                 payload["context"] = scale_to_usage(self._measured, payload)
-            self._trace.append(MODEL_USAGE, payload)
+            self._trace.append(kind, payload)
         self._measured = None
         return None
 
@@ -152,39 +137,118 @@ class TraceRecorder(AgentMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         call = request.tool_call
-        self._trace.append(
+        again = call.get("name") == TASK_TOOL and call.get("id") in tasks_under_way(self._trace)
+        return await _record_call(request, handler, self._trace.append, again=again)
+
+
+class SubagentRecorder(AgentMiddleware):
+    """Append what a subagent says and does to the trace, each event with the
+    ``task`` call it works for, and tell the ``subagent_listener``.
+
+    One instance serves every run of its subagent, several at once, so it keeps
+    nothing of a run: the call is read from the run's config, where deepagents
+    puts it.
+    """
+
+    def __init__(self, trace: TraceLog) -> None:
+        super().__init__()
+        self._trace = trace
+
+    def _append(self, kind: str, payload: dict[str, Any]) -> None:
+        event = self._trace.append(
+            SUBAGENT, subagent_payload(task=current_task(), kind=kind, payload=payload)
+        )
+        if (tell := subagent_listener.get()) is not None:
+            tell(event)
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse:
+        # Not after the model, as the agent's: an approval pauses the subagent before
+        # that, and what it said is all there is to see of why it asks.
+        response = await handler(request)
+        for kind, payload in _reply_events(response.result):
+            self._append(kind, payload)
+        return response
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        return await _record_call(request, handler, self._append)
+
+
+def _reply_events(messages: Sequence[Any] | None) -> list[tuple[str, dict[str, Any]]]:
+    """The model reply ``messages`` end on, as trace events: reasoning, text, usage."""
+    last = messages[-1] if messages else None
+    if not isinstance(last, AIMessage):
+        return []
+    events: list[tuple[str, dict[str, Any]]] = []
+    # ``content_blocks`` normalizes provider-specific shapes (e.g. OpenAI
+    # keeps reasoning summaries under a raw ``summary`` key that the
+    # projection helpers don't know about).
+    blocks = getattr(last, "content_blocks", None) or last.content
+    reasoning = reasoning_to_str(blocks)
+    if reasoning.strip():
+        events.append((MESSAGE_REASONING, {"content": reasoning}))
+    content = content_to_str(blocks)
+    if content.strip():
+        events.append((MESSAGE_ASSISTANT, {"content": content}))
+    usage = getattr(last, "usage_metadata", None)
+    if usage:
+        # Token accounting per model turn; cost and efficiency analyses
+        # read these events instead of re-deriving counts from text.
+        events.append((MODEL_USAGE, dict(usage)))
+    return events
+
+
+async def _record_call(
+    request: ToolCallRequest,
+    handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    append: Callable[[str, dict[str, Any]], object],
+    *,
+    again: bool = False,
+) -> ToolMessage | Command[Any]:
+    """Run a tool call with the call and its result on the trace; ``again`` when
+    the call itself is there already."""
+    call = request.tool_call
+    if not again:
+        append(
             TOOL_CALL,
             tool_call_payload(id=call.get("id"), name=call.get("name"), args=call.get("args")),
         )
-        try:
-            result = await handler(request)
-        except GraphBubbleUp:
-            # Control-flow signals (approval interrupts, parent commands,
-            # graph-drain bubbles) must propagate untouched. (Cancellation and
-            # KeyboardInterrupt are BaseException, so `except Exception` below
-            # never catches them.)
-            raise
-        except Exception as exc:
-            # A tool raised instead of returning a result. Don't let one failed
-            # tool call abort the entire turn: hand the error back to the model
-            # as a tool result so it can recover (retry, pick another tool, fix
-            # its arguments).
-            result = _tool_error_result(call, exc)
+    try:
+        result = await handler(request)
+    except GraphBubbleUp:
+        # Control-flow signals (approval interrupts, parent commands,
+        # graph-drain bubbles) must propagate untouched. (Cancellation and
+        # KeyboardInterrupt are BaseException, so `except Exception` below
+        # never catches them.)
+        raise
+    except Exception as exc:
+        # A tool raised instead of returning a result. Don't let one failed
+        # tool call abort the entire turn: hand the error back to the model
+        # as a tool result so it can recover (retry, pick another tool, fix
+        # its arguments).
+        result = _tool_error_result(call, exc)
 
-        # Tools that update state (write_todos, the task subagent, read_file on
-        # media) return a Command whose update carries the call's ToolMessage.
-        message = result if isinstance(result, ToolMessage) else command_tool_message(result, call)
-        if message is not None:
-            self._trace.append(
-                TOOL_RESULT,
-                tool_result_payload(
-                    tool_call_id=message.tool_call_id,
-                    name=message.name or call.get("name"),
-                    content=content_to_str(message.content),
-                    status=message.status,
-                ),
-            )
-        return result
+    # Tools that update state (write_todos, the task subagent, read_file on
+    # media) return a Command whose update carries the call's ToolMessage.
+    message = result if isinstance(result, ToolMessage) else command_tool_message(result, call)
+    if message is not None:
+        append(
+            TOOL_RESULT,
+            tool_result_payload(
+                tool_call_id=message.tool_call_id,
+                name=message.name or call.get("name"),
+                content=content_to_str(message.content),
+                status=message.status,
+            ),
+        )
+    return result
 
 
 def _traced_cutoff(trace: TraceLog) -> int:

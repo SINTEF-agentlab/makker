@@ -29,8 +29,9 @@ def assemble_session_prompt(
     apart: Mapping[str, Path] | None = None,
     surface: str = "tui",
     jobs: bool = True,
+    subagent: bool = False,
 ) -> str:
-    """The session's system prompt.
+    """The session's system prompt, or with ``subagent`` its general-purpose subagent's.
 
     ``python`` and ``julia`` say which REPLs the session has, ``jobs`` whether
     it keeps jobs (``start_job``). ``package_sources`` is where each Julia
@@ -49,9 +50,12 @@ def assemble_session_prompt(
     ]
     if python:
         sections.append(_python())
-    sections.append(_what_the_user_sees(web, windows=web or open_windows))
-    if resumed and repls:
-        sections.append(_resume_note(repls))
+    if subagent:
+        sections.append(_as_a_subagent(repls))
+    else:
+        sections.append(_what_the_user_sees(web, windows=web or open_windows))
+        if resumed and repls:
+            sections.append(_resume_note(repls))
     sections += plugin_sections(
         plugins, julia=julia, package_sources=package_sources or {}, apart=apart or {}
     )
@@ -219,6 +223,27 @@ def _what_the_user_sees(web: bool, *, windows: bool) -> str:
             "picture here and offer a script they can run where a window can open."
         )
     return f"## What the user sees\n\n{text}"
+
+
+def _as_a_subagent(repls: Sequence[str]) -> str:
+    shared = f"the project folder and {_sessions(repls)}" if repls else "the project folder"
+    names = (
+        " Their code runs between your calls, and a variable or function of theirs replaces "
+        "yours of the same name without a word. So put a word for your task in every name "
+        "you define there: `data_north` and `fit_north`, not `data` and `fit`."
+        if repls
+        else ""
+    )
+    return (
+        "## Your part\n\nYou are a subagent: the main agent has handed you the task in the "
+        "message below. Do all of it yourself. Nobody answers questions while you work, so "
+        "make a sensible choice where something is open, and say which you made. Only your "
+        "last message reaches the main agent, so report there what it asked for: the "
+        "results with their units, the paths of files you wrote, and what failed or was "
+        "not checked."
+        f"\n\nYou share {shared} with the main agent and with subagents that may be at "
+        f"work now. Use what is there, and leave alone what you did not make.{names}"
+    )
 
 
 def _resume_note(repls: Sequence[str]) -> str:

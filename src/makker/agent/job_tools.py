@@ -21,6 +21,7 @@ from makker.jobs.manager import (
     tail,
 )
 from makker.jobs.runner import line_break_refusal
+from makker.trace.subagents import current_task
 
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
@@ -54,7 +55,13 @@ async def bounded(
     try:
         return await jobs.run_eval(tool, call, on_output=writer)
     except StillRunning as still:
+        _note_subagents(jobs, still.job.id)
         return still_running(still.job)
+
+
+def _note_subagents(jobs: Jobs, job_id: str) -> None:
+    if current_task() is not None:
+        jobs.from_subagents.append(job_id)
 
 
 # The tools whose calls run in Julia and can become jobs.
@@ -138,6 +145,7 @@ def make_job_tools(session) -> list[BaseTool]:
         if refusal := line_break_refusal(command):
             return f"ERROR: {refusal}"
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
+        _note_subagents(jobs, job.id)
         return f"Started {describe(job, workspace)}"
 
     @error_reply_tool

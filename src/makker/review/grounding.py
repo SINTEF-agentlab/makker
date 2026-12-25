@@ -22,7 +22,8 @@ from pathlib import PurePath
 
 from makker.review.findings import Finding
 from makker.trace import Event
-from makker.trace.schema import MESSAGE_USER, TOOL_CALL, TOOL_RESULT
+from makker.trace.schema import MESSAGE_USER, TASK_TOOL, TOOL_CALL, TOOL_RESULT
+from makker.trace.subagents import by_task, with_subagents
 
 # Fewer significant digits than this are too easily typed from the task itself or
 # rounded by hand (0.25, 1.5e-3, 300.0) to say anything.
@@ -89,8 +90,12 @@ def ungrounded_writes(events: Iterable[Event]) -> list[UngroundedWrite]:
     seen: list[float] = []  # sorted, once a write needs it
     new: list[float] = []
     flagged: list[UngroundedWrite] = []
-    for event in events:
+    events = list(events)
+    recorded = by_task(events)
+    for event in with_subagents(events):
         payload = event.payload
+        if payload.get("name") == TASK_TOOL and str(payload.get("tool_call_id")) in recorded:
+            continue  # a report is what a model wrote; what its tools showed is read here too
         if event.kind == TOOL_RESULT or event.kind == MESSAGE_USER:
             text = str(payload.get("content") or "")
             new += (float(n.replace("D", "e").replace("d", "e")) for n in _ANY_NUMBER.findall(text))

@@ -106,10 +106,9 @@ model (a `model` event). The window comes from:
 - Token usage per model turn is recorded in the trace (`model_usage` events), so
   the cost of a workflow is measurable, and an evaluation records it per sample.
 
-Subagents are the structural answer for context-heavy sub-tasks: a subagent runs
-in its own context window and returns a result, so the parent's context pays for
-the conclusion, not the exploration. A plugin made in Python can add them
-(`subagents`); none of the shipped plugins does.
+[Subagents](subagents.md) are the structural answer for context-heavy sub-tasks: a
+subagent runs in its own context window and returns a report, so the agent's
+context pays for the conclusion, not the exploration.
 
 ## Seeing it
 

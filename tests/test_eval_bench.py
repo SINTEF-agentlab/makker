@@ -21,6 +21,7 @@ from makker.eval.scorers import (
     avoided_tools,
     julia_code_matches,
     no_interpreters_via_execute,
+    tool_call_count,
     used_tools,
 )
 from makker.eval.solver import (
@@ -29,6 +30,7 @@ from makker.eval.solver import (
 )
 from makker.plugins import environments
 from makker.trace import TraceLog
+from makker.trace.schema import subagent_payload
 
 
 def _state(tmp_path: Path, events: list[tuple[str, dict]]) -> SimpleNamespace:
@@ -51,6 +53,15 @@ async def test_used_tools_requires_every_tool(tmp_path: Path) -> None:
     assert passed.value == "C"
     assert failed.value == "I"
     assert "read_file" in (failed.explanation or "")
+
+
+async def test_a_subagents_calls_count_as_the_agents(tmp_path: Path) -> None:
+    ran = {"name": "run_julia", "args": {"code": "simulate()"}}
+    inner = subagent_payload(task="t1", kind="tool_call", payload=ran)
+    state = _state(tmp_path, [("tool_call", {"name": "task", "args": {}}), ("subagent", inner)])
+    assert (await used_tools(["task", "run_julia"])(state, Target(""))).value == "C"
+    assert (await avoided_tools(["run_julia"])(state, Target(""))).value == "I"
+    assert (await tool_call_count()(state, Target(""))).value == 2
 
 
 async def test_avoided_tools_flags_forbidden_calls(tmp_path: Path) -> None:
@@ -397,6 +408,18 @@ async def test_no_repeated_identical_calls_spots_stuck_loops(tmp_path: Path) -> 
         ],
     )
     assert (await no_repeated_identical_calls()(waited_then_retry, Target(""))).value == "C"
+
+    # Two subagents that fail alike have each tried once; one that does it again has not.
+    def did(task: str, step: tuple[str, dict]) -> tuple[str, dict]:
+        return "subagent", {"task": task, "kind": step[0], "payload": step[1]}
+
+    look = ("tool_call", {"id": "ls:0", "name": "ls", "args": {"path": "missing"}})
+    nothing = ("tool_result", {"tool_call_id": "ls:0", "name": "ls", "content": "ERROR: x"})
+    once_each = [did(task, step) for task in ("t1", "t2") for step in (look, nothing)]
+    alike = _state(tmp_path / "e", once_each)
+    assert (await no_repeated_identical_calls()(alike, Target(""))).value == "C"
+    stuck = _state(tmp_path / "f", [*once_each, did("t1", look)])
+    assert (await no_repeated_identical_calls()(stuck, Target(""))).value == "I"
 
 
 async def test_a_plot_task_that_names_no_tool_accepts_either_repl_and_a_saved_file(

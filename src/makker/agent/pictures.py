@@ -23,6 +23,7 @@ from makker.paths import resolve_agent_path, workspace_root
 from makker.session import Session
 from makker.trace import TraceLog
 from makker.trace.schema import ARTIFACT, artifact_payload
+from makker.trace.subagents import current_task
 from makker.transcript.embed import resolve_artifact_file
 
 # The longest side of a picture the model is sent. Larger costs tokens and
@@ -99,6 +100,7 @@ def save_picture(
             mime=mime,
             caption=caption,
             tool_call_id=tool_call_id,
+            task=current_task(),
             format=suffix,
             kind="step",
             size_px=_size(data),
@@ -229,6 +231,7 @@ def record_shown(
             mime=mime,
             caption=caption,
             tool_call_id=tool_call_id,
+            task=current_task(),
             format=suffix[1:],
             # A page is pinned beside the conversation; the rest shows in it.
             kind=kind or ("page" if suffix in PAGES else "snapshot"),

@@ -319,6 +319,9 @@ class Jobs:
         # on disk (`reported` in its folder), where the session finds it when
         # it is resumed.
         self._reported: set[str] = set()
+        # What subagents started, until the agent, which only gets their reports, has
+        # been told of what still runs.
+        self.from_subagents: list[str] = []
         self._closed = False
         self._ticker: asyncio.Task[None] | None = None
         # Told when a command of this session starts ("started") and when it is
@@ -580,8 +583,15 @@ class Jobs:
         return ended
 
     def news_note(self) -> str | None:
-        """What to tell the agent about jobs that ended while it was not looking:
-        commands, and REPL calls whose result is not collected yet."""
+        """What to tell the agent about jobs that ended while it was not looking,
+        commands and REPL calls whose result is not collected yet, and about those a
+        subagent left running."""
+        started, self.from_subagents = self.from_subagents, []
+        going = [
+            describe(job, self.workspace)
+            for job_id in started
+            if (job := self.get(job_id)) is not None and job.running
+        ]
         lines = [describe(job, self.workspace) for job in self.news()]
         for job in self._evals.values():
             if job.task.done() and job.id not in self._reported:
@@ -589,9 +599,16 @@ class Jobs:
                 lines.append(
                     f"{job.id}  {job.as_job().state}  {job.title}: `wait_job` gives its result"
                 )
-        if not lines:
-            return None
-        return "[harness] Jobs that ended since they were last reported:\n" + "\n".join(lines)
+        notes = []
+        if going:
+            notes += [
+                "[harness] A subagent started these jobs, and they still run. Use "
+                "`wait_job` for their results instead of starting the work again:",
+                *going,
+            ]
+        if lines:
+            notes += ["[harness] Jobs that ended since they were last reported:", *lines]
+        return "\n".join(notes) or None
 
     def seen(self, job: Job) -> None:
         """The agent has been told how ``job`` ended; ``news`` leaves it out."""

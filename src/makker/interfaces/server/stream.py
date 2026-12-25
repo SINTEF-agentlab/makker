@@ -96,7 +96,9 @@ def _measuring_note(model_id: str) -> str:
     return f"Measuring what context size {name} can run with on this machine…"
 
 
-_TURN_CONTENT = frozenset({"text", "reasoning", "tool", "viz", "artifact", "ui", "user"})
+_TURN_CONTENT = frozenset(
+    {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user"}
+)
 
 # What a command answers that a snapshot does not show anyway.
 _ANSWERS = frozenset({"notice", "error", "credential_required"})
@@ -899,6 +901,8 @@ class _SessionStream:
             # A live step is timed by the page as it arrives; one the page reads
             # later has to say when it happened.
             entry.setdefault("at", time.time() * 1000)
+        elif kind == "subagent" and message["message"].get("type") == "tool":
+            entry["message"] = {"at": time.time() * 1000, **message["message"]}
         log.append(entry)
 
     async def _send_interrupt(self, interrupt: Any) -> None:
@@ -1088,9 +1092,11 @@ class _SessionStream:
                 # live stream; stop any pending flush and drop the per-call buffers.
                 self._end_tool_stream(cid)
         await self._send(wire)
-        # A tool just finished: surface any artifacts/ui it produced right away, so a
-        # plot or report appears inline as it happens instead of all at turn end.
-        if wire.get("type") == "tool" and wire.get("event") in ("finished", "error"):
+        # A tool just finished, the agent's or a subagent's: surface any artifacts/ui it
+        # produced right away, so a plot or report appears inline as it happens instead
+        # of all at turn end.
+        done = wire["message"] if wire.get("type") == "subagent" else wire
+        if done.get("type") == "tool" and done.get("event") in ("finished", "error"):
             await self._flush_side_outputs()
 
     async def _on_tool_delta(self, cid: str, wire: dict[str, Any]) -> None:
