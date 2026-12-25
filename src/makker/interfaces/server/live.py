@@ -353,7 +353,8 @@ async def live_plot_proxy(
 
     hop_by_hop = {"host", "content-length", "connection"}
     headers = [(k, v) for k, v in request.headers.items() if k.lower() not in hop_by_hop]
-    async with httpx.AsyncClient() as client:
+    # The plot server is on this computer: no proxy from the environment, here or below.
+    async with httpx.AsyncClient(trust_env=False) as client:
         try:
             upstream = await client.request(
                 request.method,
@@ -427,6 +428,7 @@ async def live_plot_ws_proxy(
             upstream_url,
             max_size=None,
             ping_interval=None,
+            proxy=None,
             open_timeout=_LIVE_WS_OPEN_TIMEOUT,
         ) as upstream:
             await websocket.accept(subprotocol=websocket.headers.get("sec-websocket-protocol"))

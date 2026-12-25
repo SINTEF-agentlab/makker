@@ -12,6 +12,7 @@ import contextlib
 import json
 import re
 import socket
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -3315,6 +3316,35 @@ def test_live_plot_get_waits_out_a_busy_julia(
     assert captured and isinstance(captured[0], httpx.Timeout)
     assert (captured[0].read or 0) >= 300, "a busy Julia must queue, not 502"
     assert (captured[0].connect or 0) <= 10, "a dead port must still fail fast"
+
+
+def test_live_plots_do_not_go_through_the_users_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plot server is on this computer, where a company's or cluster's proxy cannot go."""
+    from websockets.sync.server import serve
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+        monkeypatch.setenv(name.lower(), "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    def page(connection: Any, request: Any) -> Any:
+        return None if "Upgrade" in request.headers else connection.respond(200, "a figure")
+
+    plots = serve(lambda ws: ws.send("a frame"), "127.0.0.1", 0, process_request=page)
+    threading.Thread(target=plots.serve_forever, daemon=True).start()
+    try:
+        manager = _manager(echo_agent, tmp_path)
+        with TestClient(create_app(manager)) as client:
+            sid = client.post("/sessions", json={}).json()["session_id"]
+            manager.get(sid).session.web_plot_port = plots.socket.getsockname()[1]
+            assert client.get(f"/live/{sid}/viz/plot").text == "a figure"
+            with client.websocket_connect(f"/live/{sid}/viz/plot") as ws:
+                assert ws.receive_text() == "a frame"
+    finally:
+        plots.shutdown()
 
 
 async def test_a_turn_that_breaks_after_the_agent_still_ends(tmp_path: Path) -> None:
