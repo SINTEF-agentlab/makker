@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import socket
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -2734,6 +2736,40 @@ def test_history_caps_by_last_use_not_creation(tmp_path: Path) -> None:
     assert ids[0] == "2026-06-22-0100-cccc"  # oldest id, used most recently → top
     assert "2026-06-22-2300-aaaa" not in ids  # newest id, used first → cut by the limit
     assert len(ids) == 2
+
+
+def test_history_opens_only_the_traces_it_shows_and_only_when_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.session import sessions_root
+    from makker.trace import TraceLog
+
+    root = sessions_root()
+    for day in range(1, 6):
+        d = root / f"2026-06-0{day}-1200-aaaa"
+        d.mkdir(parents=True)
+        at = datetime(2026, 6, day, 12, tzinfo=UTC)
+        with TraceLog(d / "trace.sqlite") as log:
+            log.append("message_user", {"content": f"day {day}"}, at=at)
+        os.utime(d / "trace.sqlite", (at.timestamp() + 1,) * 2)
+    opened: list[str] = []
+    real = TraceLog.open_readonly
+    monkeypatch.setattr(
+        TraceLog, "open_readonly", lambda path: opened.append(path.parent.name[8:10]) or real(path)
+    )
+
+    with _client(echo_agent, tmp_path) as client:
+
+        def titles() -> list[str]:
+            opened.clear()
+            sessions = client.get("/sessions/history?limit=2").json()["sessions"]
+            return [s["title"] for s in sessions]
+
+        assert titles() == ["day 5", "day 4"] and opened == ["05", "04"]
+        assert titles() == ["day 5", "day 4"] and opened == []
+        with TraceLog(root / "2026-06-01-1200-aaaa" / "trace.sqlite") as log:
+            log.append("message_assistant", {"content": "used again"})
+        assert titles() == ["day 1", "day 5"] and opened == ["01"]
 
 
 def test_delete_refuses_a_session_open_in_a_connection(tmp_path: Path) -> None:

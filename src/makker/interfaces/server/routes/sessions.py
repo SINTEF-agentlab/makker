@@ -5,6 +5,7 @@ sessions on disk, and a session's recorded conversation.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -195,16 +196,23 @@ def session_history(
     else, and one browser client is the normal case anyway.
     """
     from makker.paths import workspace_state_dir
-    from makker.session import derive_session_title, list_sessions
+    from makker.session import derive_session_title, last_write, session_info, sessions_root
 
     folder = request_folder(workspace)
     live_ids = set(manager.list_ids())
+    limit = max(0, limit)
 
-    # Consider every session, then sort by last activity and cap last — slicing
-    # before the sort would order by creation and cut an old-but-recently-used
-    # session even though it belongs near the top.
+    root = sessions_root(workspace_state_dir(folder))
+    written = {d: at for d in root.iterdir() if (at := last_write(d))} if root.is_dir() else {}
     sessions: list[dict[str, Any]] = []
-    for info in list_sessions(workspace_state_dir(folder)):
+    for state_dir in sorted(written, key=written.__getitem__, reverse=True):
+        # A chat was last used no later than its trace was last written. Once
+        # ``limit`` chats were used after that, neither this one nor any older
+        # one is among the newest, and their traces are left unopened.
+        at = datetime.fromtimestamp(written[state_dir], UTC).isoformat()
+        if sum(s["last_active"] >= at for s in sessions) >= limit:
+            break
+        info = session_info(state_dir)
         plugins, first_prompt, last_active = _session_overview(info.state_dir)
         title = info.title or (derive_session_title(first_prompt) if first_prompt else None)
         if not title:
@@ -225,7 +233,7 @@ def session_history(
             }
         )
     sessions.sort(key=lambda s: s["last_active"], reverse=True)
-    return {"sessions": sessions[: max(0, limit)]}
+    return {"sessions": sessions[:limit]}
 
 
 @router.get("/sessions/{session_id}/messages")

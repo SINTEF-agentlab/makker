@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from makker.agent.summarization import COMPACTION_NOTE
 from makker.interfaces.server import protocol
 from makker.interfaces.server.urls import public_url
+from makker.session import last_write
 from makker.trace import schema
 from makker.trace.subagents import task_of, unwrapped
 
@@ -201,26 +203,34 @@ def _session_overview(state_dir: Path) -> tuple[list[str], str | None, str | Non
     last-activity time.
 
     Used to label the history list, give an untitled session a fallback title, and
-    order the list by when each was last used. Three indexed point-queries, so it
-    stays cheap even on a long trace. Returns ``([], None, None)`` on a
+    order the list by when each was last used. Read once for each time the trace was
+    written: opening it costs milliseconds, and the page asks for the whole list every
+    few seconds while another chat works. Returns ``([], None, None)`` on a
     missing/unreadable trace.
     """
-    from makker.trace import TraceLog
-
     try:
-        with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
-            start = log.first_payload(schema.SESSION_START) or {}
-            user = log.first_payload(schema.MESSAGE_USER) or {}
-            plugins = schema.plugins_at_start(start)
-            content = user.get("content")
-            first_prompt = content if isinstance(content, str) else None
-            # What was last *said*, not the last event of any kind: resuming a
-            # session writes lifecycle events, and counting those sent a chat to
-            # the top of the list just for being opened.
-            last = log.last_timestamp_of(_ACTIVITY_KINDS) or log.last_timestamp()
-            return plugins, first_prompt, last
+        return _read_overview(state_dir, last_write(state_dir))
     except Exception:
         return [], None, None
+
+
+@lru_cache(maxsize=512)
+def _read_overview(
+    state_dir: Path, _written: float | None
+) -> tuple[list[str], str | None, str | None]:
+    from makker.trace import TraceLog
+
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
+        start = log.first_payload(schema.SESSION_START) or {}
+        user = log.first_payload(schema.MESSAGE_USER) or {}
+        plugins = schema.plugins_at_start(start)
+        content = user.get("content")
+        first_prompt = content if isinstance(content, str) else None
+        # What was last *said*, not the last event of any kind: resuming a
+        # session writes lifecycle events, and counting those sent a chat to
+        # the top of the list just for being opened.
+        last = log.last_timestamp_of(_ACTIVITY_KINDS) or log.last_timestamp()
+        return plugins, first_prompt, last
 
 
 # A session id is server-generated and shaped like ``2026-06-21-2315-3f2a`` (plus
