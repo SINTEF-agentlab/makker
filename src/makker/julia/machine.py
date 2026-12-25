@@ -12,6 +12,8 @@ import contextlib
 import os
 from pathlib import Path
 
+import psutil
+
 # Linux's control groups: the ones this process is in, and where their limits are.
 _OWN_GROUPS = Path("/proc/self/cgroup")
 _GROUPS = Path("/sys/fs/cgroup")
@@ -69,48 +71,6 @@ def _group_limits(controller: str, *files: str) -> list[str]:
 
 
 def _installed_memory() -> int | None:
-    """Physical RAM, or ``None`` where it cannot be read.
-
-    Read from the OS rather than through ``psutil``, which only arrives with the
-    ``eval`` extra and so is absent from an ordinary install -- exactly the
-    installs this has to work on. ``sysconf`` covers Linux and macOS;
-    ``GlobalMemoryStatusEx`` covers Windows, which is where the ceiling matters
-    most, since it is the platform whose out-of-memory death carries no message.
-    """
-
-    if os.name == "nt":
-        return _windows_installed_memory()
-    try:
-        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def _windows_installed_memory() -> int | None:
-    """``ullTotalPhys`` from ``GlobalMemoryStatusEx``, or ``None`` if the call fails."""
-
-    import ctypes
-
-    class _MemoryStatusEx(ctypes.Structure):
-        # The layout the API expects; only ullTotalPhys is read, but the struct
-        # has to be declared whole or dwLength is wrong and the call refuses.
-        _fields_ = [
-            ("dwLength", ctypes.c_ulong),
-            ("dwMemoryLoad", ctypes.c_ulong),
-            ("ullTotalPhys", ctypes.c_ulonglong),
-            ("ullAvailPhys", ctypes.c_ulonglong),
-            ("ullTotalPageFile", ctypes.c_ulonglong),
-            ("ullAvailPageFile", ctypes.c_ulonglong),
-            ("ullTotalVirtual", ctypes.c_ulonglong),
-            ("ullAvailVirtual", ctypes.c_ulonglong),
-            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-        ]
-
-    try:
-        status = _MemoryStatusEx()
-        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
-            return None
-        return int(status.ullTotalPhys) or None
-    except Exception:
-        return None
+    with contextlib.suppress(Exception):  # costs the ceiling, never the build
+        return psutil.virtual_memory().total
+    return None

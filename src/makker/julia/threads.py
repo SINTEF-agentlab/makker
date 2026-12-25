@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import os
 
+import psutil
+
 from makker.julia import machine
 
 # Operator/user override (the ``--threads`` CLI flag takes precedence over it).
@@ -91,22 +93,10 @@ def default_threads() -> int:
 
 
 def _physical_cores() -> int:
-    """Best-effort physical core count, of those Makker may use.
-
-    ``psutil`` reports it directly across platforms; without it we can only see
-    logical CPUs, so we assume 2-way SMT and halve — a safe under-estimate that
-    still leaves headroom. ``--threads``/env override either way.
-    """
-
-    try:
-        import psutil
-
-        physical = psutil.cpu_count(logical=False)
-        if physical:
-            return min(int(physical), machine.cpus())
-    except Exception:
-        pass
-    return max(1, machine.cpus() // 2)
+    """The physical cores, of those Makker may use. Where the system does not say,
+    half the logical ones, as on a machine with two threads a core."""
+    cpus = machine.cpus()
+    return min(psutil.cpu_count(logical=False) or max(1, cpus // 2), cpus)
 
 
 # What a subagent's Julia gets of the machine. The session's own takes nearly all

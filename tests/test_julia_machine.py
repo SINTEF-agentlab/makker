@@ -61,34 +61,12 @@ def test_the_limits_of_a_container_and_of_the_groups_around_it(node: Path) -> No
     assert (machine.cpus(), machine.memory()) == (64, 6 * GIB)
 
 
-def test_the_real_machine_reports_a_plausible_amount_of_memory() -> None:
-    """The reading is the whole feature: an install where it silently returns
-    ``None`` gets Julia's core-based default and none of this applies. It is read
-    from the OS rather than psutil for exactly that reason -- psutil arrives only
-    with the ``eval`` extra, so on an ordinary install it is not there."""
+def test_the_real_machine_reports_a_plausible_amount_of_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     total = machine._installed_memory()
+    assert total is not None and total > GIB
 
-    assert total is not None, "no memory reading on this platform; the ceiling is a no-op"
-    assert total > 2**30  # any machine that can build an image has over a GiB
-
-
-@pytest.mark.skipif(not hasattr(os, "sysconf"), reason="POSIX sysconf")
-def test_a_reading_that_fails_is_reported_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A platform we cannot read must cost the ceiling, never the build."""
-
-    def _refuse(_name: str) -> int:
-        raise OSError("no such configuration parameter")
-
-    monkeypatch.setattr(machine.os, "sysconf", _refuse)
-    monkeypatch.setattr(machine.os, "name", "posix")
-
+    # A machine that cannot be read must cost the ceiling, never the build.
+    monkeypatch.delattr(machine.psutil, "virtual_memory")
     assert machine._installed_memory() is None
-
-
-def test_windows_is_read_through_its_own_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The branch is not an optimisation: ``os.sysconf`` does not exist on Windows,
-    so reaching it there would be an ``AttributeError`` rather than a fallback."""
-    monkeypatch.setattr(machine.os, "name", "nt")
-    monkeypatch.setattr(machine, "_windows_installed_memory", lambda: 7 * 2**30)
-
-    assert machine._installed_memory() == 7 * 2**30
