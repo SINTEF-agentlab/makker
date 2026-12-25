@@ -1,6 +1,6 @@
 # Ensemble helpers for Makker: warm Distributed workers + pmap, for the
 # parallel runs an uncertainty quantification or parameter sweep needs. Loaded into
-# the session on demand (like julia_plot.jl), so it adds no environment dependency.
+# the session on demand (like plots.jl), so it adds no environment dependency.
 #
 # Design: the agent's eval runs in the *master* process, so `addprocs` + `pmap`
 # here are the standard Julia pattern — the master has every package loaded, so the

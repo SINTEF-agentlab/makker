@@ -59,7 +59,7 @@ function _warm_solve()
     return model, result
 end
 
-# The plotters behind julia_plot, on the types `_warm_solve` produces. They need a
+# The plotters behind plot_julia, on the types `_warm_solve` produces. They need a
 # GL context, so they are baked separately from the solve; a context-less precompile
 # (headless, no xvfb) skips them but still bakes _warm_solve.
 #

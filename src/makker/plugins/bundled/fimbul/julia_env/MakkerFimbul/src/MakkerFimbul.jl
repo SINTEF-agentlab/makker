@@ -25,7 +25,7 @@ function _warm_solve()
     return case, result
 end
 
-# The plotters behind julia_plot (shared with JutulDarcy). They need a GL context, so
+# The plotters behind plot_julia (shared with JutulDarcy). They need a GL context, so
 # they are baked separately from the solve; a context-less precompile (headless, no
 # xvfb) skips them but still bakes _warm_solve.
 #

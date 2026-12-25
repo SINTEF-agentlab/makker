@@ -299,14 +299,14 @@ function capture(
 )
     fig = _as_figure(value, prev_figure)
     fig === nothing && error(
-        "julia_plot: the code did not produce a Makie figure. Return a Figure, or " *
+        "plot_julia: the code did not produce a Makie figure. Return a Figure, or " *
         "call a native plotter that builds one (it may also call display()). If you " *
         "called a plotter and the output above shows a 'No plottable …' notice, it " *
         "drew nothing for this model; use a plotter that fits, or build the figure " *
         "inline with Figure()/Axis().",
     )
     is_empty_figure(fig) &&
-        error("julia_plot: the Figure is empty (no axes or scene); nothing was drawn.")
+        error("plot_julia: the Figure is empty (no axes or scene); nothing was drawn.")
     if open_window
         try  # best-effort live window; a failed display must not abort the save
             _show_window(fig, String(window_key))
