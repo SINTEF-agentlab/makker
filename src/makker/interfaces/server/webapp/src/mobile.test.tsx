@@ -270,7 +270,7 @@ it("a plot is shaped for the whole window, which the canvas covers", () => {
 
 it("a plot drawn again says so in the panel, and a failure is read in the chat", () => {
   const { store, controller } = renderWithStore(<Canvas />);
-  const regenerate = vi.spyOn(controller, "regenerate").mockImplementation(() => {
+  const regenerate = vi.spyOn(controller.plots, "regenerate").mockImplementation(() => {
     store.getState().beginWorking();
     return true;
   });

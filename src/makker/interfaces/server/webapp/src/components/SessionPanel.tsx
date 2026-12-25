@@ -70,7 +70,7 @@ export function PanelToggle() {
       title={(open ? "Hide the overview" : "Show the overview") + what}
       aria-label="Overview"
       aria-pressed={open}
-      onClick={() => controller.setPanel(!open)}
+      onClick={() => controller.overview.setPanel(!open)}
     >
       <SessionIcon />
       {going && !open ? <span className="count">{going}</span> : null}
@@ -254,7 +254,7 @@ function PluginsRow() {
           .map((line) => line.replaceAll("`", ""))
           .join("\n") || undefined
       }
-      onClick={() => controller.openPlugins()}
+      onClick={() => controller.setup.openPlugins()}
     />
   );
 }
@@ -301,7 +301,7 @@ function ReplRows() {
     jobs?.find((job) => job.kind === "eval" && job.state === "running" && REPL_OF.get(job.title) === name);
   useEffect(() => {
     if (!waiting) return;
-    const timer = window.setInterval(() => void controller.refreshPlugins(), STARTING_POLL_MS);
+    const timer = window.setInterval(() => void controller.setup.refreshPlugins(), STARTING_POLL_MS);
     return () => window.clearInterval(timer);
   }, [waiting, controller]);
   if (!repls?.length) return null;
@@ -369,7 +369,7 @@ function McpRow() {
       }
       warn={states.some(([, , warn]) => warn)}
       title={states.map(([name, word]) => (word ? `${name}: ${word}` : name)).join("\n") || undefined}
-      onClick={() => controller.openMcp()}
+      onClick={() => controller.setup.openMcp()}
     />
   );
 }
@@ -447,7 +447,7 @@ function LegendLine({
   const [open, setOpen] = useState(false);
   const results = part.key === "tool_results" && largest.length > 0;
   const go =
-    part.key === "memory" ? () => controller.memory() : part.key === "skills" ? () => controller.openSkills() : null;
+    part.key === "memory" ? () => controller.memory() : part.key === "skills" ? () => controller.setup.openSkills() : null;
   const label = <span className="panel-name">{part.label}</span>;
   return (
     <li>
@@ -551,7 +551,7 @@ function JobsPart() {
           job={job}
           open={opened === job.id}
           onOpen={() => setOpened(opened === job.id ? null : job.id)}
-          onStop={async () => setError(await controller.stopJob(job.id))}
+          onStop={async () => setError(await controller.overview.stopJob(job.id))}
         />
       ))}
       <More hidden={listing.jobs.length - shown.length} onClick={() => setAll(true)} />
@@ -832,7 +832,7 @@ function SkillsPart() {
           onClick={() => openFile(fileAddress(sessionId, skill.path), skill.name)}
         />
       ))}
-      <button className="panel-more" onClick={() => controller.openSkills()}>
+      <button className="panel-more" onClick={() => controller.setup.openSkills()}>
         {used.length ? "" : "None yet · "}
         {available} available
       </button>

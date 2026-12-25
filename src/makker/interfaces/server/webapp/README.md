@@ -38,6 +38,9 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
 - `src/transport.ts` — the WebSocket client; coalesces streaming deltas per frame.
 - `src/controller.ts` — imperative glue (REST + transport + store); the commands
   components call (send, resume, slash commands, upload, …).
+  Its parts: `src/setup.ts` (plugins, MCP servers, skills), `src/plots.ts` (popout,
+  regenerate, refit), `src/overview.ts` (the overview and the jobs in it) and
+  `src/updates.ts`. `src/slash.ts` has the slash commands.
 - `src/api.ts` — typed REST calls.
 - `src/draft.ts` — the unsent message: its text, the long pastes kept beside it, and
   the copy that survives a reload.

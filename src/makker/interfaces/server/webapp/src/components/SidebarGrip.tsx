@@ -32,7 +32,7 @@ export function SidebarGrip() {
     setWidth(next);
     writeStored("local", SIDEBAR_W_KEY, next === SIDEBAR_W.initial ? null : String(next));
     // The conversation and the canvas share what the sidebar leaves.
-    controller.sendCanvasHint();
+    controller.plots.sendCanvasHint();
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {

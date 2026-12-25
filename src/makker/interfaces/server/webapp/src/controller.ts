@@ -2,6 +2,9 @@
 // and the WebSocket transport. Components call these high-level commands; the
 // controller decides what to send, what to fetch, and how to update the store.
 // Kept out of React so the flow is one readable unit (and the store stays pure).
+// This file has the conversation: its session and connection, the model it runs on,
+// and the chat list. What stands beside it is in parts of its own (`plots`, `setup`,
+// `overview`, `updates`).
 
 import type { StoreApi } from "zustand/vanilla";
 
@@ -13,24 +16,21 @@ import {
   type ModelSettings,
   type ModelSettingsPatch,
   type Changes,
-  type PluginsListing,
   type ProjectSettings,
   type Setting,
   type SettingsListing,
-  type SkillInfo,
-  type SkillsListing,
-  type McpListing,
-  type SysimageChoice,
-  type UpdateStatus,
   type UserSettings,
 } from "./api";
 import { framePool } from "./canvas/framePool";
-import { stageSize } from "./canvas/stageSize";
 import { copyText } from "./clipboard";
 import { draftOf, messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
-import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
+import { Overview } from "./overview";
+import { Plots } from "./plots";
 import { type ClientMessage, HISTORY_CHANGED, type ServerMessage } from "./protocol";
+import { credentialRequiredOf, failureMessage, sleep } from "./requests";
+import { Setup, type Refusal } from "./setup";
+import { SLASH_COMMANDS, callableSkills, isCommand } from "./slash";
 import { readStored, writeStored } from "./storage";
 import {
   chatStarted,
@@ -40,73 +40,7 @@ import {
   type SettingsView,
 } from "./store";
 import { Transport } from "./transport";
-
-/** Why a plugin change was refused; `ask` is what to ask the agent, when it can
- *  do what the user was refused. */
-export interface Refusal {
-  text: string;
-  ask?: string;
-  /** The folder named is not there, and can be made. */
-  missing?: boolean;
-}
-
-export interface SlashCommand {
-  name: string;
-  hint?: string;
-  desc: string;
-}
-
-export const SLASH_COMMANDS: SlashCommand[] = [
-  { name: "/help", desc: "show available commands" },
-  { name: "/clear", desc: "clear the visible conversation" },
-  { name: "/new", desc: "start a new chat" },
-  { name: "/copy", desc: "copy the last assistant message" },
-  { name: "/context", desc: "show what fills the context and how close compaction is" },
-  { name: "/model", hint: "[provider:model]", desc: "switch the model (keeps the session)" },
-  { name: "/approval-mode", hint: "[ask|workspace|auto]", desc: "set the approval policy" },
-  { name: "/transcript", hint: "[md]", desc: "download the conversation to share" },
-  { name: "/memory", desc: "view the workspace memory" },
-  { name: "/skills", desc: "add skills, or turn them on and off" },
-  { name: "/plugins", desc: "choose what this session works with" },
-  { name: "/mcp", desc: "add MCP servers, or turn them on and off" },
-  { name: "/compact", desc: "summarize older turns to free context" },
-  { name: "/add-dir", hint: "<path>", desc: "give the agent another folder" },
-  { name: "/settings", desc: "change Makker's settings" },
-];
-
-/** The skills a message can call up with `/name`: those that load, are on, and
- *  are the one in use for their name. A command of the same name wins. */
-export function callableSkills(listing: SkillsListing | null): SkillInfo[] {
-  if (!listing) return [];
-  // This folder's and the user's own first, as the Skills dialog lists them.
-  const rank = new Map(listing.folders.map((f, i) => [f.label, -i]));
-  return listing.skills
-    .filter(
-      (s) =>
-        !s.error &&
-        s.enabled &&
-        !s.replaced_by &&
-        !SLASH_COMMANDS.some((c) => c.name === `/${s.name}`),
-    )
-    .sort((a, b) => (rank.get(a.source) ?? 0) - (rank.get(b.source) ?? 0));
-}
-
-/** The leading `/name` words of `text` that call up one of `skills`. */
-export function skillCalls(text: string, skills: SkillInfo[]): string[] {
-  const names = new Set(skills.map((s) => s.name));
-  const calls: string[] = [];
-  for (const word of text.trim().split(/\s+/)) {
-    if (!word.startsWith("/") || !names.has(word.slice(1))) break;
-    calls.push(word.slice(1));
-  }
-  return calls;
-}
-
-/** Whether typed text is a command: one plain word after the slash, naming no
- *  skill. A message may well start with a path. */
-export function isCommand(text: string, skills: SkillInfo[]): boolean {
-  return /^\s*\/[\w-]*(\s|$)/.test(text) && !skillCalls(text, skills).length;
-}
+import { Updates } from "./updates";
 
 const APPROVAL_MODES = ["ask", "workspace", "auto"];
 
@@ -114,31 +48,16 @@ const RESTARTED_NOTE =
   "Resumed this session. The chat is restored, but variables and loaded packages " +
   "from earlier turns are gone. Files and artifacts are intact.";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Status readings in a row an update may leave unanswered before the page takes
-// it as restarting.
-const UPDATE_UNANSWERED = 5;
-
-// After this long, a plugin change says what it waits for.
-const SLOW_CHANGE_MS = 5000;
-// How often a plugin change the page has no request for is read again.
-const PLUGINS_POLL_MS = 3000;
-
 // A call that may start a REPL or install a package a plugin needs.
 const SETUP_CALL = /^((run|reset)_(julia|python)|plot_julia|recapture_(julia_)?plot|execute)$/;
 
 // How often the chat list is read again while a chat the page has left works.
 const OTHERS_POLL_MS = 4000;
 
-// Remembers across the reload into an updated server that the page asked for it.
-const UPDATED_KEY = "ja_updated";
 // The project used last, which a server started outside a project opens.
 const PROJECT_KEY = "makker.project";
 // "off" when a finished chat is not to be notified of.
 const NOTIFY_KEY = "makker.notify";
-// Whether the session panel is shown: "open" or "closed".
-const PANEL_KEY = "makker.panel";
 // What this tab had open (`TabPlace`), so a reload of it comes back to that chat.
 const TAB_KEY = "makker.tab";
 
@@ -156,30 +75,6 @@ function readTab(): TabPlace | null {
   } catch {
     return null;
   }
-}
-
-/** The credential prompt carried by a `credential_required` API error, or null. */
-function credentialRequiredOf(e: unknown): CredentialPrompt | null {
-  if (!(e instanceof ApiError) || !e.detail || typeof e.detail !== "object") return null;
-  const d = e.detail as Record<string, unknown>;
-  if (d.error !== "credential_required") return null;
-  return {
-    provider: String(d.provider ?? ""),
-    label: String(d.label ?? ""),
-    env_var: String(d.env_var ?? ""),
-  };
-}
-
-/** A useful server-provided refusal when one exists, with a stable fallback for
- * transport errors and non-string structured responses. */
-function failureMessage(e: unknown, fallback: string): string {
-  // The server words a refusal to follow on from "could not": shown on its own, a
-  // sentence. A structured refusal carries its sentence as `message`.
-  const detail = e instanceof ApiError ? e.detail : null;
-  const said = typeof detail === "string" ? detail : (detail as { message?: unknown } | null)?.message;
-  if (typeof said === "string" && said.trim()) return capitalize(said);
-  if (e instanceof Error && e.message.trim()) return e.message;
-  return fallback;
 }
 
 /** Settings with changes in them, as the page shows them until the server answers. */
@@ -201,18 +96,6 @@ function download(href: string, name = ""): void {
   a.remove();
 }
 
-/** Fill the synchronous placeholder shown while a live plot is replayed.
- *
- * Plot titles can originate in model-produced artifact metadata. Keep them in
- * DOM text properties rather than interpolating them into HTML, so a title is
- * always a title and can never become markup in the app's origin. */
-export function preparePopoutDocument(doc: Document, title: string): void {
-  doc.title = title;
-  doc.body.style.cssText =
-    "margin:0;display:grid;place-items:center;height:100vh;font:14px system-ui;color:#556";
-  doc.body.textContent = "Preparing an independent view…";
-}
-
 type Prompt = Extract<ClientMessage, { type: "prompt" }> & { id: string };
 type Command = Extract<ClientMessage, { type: "command" }>["command"];
 /** A command that waits for a connection, under its id in the queue. */
@@ -220,6 +103,10 @@ type HeldCommand = { id: string; run: () => void };
 
 export class Controller {
   readonly transport: Transport;
+  readonly plots: Plots;
+  readonly setup: Setup;
+  readonly overview: Overview;
+  readonly updates: Updates;
   private notifyAsked = false;
   private promptHistory: Draft[] = [];
   private historyPos = -1;
@@ -262,9 +149,6 @@ export class Controller {
   // a reload: a prompt sent meanwhile waits for it rather than start another
   // (`deliver`).
   private arriving = false;
-  // True from starting an update until it ends or the page reloads into the new
-  // server. The server closes every session for it, so nothing reconnects meanwhile.
-  private updating = false;
   // What to do once a missing API key is saved: re-run the action the key blocked
   // (start the session, reopen a chat, or apply the model switch), on another model
   // when one was chosen instead. Cleared when the modal closes.
@@ -280,10 +164,6 @@ export class Controller {
   private settingsRead: SettingsListing | null = null;
   /** Memory measurements under way, by model (`measureModel`). */
   private measuring = new Map<string, Promise<void>>();
-  // Popup windows waiting for their `popout_ready` answer, per plot record (a
-  // popup must be opened synchronously in the click to beat popup blockers, so
-  // it exists before the server has replayed the figure).
-  private pendingPopouts = new Map<string, Window[]>();
 
   constructor(private store: StoreApi<SessionStore>) {
     this.transport = new Transport(
@@ -292,6 +172,26 @@ export class Controller {
       () => void this.reconnect(),
       () => this.sendHeld(),
     );
+    this.plots = new Plots(store, this.transport, () => this.connected());
+    this.setup = new Setup(store, (text) => this.composerSink?.(text));
+    this.overview = new Overview(store, this.setup);
+    this.updates = new Updates(store, {
+      leaveSession: () => {
+        this.returnHeld();
+        this.transport.close();
+        this.store.setState({ busy: false, working: false });
+      },
+      returnToSession: () => void (this.s.sessionId ? this.reconnect() : this.startSession()),
+      noteOnArrival: (note) => {
+        // The chat the page comes back to replaces the thread when it arrives.
+        if (this.s.sessionId && !this.transport.isOpen()) {
+          this.arrivalNote = this.arrivalNote ? `${this.arrivalNote} ${note}` : note;
+        } else {
+          this.s.addSysNote(note);
+        }
+      },
+      refreshVersions: () => this.refreshVersions(),
+    });
     // Re-read the session list when the tab comes back to the front: a host can
     // be evicted while the tab is in the background, which clears a live marker
     // this client is never told about.
@@ -307,16 +207,6 @@ export class Controller {
       again();
     });
     window.addEventListener("online", again);
-    // Keep the server's canvas-size hint fresh across window resizes, so a plot
-    // made mid-turn is shaped for the panel as it is now, not as it was when
-    // the turn started. Debounced: only the settled size matters.
-    //
-    // The listeners live as long as the page does, so none is torn down.
-    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-    window.addEventListener("resize", () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => this.sendCanvasHint(), 400);
-    });
   }
 
   private get s() {
@@ -359,12 +249,8 @@ export class Controller {
       listed(readStored("local", PROJECT_KEY)) ??
       (listing.needs_folder ? projects[0] : undefined);
     const needsFolder = Boolean(listing.needs_folder) && !open;
-    // The overview as it was left: off until it is turned on, and aside where
-    // the chat has no room beside it.
-    const panel = readStored("local", PANEL_KEY) === "open";
-    this.panelAside = panel && !this.panelFits;
     this.store.setState({
-      panelOpen: panel && this.panelFits,
+      panelOpen: this.overview.opensWithPage(),
       projects,
       project: open?.path ?? null,
       needsFolder,
@@ -381,7 +267,7 @@ export class Controller {
       // Without a folder there is nowhere to start: the sidebar asks for one.
       await this.startSession();
     }
-    await this.noteFinishedUpdate();
+    await this.updates.noteFinished();
   }
 
   /** Reopen the chat this tab showed before a reload, or start one when it is
@@ -577,143 +463,7 @@ export class Controller {
     void api.version().then((versions) => this.store.setState({ versions }));
   }
 
-  // --- updates --------------------------------------------------------------
-
-  /** Open the update dialog, showing what an update would do here. */
-  async openUpdate(): Promise<void> {
-    const setUpdate = this.s.setUpdate;
-    setUpdate({ open: true, status: null, phase: "idle", lines: [], error: null });
-    const status = await api.updateStatus();
-    setUpdate({ status });
-    // Another tab may have started one: follow it rather than offer a second.
-    const job = status?.job;
-    if (job && (job.state === "running" || job.state === "restarting")) {
-      this.updating = true;
-      this.transport.close();
-      setUpdate({ phase: job.state, lines: job.lines });
-      void this.followUpdate(status);
-    }
-  }
-
-  /** Close the dialog. Not while an update runs: the page has to follow it. */
-  closeUpdate(): void {
-    const { phase } = this.s.update;
-    if (phase === "starting" || phase === "running" || phase === "restarting") return;
-    this.s.setUpdate({ open: false });
-    // The update closed the sessions; pick the conversation back up.
-    if (phase === "done" || phase === "failed") {
-      this.s.setUpdate({ phase: "idle", lines: [], error: null });
-      if (this.s.sessionId) void this.reconnect();
-      else void this.startSession();
-    }
-  }
-
-  /** Start updating: Makker itself first if `install`, then the environment. */
-  async startUpdate(install: boolean, sysimage: SysimageChoice | null): Promise<void> {
-    const setUpdate = this.s.setUpdate;
-    setUpdate({ phase: "starting", error: null });
-    // Set before asking: the server closes this page's session as it accepts, and
-    // that must not set off a reconnect.
-    this.updating = true;
-    let status: UpdateStatus;
-    try {
-      status = await api.startUpdate({ install, sysimage });
-    } catch (e) {
-      // Refused before anything ran (a turn is still going, say): the session is
-      // untouched, so say why and let the user try again.
-      this.updating = false;
-      setUpdate({ phase: "idle", error: failureMessage(e, "Could not start the update.") });
-      return;
-    }
-    this.returnHeld();
-    this.transport.close();
-    this.store.setState({ busy: false, working: false });
-    setUpdate({ phase: "running", lines: [] });
-    await this.followUpdate(status);
-  }
-
-  /** Show the update's output until it ends, or until the server restarts. */
-  private async followUpdate(status: UpdateStatus | null): Promise<void> {
-    const setUpdate = this.s.setUpdate;
-    const boot = this.s.versions?.boot ?? null;
-    let next = status?.job?.next ?? 0;
-    let unanswered = 0;
-    for (;;) {
-      await sleep(1000);
-      const now = await api.updateStatus(next);
-      // No answer: the server has gone to restart, or one request failed. An
-      // update that does not restart (the environment alone) goes on answering,
-      // so a few in a row are needed before it counts as gone, unless it said
-      // it restarts.
-      if (now === null && this.s.update.phase !== "restarting") {
-        if (++unanswered < UPDATE_UNANSWERED) continue;
-      }
-      unanswered = 0;
-      // Gone, or a new server without the job: the restart is under way.
-      if (!now?.job) break;
-      const job = now.job;
-      next = job.next;
-      setUpdate({ lines: [...this.s.update.lines, ...job.lines], error: job.error });
-      if (job.state === "done" || job.state === "failed") {
-        this.updating = false;
-        setUpdate({ phase: job.state });
-        if (job.state === "done" && !job.install) {
-          // Earlier notes in the thread said it was out of date.
-          this.s.addSysNote("Updated this folder's Julia environment.");
-        }
-        this.refreshVersions();
-        return;
-      }
-      if (job.state === "restarting") setUpdate({ phase: "restarting" });
-    }
-    await this.waitForRestart(boot);
-  }
-
-  /** Reload into the new server once it answers; the page it serves may be new too. */
-  private async waitForRestart(boot: string | null): Promise<void> {
-    this.s.setUpdate({ phase: "restarting" });
-    // Starting can include preparing the Julia environment. In a separate window the
-    // whole update runs first, maybe rebuilding a system image.
-    const separateWindow = this.s.update.status?.separate_window ?? false;
-    const deadline = Date.now() + (separateWindow ? 60 : 10) * 60_000;
-    while (Date.now() < deadline) {
-      await sleep(1500);
-      const versions = await api.version();
-      if (versions.boot && versions.boot !== boot) {
-        writeStored("session", UPDATED_KEY, versions.makker ?? "");
-        window.location.reload();
-        return;
-      }
-    }
-    this.updating = false;
-    this.s.setUpdate({
-      phase: "failed",
-      error: separateWindow
-        ? "Makker hasn't come back after updating. Check the window it updates in."
-        : "Makker hasn't come back after updating. Check the terminal it runs in.",
-    });
-  }
-
-  /** After the reload into an updated server, say once how the update went. */
-  private async noteFinishedUpdate(): Promise<void> {
-    const version = readStored("session", UPDATED_KEY);
-    writeStored("session", UPDATED_KEY, null);
-    if (version === null) return;
-    // The new server keeps the outcome: this page may not have seen the update run.
-    const status = await api.updateStatus();
-    const job = status?.job;
-    if (job?.state === "failed") {
-      this.s.setUpdate({ open: true, status, phase: "failed", lines: job.lines, error: job.error });
-      return;
-    }
-    const note = version ? `Updated to Makker ${version}.` : "Makker was updated.";
-    // The chat the page comes back to replaces the thread when it arrives.
-    if (this.s.sessionId && !this.transport.isOpen()) {
-      this.arrivalNote = this.arrivalNote ? `${this.arrivalNote} ${note}` : note;
-    } else {
-      this.s.addSysNote(note);
-    }
-  }
+  // --- the session's messages -----------------------------------------------
 
   // Deliver what was held while no socket was open (see `held`), now that the
   // session's snapshot has replaced the thread, which prompts are shown in again. The
@@ -722,7 +472,7 @@ export class Controller {
   private sendHeld(): void {
     const held = this.held;
     this.held = [];
-    if (held.length) this.sendCanvasHint();
+    if (held.length) this.plots.sendCanvasHint();
     for (const item of held) {
       if ("run" in item) {
         item.run();
@@ -757,17 +507,17 @@ export class Controller {
       if (this.arrivalNote) this.s.addSysNote(this.arrivalNote);
       this.arrivalNote = null;
       for (const missed of msg.missed ?? []) this.effects(missed);
-      void this.refreshSkills();
-      void this.refreshJobs();
-      void this.refreshPlugins();
-      if (this.s.panelOpen) void this.refreshMcp();
+      void this.setup.refreshSkills();
+      void this.overview.refreshJobs();
+      void this.setup.refreshPlugins();
+      if (this.s.panelOpen) void this.setup.refreshMcp();
     } else if (msg.type === "warm" || msg.type === "notice") {
-      void this.refreshPlugins(); // Julia runs now, or a REPL was restarted
+      void this.setup.refreshPlugins(); // Julia runs now, or a REPL was restarted
     } else if (msg.type === "plugins_changed") {
       // A change that waited for the turn: the plugins bring skills and servers.
-      void this.refreshPlugins();
-      void this.refreshSkills();
-      if (this.s.mcp) void this.refreshMcp();
+      void this.setup.refreshPlugins();
+      void this.setup.refreshSkills();
+      if (this.s.mcp) void this.setup.refreshMcp();
     } else if (msg.type === "model" && msg.model) {
       // The model control shows the switch; no note, so a new chat keeps its examples.
       // Another one than before is saved as the project's.
@@ -776,29 +526,29 @@ export class Controller {
     } else if (msg.type === "turn_end") {
       this.refreshHistory();
       // The agent may have written a skill this turn, started a job, or a REPL.
-      void this.refreshSkills();
-      void this.refreshJobs();
-      void this.refreshPlugins();
+      void this.setup.refreshSkills();
+      void this.overview.refreshJobs();
+      void this.setup.refreshPlugins();
       // Not while more waits: the agent goes straight on with it.
       const waits = this.s.queue.some((item) => !item.command);
       if (!msg.cancelled && !waits) this.notifyDone("The agent finished your turn.");
     } else if (msg.type === "returned") {
       this.giveBack(msg.text);
     } else if (msg.type === "tool" && (msg.event === "finished" || msg.event === "error")) {
-      void this.refreshJobs(); // the call may have started one
+      void this.overview.refreshJobs(); // the call may have started one
       // The agent changed its own plugins, and with them the servers they start.
       if (msg.name === "add_plugin" || msg.name === "remove_plugin") {
-        void this.refreshPlugins();
-        if (this.s.mcp) void this.refreshMcp();
+        void this.setup.refreshPlugins();
+        if (this.s.mcp) void this.setup.refreshMcp();
       }
       // Or started a REPL, perhaps again on another environment, or installed
       // a package a plugin needs (in a REPL or the shell): the overview shows
       // both as they happen.
-      if (msg.name && SETUP_CALL.test(msg.name)) void this.refreshPlugins();
+      if (msg.name && SETUP_CALL.test(msg.name)) void this.setup.refreshPlugins();
     } else if (msg.type === "ui" && msg.action === HISTORY_CHANGED) {
       this.refreshHistory();
     } else if (msg.type === "popout_ready") {
-      this.resolvePopout(msg.record, msg.url, msg.error ?? null);
+      this.plots.resolvePopout(msg.record, msg.url, msg.error ?? null);
     } else if (msg.type === "refit_done") {
       // Stage what the figure actually became; the squash floor may have held
       // the width, so the echo is the truth, never the size we asked for.
@@ -809,119 +559,6 @@ export class Controller {
       // this before sending; this covers any path that slips through). Prompt for it.
       this.s.openApiKeys({ provider: msg.provider, label: msg.label, env_var: msg.env_var });
     }
-  }
-
-  // --- canvas: popout + regenerate -------------------------------------------
-
-  /** Pop a view into its own window. A live plot with recorded code gets an
-   *  independent replayed figure (a live figure supports exactly one frame, so
-   *  the popup must never load the inline view's own route); anything else
-   *  opens its URL directly. */
-  popout(viewId: string): void {
-    const view = this.s.views[viewId];
-    if (!view) return;
-    if (!(view.kind === "plot" && view.live && view.record) || !this.transport.isOpen()) {
-      window.open(view.url, "_blank", "noopener");
-      return;
-    }
-    // Size the window for the figure's own shape, capped to the screen.
-    const w = Math.min(view.width || 1200, (window.screen?.availWidth ?? 1600) - 60);
-    const h = Math.min((view.height || 800) + 30, (window.screen?.availHeight ?? 1000) - 60);
-    const popup = window.open("about:blank", "_blank", `width=${w},height=${h}`);
-    if (!popup) {
-      this.s.addSysNote("The popout window was blocked; allow popups for this site.", "warn");
-      return;
-    }
-    preparePopoutDocument(popup.document, view.title);
-    const queue = this.pendingPopouts.get(view.record) ?? [];
-    queue.push(popup);
-    this.pendingPopouts.set(view.record, queue);
-    // The replay re-fits the figure to the window the browser actually gave us
-    // (the requested size is a wish; the measured viewport is the fact).
-    const inner = popup.innerWidth >= 100 && popup.innerHeight >= 100;
-    this.transport.send({
-      type: "replot",
-      record: view.record,
-      target: "popout",
-      width: inner ? popup.innerWidth : w,
-      height: inner ? popup.innerHeight : h,
-    });
-  }
-
-  /** The server's answer to a popout replay: navigate the waiting popup to its
-   *  independent live view (and release the figure when the window closes), or
-   *  say why there is none. */
-  private resolvePopout(record: string, url: string | null, error: string | null): void {
-    const queue = this.pendingPopouts.get(record);
-    const popup = queue?.shift();
-    if (queue && queue.length === 0) this.pendingPopouts.delete(record);
-    if (!popup || popup.closed) return;
-    if (!url) {
-      popup.document.body.textContent = error || "The plot could not be replayed.";
-      return;
-    }
-    popup.location.href = url;
-    // The popup carries no script of ours (it hosts the served figure page), so
-    // the opener polls for its close and tells the server to release the route.
-    const timer = setInterval(() => {
-      if (!popup.closed) return;
-      clearInterval(timer);
-      this.transport.send({ type: "popout_closed", url });
-    }, 1000);
-  }
-
-  /** Re-run a dead view's recorded code so it comes back live, in place, and
-   *  re-fitted: a fresh panel-size hint rides ahead on the same socket, and the
-   *  server fits the replay to it exactly as it fits a new plot (full-size text
-   *  at the panel's size, width floored against squashing a wide layout).
-   *  Whether it began: a note in the chat says why it did not. */
-  regenerate(viewId: string): boolean {
-    const view = this.s.views[viewId];
-    if (!view?.record) return false;
-    if (this.s.busy) {
-      this.s.addSysNote("Finish the current turn before regenerating a plot.", "warn");
-      return false;
-    }
-    if (!this.connected()) return false;
-    this.sendCanvasHint();
-    this.transport.send({ type: "replot", record: view.record });
-    this.s.beginWorking(); // the refreshed viz + turn_end (or an error) clears it
-    return true;
-  }
-
-  // The last stage size each view asked a refit for, so a request whose answer
-  // could not match it exactly (the squash floor held the width) is not re-sent
-  // forever for the same stage. A new stage size makes a new key.
-  private sentRefits = new Map<string, string>();
-
-  /** A live view's stage and figure disagree on size: the panel grew, shrank,
-   *  or changed shape: have the kernel re-fit the figure, in place. The
-   *  reliable direction, since a kernel-side resize pushes the new layout through
-   *  Bonito to the frame, while the served page noticing its own frame change
-   *  is not dependable. The answer (`refit_done`) carries the real size to
-   *  stage. Sent even mid-turn: the server queues the resize behind the
-   *  kernel's current eval and it lands the moment the kernel frees. */
-  refitView(viewId: string, width: number, height: number): void {
-    const view = this.s.views[viewId];
-    if (!view?.record || !view.live) return;
-    const key = `${width}x${height}`;
-    if (this.sentRefits.get(viewId) === key) return;
-    if (!this.transport.send({ type: "refit", record: view.record, width, height })) return;
-    this.sentRefits.set(viewId, key);
-  }
-
-  /** Tell the server how big the plot stage is (or will be), so a new figure
-   *  is shaped for the panel it lands in. Sent with every prompt and after a
-   *  window resize settles. Cheap, and only ever a hint. */
-  sendCanvasHint(): void {
-    const { width, height } = stageSize();
-    if (width < 100 || height < 100) return;
-    // `send` buffers while the socket is still connecting and answers false
-    // with no socket at all; either way a missed hint is only a hint.
-    this.transport.send({
-      type: "ui_event",
-      payload: { kind: "canvas_size", width, height },
-    });
   }
 
   // --- composing / sending --------------------------------------------------
@@ -1025,7 +662,7 @@ export class Controller {
     if (this.transport.isOpen()) {
       // The hint rides ahead of the prompt on the same ordered socket, so any
       // plot this turn makes is shaped for the panel as it is right now.
-      this.sendCanvasHint();
+      this.plots.sendCanvasHint();
       this.transport.send(msg);
       return;
     }
@@ -1085,11 +722,11 @@ export class Controller {
       case "/memory":
         return this.memory();
       case "/skills":
-        return this.openSkills();
+        return this.setup.openSkills();
       case "/plugins":
-        return this.openPlugins();
+        return this.setup.openPlugins();
       case "/mcp":
-        return this.openMcp();
+        return this.setup.openMcp();
       case "/compact":
         return this.compact();
       case "/add-dir":
@@ -1487,276 +1124,7 @@ export class Controller {
     this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory", false);
   }
 
-  // --- jobs -----------------------------------------------------------------
-
-  private jobsTimer: ReturnType<typeof setTimeout> | undefined;
-  // Readings of the jobs that failed one after the other.
-  private jobsMissed = 0;
-
-  // Whether the chat has room beside the overview, as last measured, and
-  // whether the overview stepped aside for want of it.
-  private panelFits = true;
-  private panelAside = false;
-
-  /** Show or hide the overview, which reads what only it shows. Turned on
-   *  where the chat has no room beside it, it lies over the chat. */
-  setPanel(open: boolean): void {
-    writeStored("local", PANEL_KEY, open ? "open" : "closed");
-    this.panelAside = false;
-    this.showPanel(open, open && !this.panelFits);
-  }
-
-  /** The room beside the chat changed. Where it runs out, the overview steps
-   *  aside rather than lie over the chat, and comes back once there is room. */
-  fitPanel(fits: boolean): void {
-    if (fits === this.panelFits) return;
-    this.panelFits = fits;
-    if (!fits && this.s.panelOpen && !this.s.panelOver) {
-      this.panelAside = true;
-      this.store.setState({ panelOpen: false });
-    } else if (fits && this.panelAside) {
-      this.panelAside = false;
-      this.showPanel(true, false);
-    } else if (fits && this.s.panelOver) {
-      this.store.setState({ panelOver: false });
-    }
-  }
-
-  private showPanel(open: boolean, over: boolean): void {
-    this.store.setState({ panelOpen: open, panelOver: over });
-    if (open) {
-      void this.refreshMcp();
-      void this.refreshJobs();
-    }
-  }
-
-  /** Read the session's jobs, and again in a while as long as one is going:
-   *  the panel and the top bar's count hold without a standing poll. */
-  async refreshJobs(): Promise<void> {
-    const { sessionId } = this.s;
-    if (!sessionId) return;
-    const read = await api.jobs(sessionId);
-    if (this.s.sessionId !== sessionId) return;
-    // A reading that fails leaves the list as it is: a job goes on while the
-    // server is busy. A few in a row, and the session is gone.
-    this.jobsMissed = read ? 0 : this.jobsMissed + 1;
-    const jobs = read ?? (this.jobsMissed <= 3 ? this.s.jobs : null);
-    this.store.setState({ jobs });
-    clearTimeout(this.jobsTimer);
-    const going = jobs?.jobs.some((job) => job.state === "running" || job.state === "queued");
-    if (jobs?.enabled && going) {
-      this.jobsTimer = setTimeout(() => void this.refreshJobs(), this.s.panelOpen ? 2000 : 5000);
-    }
-  }
-
-  /** Stop a job. Resolves to the server's reason when it could not, else null. */
-  async stopJob(jobId: string): Promise<string | null> {
-    const { sessionId } = this.s;
-    if (!sessionId) return null;
-    try {
-      await api.stopJob(sessionId, jobId);
-      return null;
-    } catch (e) {
-      return failureMessage(e, "Could not stop the job.");
-    } finally {
-      void this.refreshJobs();
-    }
-  }
-
-  // --- plugins --------------------------------------------------------------
-
-  // The sessions this page has asked to change the plugins of, until answered.
-  private pluginRequests = new Set<string>();
-  // The next reading of a change under way that no request here waits for.
-  private pluginsPoll: ReturnType<typeof setTimeout> | undefined;
-
-  /** The dialog reads the list as it opens (`refreshPlugins`). */
-  openPlugins(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
-    this.store.setState({ pluginsOpen: true });
-  }
-
-  closePlugins(): void {
-    this.store.setState({ pluginsOpen: false });
-  }
-
-  /** Read the session's plugins. False when the session did not answer. */
-  async refreshPlugins(): Promise<boolean> {
-    const { sessionId } = this.s;
-    if (!sessionId) return false;
-    const plugins = await api.plugins(sessionId);
-    if (plugins) this.showPlugins(sessionId, plugins);
-    return plugins !== null;
-  }
-
-  /** Show a session's plugins, and the change its server says is under way: one
-   *  this page asked for before a reconnect or a look at another chat, or the
-   *  agent's own. Read again until it ends, unless this page's own request is
-   *  there to say so. */
-  private showPlugins(sessionId: string, plugins: PluginsListing): void {
-    if (this.s.sessionId !== sessionId) return;
-    this.store.setState({ plugins });
-    if (plugins.changing === undefined) return; // an older server does not say
-    const mine = this.pluginRequests.has(sessionId);
-    // This page's own request may be read before the server has taken it up.
-    const changing = plugins.changing?.name ?? (mine ? this.s.pluginChanging : null);
-    const on = plugins.changing?.on ?? this.s.pluginChangeOn;
-    if (changing !== this.s.pluginChanging) {
-      this.store.setState({ pluginChanging: changing, pluginChangeOn: on, pluginChangeSlow: changing !== null });
-    } else if (on !== this.s.pluginChangeOn) {
-      this.store.setState({ pluginChangeOn: on });
-    }
-    clearTimeout(this.pluginsPoll);
-    if (changing && !mine) {
-      this.pluginsPoll = setTimeout(() => void this.refreshPlugins(), PLUGINS_POLL_MS);
-    }
-  }
-
-  /** Turn a plugin on or off for this session. Resolves to the server's reason
-   *  when the change was refused, else null. One at a time: each rebuilds the
-   *  session's agent, and one that brings packages can take minutes, while the
-   *  conversation goes on. A refusal is said in the conversation too, unless
-   *  the Plugins dialog asked (`shown`) and is there to show it; and not at all
-   *  once the page is on another chat. */
-  async changePlugin(name: string, on: boolean, shown = false): Promise<Refusal | null> {
-    const { sessionId } = this.s;
-    if (!sessionId) return this.refuse({ text: "No active session." }, shown);
-    if (this.s.pluginChanging) return this.refuse({ text: "Another plugin change is still under way." }, shown);
-    const label = this.s.plugins?.plugins.find((p) => p.name === name)?.label ?? name;
-    this.store.setState({ pluginChanging: name, pluginChangeOn: on });
-    this.pluginRequests.add(sessionId);
-    // Adding one whose packages are not prepared yet compiles them: minutes.
-    const slow = setTimeout(() => {
-      if (this.s.pluginChanging === name) this.store.setState({ pluginChangeSlow: true });
-    }, SLOW_CHANGE_MS);
-    try {
-      const plugins = await api.changePlugin(sessionId, name, on);
-      this.pluginRequests.delete(sessionId);
-      this.showPlugins(sessionId, plugins);
-      // A plugin brings skills and may start MCP servers: both lists moved.
-      void this.refreshSkills();
-      if (this.s.mcp) void this.refreshMcp();
-      return null;
-    } catch (e) {
-      this.pluginRequests.delete(sessionId);
-      if (this.s.sessionId !== sessionId) return null; // that chat's, not this one's
-      void this.refreshPlugins();
-      // The agent can do what the user was refused, and the page offers to ask it.
-      const agent = e instanceof ApiError && (e.detail as { agent?: unknown } | null)?.agent === true;
-      return this.refuse(
-        { text: failureMessage(e, "Could not change the plugins."), ask: agent ? `Add the ${label} plugin.` : undefined },
-        shown,
-        this.s.pluginChangeSlow,
-      );
-    } finally {
-      clearTimeout(slow);
-      // Another session opened meanwhile has its own.
-      if (this.s.sessionId === sessionId && this.s.pluginChanging === name) {
-        this.store.setState({ pluginChanging: null, pluginChangeSlow: false });
-      }
-    }
-  }
-
-  private refuse(refusal: Refusal, shown = false, late = false): Refusal {
-    if (late || !shown || !this.s.pluginsOpen) {
-      this.s.addSysNote(refusal.text, "warn", refusal.ask);
-      this.s.pinBottom();
-    }
-    return refusal;
-  }
-
-  // --- MCP servers ----------------------------------------------------------
-
-  openMcp(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
-    this.store.setState({ mcpOpen: true });
-    void this.refreshMcp();
-  }
-
-  closeMcp(): void {
-    this.store.setState({ mcpOpen: false });
-  }
-
-  async refreshMcp(): Promise<void> {
-    const { sessionId } = this.s;
-    if (!sessionId) return;
-    const mcp = await api.mcp(sessionId);
-    if (mcp && this.s.sessionId === sessionId) this.store.setState({ mcp });
-  }
-
-  /** Run a change to the MCP servers and show the list it answers with. Resolves
-   *  to the server's reason when the change was refused, else null. */
-  async changeMcp(change: (id: string) => Promise<McpListing>): Promise<string | null> {
-    const { sessionId } = this.s;
-    if (!sessionId) return "No active session.";
-    try {
-      const mcp = await change(sessionId);
-      if (this.s.sessionId === sessionId) this.store.setState({ mcp });
-      return null;
-    } catch (e) {
-      void this.refreshMcp(); // what the refusal was about may have changed
-      return failureMessage(e, "Could not change the MCP servers.");
-    }
-  }
-
-  // --- skills ---------------------------------------------------------------
-
-  openSkills(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
-    this.store.setState({ skillsOpen: true });
-    void this.refreshSkills();
-  }
-
-  closeSkills(): void {
-    this.store.setState({ skillsOpen: false });
-  }
-
-  /** Load the session's skills. A stale answer (another session by then) is dropped. */
-  async refreshSkills(): Promise<void> {
-    const { sessionId } = this.s;
-    if (!sessionId) return;
-    const skills = await api.skills(sessionId);
-    if (skills && this.s.sessionId === sessionId) this.store.setState({ skills });
-  }
-
-  /** Run a change to the skills and show the list it answers with. Resolves to the
-   *  server's reason when the change was refused, else null. */
-  async changeSkills(change: (id: string) => Promise<SkillsListing>): Promise<string | null> {
-    const { sessionId } = this.s;
-    if (!sessionId) return "No active session.";
-    try {
-      const skills = await change(sessionId);
-      if (this.s.sessionId === sessionId) this.store.setState({ skills });
-      return null;
-    } catch (e) {
-      return failureMessage(e, "Could not change the skills.");
-    }
-  }
-
-  /** Show a skill's SKILL.md in the side panel. */
-  viewSkill(skill: SkillInfo): void {
-    const { sessionId } = this.s;
-    if (!sessionId) return;
-    this.closeSkills();
-    // A look at a skill, not part of the conversation: no card in the thread.
-    const url = api.skillPageUrl(sessionId, skill.name, skill.source);
-    this.s.pinDoc(url, skill.name, "skill", false);
-  }
-
-  /** Each listed skill as `source/name`, to tell what a change added. */
-  skillKeys(): string[] {
-    return (this.s.skills?.skills ?? []).map((s) => `${s.source}/${s.name}`);
-  }
-
-  /** Put a request to write a skill from this chat in the message box. */
-  askForSkill(scope: "user" | "project" = "user"): void {
-    this.closeSkills();
-    this.composerSink?.(
-      scope === "project"
-        ? "Turn what we did in this chat into a skill for this folder."
-        : "Turn what we did in this chat into a skill I can reuse.",
-    );
-  }
+  // --- context --------------------------------------------------------------
 
   /** Open the context view; it loads its report (`refreshContext`) while open. */
   openContext(): void {
@@ -1907,7 +1275,7 @@ export class Controller {
   // the user sends something, which waits until then.
   private async reconnect(model?: string): Promise<void> {
     const id = this.s.sessionId;
-    if (!id || this.recovering || this.updating) return;
+    if (!id || this.recovering || this.updates.running) return;
     this.recovering = true;
     try {
       for (let attempt = 0; attempt < 4; attempt++) {

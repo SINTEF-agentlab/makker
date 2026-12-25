@@ -35,7 +35,7 @@ export function McpServers() {
   }, [open]);
 
   if (!open) return null;
-  const close = () => controller.closeMcp();
+  const close = () => controller.setup.closeMcp();
 
   // Make a change; true when it went through. One at a time: the server restarts
   // the servers for each, and refuses a second meanwhile.
@@ -44,7 +44,7 @@ export function McpServers() {
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    const failed = await controller.changeMcp(change);
+    const failed = await controller.setup.changeMcp(change);
     inFlight.current = false;
     setBusy(false);
     setError(failed);

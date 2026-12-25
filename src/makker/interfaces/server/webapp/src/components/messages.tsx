@@ -11,7 +11,7 @@ import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { languageOf, type Language } from "../highlight";
 import { Code, Markdown } from "../markdown";
-import { SLASH_COMMANDS, callableSkills, skillCalls } from "../controller";
+import { SLASH_COMMANDS, callableSkills, skillCalls } from "../slash";
 import {
   failedCount,
   groupDuration,

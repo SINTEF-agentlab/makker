@@ -93,21 +93,21 @@ export function Skills() {
   }, [open]);
 
   if (!open) return null;
-  const close = () => controller.closeSkills();
+  const close = () => controller.setup.closeSkills();
 
   // Make a change and mark what it added: the skills in the new list that weren't
   // in the old one. True when it went through.
   const run = async (change: (id: string) => Promise<SkillsListing>) => {
-    const before = new Set(controller.skillKeys());
+    const before = new Set(controller.setup.skillKeys());
     setBusy(true);
     setError(null);
-    const failed = await controller.changeSkills(change);
+    const failed = await controller.setup.changeSkills(change);
     setBusy(false);
     if (failed) {
       setError(failed);
       return false;
     }
-    const keys = controller.skillKeys().filter((key) => !before.has(key));
+    const keys = controller.setup.skillKeys().filter((key) => !before.has(key));
     setAdded(keys.map((key) => key.slice(key.indexOf("/") + 1)));
     return true;
   };
@@ -130,7 +130,7 @@ export function Skills() {
           onBack={() => setWriting(false)}
           onClose={close}
           onUpload={() => fileInput.current?.click()}
-          onAsk={() => controller.askForSkill(scope)}
+          onAsk={() => controller.setup.askForSkill(scope)}
           onAdd={async (skill) => {
             if (await run((id) => api.createSkill(id, { ...skill, scope }))) setWriting(false);
           }}
@@ -193,7 +193,7 @@ function SkillList({
 
   const groups = listing ? grouped(listing, query) : [];
   const change = async (run: (id: string) => Promise<SkillsListing>) => {
-    onError(await controller.changeSkills(run));
+    onError(await controller.setup.changeSkills(run));
   };
 
   return (
@@ -252,7 +252,7 @@ function SkillList({
                   ))}
                   <p className="mcp-reason">{skill.path}</p>
                   <div className="mcp-foot">
-                    <button className="skill-text-btn" onClick={() => controller.viewSkill(skill)}>
+                    <button className="skill-text-btn" onClick={() => controller.setup.viewSkill(skill)}>
                       Open
                     </button>
                   </div>

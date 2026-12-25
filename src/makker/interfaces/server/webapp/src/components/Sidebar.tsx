@@ -98,13 +98,13 @@ export function Sidebar({
       >
         <PlusIcon /> New chat
       </button>
-      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openSkills())}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.setup.openSkills())}>
         <SkillsIcon /> Skills
       </button>
-      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openPlugins())}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.setup.openPlugins())}>
         <PluginIcon /> Plugins
       </button>
-      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.openMcp())}>
+      <button className="sidebar-new sidebar-row" onClick={leave(() => controller.setup.openMcp())}>
         <PlugIcon /> MCP servers
       </button>
       <div className="sidebar-section">{listed ? "Projects" : "Chats"}</div>
@@ -409,7 +409,7 @@ function Foot({ versions, onLeave }: { versions: VersionInfo | null; onLeave?: (
         ) : null}
       </div>
       {action && (
-        <button className="sidebar-update" onClick={() => void controller.openUpdate()}>
+        <button className="sidebar-update" onClick={() => void controller.updates.open()}>
           {action}
         </button>
       )}

@@ -5,7 +5,7 @@ import { api, type SkillInfo, type SkillsListing } from "./api";
 import { Composer } from "./components/Composer";
 import { Skills } from "./components/Skills";
 import { Thread } from "./components/Thread";
-import { callableSkills, skillCalls } from "./controller";
+import { callableSkills, skillCalls } from "./slash";
 import { renderWithStore } from "./test/util";
 
 function skill(name: string, source: string, extra: Partial<SkillInfo> = {}): SkillInfo {
@@ -152,7 +152,7 @@ describe("the Skills dialog", () => {
 
   it("opens a skill in place: where it is, and the way to its page", () => {
     const { controller } = open();
-    const view = vi.spyOn(controller, "viewSkill").mockImplementation(() => {});
+    const view = vi.spyOn(controller.setup, "viewSkill").mockImplementation(() => {});
     const row = screen.getByText("ensembles").closest(".skill-row") as HTMLElement;
     const opener = within(row).getAllByRole("button")[0];
     expect(opener.getAttribute("aria-expanded")).toBe("false");
@@ -251,7 +251,7 @@ describe("the Skills dialog", () => {
 
   it("offers the other ways to add one from the same form, for where it is saved", () => {
     const { controller } = open();
-    const ask = vi.spyOn(controller, "askForSkill").mockImplementation(() => {});
+    const ask = vi.spyOn(controller.setup, "askForSkill").mockImplementation(() => {});
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
 
     expect(screen.getByRole("button", { name: "Upload a .zip or SKILL.md…" })).toBeTruthy();

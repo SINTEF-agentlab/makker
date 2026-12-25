@@ -22,14 +22,14 @@ export function UpdateDialog() {
   const plan = status ? describe(status) : null;
 
   return (
-    <Dialog className="update-dialog" label="Update" onClose={() => controller.closeUpdate()}>
+    <Dialog className="update-dialog" label="Update" onClose={() => controller.updates.close()}>
       <div className="modal-head">
         <h2>{plan?.title ?? "Update"}</h2>
         {!busy && phase !== "starting" && (
           <button
             className="icon-btn"
             aria-label="Close"
-            onClick={() => controller.closeUpdate()}
+            onClick={() => controller.updates.close()}
           >
             <CloseIcon />
           </button>
@@ -101,7 +101,7 @@ export function UpdateDialog() {
             <button
               className="btn"
               disabled={phase === "starting"}
-              onClick={() => controller.closeUpdate()}
+              onClick={() => controller.updates.close()}
             >
               Cancel
             </button>
@@ -109,7 +109,7 @@ export function UpdateDialog() {
               className="btn primary"
               disabled={phase === "starting"}
               onClick={() =>
-                void controller.startUpdate(
+                void controller.updates.start(
                   plan.action!.install,
                   status?.env?.sysimage ? sysimage : null,
                 )
@@ -120,7 +120,7 @@ export function UpdateDialog() {
           </>
         ) : (
           !busy && (
-            <button className="btn primary" onClick={() => controller.closeUpdate()}>
+            <button className="btn primary" onClick={() => controller.updates.close()}>
               Close
             </button>
           )

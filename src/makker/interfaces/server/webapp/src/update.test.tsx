@@ -84,7 +84,7 @@ describe("running an update", () => {
       update: null,
     });
 
-    await act(async () => controller.openUpdate());
+    await act(async () => controller.updates.open());
     fireEvent.click(screen.getByLabelText(/Stop using one/));
     await act(async () => {
       fireEvent.click(screen.getByText("Update environment"));
@@ -111,7 +111,7 @@ describe("running an update", () => {
     vi.spyOn(api, "startUpdate").mockResolvedValue(status({ job: job({ install: false }) }));
     vi.spyOn(api, "version").mockResolvedValue({ makker: "0.2.1", update: null });
 
-    await act(async () => controller.openUpdate());
+    await act(async () => controller.updates.open());
     await act(async () => {
       fireEvent.click(screen.getByText("Update environment"));
     });
@@ -128,7 +128,7 @@ describe("running an update", () => {
     );
     const close = vi.spyOn(controller.transport, "close");
 
-    await act(async () => controller.openUpdate());
+    await act(async () => controller.updates.open());
     await act(async () => {
       fireEvent.click(screen.getByText("Update"));
     });
@@ -157,7 +157,7 @@ describe("running an update", () => {
       .mockResolvedValue({ makker: "0.2.2", update: null, boot: "b" });
 
     await act(async () => {
-      void controller.startUpdate(true, null);
+      void controller.updates.start(true, null);
       await vi.advanceTimersByTimeAsync(6000);
     });
 
@@ -182,7 +182,7 @@ describe("running an update", () => {
     vi.spyOn(api, "startUpdate").mockResolvedValue(separate({ job: job({}) }));
     vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null });
 
-    await act(async () => controller.openUpdate());
+    await act(async () => controller.updates.open());
     expect(screen.getByText(/updates in a separate window/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByText("Update"));

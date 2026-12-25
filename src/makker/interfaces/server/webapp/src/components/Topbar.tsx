@@ -78,7 +78,7 @@ function WorksWith({ plugins }: { plugins: PluginInfo[] }) {
   // A change under way names itself on the button, the menu closed or open.
   const moving = plugins.find((p) => p.name === changing);
   // A refusal is said in the conversation.
-  const change = (plugin: PluginInfo) => void controller.changePlugin(plugin.name, !plugin.on);
+  const change = (plugin: PluginInfo) => void controller.setup.changePlugin(plugin.name, !plugin.on);
   return (
     <MenuButton
       className="works-with"
@@ -104,7 +104,7 @@ function WorksWith({ plugins }: { plugins: PluginInfo[] }) {
           <MenuItem
             onClick={() => {
               close();
-              controller.openPlugins();
+              controller.setup.openPlugins();
             }}
           >
             <span className="model-check" />

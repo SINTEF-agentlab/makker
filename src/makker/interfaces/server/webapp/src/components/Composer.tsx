@@ -8,7 +8,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../controller";
+import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../slash";
 import { useController, useSel } from "../context";
 import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";

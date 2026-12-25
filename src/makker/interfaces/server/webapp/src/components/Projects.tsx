@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 
 import { api, type ProjectInfo } from "../api";
 import { useController, useSel } from "../context";
-import type { Refusal } from "../controller";
+import type { Refusal } from "../setup";
 import { CheckIcon, ChevronRight, FolderIcon, MoreIcon, PlusIcon } from "../icons";
 import { isTouch } from "../screen";
 import { Dialog } from "./Dialog";

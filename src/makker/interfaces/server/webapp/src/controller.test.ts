@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api } from "./api";
 import { framePool } from "./canvas/framePool";
-import { Controller, preparePopoutDocument } from "./controller";
+import { Controller } from "./controller";
+import { preparePopoutDocument } from "./plots";
 import { createSessionStore } from "./store";
 import { FakeSocket, IDLE } from "./test/util";
 
@@ -90,10 +91,10 @@ describe("an overview left on", () => {
     vi.spyOn(controller, "refreshHistory").mockResolvedValue();
 
     try {
-      controller.fitPanel(false);
+      controller.overview.fitPanel(false);
       await controller.init();
       expect(store.getState().panelOpen).toBe(false);
-      controller.fitPanel(true);
+      controller.overview.fitPanel(true);
       expect(store.getState().panelOpen).toBe(true);
     } finally {
       vi.restoreAllMocks();
@@ -130,7 +131,7 @@ describe("session startup failures", () => {
       .mockRejectedValue(new ApiError(409, "The system image is stale."));
     const store = createSessionStore();
     const controller = new Controller(store);
-    vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
+    vi.spyOn(controller.plots, "sendCanvasHint").mockImplementation(() => undefined);
 
     await controller.startSession();
     const returned = vi.fn();
@@ -165,7 +166,7 @@ describe("session lifecycle", () => {
   function setup() {
     const store = createSessionStore();
     const controller = new Controller(store);
-    vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
+    vi.spyOn(controller.plots, "sendCanvasHint").mockImplementation(() => undefined);
     return { store, controller };
   }
 
@@ -431,7 +432,7 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive({ ...IDLE, warming: true });
-    const refresh = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    const refresh = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
     socket.receive({ type: "warm" });
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.receive({ type: "tool", event: "finished", name: "reset_julia" });
@@ -456,9 +457,9 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive(IDLE);
-    const plugins = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
-    const skills = vi.spyOn(controller, "refreshSkills").mockResolvedValue();
-    const mcp = vi.spyOn(controller, "refreshMcp").mockResolvedValue();
+    const plugins = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
+    const skills = vi.spyOn(controller.setup, "refreshSkills").mockResolvedValue();
+    const mcp = vi.spyOn(controller.setup, "refreshMcp").mockResolvedValue();
     store.setState({ mcp: { servers: [], off: false, problem: null, files: { user: "", project: "" } } });
 
     socket.receive({ type: "plugins_changed" });
@@ -472,7 +473,7 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive(IDLE);
-    vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
 
     controller.restartRepl("Julia");
     expect(socket.sent.at(-1)).toEqual({ type: "command", command: "restart_repl", arg: "julia" });
