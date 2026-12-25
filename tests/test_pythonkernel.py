@@ -517,6 +517,16 @@ async def test_a_run_line_reads_quotes_and_backslashes_the_same_on_every_system(
         assert r.error is None and r.stdout == r"['two words', 'C:\\data\\x.csv']"
 
 
+async def test_a_notebook_line_inside_a_string_is_text(tmp_path: Path) -> None:
+    (tmp_path / "one.py").write_text("one = 1\n", encoding="utf-8")
+    text = "%pip install tides\n  %run other.py\n!pip install x"
+    async with PythonKernel(PythonKernelConfig(cwd=tmp_path)) as k:
+        assert (await k.eval(f'cell = """{text}"""\ncell')).value_repr == repr(text)
+        # Also in code that has such a line itself, in a block or not.
+        r = await k.eval(f'if True:\n    %run one.py\nhelp = """{text}"""\n%run one.py\none, help')
+        assert (r.error, r.value_repr) == (None, repr((1, text)))
+
+
 async def test_another_magic_line_says_what_works_here() -> None:
     async with PythonKernel() as k:
         r = await k.eval("%timeit sum(range(10))")

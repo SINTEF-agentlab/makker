@@ -70,9 +70,9 @@ PAYLOAD_CAP = 512 * 1024
 # A line that installs packages the way a notebook does: `%pip install x` or
 # `!pip install x` (also `uv pip`). It becomes a call, so the rest of the code
 # stays plain Python.
-PIP_LINE = re.compile(r"^([ \t]*)[%!][ \t]*(?:uv[ \t]+)?pip3?[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+PIP_LINE = re.compile(r"([ \t]*)[%!][ \t]*(?:uv[ \t]+)?pip3?[ \t]+(.+?)[ \t]*$")
 # And one that runs a script in the session, as a notebook's `%run file.py` does.
-RUN_LINE = re.compile(r"^([ \t]*)%run[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+RUN_LINE = re.compile(r"([ \t]*)%run[ \t]+(.+?)[ \t]*$")
 # Said with a syntax error on any other such line, which is not Python.
 MAGIC_HINT = (
     "\nThis REPL runs plain Python. Of the notebook lines that start with % or !, "
@@ -210,6 +210,25 @@ def pip(args):
         raise RuntimeError(f"pip {' '.join(argv[:1])} failed (exit code {code})")
 
 
+def parse(code, filename):
+    """`code` as Python, and its syntax tree. A `%pip` or `%run` line becomes a
+    call where Python stops at it, so one inside a string stays text."""
+    lines = code.split("\n")
+    while True:
+        try:
+            source = "\n".join(lines)
+            return source, ast.parse(source, filename, "exec")
+        except SyntaxError as exc:
+            at = (exc.lineno or 0) - 1
+            line = lines[at] if 0 <= at < len(lines) else ""
+            for pattern, call in ((PIP_LINE, "__pip__"), (RUN_LINE, "__run__")):
+                if match := pattern.match(line):
+                    lines[at] = f"{match[1]}{call}({match[2]!r})"
+                    break
+            else:
+                raise
+
+
 class Session:
     """The persistent namespace, and how a piece of code runs in it."""
 
@@ -231,9 +250,7 @@ class Session:
         # Registered so a traceback can quote the lines of code that was never a
         # file (an entry with no mtime is left alone by `linecache.checkcache`).
         linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
-        source = PIP_LINE.sub(lambda m: f"{m.group(1)}__pip__({m.group(2)!r})", code)
-        source = RUN_LINE.sub(lambda m: f"{m.group(1)}__run__({m.group(2)!r})", source)
-        tree = ast.parse(source, filename, "exec")
+        source, tree = parse(code, filename)
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr) and not ends_with_semicolon(source):
             last = ast.Expression(tree.body.pop().value)
