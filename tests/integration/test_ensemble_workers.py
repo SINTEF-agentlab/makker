@@ -1,4 +1,5 @@
-"""An ensemble's workers do not outlive the Julia process that started them.
+"""An ensemble's workers start with the solver compiled, and do not outlive the
+Julia process that started them.
 
 Julia starts a worker detached, and one whose master is killed (a session that
 ends, a kernel that is restarted) stays, idle. The workers `warm_addprocs`
@@ -23,13 +24,29 @@ JUTULDARCY = environments.get("jutuldarcy")
 
 ENV = Path(os.environ.get("MAKKER_TEST_JULIA_PROJECT", JUTULDARCY.julia.env))
 
-pytestmark = pytest.mark.integration
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        shutil.which("julia") is None or not (ENV / "Manifest.toml").exists(),
+        reason="Julia and an instantiated jutuldarcy env are required",
+    ),
+]
 
 
-@pytest.mark.skipif(
-    shutil.which("julia") is None or not (ENV / "Manifest.toml").exists(),
-    reason="Julia and an instantiated jutuldarcy env are required",
-)
+async def test_workers_load_the_warm_package_with_their_setup() -> None:
+    sync_shared_julia_package(ENV)
+    loaded = 'any(id.name == "MakkerJutulDarcy" for id in keys(Base.loaded_modules))'
+    async with JuliaKernel(KernelConfig(julia_project=ENV)) as julia:
+        result = await julia.eval(
+            "using MakkerJutulDarcy, Makker; "
+            f"with = run_ensemble(_ -> {loaded}, 1:1; setup = :(using JutulDarcy)); "
+            f"without = run_ensemble(_ -> {loaded}, 1:1); "
+            'print(only(with), " ", only(without))'
+        )
+    assert not result.error, result.error
+    assert result.stdout.strip() == "true false"
+
+
 async def test_workers_end_when_the_julia_process_that_started_them_is_killed() -> None:
     sync_shared_julia_package(ENV)
     # A second Julia watches from outside, so the check is the same on every OS.

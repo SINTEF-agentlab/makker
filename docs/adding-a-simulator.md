@@ -114,7 +114,8 @@ precompilation. Start from a shipped plugin's and adapt the workload:
   through GLMakie and CairoMakie, and build it once more with WGLMakie active
   (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
   figures, CairoMakie draws their still pictures, and none of these is warm
-  from another.
+  from another. `run_ensemble` knows a warm package by this function, and loads
+  it on its workers too.
 - A `@compile_workload` whose whole body is `try _warm() catch end`.
 
 This is what makes the difference between a first solve in seconds and one in
@@ -124,10 +125,10 @@ works without one, with a slow first solve.
 
 Five things are easy to get wrong here, and all of them fail silently:
 
-- Bake the plotter the skills teach, not a cheaper relative of it. The
 - Bake the models people build. Julia compiles a solver for the types of a
   model, such as its fluid phases and its mesh, so a workload on another kind
   of model leaves the first solve slow. Run a tiny one of each common kind.
+- Bake the plotter the skills teach, not a cheaper relative of it. The
   workload only warms the call it actually makes. A skill that teaches an
   interactive explorer is not served by baking the plain mesh plotter
   underneath it.
