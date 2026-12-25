@@ -46,12 +46,26 @@ _BEFORE_A_PROGRAM = frozenset(
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _OPTION = re.compile(r"-|\d+(\.\d+)?[smhd]?$")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1(.*?\n).*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
+# A command substitution, which the shell also runs inside double quotes.
+_SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`"
+_QUOTED = re.compile(rf"""'[^']*'|"(?:\\.|{_SUBSTITUTION}|\$(?!\()|[^"\\$`])*\"""", re.DOTALL)
+_IN_QUOTES = re.compile(rf"\\.|({_SUBSTITUTION})", re.DOTALL)
 
 
 def _commands(line: str) -> Iterator[list[str]]:
     """The commands of a shell line, each from the word that names its program on.
-    Words in quotes and the text of a here-document name none."""
+    Words in quotes and the text of a here-document name none, but for what double
+    quotes hold in ``$(...)`` or backticks."""
     line = _HEREDOC.sub(r"\3", line)
+    substituted: list[str] = []
+
+    def without_substitutions(quoted: re.Match[str]) -> str:
+        if quoted[0].startswith("'"):
+            return quoted[0]
+        substituted.extend(part for part in _IN_QUOTES.findall(quoted[0]) if part)
+        return _IN_QUOTES.sub(lambda part: "" if part[1] else part[0], quoted[0])
+
+    line = _QUOTED.sub(without_substitutions, line)
     words = shlex.shlex(line, posix=True, punctuation_chars=";|&()`\n")
     words.whitespace, words.whitespace_split = " \t\r", True
     words.escape, words.commenters = "", ""  # a Windows path keeps its backslashes
@@ -71,6 +85,8 @@ def _commands(line: str) -> Iterator[list[str]]:
             word in _BEFORE_A_PROGRAM or _ASSIGNMENT.match(word) or _OPTION.match(word)
         ):
             command.append(word)
+    for part in substituted:
+        yield from _commands(part.removeprefix("$"))
 
 
 def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]) -> str | None:

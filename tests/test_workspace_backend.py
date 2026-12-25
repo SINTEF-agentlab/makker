@@ -280,6 +280,13 @@ def test_a_call_that_names_its_environment_is_not_plain() -> None:
         ("cat > run.sh <<'EOF'\njulia run.jl\nEOF\nls", []),
         ("cat > run.sh <<EOF && julia run.jl\ntext\nEOF", ["julia"]),
         ("echo it's; julia run.jl", ["julia"]),
+        ('out="$(julia run.jl)"', ["julia"]),
+        ('echo "it\'s $(cat "a b.txt" | julia) now"', ["julia"]),
+        ('echo "`julia run.jl`"', ["julia"]),
+        ('echo "$(basename "$(julia run.jl)")"', ["julia"]),
+        ("echo '$(julia run.jl)'", []),
+        ('echo "$(date) julia `date` julia"', []),
+        (r'echo "\$(julia)"', []),
     ],
 )
 def test_an_interpreter_is_found_where_a_program_is_named(command: str, found: list[str]) -> None:
