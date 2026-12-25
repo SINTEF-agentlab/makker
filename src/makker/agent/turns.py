@@ -18,6 +18,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.constants import END
 from langgraph.types import Command
 
+from makker.agent.recovery import is_nudge
 from makker.agent.skills import pinned_skill_names
 from makker.trace import Event, TraceLog
 from makker.trace.messages import content_to_str
@@ -419,20 +420,24 @@ def _dedup_interrupts(raw: Any) -> list[TurnInterrupt]:
 
 
 def final_assistant_text(messages: list[Any]) -> str:
-    """Text of the turn's last *assistant* message (``""`` when there is none).
+    """Text of the turn's last *assistant* reply (``""`` when there is none).
 
     Picks the last ``AIMessage``, not just the last message: a turn can end
     with a ``ToolMessage`` (e.g. a respond decision injects a synthetic one),
-    and surfacing its content as prose would leak raw tool output.
+    and surfacing its content as prose would leak raw tool output. A reply cut
+    off at the output limit went on in a message of its own (``recovery.py``),
+    so it is read with the parts before it.
     """
 
-    last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
-    if last_ai is None:
-        return ""
-    content = getattr(last_ai, "content", "")
-    if isinstance(content, str):
-        return content
-    return content_to_str(content)
+    rest = list(messages)
+    while rest and not isinstance(rest[-1], AIMessage):
+        rest.pop()
+    parts: list[str] = []
+    while rest and isinstance(rest[-1], AIMessage):
+        parts.insert(0, content_to_str(rest.pop().content))
+        if not rest or not is_nudge(rest.pop()):
+            break
+    return "".join(parts)
 
 
 def ended_without_reply(messages: list[Any]) -> bool:

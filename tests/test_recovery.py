@@ -9,7 +9,12 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from makker.agent.builder import build_agent
 from makker.agent.recovery import _recover
-from makker.agent.turns import TurnNote, TurnRunner, ended_without_reply
+from makker.agent.turns import (
+    TurnNote,
+    TurnRunner,
+    ended_without_reply,
+    final_assistant_text,
+)
 from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 from makker.trace.schema import NO_REPLY_NOTE, TURN_NO_REPLY
@@ -150,6 +155,22 @@ async def test_agent_recovers_from_empty_turn(tmp_path: Path) -> None:
     contents = [str(getattr(m, "content", "")) for m in result.messages]
     assert any("now answered" in c for c in contents)
     assert not session.trace.events_of(TURN_NO_REPLY)  # recovered, so nothing to note
+    session.finalize()
+
+
+async def test_a_reply_that_went_on_after_the_output_limit_is_read_whole(tmp_path: Path) -> None:
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    cut_off = {"finish_reason": "length"}
+    earlier = scripted_final("An earlier answer.")
+    parts = [AIMessage(content=text, response_metadata=cut_off) for text in ("The first, ", "")]
+    model = make_scripted_model([earlier, *parts, scripted_final("and the second half.")])
+
+    agent, _ = build_agent(session, model=model)
+    runner = TurnRunner(agent, thread_id=session.session_id, trace=session.trace)
+    await runner.run_prompt("one thing")
+    result = await runner.run_prompt("another")
+
+    assert final_assistant_text(result.messages) == "The first, and the second half."
     session.finalize()
 
 

@@ -119,6 +119,13 @@ def _nudge(messages: list[Any], text: str) -> dict[str, Any] | None:
     return {"messages": [nudge], "jump_to": "model"}
 
 
+def is_nudge(message: Any) -> bool:
+    """Whether this is what had the model go on after a reply, not the user's word."""
+    return isinstance(message, HumanMessage) and bool(
+        message.additional_kwargs.get(_EMPTY_TURN_MARK)
+    )
+
+
 def _is_empty_turn(message: AIMessage) -> bool:
     """The model produced no answer text, only reasoning or nothing at all."""
     return not _visible_text(message).strip()
