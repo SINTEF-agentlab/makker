@@ -204,13 +204,13 @@ Messages from the server to the front end:
 | `turn_end` | The turn has finished |
 | `plugins_changed` | A change of the session's plugins that waited for a turn was applied, at the turn's end or once a stopped turn has ended: read its plugins, skills and MCP servers again |
 | `ui` | A command for the front end to apply to its interface |
-| `notice` | A system note from a command's result (e.g. `/compact`, `/add-dir`) |
+| `notice` | What came of a command (e.g. `/compact`, `/add-dir`): `text`, and `command`, the command it answers (`host_context` for a change of the application's selection) |
 | `note` | A line about the turn to show in the thread, such as a model that stopped without a reply. It does not end the turn |
 | `model` | A `set_model` command took effect: the model the session now runs |
 | `approval_mode` | A `set_approval` command took effect: the `mode` the session now runs in |
 | `compaction` | The conversation was compacted to free context: the note to show (`text`) and the trace event's fields. It can arrive mid-turn and does not end the turn |
 | `credential_required` | A model switch needs a provider key; the front end collects it, POSTs `/credentials`, and retries |
-| `error` | Something went wrong (a bad command, a failed turn, an unknown session) |
+| `error` | Something went wrong (a bad command, a failed turn, an unknown session): `message`, and for a command that failed its name as `command`. One with a `command` says nothing about a turn, which may have begun since |
 
 Messages from the front end to the server are a prompt, a change to one that waits
 (both [below](#messages-sent-during-a-turn)), a
@@ -226,7 +226,8 @@ event, described next. A model switch rebuilds the agent in place, so it
 changes mid-session without losing the conversation or the REPLs' state. The
 commands other than `set_approval` go through the queue, and wait there for a
 running turn to end; the approval mode is read at each tool call, so
-`set_approval` is taken at once.
+`set_approval` is taken at once. A cancel stops a `compact` that is under way; the
+other commands go on, and their answer follows.
 
 The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a

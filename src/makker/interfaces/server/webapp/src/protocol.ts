@@ -148,7 +148,8 @@ export type ServerMessage =
   /** A `refit` landed: the figure's real size now (the squash floor may have
    *  held the width, so this is the echo to stage, not the client's request). */
   | { type: "refit_done"; record: string; width: number; height: number }
-  | { type: "notice"; text: string }
+  /** What came of a command. `command` names it, here and in an `error`. */
+  | { type: "notice"; text: string; command?: string }
   /** A line about the turn (it ended with no reply), live and on replay. Unlike
    *  `notice` it is not a command's result. */
   | { type: "note"; text: string }
@@ -165,7 +166,7 @@ export type ServerMessage =
     }
   | { type: "ui"; action: string; payload: Record<string, unknown> }
   | { type: "credential_required"; provider: string; label: string; env_var: string }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; command?: string }
   /** The first message on every connection: the session as it stands. `messages`
    *  replays the record; while `busy`, a turn is running and `turn` holds what it
    *  has sent so far, applied as if this page had been connected all along. */
@@ -273,7 +274,17 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "queue",
   "returned",
   "user",
+  "model",
+  "credential_required",
 ]);
+
+/** Whether a message answers a command the page did not wait for: it adds a line
+ *  to the thread, and a turn that has begun since goes on. The page is busy only
+ *  for the two that take a while. */
+export function answersAside(msg: ServerMessage): boolean {
+  if (msg.type !== "notice" && msg.type !== "error") return false;
+  return !!msg.command && msg.command !== "compact" && msg.command !== "restart_repl";
+}
 
 /** A `ui` action the client consumes internally (a history-refresh signal) instead
  *  of rendering it as a note in the thread. Named once here so the store (which

@@ -389,10 +389,14 @@ def interrupt_resolved_to_wire() -> dict[str, Any]:
     return {"type": "interrupt_resolved"}
 
 
-def error_to_wire(message: str) -> dict[str, Any]:
-    """A surfaced failure that keeps the session alive (bad command, failed turn)."""
+def error_to_wire(message: str, command: str | None = None) -> dict[str, Any]:
+    """A surfaced failure that keeps the session alive (bad command, failed turn).
 
-    return {"type": "error", "message": message}
+    ``command`` names the command that failed, so that a page does not take it
+    for the end of a turn begun since."""
+
+    wire = {"type": "error", "message": message}
+    return {**wire, "command": command} if command else wire
 
 
 def turn_cancelled_to_wire() -> dict[str, Any]:
@@ -589,10 +593,10 @@ def note_to_wire(text: str) -> dict[str, Any]:
     return {"type": "note", "text": text}
 
 
-def notice_to_wire(text: str) -> dict[str, Any]:
-    """A server-originated system note (a command's result, e.g. /compact, /add-dir)."""
+def notice_to_wire(text: str, command: str) -> dict[str, Any]:
+    """A server-originated system note: what came of ``command`` (/compact, /add-dir)."""
 
-    return {"type": "notice", "text": text}
+    return {"type": "notice", "text": text, "command": command}
 
 
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

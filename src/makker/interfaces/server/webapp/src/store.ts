@@ -31,7 +31,7 @@ import type {
   ReplayMessage,
   ServerMessage,
 } from "./protocol";
-import { HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
+import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
 import { isNarrow } from "./screen";
 import { taskTitle } from "./steps";
 import { toolNote } from "./toolPolicy";
@@ -751,18 +751,13 @@ export function createSessionStore() {
       }));
     };
 
-    const onError = (message: string) => {
+    const addError = (message: string, retry: string | null) =>
+      set((s) => ({ items: [...s.items, { kind: "error", id: nextId(), message, retry }] }));
+
+    const onError = (message: string, command?: string) => {
       finalizeAssistant();
-      set((s) => ({
-        busy: false,
-        working: false,
-        turnStartedAt: null,
-        stoppingSince: null,
-        items: [
-          ...s.items,
-          { kind: "error", id: nextId(), message, retry: s.pending ? null : s.lastPrompt || null },
-        ],
-      }));
+      set({ busy: false, working: false, turnStartedAt: null, stoppingSince: null });
+      addError(message, command || get().pending ? null : get().lastPrompt || null);
     };
 
     // The server has the last word on what waits. A prompt this page sent as a turn's
@@ -814,7 +809,7 @@ export function createSessionStore() {
     };
 
     const onNotice = (text: string) => {
-      // A command's result (e.g. /compact, /add-dir): the command finished.
+      // A command the page waited for (/compact, a REPL's restart) has finished.
       set((s) => ({
         busy: false,
         working: false,
@@ -864,8 +859,10 @@ export function createSessionStore() {
         if (msg.type === "warm") return set({ warming: false, building: false });
         // Anything but a side output means the agent produced content, so the
         // "thinking" indicator clears. Side outputs (a plot, a context tick) arrive
-        // mid-turn while the agent keeps working, so they must not clear it.
-        if (!SIDE_OUTPUT_TYPES.has(msg.type)) set({ working: false });
+        // mid-turn while the agent keeps working, so they must not clear it. Nor must
+        // the answer to a command the page did not wait for: a turn may run by then.
+        const aside = answersAside(msg);
+        if (!SIDE_OUTPUT_TYPES.has(msg.type) && !aside) set({ working: false });
         switch (msg.type) {
           case "text":
             return onText(msg.text);
@@ -903,12 +900,12 @@ export function createSessionStore() {
           case "popout_ready":
             return; // the controller navigates the waiting popup window
           case "notice":
-            return onNotice(msg.text);
+            return aside ? get().addSysNote(msg.text) : onNotice(msg.text);
           case "compaction":
           case "note":
             return onNote(msg.text);
           case "error":
-            return onError(msg.message);
+            return aside ? addError(msg.message, null) : onError(msg.message, msg.command);
         }
       },
 

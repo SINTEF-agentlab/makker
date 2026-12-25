@@ -2197,9 +2197,47 @@ def test_command_compact_and_add_dir(tmp_path: Path) -> None:
             ws.send_json({"type": "command", "command": "compact"})
             n2 = _answer(ws)
             meter = _answer(ws)
-    assert n1 == {"type": "notice", "text": "added:/data"}
-    assert n2 == {"type": "notice", "text": "compacted:ok"}
+    assert n1 == {"type": "notice", "text": "added:/data", "command": "add_dir"}
     assert meter["type"] == "context"
+    assert n2 == {"type": "notice", "text": "compacted:ok", "command": "compact"}
+
+
+async def test_compacting_can_be_stopped_and_always_answers(tmp_path: Path) -> None:
+    # The summary is a model call, which can take minutes.
+    from makker.session_host import HostBusy
+
+    st, _ws, _session = _plot_state(tmp_path)
+    started = asyncio.Event()
+
+    async def slow() -> tuple[str, None]:
+        started.set()
+        await asyncio.sleep(60)
+        return "never", None
+
+    async def compact_with(compact: Any) -> None:
+        st._host.compact = compact
+        await st.handle({"type": "command", "command": "compact"})
+
+    await compact_with(slow)
+    await started.wait()
+    later = _FakeWS()
+    await st.attach(later)
+    assert later.sent[0]["busy"] is True
+    await st.handle({"type": "cancel"})
+    await asyncio.gather(*st._queue_tasks)
+    answers = [m for m in later.sent[1:] if m["type"] != "queue"]
+    assert answers == [{"type": "notice", "text": "Compaction stopped.", "command": "compact"}]
+    assert not st._busy()
+
+    for problem, kind in ((HostBusy("wait a little"), "notice"), (OSError("no model"), "error")):
+
+        async def refuse(problem: Exception = problem) -> tuple[str, None]:
+            raise problem
+
+        await compact_with(refuse)
+        await asyncio.gather(*st._queue_tasks)
+        answer = [m for m in later.sent if m["type"] != "queue"][-1]
+        assert (answer["type"], answer["command"]) == (kind, "compact")
 
 
 def test_transcript_and_memory_endpoints(tmp_path: Path) -> None:
@@ -3136,11 +3174,10 @@ def test_the_conversation_is_left_alone_while_approval_pending(
             ws.send_json({"type": "prompt", "text": "run it"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
             ws.send_json(message)
-            err = ws.receive_json()
+            answer = ws.receive_json()
             ws.send_json({"type": "decision", "decision": "approve"})
             events = _drain_turn(ws)
-    assert err["type"] == "error"
-    assert "pending approval" in err["message"]
+    assert "the pending approval before" in answer.get("message", answer.get("text"))
     assert events[-1]["type"] == "turn_end"
     assert events[-1]["text"] == "approval handled"
 
