@@ -16,7 +16,13 @@ export function Queue() {
             {text.slice(0, 500)}
           </span>
           <span className="queue-when">
-            {running ? "Running…" : after ? "After this turn" : "Next step"}
+            {running
+              ? "Running…"
+              : after
+                ? "After this turn"
+                : command
+                  ? "When the chat is ready"
+                  : "Next step"}
           </span>
           {command ? null : (
             <button

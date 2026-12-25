@@ -218,6 +218,92 @@ describe("session lifecycle", () => {
     expect(store.getState().queue).toMatchObject([{ text: "then plot it" }, { text: "use metres" }]);
   });
 
+  it("holds commands with the messages until the chat is there, in order", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    void controller.startSession();
+    controller.send("/approval-mode ask");
+    controller.send("/model openai:b");
+    controller.send("/add-dir /data");
+    controller.send("Run the model");
+    controller.send("/compact");
+    const waiting = store.getState().queue;
+    expect(waiting.map(({ text, command }) => [text, command])).toEqual([
+      ["/approval-mode ask", true],
+      ["/model openai:b", true],
+      ["/add-dir /data", true],
+      ["/compact", true],
+    ]);
+    controller.changeQueued(waiting[2].id, "remove");
+    expect(store.getState().queue).toHaveLength(3);
+    expect(store.getState().items.some((it) => it.kind === "sys-note")).toBe(false);
+
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    const [socket] = FakeSocket.all;
+    socket.connect();
+    expect(socket.sent).toEqual([]);
+    socket.receive({ ...IDLE, approval_mode: "auto" });
+    expect(socket.sent).toEqual([
+      { type: "command", command: "set_approval", arg: "ask" },
+      { type: "command", command: "set_model", arg: "openai:b" },
+      { type: "prompt", text: "Run the model", id: expect.any(String) },
+      { type: "command", command: "compact", arg: "" },
+    ]);
+    // From here on the server says what waits.
+    expect(store.getState().queue).toEqual([]);
+    expect(store.getState().items).toMatchObject([
+      { kind: "sys-note", text: "Approval policy set to ask." },
+      { kind: "user", text: "Run the model" },
+    ]);
+  });
+
+  it("keeps a held command for the next try when the chat could not start", async () => {
+    const create = vi
+      .spyOn(api, "createSession")
+      .mockRejectedValueOnce(new ApiError(409, "The system image is stale."))
+      .mockResolvedValueOnce({ session_id: "s1" });
+    const { store, controller } = setup();
+    const returned = vi.fn();
+    controller.setComposerSink(null, returned);
+    const first = controller.startSession();
+    controller.setApproval("ask");
+    controller.send("Run the model");
+    await first;
+    expect(returned.mock.calls).toEqual([[{ text: "Run the model", pastes: [] }]]);
+    expect(store.getState().queue).toMatchObject([{ text: "/approval-mode ask" }]);
+
+    controller.send("Run the model");
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    expect(create).toHaveBeenCalledTimes(2);
+    const [socket] = FakeSocket.all;
+    socket.connect();
+    socket.receive(IDLE);
+    expect(socket.sent.map((m) => m.command ?? m.text)).toEqual(["set_approval", "Run the model"]);
+  });
+
+  it("takes nothing meant for one chat into another", async () => {
+    let start = (_: { session_id: string }) => {};
+    vi.spyOn(api, "createSession").mockReturnValue(new Promise((r) => (start = r)));
+    vi.spyOn(api, "stopSession").mockResolvedValue({ ok: true });
+    vi.spyOn(api, "resumeSession").mockResolvedValue({ session_id: "s2", kernel_restarted: false });
+    const { store, controller } = setup();
+    const returned = vi.fn();
+    controller.setComposerSink(null, returned);
+    const started = controller.startSession();
+    controller.setApproval("auto");
+    controller.send("Delete the results");
+
+    await controller.resume("s2");
+    start({ session_id: "s1" });
+    await started;
+    const [socket] = FakeSocket.all;
+    socket.connect();
+    socket.receive(IDLE);
+    expect(socket.sent).toEqual([]);
+    expect(store.getState()).toMatchObject({ sessionId: "s2", queue: [], items: [] });
+    expect(returned.mock.calls).toEqual([[{ text: "Delete the results", pastes: [] }]]);
+  });
+
   it("tells how a command went that ended while the page was elsewhere", async () => {
     vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
     const { store, controller } = setup();

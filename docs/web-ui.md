@@ -76,7 +76,8 @@ mouse on the send button (on a phone, hold it) and choose **Send after this turn
 a simulation in Julia or Python runs on, and the agent goes on with its work after. The
 cross (or ↑ in an empty box) takes the message back into the message box.
 Commands that need the agent at rest, such as `/model` and `/compact`, wait for
-the turn to end too, and what you send after one waits for it. **Stop**, or a
+the turn to end too, and what you send after one waits for it. Messages and commands
+sent before a new chat is ready go to it in order once it is. **Stop**, or a
 turn or command that fails, puts the messages that wait back in the message box.
 
 Under the message box are the chat's project, its model and its

@@ -213,6 +213,9 @@ export function preparePopoutDocument(doc: Document, title: string): void {
 }
 
 type Prompt = Extract<ClientMessage, { type: "prompt" }> & { id: string };
+type Command = Extract<ClientMessage, { type: "command" }>["command"];
+/** A command that waits for a connection, under its id in the queue. */
+type HeldCommand = { id: string; run: () => void };
 
 export class Controller {
   readonly transport: Transport;
@@ -225,10 +228,11 @@ export class Controller {
   private composerSink: ((text: string) => void) | null = null;
   // And one for messages that waited and come back unsent, ahead of the draft.
   private returnSink: ((draft: Draft) => void) | null = null;
-  // The prompts the user sent while no socket was ready (before the first session is
-  // ready, or during a reconnect); delivered once the session's snapshot arrives.
-  private held: Prompt[] = [];
-  private sentPrompts = 0;
+  // The prompts and commands the user sent while no socket was ready (before the first
+  // session is ready, or during a reconnect); delivered in order once the session's
+  // snapshot arrives.
+  private held: (Prompt | HeldCommand)[] = [];
+  private sent = 0;
   // Said in the thread once the session's snapshot has replaced it.
   private arrivalNote: string | null = null;
   // The chats the page has left that were working at the last look, and the
@@ -700,26 +704,31 @@ export class Controller {
     }
   }
 
-  // Deliver the prompts held while no socket was open (see `held`), now that the
-  // session's snapshot has replaced the thread, which they are shown in again. The
+  // Deliver what was held while no socket was open (see `held`), now that the
+  // session's snapshot has replaced the thread, which prompts are shown in again. The
   // canvas hint rides ahead of them, as in `deliver`: the first plot of a new
   // session should be shaped for the panel too.
   private sendHeld(): void {
     const held = this.held;
     this.held = [];
     if (held.length) this.sendCanvasHint();
-    for (const prompt of held) {
-      this.show(prompt);
-      this.transport.send(prompt);
+    for (const item of held) {
+      if ("run" in item) {
+        item.run();
+        continue;
+      }
+      this.show(item);
+      this.transport.send(item);
     }
   }
 
   // Put the held prompts back in the message box: there is no session to send them to.
-  private returnHeld(): void {
-    const held = this.held;
-    this.held = [];
-    this.unshow(held);
-    if (held.length) this.giveBack(held.map(({ text }) => text).join("\n\n"));
+  // The commands wait on for one, unless the chat they were meant for is `left`.
+  private returnHeld(left = false): void {
+    const prompts = this.held.filter((item) => "text" in item);
+    this.unshow(left ? this.held : prompts);
+    this.held = left ? [] : this.held.filter((item) => "run" in item);
+    if (prompts.length) this.giveBack(prompts.map(({ text }) => text).join("\n\n"));
   }
 
   // Put what was not sent in the message box, with the long texts pasted into it
@@ -951,10 +960,13 @@ export class Controller {
   }
 
   private prompt(text: string, after = false): void {
-    const id = `${Date.now().toString(36)}-${++this.sentPrompts}`;
-    const prompt: Prompt = { type: "prompt", text, id, ...(after ? { after } : {}) };
+    const prompt: Prompt = { type: "prompt", text, id: this.newId(), ...(after ? { after } : {}) };
     this.show(prompt);
     this.deliver(prompt);
+  }
+
+  private newId(): string {
+    return `${Date.now().toString(36)}-${++this.sent}`;
   }
 
   /** Show a prompt as this page takes it to go: it begins a turn, or waits while
@@ -965,9 +977,9 @@ export class Controller {
     this.s.pinBottom();
   }
 
-  /** Take prompts that were not sent off the page again. */
-  private unshow(prompts: Prompt[]): void {
-    const ids = new Set(prompts.map(({ id }) => id));
+  /** Take what was not sent off the page again. */
+  private unshow(held: { id: string }[]): void {
+    const ids = new Set(held.map(({ id }) => id));
     this.store.setState({
       queue: this.s.queue.filter((item) => !ids.has(item.id)),
       items: this.s.items.filter((it) => !(it.kind === "user" && it.sent && ids.has(it.sent))),
@@ -976,17 +988,17 @@ export class Controller {
 
   /** Take a message that waits back into the message box, drop it, or send it now. */
   changeQueued(id: string, action: "edit" | "remove" | "now"): void {
-    const prompt = this.held.find((held) => held.id === id);
-    if (!prompt) return void this.transport.send({ type: "queued", id, action });
+    const item = this.held.find((held) => held.id === id);
+    if (!item) return void this.transport.send({ type: "queued", id, action });
     // It has not been sent yet, for want of a connection: changed here.
-    if (action === "now") {
-      prompt.after = false;
+    if (action === "now" && "text" in item) {
+      item.after = false;
       const queue = this.s.queue.map((item) => (item.id === id ? { ...item, after: false } : item));
       return this.store.setState({ queue });
     }
-    this.held = this.held.filter((held) => held !== prompt);
-    this.unshow([prompt]);
-    if (action === "edit") this.giveBack(prompt.text);
+    this.held = this.held.filter((held) => held !== item);
+    this.unshow([item]);
+    if (action === "edit" && "text" in item) this.giveBack(item.text);
   }
 
   /** Take the newest message that waits back into the message box, if there is one. */
@@ -1006,7 +1018,19 @@ export class Controller {
       this.transport.send(msg);
       return;
     }
-    this.held.push(msg);
+    this.hold(msg);
+  }
+
+  // Carry out a command, or hold it like a prompt, in the queue as `text`.
+  private whenConnected(text: string, run: () => void): void {
+    if (this.transport.isOpen()) return run();
+    const id = this.newId();
+    this.s.enqueue({ id, text, after: false, command: true });
+    this.hold({ id, run });
+  }
+
+  private hold(item: Prompt | HeldCommand): void {
+    this.held.push(item);
     if (this.transport.hasSocket()) return;
     if (this.s.sessionId) void this.reconnect();
     else if (!this.starting && !this.arriving) void this.startSession();
@@ -1109,9 +1133,10 @@ export class Controller {
   }
 
   /** Apply saved settings to this session, which rebuilds its agent to pick them up,
-   *  on the model it has by then: a switch to another can be waiting. */
+   *  on the model it has by then: a switch to another can be waiting. A session
+   *  started later reads them itself. */
   private rebuild(): void {
-    this.sendCommand("set_model", "");
+    if (this.hasChat()) this.sendCommand("set_model", "", "New settings");
   }
 
   /** Measure the current local model's memory at each context size; one
@@ -1161,20 +1186,21 @@ export class Controller {
     }
     // No session yet (the first one waits on a key it lacks): choose the model it
     // starts on instead, and start it.
-    if (!this.s.sessionId) {
+    if (!this.hasChat()) {
       void this.chooseBeforeSession(id);
       return;
     }
     // Shown once the server confirms it (a `model` message); a refusal arrives as
     // an error and leaves the model as it was.
-    this.sendCommand("set_model", id);
+    this.sendCommand("set_model", id, `/model ${id}`);
+  }
+
+  /** The page has a chat, or one is on its way. */
+  private hasChat(): boolean {
+    return Boolean(this.s.sessionId || this.starting || this.arriving);
   }
 
   private async chooseBeforeSession(id: string): Promise<void> {
-    if (this.starting) {
-      this.s.addSysNote("Change the model once the session has started.", "warn");
-      return;
-    }
     try {
       await api.chooseModel(id, this.workspace);
     } catch (e) {
@@ -1298,13 +1324,11 @@ export class Controller {
     const fresh = !chatStarted(this.s) && !this.s.busy;
     const [was, project] = [before.project, now.project];
     if (project && project.folder === was?.folder && project.start_model !== was.start_model) {
-      const model = project.start_model;
-      const ready = this.s.sessionId ? this.transport.isOpen() : !this.starting;
-      this.startModel = model;
-      if (fresh && ready) this.setModel(model);
+      this.startModel = project.start_model;
+      if (fresh) this.setModel(project.start_model);
     }
     const mode = (s: SettingsListing) => s.user.approval_mode.value ?? s.user.approval_mode.default;
-    if (fresh && mode(now) !== mode(before)) this.setApproval(mode(now));
+    if (fresh && this.hasChat() && mode(now) !== mode(before)) this.setApproval(mode(now));
   }
 
   /** Take an endpoint out, with its models. Resolves to why it was not, else null. */
@@ -1352,31 +1376,33 @@ export class Controller {
       this.s.addSysNote(`Usage: /approval-mode ${APPROVAL_MODES.join(" | ")}.`);
       return;
     }
-    const sent =
-      this.transport.isOpen() &&
-      this.transport.send({ type: "command", command: "set_approval", arg: mode });
-    if (sent && note) this.s.addSysNote(`Approval policy set to ${mode}.`);
+    this.sendCommand("set_approval", mode, `/approval-mode ${mode}`, () => {
+      if (note) this.s.addSysNote(`Approval policy set to ${mode}.`);
+    });
   }
 
-  private sendCommand(
-    command: "set_model" | "add_dir" | "compact" | "restart_repl",
-    arg: string,
-  ): boolean {
-    // Applied between turns: one sent while a turn runs waits for it to end.
-    return this.transport.isOpen() && this.transport.send({ type: "command", command, arg });
+  /** Send a command, shown as `text` while it waits for a connection; `then` once it
+   *  is sent. All but the approval mode are applied between turns: the server has
+   *  one sent while a turn runs wait for it to end. */
+  private sendCommand(command: Command, arg: string, text: string, then?: () => void): void {
+    this.whenConnected(text, () => {
+      if (this.transport.send({ type: "command", command, arg })) then?.();
+    });
   }
 
   compact(): void {
     // Begin the working state only once the command is actually sent, or nothing
     // would end it. The server's notice (or an error) clears it.
-    if (this.sendCommand("compact", "")) this.s.beginWorking();
+    this.sendCommand("compact", "", "/compact", () => this.s.beginWorking());
   }
 
   /** Start a REPL afresh between turns. The server says how it went, and tells
    *  the agent at its next turn. Busy until it has: a message sent meanwhile
    *  would wait behind it, and its answer would end that turn on the page. */
   restartRepl(name: string): void {
-    if (this.sendCommand("restart_repl", name.toLowerCase())) this.s.beginWorking();
+    this.sendCommand("restart_repl", name.toLowerCase(), `Restart ${name}`, () =>
+      this.s.beginWorking(),
+    );
   }
 
   addDir(path: string): void {
@@ -1384,7 +1410,7 @@ export class Controller {
       this.s.addSysNote("Usage: /add-dir <path>.");
       return;
     }
-    this.sendCommand("add_dir", path);
+    this.sendCommand("add_dir", path, `/add-dir ${path}`);
   }
 
   transcript(fmt: "html" | "md"): void {
@@ -1750,7 +1776,7 @@ export class Controller {
   async resume(id: string, project?: string): Promise<void> {
     if (id === this.s.sessionId) return;
     try {
-      await this.reenter(id, project);
+      if (await this.reenter(id, project)) this.returnHeld(true);
     } catch (e) {
       // The page is still on the session it showed, socket and all.
       this.store.setState({ meta: "" });
@@ -1764,8 +1790,9 @@ export class Controller {
   // included, and it replaces the page. Until the resume answers, the page stays
   // on the session it shows, in the project it is in, so a refused switch (the
   // session is open in another tab) leaves that one working, on its own model.
-  // Throws on failure; callers decide how to report it.
-  private async reenter(id: string, project?: string): Promise<void> {
+  // Throws on failure; callers decide how to report it. False when a newer one
+  // superseded it.
+  private async reenter(id: string, project?: string): Promise<boolean> {
     const seq = ++this.reenterSeq;
     const stale = () => seq !== this.reenterSeq; // a newer reenter superseded this one
     const resuming = "resuming…";
@@ -1798,7 +1825,7 @@ export class Controller {
     // read first, so the page moves at once.
     const there =
       project && project !== this.s.project ? await this.projectStart(project) : null;
-    if (stale()) return;
+    if (stale()) return false;
     void this.refreshHistory(); // liveness is decided by now
     this.transport.close();
     if (project && there) {
@@ -1813,6 +1840,7 @@ export class Controller {
     this.arrivalNote = body.kernel_restarted === false ? null : RESTARTED_NOTE;
     this.lost = null;
     this.transport.open(body.session_id);
+    return true;
   }
 
   // Recover after the socket dropped (a network blip, sleep/wake, or a proxy idle
@@ -1850,6 +1878,7 @@ export class Controller {
     // the session as it was left, live plots included. Sessions are released
     // when the server shuts down.
     this.transport.close();
+    this.returnHeld(true);
     this.s.reset();
     this.store.setState({ sessionId: null, model: this.startModel ?? this.s.model });
     await this.startSession();

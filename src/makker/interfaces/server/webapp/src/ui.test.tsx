@@ -75,7 +75,7 @@ describe("model control", () => {
     const { store, controller } = renderWithStore(<Composer />);
     const send = vi.spyOn(controller.transport, "send").mockReturnValue(true);
     vi.spyOn(controller.transport, "isOpen").mockReturnValue(true);
-    act(() => store.setState({ models: [luna], model: luna.id }));
+    act(() => store.setState({ sessionId: "s1", models: [luna], model: luna.id }));
 
     fireEvent.click(await screen.findByRole("button", { name: "GPT-6 Luna Medium" }));
     const effortRow = await screen.findByRole("menuitem", { name: /Effort\s*Medium/ });
@@ -264,6 +264,8 @@ describe("composer", () => {
     act(() => store.setState({ queue: [{ ...item, running: true }] }));
     expect(row.textContent).toBe("/compactRunning…");
     expect(within(row).queryByRole("button")).toBeNull();
+    act(() => store.setState({ busy: false, queue: [{ ...item, after: false }] }));
+    expect(row.textContent).toBe("/compactWhen the chat is ready");
   });
 
   it("shows the send key only with text, and a stop button while a turn runs", () => {
