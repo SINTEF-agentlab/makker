@@ -56,6 +56,12 @@
   .send {
     color: var(--accent);
   }
+  /* Holding the button opens its menu, and selects no text around it. */
+  .send-box {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .model-btn,
   button.works-with,
   .ctx-ring {
@@ -107,6 +113,11 @@
   .ctx-compact,
   .ctx-choices button {
     min-height: 34px;
+  }
+  .queue-btn,
+  button.queue-when {
+    height: 38px;
+    min-width: 38px;
   }
   .panel-row-action,
   .skill-delete,
@@ -388,7 +399,7 @@
 }
 
 /* A phone on its side with its keyboard up (screen.ts): room for the field alone. */
-[data-low] :is(.topbar, .sidebar-toggle, .panel-toggle, .slash-menu, .pastes),
+[data-low] :is(.topbar, .sidebar-toggle, .panel-toggle, .slash-menu, .pastes, .queue, .tall-key),
 [data-low] .composer-foot:not(:focus-within) {
   display: none;
 }
@@ -402,6 +413,20 @@
   z-index: 90;
   width: 100%;
   height: var(--app-h);
+}
+/* Beside the button and in one row: there is no room over it. */
+[data-low] .send-menu {
+  bottom: 0;
+  right: 100%;
+  padding: 0 0.4rem 0 0;
+}
+[data-low] .send-menu .model-menu {
+  flex-direction: row;
+  max-width: none;
+  padding: 0;
+}
+[data-low] .send-menu .model-row {
+  width: auto;
 }
 [data-low] .composer-wrap {
   padding-block: 1px;

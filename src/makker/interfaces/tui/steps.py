@@ -11,7 +11,7 @@ prints, and the ``PlanView`` above it shows the agent's plan while it works.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,7 @@ from makker.interfaces.tui.widgets import (
     ToolBlock,
     todo_text,
 )
+from makker.message_queue import Queued
 from makker.preview import WORTH_TIMING, format_seconds, shorten_single_line
 from makker.tool_labels import activity_summary
 
@@ -294,6 +295,37 @@ class PlanView(Static):
             parts.append(("\n" if i else "", ""))
             parts.append((mark, mark_style))
             parts.append((shorten_single_line(todo_text(todo), 100), text_style))
+        self.update(Content.assemble(*parts))
+
+
+class QueueView(Static):
+    """What the user sent while the agent works, above the prompt until the agent
+    gets it: at its next step, or once the turn has ended."""
+
+    DEFAULT_CSS = """
+    QueueView {
+        height: auto;
+        max-height: 6;
+        padding: 0 1;
+        color: $text-muted;
+        display: none;
+    }
+    QueueView.active {
+        display: block;
+    }
+    """
+
+    def __init__(self, *, id: str | None = None) -> None:
+        super().__init__("", id=id, markup=False)
+
+    def set_items(self, items: Sequence[Queued]) -> None:
+        self.set_class(bool(items), "active")
+        parts: list[tuple[str, str] | str] = []
+        for i, item in enumerate(items):
+            when = "running" if item.running else "after this turn" if item.after else "next step"
+            parts.append(("\n" if i else "") + "↳ ")
+            parts.append((shorten_single_line(item.text, 80), "$text"))
+            parts.append((f"  {when}", "dim"))
         self.update(Content.assemble(*parts))
 
 

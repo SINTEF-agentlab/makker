@@ -99,6 +99,11 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `[simulator.<name>]` read), the paths of a project's Julia environment.
 - `src/makker/session.py`: `Session`, the unit of work for one
   invocation.
+- `src/makker/message_queue.py`: `Session.queue`, what the user sends while a
+  turn runs, for the TUI and the web UI alike: messages for the agent's next step
+  (`agent/queued.py` adds them before a model call, and `Jobs.cut_short` ends a
+  long wait for them) and messages and commands for when the turn has ended,
+  which the front end takes up (`_go_on` in `server/stream.py` and `tui/app.py`).
 - `src/makker/projects.py`: the folders Makker has had sessions in, which the
   web UI lists as projects. A session works in its own folder
   (`Session.workspace`), whatever folder the process was started in: code that
@@ -342,9 +347,13 @@ silently at runtime. The contacts:
   slot by name. It loads through a fresh stock instance over the folders that
   exist (a user skills folder often doesn't), drops turned-off skills, and hides
   `disable-model-invocation` skills from the prompt's list by overriding
-  `modify_request` on a copy of the state. It also quiets the stock loader's
-  logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
+  `modify_request` on a copy of the state. `abefore_model` lists the skills
+  again when a message that joined the turn (`agent/queued.py`) asks for it. It
+  also quiets the stock loader's logger. `agent/skills.py` mirrors deepagents' `SKILL.md` parse rules.
   `tests/test_skills.py` checks both against the real middleware.
+- `agent/queued.py`: reads `lc_agent_name` from the run's metadata to tell a
+  subagent's tool call from the main agent's, which has none. A test in
+  `tests/test_message_queue.py` drives a real subagent.
 - `agent/builder.py`: builds `execute`'s description from deepagents'
   `EXECUTE_TOOL_DESCRIPTION`, replacing its phrase "in an isolated sandbox"
   (Makker's shell is the user's machine); a canary fails when the phrase moves.

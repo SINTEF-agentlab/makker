@@ -30,6 +30,7 @@ from makker.lab.fakes import (
     make_fake_plugin,
     streaming_agent,
 )
+from makker.message_queue import MessageQueue
 from makker.plugins.base import Branding, JuliaPackages, Plugin
 from makker.session import Session, default_session_id
 from makker.session_host import SessionHost
@@ -60,6 +61,13 @@ def _on_disk(session_id: str) -> str:
 
     TraceLog(sessions_root() / session_id / "trace.sqlite").close()
     return session_id
+
+
+def _answer(ws: Any) -> dict:
+    """The next message but those that say what waits for the agent."""
+    while (message := ws.receive_json())["type"] == "queue":
+        pass
+    return message
 
 
 def _drain_turn(ws: Any) -> list[dict]:
@@ -372,7 +380,7 @@ def test_set_model_prompts_for_missing_key_over_ws(
         sid = client.post("/sessions", json={"model": "ollama:qwen3"}).json()["session_id"]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "command", "command": "set_model", "arg": model})
-            msg = ws.receive_json()
+            msg = _answer(ws)
     assert msg["type"] == "credential_required" and msg["env_var"] == env_var
 
 
@@ -934,7 +942,7 @@ async def test_stream_delta_renders_terminal_output_and_trailing_flushes() -> No
     # Throttling is leading+trailing, so a delta within the interval still gets shown
     # by a trailing flush rather than lingering until the next event.
     ws = _FakeWS()
-    st = _stream(ws, SimpleNamespace(busy=False))
+    st = _stream(ws, SimpleNamespace(busy=False, session=SimpleNamespace(queue=MessageQueue())))
     cid = "c1"
 
     await st._on_tool_delta(
@@ -1219,6 +1227,28 @@ def test_ws_reconnect_resurfaces_a_pending_approval(tmp_path: Path) -> None:
     assert resumed[-1]["type"] == "turn_end"
 
 
+def test_an_approval_that_a_stop_dropped_does_not_come_back(tmp_path: Path) -> None:
+    def agent() -> Any:
+        agent = interrupt_agent()
+
+        async def aupdate_state(_config: dict, values: None, as_node: str) -> None:
+            agent._pending_interrupts = []
+
+        agent.aupdate_state = aupdate_state
+        return agent
+
+    with _client(agent, tmp_path) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        with open_stream(client, sid) as ws:
+            ws.send_json({"type": "prompt", "text": "please run"})
+            assert _drain_turn(ws)[-1]["type"] == "interrupt"
+            ws.send_json({"type": "cancel"})
+            assert _drain_turn(ws)[-1]["type"] == "turn_end"
+        with open_stream(client, sid) as ws2:
+            ws2.send_json({"type": "command", "command": "nonsense"})
+            assert ws2.receive_json()["type"] == "error"
+
+
 def test_ws_always_allow_auto_approves_future_interrupts(tmp_path: Path) -> None:
     # "Always allow" approves now and remembers the category, so a later interrupt
     # of the same kind auto-approves without asking the user again (like the TUI).
@@ -1370,6 +1400,20 @@ async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) ->
     # The high-water mark means a second flush re-sends nothing.
     await st._flush_side_outputs()
     assert len(ws.sent) == 2
+
+    # Nor one that starts while the first is still sending, as when a message joins
+    # the turn just as a step ends.
+    for p in (3, 4):
+        session.trace.append(schema.UI_COMMAND, {"action": "set_param", "payload": {"p": p}})
+    send = ws.send_json
+
+    async def slow(message: dict) -> None:
+        await asyncio.sleep(0.01)
+        await send(message)
+
+    ws.send_json = slow
+    await asyncio.gather(st._flush_side_outputs(), st._flush_side_outputs())
+    assert sorted(m["payload"]["p"] for m in ws.sent[2:]) == [3, 4]
 
 
 def test_artifact_wire_events_png_and_html() -> None:
@@ -1953,7 +1997,13 @@ async def test_the_approval_mode_changes_under_a_running_turn(tmp_path: Path) ->
         assert st._host.approval_mode == "auto"
         assert st._snapshot()["approval_mode"] == "auto"
         await st.handle({"type": "command", "command": "set_model", "arg": "anthropic:c"})
-        assert "finish the current turn" in ws.sent[-1]["message"]
+        await asyncio.sleep(0)
+        assert ws.sent[-1]["type"] == "queue"
+        assert [i["text"] for i in ws.sent[-1]["items"]] == ["/model anthropic:c"]
+        # Saved settings for the agent to take up, on the model it has by then.
+        await st.handle({"type": "command", "command": "set_model", "arg": ""})
+        await asyncio.sleep(0)
+        assert ws.sent[-1]["items"][-1]["text"] == "New settings"
     finally:
         st._turn.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -2000,16 +2050,19 @@ def test_command_reconfigures_session(tmp_path: Path) -> None:
         host.reconfigure = switch  # type: ignore[method-assign]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "command", "command": "set_model", "arg": "anthropic:c"})
+            switched = _answer(ws)  # the page shows a switch only once it took
+            meter = _answer(ws)  # and the context against the new window
+            # Its settings changed: rebuilt on the model it has.
+            ws.send_json({"type": "command", "command": "set_model", "arg": ""})
+            assert _answer(ws) == switched and _answer(ws)["type"] == "context"
             ws.send_json({"type": "command", "command": "set_approval", "arg": "auto"})
             ws.send_json({"type": "command", "command": "bogus"})
-            switched = ws.receive_json()  # the page shows a switch only once it took
-            meter = ws.receive_json()  # and the context against the new window
-            mode = ws.receive_json()
-            err = ws.receive_json()
+            mode = _answer(ws)
+            err = _answer(ws)
         # A later connection is told the model the session runs.
         with client.websocket_connect(f"/sessions/{sid}/stream") as ws:
             snapshot = ws.receive_json()
-    assert calls == [{"model": "anthropic:c"}]
+    assert calls == [{"model": "anthropic:c"}] * 2
     assert switched == {"type": "model", "model": "anthropic:c"}
     assert mode == {"type": "approval_mode", "mode": "auto"}
     # Saved like the terminal's switch: the next session here starts on it.
@@ -2040,10 +2093,10 @@ def test_command_compact_and_add_dir(tmp_path: Path) -> None:
         host.compact = fake_compact  # type: ignore[method-assign]
         with open_stream(client, sid) as ws:
             ws.send_json({"type": "command", "command": "add_dir", "arg": "/data"})
-            n1 = ws.receive_json()
+            n1 = _answer(ws)
             ws.send_json({"type": "command", "command": "compact"})
-            n2 = ws.receive_json()
-            meter = ws.receive_json()
+            n2 = _answer(ws)
+            meter = _answer(ws)
     assert n1 == {"type": "notice", "text": "added:/data"}
     assert n2 == {"type": "notice", "text": "compacted:ok"}
     assert meter["type"] == "context"
@@ -2156,6 +2209,7 @@ def test_every_connection_opens_with_the_session_as_it_stands(tmp_path: Path) ->
         "approval_mode": "ask",
         "context": None,
         "warming": False,
+        "queue": [],
     }
     assert again["type"] == "snapshot" and again["busy"] is False
     assert {"type": "user", "text": "hi"} in again["messages"]
@@ -2228,7 +2282,7 @@ async def test_a_session_whose_jobs_still_run_is_not_closed_for_being_idle(
         assert manager.any_busy()  # so the browser's update waits for it too
         with pytest.raises(SessionBusyError) as refused:
             await manager.close(sid, require_idle=True)
-        assert busy_detail(refused.value).startswith("This session has jobs that still run.")
+        assert busy_detail(refused.value).startswith("This session has jobs or messages left.")
         jobs.stop(command.id)
         assert await ended(jobs, command.id) == "stopped"
         assert not working.holds_work
@@ -2545,7 +2599,7 @@ async def test_end_all_tool_streams_clears_state_and_cancels_flushes() -> None:
     import asyncio
     import contextlib
 
-    st = _stream(_FakeWS(), None)
+    st = _stream(_FakeWS(), SimpleNamespace(session=SimpleNamespace(queue=MessageQueue())))
     st._tool_streams["c1"] = "partial output"
     st._tool_render_at["c1"] = 1.0
     st._tool_delta_wire["c1"] = {"type": "tool", "event": "delta", "tool_call_id": "c1"}
@@ -3305,12 +3359,13 @@ async def test_a_reattached_socket_can_stop_the_turn_but_not_start_another(
     await st.attach(second_ws)
     await st._start_prompt("second")
     await st._start_replot({"record": "artifacts/res.png"})
-    assert [message["type"] for message in second_ws.sent] == ["snapshot", "error", "error"]
+    await asyncio.sleep(0)
+    assert [message["type"] for message in second_ws.sent] == ["snapshot", "queue", "error"]
 
     await st.cancel_turn()
-    assert finished.is_set()
+    await _soon(lambda: not st.working)
+    assert finished.is_set() and not st._host.busy
     assert second_ws.sent[-1]["cancelled"] is True
-    assert not st._host.busy and not st.working
     assert not [m for m in first_ws.sent if m.get("cancelled")]
 
 
@@ -3525,6 +3580,7 @@ async def test_the_user_can_restart_a_repl_between_turns_and_the_agent_is_told(
     st._host.session.python = SimpleNamespace(kernel=None)
     await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
     await st._handle_command({"type": "command", "command": "restart_repl", "arg": "python"})
+    await _soon(lambda: not st._queue.items)
     notes = [m["text"] for m in ws.sent if m["type"] == "notice"]
     assert notes == [
         "Julia restarted. The agent is told at its next turn.",
@@ -3560,6 +3616,7 @@ async def test_a_repl_that_runs_a_call_that_became_a_job_is_not_restarted(
         await jobs.run_eval("run_julia", simulation)
     try:
         await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
+        await _soon(lambda: not st._queue.items)
         # A note, not an error the page offers to retry.
         [note] = [m["text"] for m in ws.sent if m["type"] == "notice"]
         assert note.startswith("Julia is still running eval-1 (") and "a restart would end" in note
@@ -3569,10 +3626,10 @@ async def test_a_repl_that_runs_a_call_that_became_a_job_is_not_restarted(
         release.set()
     assert await jobs.attend("eval-1", timeout=5) == "done"
     await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
-    assert resets == ["julia"]
+    await _soon(lambda: resets == ["julia"])
 
 
-async def test_a_replot_or_a_command_while_the_agent_is_rebuilt_is_refused_with_a_word(
+async def test_a_replot_while_the_agent_is_rebuilt_is_refused_with_a_word(
     tmp_path: Path,
 ) -> None:
     # The host would not let them start, and a page that waits for their end
@@ -3584,9 +3641,234 @@ async def test_a_replot_or_a_command_while_the_agent_is_rebuilt_is_refused_with_
     try:
         await st._start_replot({"record": "artifacts/res.png"})
         await st._start_replot({"record": "artifacts/res.png", "target": "popout"})
-        await st._handle_command({"type": "command", "command": "compact", "arg": ""})
     finally:
         st._host._rebuilding = False
     assert st._turn is None
     sent = [(m["type"], m.get("message") or m.get("error")) for m in ws.sent]
-    assert sent == [("error", CHANGING), ("popout_ready", CHANGING), ("error", CHANGING)]
+    assert sent == [("error", CHANGING), ("popout_ready", CHANGING)]
+
+
+async def _soon(check: Callable[[], Any]) -> None:
+    for _ in range(200):
+        if check():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("it did not happen")
+
+
+def _turns_that_wait(st: Any) -> asyncio.Queue[Exception | None]:
+    """Have each turn of ``st`` run until this queue says how it ends."""
+    from makker.agent.turns import TurnRunResult
+
+    ends: asyncio.Queue[Exception | None] = asyncio.Queue()
+
+    async def drive(_start: Any, *, on_message: Any) -> Any:
+        if (failed := await ends.get()) is not None:
+            raise failed
+        return TurnRunResult([], [])
+
+    st._host.drive_turn = drive
+    return ends
+
+
+def _sent(ws: _FakeWS, *kinds: str) -> list[Any]:
+    """What ``ws`` was sent of these kinds: its text, or what waits."""
+    return [
+        m.get("text", [item["text"] for item in m.get("items", [])])
+        for m in ws.sent
+        if m["type"] in kinds
+    ]
+
+
+async def test_what_is_sent_during_a_turn_is_taken_up_when_it_ends(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    ends = _turns_that_wait(st)
+    ran: list[str] = []
+
+    async def run_command(command: str, arg: str) -> None:
+        ran.append(f"{command} {arg}".strip())
+
+    st._run_command = run_command
+    prompt = {"type": "prompt"}
+    await st.handle({**prompt, "text": "first", "id": "a"})
+    await st.handle({**prompt, "text": "second", "id": "b", "after": True})
+    await st.handle({**prompt, "text": "dropped", "id": "c"})
+    await st.handle({**prompt, "text": "changed", "id": "d"})
+    await st.handle({"type": "command", "command": "set_model", "arg": "openai:x"})
+    await st.handle({**prompt, "text": "on the new model", "id": "e"})
+    await st.handle({"type": "queued", "id": "c", "action": "remove"})
+    await st.handle({"type": "queued", "id": "d", "action": "edit"})
+    assert _sent(ws, "returned") == ["changed"]
+    items = _waiting(ws)
+    assert [(i["text"], i["after"], i.get("command", False)) for i in items] == [
+        ("second", True, False),
+        ("/model openai:x", True, True),
+        ("on the new model", True, False),
+    ]
+    # Due at the next step instead, and back: for the page to show.
+    await st.handle({"type": "queued", "id": "b", "action": "now"})
+    await st.handle({"type": "queued", "id": "b", "action": "later"})
+    assert ran == []
+
+    ends.put_nowait(None)
+    await _soon(lambda: _sent(ws, "turn_start") == ["first", "second"])
+    assert ran == []
+    ends.put_nowait(None)
+    await _soon(lambda: _sent(ws, "turn_start") == ["first", "second", "on the new model"])
+    assert ran == ["set_model openai:x"]
+    # The page knows what has left the queue by the time the turn it became starts.
+    kinds = [m["type"] for m in ws.sent]
+    last = len(kinds) - 1 - kinds[::-1].index("turn_start")
+    assert ws.sent[last]["id"] == "e"
+    assert _waiting(SimpleNamespace(sent=ws.sent[:last])) == []
+    ends.put_nowait(None)
+    await _soon(lambda: not st.working)
+
+
+def _waiting(ws: Any) -> list[dict]:
+    return next(m["items"] for m in reversed(ws.sent) if m["type"] == "queue")
+
+
+async def test_a_stop_hands_back_what_waits_and_a_message_sent_after_it_goes_out(
+    tmp_path: Path,
+) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    _turns_that_wait(st)
+    await st._start_prompt("first")
+    await st._start_prompt("one")
+    await st._start_prompt("two", after=True)
+    await asyncio.sleep(0)
+    # One after the other, as the socket brings them: the stopped turn takes a while
+    # to end, and what is sent meanwhile waits and can be taken back.
+    await st.handle({"type": "cancel"})
+    await st.handle({"type": "cancel"})
+    await st.handle({"type": "prompt", "text": "dropped", "id": "d"})
+    await st.handle({"type": "queued", "id": "d", "action": "remove"})
+    await st.handle({"type": "prompt", "text": "instead"})
+    assert _sent(ws, "returned") == ["one\n\ntwo"]
+    await _soon(lambda: _sent(ws, "turn_start") == ["first", "instead"])
+    assert len([m for m in ws.sent if m.get("cancelled")]) == 1
+    await st.cancel_turn()
+    await _soon(lambda: not st.working)
+
+
+def _commands_that_wait(st: Any) -> asyncio.Queue[bool]:
+    """Have each command of ``st`` run until this queue says whether it could be done."""
+    ends: asyncio.Queue[bool] = asyncio.Queue()
+
+    async def run_command(command: str, _arg: str) -> bool:
+        done = await ends.get()
+        await st._send({"type": "notice", "text": f"{command} done"} if done else _FAILED)
+        return done
+
+    st._run_command = run_command
+    return ends
+
+
+_FAILED = {"type": "error", "message": "no such model"}
+
+
+async def test_what_is_sent_while_a_command_runs_waits_and_can_be_taken_back(
+    tmp_path: Path,
+) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    turns, commands = _turns_that_wait(st), _commands_that_wait(st)
+    await st.handle({"type": "command", "command": "compact"})
+    await _soon(lambda: st.working)
+    await st.handle({"type": "prompt", "text": "dropped", "id": "a"})
+    await st.handle({"type": "prompt", "text": "go on", "id": "b"})
+    await st.handle({"type": "queued", "id": "a", "action": "remove"})
+    assert _sent(ws, "turn_start") == []
+    commands.put_nowait(True)
+    await _soon(lambda: _sent(ws, "turn_start") == ["go on"])
+    turns.put_nowait(None)
+    await _soon(lambda: not st.working)
+
+
+async def test_a_message_behind_a_command_that_failed_goes_back_to_the_user(
+    tmp_path: Path,
+) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    turns, commands = _turns_that_wait(st), _commands_that_wait(st)
+    await st.handle({"type": "prompt", "text": "first"})
+    await st.handle({"type": "command", "command": "set_model", "arg": "b"})
+    await st.handle({"type": "prompt", "text": "redo it with b"})
+    st.detach(ws)  # the user looks at another chat meanwhile
+    turns.put_nowait(None)
+    commands.put_nowait(False)
+    await _soon(lambda: not st.working)
+    assert _sent(ws, "turn_start") == ["first"]
+    # Not closed for being idle, nor the server restarted: it holds the message.
+    assert st._host.holds_work and not st._host.busy
+
+    # Back in the chat: what became of the switch, and the message to send again.
+    page = _FakeWS()
+    await st.attach(page)
+    assert page.sent[0]["missed"] == [_FAILED]
+    await _soon(lambda: _sent(page, "returned") == ["redo it with b"])
+    assert _waiting(page) == [] and not st._host.holds_work
+    assert "missed" not in st._snapshot()
+
+
+async def test_a_message_that_waited_runs_on_the_selection_made_meanwhile(
+    tmp_path: Path,
+) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    turns, commands = _turns_that_wait(st), _commands_that_wait(st)
+    order: list[Any] = []
+    st._host.set_host_context = lambda context: order.append(context) or True
+    await st.handle({"type": "command", "command": "compact"})
+    await _soon(lambda: st.working)
+    await st.handle({"type": "prompt", "text": "analyse the selected well"})
+    await st.handle({"type": "host_context", "context": {"well": "B"}})
+    assert order == []
+    commands.put_nowait(True)
+    await _soon(lambda: _sent(ws, "turn_start") == ["analyse the selected well"])
+    assert order == [{"well": "B"}]
+    turns.put_nowait(None)
+    await _soon(lambda: not st.working)
+
+
+async def test_a_failed_turn_hands_back_what_waited_for_it(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    ends = _turns_that_wait(st)
+    await st._start_prompt("first")
+    await st._start_prompt("second", after=True)
+    st.detach(ws)  # nobody is there to take it back yet
+    ends.put_nowait(RuntimeError("no such model"))
+    await _soon(lambda: not st.working)
+    await asyncio.sleep(0.05)
+    assert [item.text for item in st._queue.items] == ["second"]
+
+    page = _FakeWS()
+    await st.attach(page)
+    await _soon(lambda: _sent(page, "returned") == ["second"])
+    assert _sent(page, "turn_start") == [] and _waiting(page) == []
+
+
+async def test_a_stop_at_an_approval_ends_the_turn_it_holds_up(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    turns = _turns_that_wait(st)
+    st._pending = [SimpleNamespace(interrupt_id="i", value={})]
+    await st.handle({"type": "cancel"})
+    assert [m["type"] for m in ws.sent] == ["interrupt_resolved", "turn_end"]
+    await st.handle({"type": "prompt", "text": "do this instead"})
+    await _soon(lambda: _sent(ws, "turn_start") == ["do this instead"])
+    turns.put_nowait(None)
+    await _soon(lambda: not st.working)
+
+
+async def test_a_message_sent_while_an_approval_is_open_waits_for_it(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+    ends = _turns_that_wait(st)
+    st._pending = [SimpleNamespace(interrupt_id="i", value={})]
+    await st._start_prompt("and then plot it", "m", after=True)
+    await st._go_on()
+    assert _sent(ws, "turn_start") == []
+    [item] = st._snapshot()["queue"]
+    assert (item["id"], item["text"], item["after"]) == ("m", "and then plot it", True)
+    st._pending = []
+    await st._go_on()
+    await _soon(lambda: _sent(ws, "turn_start") == ["and then plot it"])
+    ends.put_nowait(None)
+    await _soon(lambda: not st.working)

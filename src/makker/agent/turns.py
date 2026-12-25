@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langgraph.constants import END
 from langgraph.types import Command
 
 from makker.agent.skills import pinned_skill_names
@@ -118,6 +119,15 @@ class TurnNote:
 
 
 @dataclass(frozen=True)
+class TurnUserMessage:
+    """A message the user sent during the turn has joined it: the agent sees it at
+    the model call that comes next. ``id`` is its id in the queue."""
+
+    text: str
+    id: str
+
+
+@dataclass(frozen=True)
 class TurnUsage:
     """A model call finished and its usage was recorded: the context size changed.
 
@@ -201,6 +211,10 @@ class TurnRunner:
             for interrupt in getattr(task, "interrupts", ()) or ()
         ]
         return _dedup_interrupts(raw)
+
+    async def drop_interrupts(self) -> None:
+        """End a turn that is paused on an approval, with the approval unanswered."""
+        await self._agent.aupdate_state(self._config, None, as_node=END)
 
     async def messages(self) -> list[BaseMessage]:
         """The conversation as checkpointed, which is what a stopped turn leaves."""

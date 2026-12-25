@@ -86,7 +86,6 @@ export function ContextMeter() {
 function ContextView() {
   const report = useSel((s) => s.contextView.report);
   const meter = useSel((s) => s.context);
-  const busy = useSel((s) => s.busy);
   const controller = useController();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -124,8 +123,6 @@ function ContextView() {
         <button
           type="button"
           className="ctx-compact"
-          disabled={busy}
-          title={busy ? "Available when the turn has finished" : undefined}
           onClick={() => {
             controller.closeContext();
             controller.compact();

@@ -14,6 +14,7 @@ from makker.agent.approval import (
     build_resume_payload,
     parse_approval_mode,
 )
+from makker.agent.turns import final_assistant_text
 from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 from makker.session_host import SessionHost
@@ -238,6 +239,21 @@ async def test_a_card_left_pending_is_answered_as_shown_after_a_restart(tmp_path
     result = await host.drive_turn(lambda: host.runner.resume(payload))
     assert result.interrupts == []
     assert (tmp_path / "notes.txt").read_text() == "hi"
+
+
+async def test_a_turn_dropped_at_a_card_is_over(tmp_path: Path) -> None:
+    write = _calls(("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}))
+    host = _host(tmp_path, [write])
+    result = await host.drive_turn(lambda: host.runner.run_prompt("write"))
+    assert _asked(result) == ["write_file"]
+
+    await host.runner.drop_interrupts()
+    assert await host.pending_interrupts() == []
+
+    result = await host.drive_turn(lambda: host.runner.run_prompt("never mind"))
+    assert result.interrupts == []
+    assert final_assistant_text(await host.runner.messages()) == "done"
+    assert not (tmp_path / "notes.txt").exists()
 
 
 async def test_accept_edits_asks_for_a_file_outside_the_workspace(tmp_path: Path) -> None:

@@ -27,6 +27,7 @@ import type {
   ContextMeter,
   ContextReport,
   InterruptAction,
+  QueuedItem,
   ReplayMessage,
   ServerMessage,
 } from "./protocol";
@@ -101,7 +102,8 @@ export interface Picture {
 export type ToolStatus = "running" | "done" | "error" | "stopped" | "rejected";
 
 export type ThreadItem =
-  | { kind: "user"; id: string; text: string }
+  // `sent` is the id a prompt of this page was sent with.
+  | { kind: "user"; id: string; text: string; sent?: string | null }
   | { kind: "assistant"; id: string; text: string }
   | { kind: "reasoning"; id: string; text: string; live: boolean }
   | {
@@ -243,6 +245,8 @@ export interface SessionState {
   canvasOpen: boolean;
   // approval
   pending: PendingInterrupt | null;
+  // what the user sent while a turn runs, until the agent gets it
+  queue: QueuedItem[];
   // how full the context is, and the context view when it is open
   context: ContextMeter | null;
   contextView: { open: boolean; report: ContextReport | null };
@@ -308,7 +312,9 @@ export interface SessionActions {
   reset: () => void;
   // composer-driven
   addUser: (text: string) => void;
-  startTurn: (text: string) => void;
+  startTurn: (text: string, sent?: string | null) => void;
+  /** Show a message as waiting, until the server says what waits. */
+  enqueue: (item: QueuedItem) => void;
   beginWorking: () => void;
   pinBottom: () => void;
   clearInterrupt: () => void;
@@ -366,6 +372,7 @@ const initialState: SessionState = {
   activeView: null,
   canvasOpen: false,
   pending: null,
+  queue: [],
   context: null,
   contextView: { open: false, report: null },
   history: [],
@@ -706,6 +713,40 @@ export function createSessionStore() {
       }));
     };
 
+    // The server has the last word on what waits. A prompt this page sent as a turn's
+    // first, while one was under way after all, waits too: it leaves the thread.
+    const onQueue = (queue: QueuedItem[]) => {
+      set((s) => {
+        const waits = new Set(queue.map((item) => item.id));
+        const running = queue.some((item) => item.running);
+        const ran = s.queue.some((item) => item.running);
+        return {
+          queue,
+          items: s.items.filter((it) => !(it.kind === "user" && it.sent && waits.has(it.sent))),
+          // A command that waited is carried out between turns: busy meanwhile.
+          ...(running && !ran ? { busy: true, working: true, turnStartedAt: Date.now() } : {}),
+          ...(ran && !running ? { busy: false, working: false, turnStartedAt: null } : {}),
+        };
+      });
+    };
+
+    // The user's message goes under what the agent has done and said so far.
+    const onJoined = (text: string) =>
+      set((s) => ({
+        liveAssistantId: null,
+        liveReasoningId: null,
+        items: [
+          ...finalizeReasoning(s.items, s.liveReasoningId),
+          { kind: "user", id: nextId(), text },
+        ],
+      }));
+
+    const onTurnStart = (msg: Extract<ServerMessage, { type: "turn_start" }>) => {
+      const shown = get().items.some((it) => it.kind === "user" && !!it.sent && it.sent === msg.id);
+      if (!shown) get().startTurn(msg.text, msg.id);
+      set((s) => ({ queue: s.queue.filter((item) => item.id !== msg.id) }));
+    };
+
     // A compaction or a note about the turn: one line in the thread. A compaction can
     // arrive mid-turn, so it closes any open assistant/reasoning segment like a new
     // tool step does and leaves busy alone.
@@ -743,8 +784,10 @@ export function createSessionStore() {
         building: !!msg.building,
         context: msg.context ?? null,
         approvalMode: msg.approval_mode ?? null,
+        queue: msg.queue ?? [],
       });
       get().replay(msg.messages);
+      for (const missed of msg.missed ?? []) get().handle(missed);
       if (!msg.busy) return;
       get().beginWorking();
       // The turn's times are the server's clock: moved onto this page's, so its
@@ -787,6 +830,14 @@ export function createSessionStore() {
             return onContext(msg);
           case "approval_mode":
             return set({ approvalMode: msg.mode });
+          case "turn_start":
+            return onTurnStart(msg);
+          case "user":
+            return onJoined(msg.text);
+          case "queue":
+            return onQueue(msg.items);
+          case "returned":
+            return; // the controller puts it in the message box
           case "turn_end":
             return onTurnEnd(!!msg.cancelled);
           case "ui":
@@ -905,15 +956,17 @@ export function createSessionStore() {
           items: [...s.items, { kind: "user", id: nextId(), text }],
         })),
 
-      startTurn: (text) =>
+      startTurn: (text, sent) =>
         set((s) => ({
           busy: true,
           working: true,
           turnStartedAt: Date.now(),
           lastPrompt: text,
           liveAssistantId: null,
-          items: [...s.items, { kind: "user", id: nextId(), text }],
+          items: [...s.items, { kind: "user", id: nextId(), text, sent }],
         })),
+
+      enqueue: (item) => set((s) => ({ queue: [...s.queue, item] })),
 
       beginWorking: () =>
         set((s) => ({

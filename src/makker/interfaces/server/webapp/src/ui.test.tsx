@@ -92,8 +92,8 @@ describe("model control", () => {
     expect(await screen.findByRole("menuitem", { name: /Effort\s*Extra high/ })).toHaveFocus();
     await waitFor(() => expect(screen.getByRole("button", { name: "GPT-6 Luna Extra high" })).toBeInTheDocument());
     expect(save).toHaveBeenCalledWith(luna.id, { effort: "xhigh", output: null, context: null });
-    // The running session rebuilds on the same model to pick it up.
-    expect(send).toHaveBeenCalledWith({ type: "command", command: "set_model", arg: luna.id });
+    // The running session rebuilds on the model it has to pick it up.
+    expect(send).toHaveBeenCalledWith({ type: "command", command: "set_model", arg: "" });
   });
 
   it("lists a local model's context sizes with their memory, and takes a typed size", async () => {
@@ -187,15 +187,82 @@ describe("model control", () => {
 });
 
 describe("composer", () => {
-  it("keeps the draft when Enter is pressed while a turn is running", () => {
-    const { store } = renderWithStore(<Composer />);
+  it("shows what is sent during a turn as waiting, where it can be changed", () => {
+    const { store, controller } = renderWithStore(<Composer />);
+    const send = vi.spyOn(controller.transport, "send").mockReturnValue(true);
+    vi.spyOn(controller.transport, "isOpen").mockReturnValue(true);
     act(() => store.setState({ busy: true }));
 
     const composer = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-    fireEvent.change(composer, { target: { value: "and then plot the pressure" } });
-    fireEvent.keyDown(composer, { key: "Enter" });
+    const type = (text: string, key: object) => {
+      fireEvent.change(composer, { target: { value: text } });
+      fireEvent.keyDown(composer, { key: "Enter", ...key });
+    };
+    type("use metres", {});
+    type("then plot it", { ctrlKey: true });
+    expect(composer.value).toBe("");
+    const rows = () => within(screen.getByRole("list", { name: "Waiting for the agent" })).getAllByRole("listitem");
+    expect(rows().map((row) => row.textContent)).toEqual(["use metresNext step", "then plot itAfter this turn"]);
 
-    expect(composer.value).toBe("and then plot the pressure");
+    const [first, second] = store.getState().queue;
+    const last = () => send.mock.calls.at(-1)?.[0];
+    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Next step" }));
+    expect(last()).toEqual({ type: "queued", id: first.id, action: "later" });
+    fireEvent.click(within(rows()[1]).getByRole("button", { name: "After this turn" }));
+    expect(last()).toEqual({ type: "queued", id: second.id, action: "now" });
+    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Cancel and edit" }));
+    expect(last()).toEqual({ type: "queued", id: first.id, action: "edit" });
+    // Up in an empty box takes back the newest.
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    expect(last()).toEqual({ type: "queued", id: second.id, action: "edit" });
+  });
+
+  it.each([
+    ["MacIntel", "⌘+Enter"],
+    ["Win32", "Ctrl+Enter"],
+  ])("names the ways to send to a mouse on the button, with the keys of %s", async (platform, keys) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    const { store, controller } = renderWithStore(<Composer />);
+    const send = vi.spyOn(controller, "send").mockReturnValue(true);
+    act(() => store.setState({ busy: true }));
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    const rest = () => fireEvent.pointerEnter(screen.getByRole("button", { name: "Send" }), { pointerType: "mouse" });
+
+    // A command has its own time.
+    fireEvent.change(composer, { target: { value: "/compact" } });
+    rest();
+    await new Promise((done) => setTimeout(done, 400));
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.change(composer, { target: { value: "then plot it" } });
+    rest();
+    const menu = await screen.findByRole("menu", { name: "When to send" });
+    expect(within(menu).getAllByRole("menuitem").map((row) => row.textContent)).toEqual([
+      "Send at the next stepEnter",
+      `Send after this turn${keys}`,
+    ]);
+    fireEvent.click(within(menu).getAllByRole("menuitem")[1]);
+    expect(send).toHaveBeenCalledWith("then plot it", [], true);
+  });
+
+  it("puts a message that comes back unsent ahead of the draft", () => {
+    const { controller } = renderWithStore(<Composer />);
+    const composer = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "a draft" } });
+    act(() => controller["effects"]({ type: "returned", text: "use metres" }));
+    expect(composer.value).toBe("use metres\n\na draft");
+  });
+
+  it("lets a waiting command only be removed", () => {
+    const { store } = renderWithStore(<Composer />);
+    const item = { id: "c", text: "/compact", after: true, command: true };
+    act(() => store.setState({ busy: true, queue: [item] }));
+    const row = screen.getByRole("listitem");
+    expect(row.textContent).toBe("/compactAfter this turn");
+    expect(within(row).getAllByRole("button").map((b) => b.title)).toEqual(["Remove"]);
+    act(() => store.setState({ queue: [{ ...item, running: true }] }));
+    expect(row.textContent).toBe("/compactRunning…");
+    expect(within(row).queryByRole("button")).toBeNull();
   });
 
   it("shows the send key only with text, and a stop button while a turn runs", () => {
@@ -207,10 +274,11 @@ describe("composer", () => {
 
     fireEvent.change(composer, { target: { value: "plot the pressure" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(send).toHaveBeenCalledWith("plot the pressure", []);
+    expect(send).toHaveBeenCalledWith("plot the pressure", [], false);
 
     act(() => store.setState({ busy: true }));
-    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.change(composer, { target: { value: "in metres" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(stop).toHaveBeenCalled();
   });
@@ -348,9 +416,9 @@ describe("context ring and view", () => {
 
     await waitFor(() => expect(save).toHaveBeenCalledWith({ compact_at: 70 }, undefined));
     expect(await screen.findByRole("button", { name: "70%" })).toBeInTheDocument();
-    // The view stays open, and the session rebuilds on the same model to pick it up.
+    // The view stays open, and the session rebuilds on the model it has to pick it up.
     expect(screen.getByRole("dialog", { name: "Context" })).toBeInTheDocument();
-    expect(send).toHaveBeenCalledWith({ type: "command", command: "set_model", arg: "openai:gpt-6" });
+    expect(send).toHaveBeenCalledWith({ type: "command", command: "set_model", arg: "" });
   });
 
   it("shows an empty ring before the first model call", () => {

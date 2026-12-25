@@ -43,6 +43,7 @@ from makker.agent.memory import (
 )
 from makker.agent.offload import ToolResultOffloadMiddleware
 from makker.agent.prompts import assemble_session_prompt
+from makker.agent.queued import QueuedMessages
 from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.replies import Replies
@@ -755,6 +756,7 @@ def build_agent(
                 # Takes the stock skills middleware's slot (see skills_middleware).
                 MakkerSkillsMiddleware(backend=backend, sources=skills),
                 build_memory_middleware(backend, memory_dir),
+                QueuedMessages(session),
                 ToolResultOffloadMiddleware(budget, backend, session.trace),
                 # Replaces deepagents' own summarizer (same name), sized from the
                 # budget instead of from fractions of the profile it reads itself.

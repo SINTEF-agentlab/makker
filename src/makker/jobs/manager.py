@@ -36,6 +36,10 @@ OUTPUT_SHOWN = 2_000
 # bounded (it restarts the process when an interrupt is ignored).
 _STOP_GRACE = 60.0
 
+# How long work that a message from the user cuts the wait for still has to end:
+# a call about to return is not worth making a job of.
+CUT_SHORT_GRACE = 5.0
+
 RUNNING_STATES = frozenset({"queued", "running"})
 
 
@@ -321,6 +325,9 @@ class Jobs:
         # seen to have ended ("ended"): the session's record of its jobs.
         self.on_event: Callable[[str, Job], None] | None = None
         self._untold: set[str] = set()  # started, and not yet told of as ended
+        # Returns once something is worth ending a wait for: the user has sent the
+        # agent a message, which it only sees when the call it waits in returns.
+        self.cut_short: Callable[[], Awaitable[None]] | None = None
 
     # ---- process jobs --------------------------------------------------------
 
@@ -509,14 +516,38 @@ class Jobs:
         return self.get(job_id)
 
     async def wait(self, job_ids: Sequence[str], timeout: float) -> list[Job]:
-        """Wait until the named process jobs have all ended, or ``timeout`` passes."""
-        deadline = time.monotonic() + timeout
-        while True:
-            self._pump()
-            jobs = [job for job_id in job_ids if (job := self.get(job_id)) is not None]
-            if not any(job.running for job in jobs) or time.monotonic() >= deadline:
-                return jobs
-            await asyncio.sleep(0.2)
+        """Wait until the named process jobs have all ended, ``timeout`` passes, or
+        the wait is cut short (``cut_short``)."""
+
+        async def ended() -> None:
+            while any((job := self.get(job_id)) and job.running for job_id in job_ids):
+                await asyncio.sleep(0.2)
+                self._pump()
+
+        self._pump()
+        waiting = asyncio.ensure_future(ended())
+        try:
+            await self._hold(waiting, timeout)
+        finally:
+            waiting.cancel()
+        self._pump()
+        return [job for job_id in job_ids if (job := self.get(job_id)) is not None]
+
+    async def _hold(self, work: asyncio.Future[Any], timeout: float | None) -> None:
+        """Wait for ``work``, at most ``timeout`` seconds and not on past a message
+        from the user, though work about to end is given the time to."""
+
+        async def message() -> None:
+            assert self.cut_short is not None
+            await self.cut_short()
+            await asyncio.sleep(CUT_SHORT_GRACE)
+
+        cut = {asyncio.ensure_future(message())} if self.cut_short is not None else set()
+        try:
+            await asyncio.wait({work, *cut}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiting in cut:
+                waiting.cancel()
 
     def news(self) -> list[Job]:
         """Jobs of this session that ended since they were last reported on."""
@@ -597,7 +628,7 @@ class Jobs:
             job.listeners.append(on_output)
         try:
             wait = self.eval_wait if timeout is None else timeout
-            done, _ = await asyncio.wait({job.task}, timeout=wait)
+            await self._hold(job.task, wait)
         except asyncio.CancelledError:
             job.task.cancel()
             with contextlib.suppress(BaseException):
@@ -607,7 +638,7 @@ class Jobs:
         finally:
             if on_output is not None:
                 job.listeners.remove(on_output)
-        if not done:
+        if not job.task.done():
             job.outlasted_wait = True
             raise StillRunning(job)
         self._evals.pop(job_id, None)

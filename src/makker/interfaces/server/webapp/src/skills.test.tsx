@@ -100,6 +100,18 @@ describe("calling skills by name", () => {
     expect(composer.value).toBe("/history-match ");
   });
 
+  it("sends a skill's bare name as any message, for after the turn too", () => {
+    const { store, controller } = renderWithStore(<Composer />);
+    act(() => store.setState({ skills: listing, busy: true }));
+    const send = vi.spyOn(controller, "send").mockReturnValue(true);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    for (const ctrlKey of [false, true]) {
+      fireEvent.change(composer, { target: { value: "/history-match" } });
+      fireEvent.keyDown(composer, { key: "Enter", ctrlKey });
+      expect(send).toHaveBeenLastCalledWith("/history-match", [], ctrlKey);
+    }
+  });
+
   it("shows the skills a message called up as chips", () => {
     const { store } = renderWithStore(<Thread />);
     act(() => {

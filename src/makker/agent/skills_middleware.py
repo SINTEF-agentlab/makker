@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from deepagents.middleware.skills import SkillsMiddleware
+from langchain_core.runnables.config import ensure_config
 
 from makker.agent.skills import disabled_skills, read_skill
 
@@ -73,6 +74,15 @@ class MakkerSkillsMiddleware(SkillsMiddleware):
 
     async def abefore_agent(self, state: Any, runtime: Any, config: RunnableConfig) -> Any:
         return self._settle(await self._loader().abefore_agent(state, runtime, config))
+
+    async def abefore_model(self, state: Any, runtime: Any) -> Any:
+        """Pin what a message calls up; one that joined the turn has the skills
+        listed again first (``agent/queued.py``), as a prompt does."""
+        listed = {}
+        if state.get("skills_metadata") is None:
+            listed = await self.abefore_agent(state, runtime, ensure_config()) or {}
+        pinned = await super().abefore_model({**state, **listed}, runtime)
+        return {**listed, **(pinned or {})} or None
 
     def _settle(self, update: Any) -> Any:
         if not update:

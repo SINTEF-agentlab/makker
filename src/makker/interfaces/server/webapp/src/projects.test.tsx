@@ -1,12 +1,12 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api, type HistoryEntry, type ProjectInfo } from "./api";
 import { OpenFolder, ProjectChip, parentFolder } from "./components/Projects";
 import { Sidebar } from "./components/Sidebar";
 import { Controller } from "./controller";
 import { createSessionStore } from "./store";
-import { renderWithStore } from "./test/util";
+import { FakeSocket, IDLE, renderWithStore } from "./test/util";
 
 const here: ProjectInfo = { path: "/work/here", name: "here", launch: true };
 const other: ProjectInfo = { path: "/work/other", name: "other", launch: false };
@@ -20,7 +20,21 @@ const chat = (id: string, project?: string): HistoryEntry => ({
   project,
 });
 
+/** The prompts a page's only connection sent once the session was there. */
+async function sentOnArrival(): Promise<object[]> {
+  await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  FakeSocket.all[0].connect();
+  FakeSocket.all[0].receive(IDLE);
+  return FakeSocket.all[0].sent.filter((msg) => msg.type === "prompt");
+}
+
+beforeEach(() => {
+  FakeSocket.all = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
   sessionStorage.clear();
@@ -152,8 +166,6 @@ describe("the open project", () => {
     const resume = vi.spyOn(api, "resumeSession").mockReturnValue(new Promise((r) => (resumed = r)));
     const store = createSessionStore();
     const controller = new Controller(store);
-    vi.spyOn(controller.transport, "open").mockImplementation(() => {});
-    const sent = vi.spyOn(controller.transport, "send").mockReturnValue(false);
     const started = controller.init();
     await waitFor(() => expect(resume).toHaveBeenCalled());
 
@@ -163,7 +175,46 @@ describe("the open project", () => {
 
     expect(calls.create).not.toHaveBeenCalled();
     expect(store.getState().sessionId).toBe("a");
-    expect(sent).toHaveBeenLastCalledWith({ type: "prompt", text: "carry on" });
+    expect(await sentOnArrival()).toEqual([
+      { type: "prompt", text: "carry on", id: expect.any(String) },
+    ]);
+  });
+
+  it.each([
+    ["the one chat it starts", null, "new"],
+    ["the chat it showed before a reload", "a", "a"],
+  ])("sends a message typed while the page loads to %s", async (_, before, opened) => {
+    if (before) leftTab("/work/here", "/work/here", before);
+    const calls = server([here, other]);
+    calls.create.mockResolvedValue({ session_id: "new" });
+    vi.spyOn(api, "resumeSession").mockResolvedValue({ session_id: "a", kernel_restarted: false });
+    let read = (_: object) => {};
+    calls.start.mockReturnValue(new Promise((r) => (read = r)));
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    const started = controller.init();
+    await waitFor(() => expect(calls.start).toHaveBeenCalled());
+
+    controller.send("Run the model");
+    await new Promise((r) => setTimeout(r)); // time enough to have started one for it
+    read({});
+    await started;
+
+    expect(await sentOnArrival()).toEqual([
+      { type: "prompt", text: "Run the model", id: expect.any(String) },
+    ]);
+    expect(FakeSocket.all[0].url).toContain(`/sessions/${opened}/`);
+  });
+
+  it("starts a chat for a message typed while the page failed to load", async () => {
+    const calls = server([here]);
+    calls.create.mockResolvedValue({ session_id: "new" });
+    calls.projects.mockRejectedValue(new Error("offline"));
+    const controller = new Controller(createSessionStore());
+    const started = controller.init();
+    controller.send("Run the model");
+    await expect(started).rejects.toThrow("offline");
+    expect(await sentOnArrival()).toMatchObject([{ text: "Run the model" }]);
   });
 
   it("changes with a new chat in another project", async () => {

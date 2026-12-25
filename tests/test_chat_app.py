@@ -1963,3 +1963,230 @@ def test_the_welcome_names_what_the_session_works_with_but_not_makker_twice() ->
         "**Makker** is ready for **JutulDarcy**."
     )
     assert _render_welcome_message(label="Makker").startswith("**Makker** is ready.\n")
+
+
+class _WaitingAgent(ScriptedV3Agent):
+    """An agent whose turns each run until ``end`` lets them, one at a time."""
+
+    def __init__(self) -> None:
+        super().__init__([v3_message_event(AIMessage("ok")), v3_values_event([AIMessage("ok")])])
+        self.end = asyncio.Semaphore(0)
+
+    async def astream_events(self, stream_input, **kwargs):
+        self.inputs.append(stream_input)
+        await self.end.acquire()
+        self.inputs.pop()  # the base class records it again
+        return await super().astream_events(stream_input, **kwargs)
+
+    @property
+    def prompts(self) -> list[str]:
+        return [inp["messages"][0]["content"] for inp in self.inputs]
+
+
+async def _soon(pilot, check) -> None:
+    for _ in range(100):
+        if check():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("it did not happen")
+
+
+async def _type(pilot, text: str, key: str) -> None:
+    await pilot.press(*text, key)
+    await pilot.pause()
+
+
+async def test_what_is_typed_during_a_turn_waits_for_its_time(session: Session) -> None:
+    from makker.interfaces.tui.steps import QueueView
+
+    agent = _WaitingAgent()
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+        queue = app.query_one("#queue", QueueView)
+        assert not queue.has_class("active")
+
+        await _type(pilot, "use metres", "enter")
+        await _type(pilot, "then plot it", "tab")
+        await _type(pilot, "/add-dir /none/such", "enter")
+        await _type(pilot, "/help", "enter")  # needs no rest: it answers at once
+        await pilot.press("ctrl+l")  # nor is the answer under way cleared, now or later
+        assert app.query_one("#prompt", PromptTextArea).text == ""
+        assert queue.has_class("active")
+        assert [(i.text, i.after) for i in session.queue.items] == [
+            ("use metres", False),
+            ("then plot it", True),
+            ("/add-dir /none/such", True),
+        ]
+        assert "next step" in str(queue.content) and "after this turn" in str(queue.content)
+        assert any("/transcript" in b.content_text for b in app.query(MessageBlock))
+        assert "edit what waits" in app.query_one("#prompt-guide", PromptGuide).message
+
+        # Up takes back the newest, a command or a message, for a change.
+        prompt = app.query_one("#prompt", PromptTextArea)
+        await pilot.press("up")
+        assert prompt.text == "/add-dir /none/such"
+        prompt.clear()
+        await pilot.press("up")
+        assert prompt.text == "then plot it"
+        await _type(pilot, " again", "tab")
+        await _type(pilot, f"/add-dir {session.output_dir}", "enter")
+        await _type(pilot, "with what is there", "enter")
+
+        # The one the turn did not take up any more, then the others in their order.
+        agent.end.release()
+        await _soon(pilot, lambda: agent.prompts == ["first", "use metres"])
+        agent.end.release()
+        await _soon(pilot, lambda: agent.prompts[-1] == "then plot it again")
+        assert [i.text for i in session.queue.items][1:] == ["with what is there"]
+        agent.end.release()
+        await _soon(pilot, lambda: agent.prompts[-1] == "with what is there")
+        assert session.queue.items == ()
+        said = [b.content_text for b in app.query(MessageBlock) if b.border_title == "You"]
+        assert said == ["first", "use metres", "then plot it again", "with what is there"]
+        assert any("cannot clear" in b.content_text for b in app.query(MessageBlock))
+        agent.end.release()
+        await wait_until_ready(app)
+
+
+async def test_a_model_switch_asks_at_once_and_waits_only_to_be_done(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker import credentials
+
+    monkeypatch.setattr(
+        credentials, "missing_credential", lambda m: "OPENAI_API_KEY" if "gpt" in m else None
+    )
+    agent = _WaitingAgent()
+
+    def build(model: str, _dirs: object) -> tuple[object, None]:
+        if "broken" in model:
+            raise ValueError("no such model")
+        return agent, None
+
+    app = TUIApp(agent=agent, session=session, model_label="anthropic:a", agent_factory=build)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+
+        # A key it lacks is asked for while the user is at it, not when the turn ends.
+        await _type(pilot, "/model openai:gpt", "enter")
+        await _soon(pilot, lambda: len(app.screen_stack) == 2)
+        await pilot.press("escape")
+        await _soon(pilot, lambda: len(app.screen_stack) == 1)
+        assert session.queue.items == ()
+
+        # A switch and back: the last one holds, though it is the model in use now.
+        await _type(pilot, "/model anthropic:b", "enter")
+        await _type(pilot, "/model anthropic:a", "enter")
+        await _type(pilot, "redo it", "enter")
+        agent.end.release()
+        await _soon(pilot, lambda: agent.prompts[-1] == "redo it")
+        assert app._model_label == "anthropic:a"
+
+        # One that fails: what was meant for the new model does not go to the old.
+        await _type(pilot, "/model anthropic:broken", "enter")
+        await _type(pilot, "now on the new one", "enter")
+        agent.end.release()
+        prompt = app.query_one("#prompt", PromptTextArea)
+        await _soon(pilot, lambda: prompt.text == "now on the new one")
+        await wait_until_ready(app)
+        assert len(agent.prompts) == 2 and app._model_label == "anthropic:a"
+
+
+async def test_tab_sends_a_skill_call_for_after_the_turn(session: Session) -> None:
+    from makker.agent.skills import user_skills_dir
+
+    skill = user_skills_dir() / "house-style" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(
+        "---\nname: house-style\ndescription: Our figure conventions.\n---\nUse SI units.\n",
+        encoding="utf-8",
+    )
+    agent = _WaitingAgent()
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+        await _type(pilot, "/house", "tab")  # not a whole name yet: completed
+        assert session.queue.items == ()
+        await pilot.press("tab")
+        assert [(i.text, i.after) for i in session.queue.items] == [("/house-style", True)]
+        await pilot.press("ctrl+g")
+        await wait_until_ready(app)
+
+
+async def test_cancelling_puts_what_waits_back_in_the_prompt(session: Session) -> None:
+    agent = _WaitingAgent()
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+        await _type(pilot, "one", "enter")
+        await _type(pilot, "two", "tab")
+        await pilot.press(*"draft")
+        await pilot.press("ctrl+g")
+        await wait_until_ready(app)
+        prompt = app.query_one("#prompt", PromptTextArea)
+        assert prompt.text == "one\n\ntwo\n\ndraft"
+        assert session.queue.items == ()
+        await pilot.pause(0.1)
+        assert len(agent.inputs) == 1
+
+
+async def test_a_long_paste_waits_and_comes_back_as_its_mark(session: Session) -> None:
+    from textual import events
+
+    from makker.interfaces.tui.steps import QueueView
+
+    agent = _WaitingAgent()
+    app = TUIApp(agent=agent, session=session)
+    log = "\n".join(f"  step {index}" for index in range(1, 41))
+    longer = log + "\n  step 41"
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await _type(pilot, "first", "enter")
+        await _soon(pilot, lambda: agent.prompts == ["first"])
+        prompt = app.query_one("#prompt", PromptTextArea)
+        for text, key in ((log, "enter"), (longer, "tab")):
+            app.post_message(events.Paste(text))
+            await pilot.pause()
+            await _type(pilot, " why", key)
+        assert [i.text for i in session.queue.items] == [f"{log} why", f"{longer} why"]
+        shown = str(app.query_one("#queue", QueueView).content)
+        assert "[Pasted text 1: 40 lines] why" in shown and "[Pasted text 2: 41 lines] why" in shown
+
+        # Taken back it is the mark again, which still stands for the text.
+        await pilot.press("up")
+        assert prompt.text == "[Pasted text 2: 41 lines] why"
+        await pilot.press("!", "tab")
+        for sent in (f"{log} why", f"{longer} why!"):
+            agent.end.release()
+            await _soon(pilot, lambda sent=sent: agent.prompts[-1] == sent)
+        said = [b.content_text for b in app.query(MessageBlock) if b.border_title == "You"]
+        assert said[1:] == ["[Pasted text 1: 40 lines] why", "[Pasted text 2: 41 lines] why!"]
+        agent.end.release()
+        await wait_until_ready(app)
+
+
+async def test_a_message_the_turn_takes_up_shows_where_it_joined(session: Session) -> None:
+    from makker.agent.turns import TurnUserMessage
+
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await app._render_message(TurnTextDelta("Running it."))
+        await app._render_message(TurnUserMessage("use metres", "m"))
+        await app._render_message(TurnTextDelta("In metres."))
+        await pilot.pause(0.1)
+        blocks = [(b.border_title, b.content_text) for b in app.query(MessageBlock)]
+        assert blocks[-3:] == [
+            ("Assistant", "Running it."),
+            ("You", "use metres"),
+            ("Assistant", "In metres."),
+        ]

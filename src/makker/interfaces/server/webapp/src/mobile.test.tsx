@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
@@ -40,6 +40,7 @@ function phone(matches = true) {
 
 beforeEach(() => phone());
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -57,11 +58,47 @@ describe("the message box", () => {
     expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(send).toHaveBeenCalledWith("Hello", []);
+    expect(send).toHaveBeenCalledWith("Hello", [], false);
     // A keyboard with the keys for it sends from there.
     fireEvent.change(box, { target: { value: "Again" } });
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    expect(send).toHaveBeenLastCalledWith("Again", []);
+    expect(send).toHaveBeenLastCalledWith("Again", [], false);
+  });
+
+  it("offers when to send to a finger that holds the button", () => {
+    vi.useFakeTimers();
+    const { controller, store } = renderWithStore(<Composer />);
+    const send = vi.spyOn(controller, "send").mockReturnValue(true);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    const hold = (ms: number) => {
+      const button = screen.getByRole("button", { name: "Send" });
+      fireEvent.pointerEnter(button, { pointerType: "touch" });
+      act(() => void vi.advanceTimersByTime(ms));
+      fireEvent.pointerLeave(button, { pointerType: "touch" });
+      fireEvent.click(button);
+    };
+    const menu = () => screen.queryByRole("menu", { name: "When to send" });
+
+    // At rest there is one time to send for.
+    fireEvent.change(box, { target: { value: "Hello" } });
+    hold(1000);
+    expect(send).toHaveBeenLastCalledWith("Hello", [], false);
+    act(() => store.setState({ busy: true }));
+    fireEvent.change(box, { target: { value: "A tap" } });
+    hold(80);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(menu()).toBeNull();
+    expect(send).toHaveBeenLastCalledWith("A tap", [], false);
+
+    fireEvent.change(box, { target: { value: "Then plot it" } });
+    hold(1000);
+    expect(send).toHaveBeenCalledTimes(2);
+    fireEvent.pointerDown(document.body);
+    expect(menu()).toBeNull();
+    hold(1000);
+    fireEvent.click(within(menu()!).getByRole("menuitem", { name: "Send after this turn" }));
+    expect(send).toHaveBeenLastCalledWith("Then plot it", [], true);
+    expect(menu()).toBeNull();
   });
 });
 

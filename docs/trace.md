@@ -32,7 +32,7 @@ than restating the strings, and the table below is the payload contract.
 | `session_resume` | `Session.resume` | `session_id`, `plugins` |
 | `session_title` | `Session.adopt_title`, `Session.retitle` | `session_id`, `title` (from the first prompt, then a model's title or a rename) |
 | `session_end` | `Session.finalize` | none |
-| `message_user` | `TurnRunner` | `content`; `note` is true for an action the front end recorded on the user's side (a replayed plot), which a reopened chat does not show as the user's |
+| `message_user` | `TurnRunner` | `content`; `note` is true for an action the front end recorded on the user's side (a replayed plot), which a reopened chat does not show as the user's; `joined` is true for a message that joined a running turn |
 | `message_reasoning` | recorder middleware | `content` (the model's reasoning text) |
 | `message_assistant` | recorder middleware | `content` |
 | `model_usage` | recorder middleware | `input_tokens`, `output_tokens`, `total_tokens`, provider detail fields, and `context`: what the request held, part by part (`parts`: system prompt, tool definitions, skills index, memory, summary, user, assistant, tool results; they add up to input plus output), and its `largest` tool results |

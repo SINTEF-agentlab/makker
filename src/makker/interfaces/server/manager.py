@@ -70,7 +70,7 @@ def _configured_max_live() -> int:
 class SessionBusyError(RuntimeError):
     """An operation needed an idle session, but a connection is attached to it,
     it is changing its plugins or tools (``changing``), or jobs that end with
-    it still run (``jobs``)."""
+    it still run or messages wait in its queue (``jobs``)."""
 
     def __init__(self, session_id: str, *, changing: bool = False, jobs: bool = False) -> None:
         super().__init__(session_id)
@@ -83,7 +83,7 @@ def busy_detail(exc: SessionBusyError) -> str:
     if exc.changing:
         return "This session is changing its plugins or tools. Try again when that is done."
     if exc.jobs:
-        return "This session has jobs that still run. Stop the session, or let them end."
+        return "This session has jobs or messages left. Stop the session, or let them finish."
     return "This session is open in another window."
 
 
@@ -355,6 +355,7 @@ class SessionManager:
             raise SessionBusyError(session_id)
         turn = host.active_turn
         if turn is not None and not turn.done():
+            host.session.queue.clear()  # or its end would start the next message
             turn.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await turn

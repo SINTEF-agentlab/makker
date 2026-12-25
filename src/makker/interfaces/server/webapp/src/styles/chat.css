@@ -761,6 +761,54 @@ button.line:hover .line-chevron {
 .composer:focus-within {
   border-color: color-mix(in srgb, var(--border) 40%, var(--accent));
 }
+/* What waits for the agent: plain lines above the message box, lined up with it. */
+.queue {
+  max-width: var(--maxw);
+  max-height: 9.5rem;
+  overflow-y: auto;
+  margin: 0 auto 0.4rem;
+  padding: 0 0.5rem 0 0.9rem;
+  list-style: none;
+}
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.queue-when {
+  flex: none;
+  margin-left: 0.2rem;
+  padding: 0 0.4rem;
+  font-size: 0.78rem;
+}
+button.queue-when,
+.queue-btn {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  height: 28px;
+  padding: 0 0.4rem;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+button.queue-when:hover,
+.queue-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
 /* The text input: a seamless, borderless field inside the composer shell. */
 .composer textarea {
   flex: 1;
@@ -794,6 +842,10 @@ button.line:hover .line-chevron {
   height: max(calc(var(--app-h) - 15rem), calc(var(--app-h) * 0.4));
   max-height: none;
 }
+/* And but for what waits above the box. */
+.queue + .composer.tall textarea {
+  height: max(calc(var(--app-h) - 25rem), calc(var(--app-h) * 0.4));
+}
 /* Beside the text: its size at the top, send or stop at the bottom. */
 .composer-keys {
   display: flex;
@@ -804,8 +856,13 @@ button.line:hover .line-chevron {
 .composer-keys:empty {
   display: none;
 }
+.send-keys {
+  display: flex;
+  gap: 0.5rem;
+}
 .tall-key {
   margin-bottom: auto;
+  align-self: flex-end;
 }
 /* A long paste: its first line and its size, above the text it will follow. */
 .pastes {
@@ -911,6 +968,28 @@ button.line:hover .line-chevron {
 .tall-key:focus-visible {
   background: var(--surface-2);
   color: var(--text);
+}
+/* When to send, over the button. The space between them is the menu's, so a mouse on
+   its way there does not leave. */
+.send-box {
+  position: relative;
+  flex: none;
+}
+.send-menu {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  z-index: 20;
+  padding-bottom: 0.6rem;
+}
+.send-menu .model-menu {
+  position: static;
+}
+.send-menu .model-row {
+  padding-left: 0.8rem;
+}
+.send-menu .model-detail {
+  margin-left: 1rem;
 }
 /* Below the message box, right-aligned: the context ring. */
 .composer-foot {

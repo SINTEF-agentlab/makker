@@ -8,6 +8,9 @@ const query = (media: string) => window.matchMedia?.(media);
 /** Whether a finger is the pointer, and so keys most likely an on-screen keyboard's. */
 export const isTouch = () => query("(hover: none) and (pointer: coarse)")?.matches ?? false;
 
+/** What the keyboard here calls the key that goes with Enter. */
+export const modKey = () => (/mac|iphone|ipad/i.test(navigator.platform) ? "⌘" : "Ctrl");
+
 // Mirrors mobile.css: a window too narrow for a panel beside the chat, or a phone on
 // its side. The panels lie over the chat there. A phone is told by its screen's short
 // side, which iOS always calls the width: a keyboard makes a tablet's window as low.

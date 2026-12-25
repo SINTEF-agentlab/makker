@@ -66,6 +66,18 @@ lines or 4,000 characters shows as one line above the text, so what you write ab
 it stays in view. It follows your text in the message; click it to move it into the
 box and change it. An unsent message is still there after the page is reloaded.
 
+You can write on while the agent works. What you send waits above the message
+box and joins the turn at the agent's next step: when the tool calls under way
+have ended, before it thinks on. A long simulation runs on meanwhile, but the
+agent stops waiting for it to read you. To have a message wait for the turn to end
+instead, and then start the next, press **Ctrl+Enter** (⌘+Enter on a Mac), or rest the
+mouse on the send button (on a phone, hold it) and choose **Send after this turn**.
+A click on **Next step** or **After this turn** beside a waiting message changes which
+it is, and the cross (or ↑ in an empty box) takes it back into the message box.
+Commands that need the agent at rest, such as `/model` and `/compact`, wait for
+the turn to end too, and what you send after one waits for it. **Stop**, or a
+turn or command that fails, puts the messages that wait back in the message box.
+
 Under the message box are the chat's project, its model and its
 [approval mode](approval.md#modes): what the agent does without asking you
 first. A click on the mode changes it, also while the agent works.

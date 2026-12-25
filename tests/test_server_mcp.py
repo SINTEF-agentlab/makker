@@ -121,8 +121,9 @@ def test_the_dialog_adds_trusts_turns_off_allows_and_removes(tmp_path: Path) -> 
 async def test_a_prompt_sent_while_the_agent_is_rebuilt_waits_for_it_or_hears_why(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A rebuild takes moments, which a prompt waits out; one that takes longer
-    is refused out loud (the host would refuse the turn without a word)."""
+    """A rebuild takes moments, which a decision waits out; one that takes longer
+    is refused out loud (the host would refuse the turn without a word). A prompt
+    waits in the queue, where the user sees it and can take it back."""
     from makker.interfaces.server import stream as stream_mod
 
     session = Session.create(julia=FakeJulia(), state_root=tmp_path / "state")
@@ -148,6 +149,10 @@ async def test_a_prompt_sent_while_the_agent_is_rebuilt_waits_for_it_or_hears_wh
     monkeypatch.setattr(stream_mod, "REBUILD_WAIT_S", 0.2)
     host._rebuilding = True
     await stream._start_prompt("hello")
+    assert [item.text for item in session.queue.items] == ["hello"] and sent == []
+    assert await stream._refused_while_rebuilding()
     assert sent[-1]["type"] == "error"
     assert sent[-1]["message"].startswith("the session is changing its plugins or tools")
     assert stream._turn is None
+    session.queue.clear()
+    host._rebuilding = False

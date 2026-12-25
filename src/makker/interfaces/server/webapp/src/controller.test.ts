@@ -4,6 +4,7 @@ import { ApiError, api } from "./api";
 import { framePool } from "./canvas/framePool";
 import { Controller, preparePopoutDocument } from "./controller";
 import { createSessionStore } from "./store";
+import { FakeSocket, IDLE } from "./test/util";
 
 describe("plot popout placeholder", () => {
   it("treats a model-provided title as text, never markup", () => {
@@ -107,53 +108,21 @@ describe("session startup failures", () => {
     vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
 
     await controller.startSession();
+    const returned = vi.fn();
+    controller.setComposerSink(null, returned);
     controller.send("Run the model");
+    controller.send("then plot it");
+    expect(store.getState().queue).toMatchObject([{ text: "then plot it" }]);
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(store.getState().busy).toBe(false));
 
-    expect(store.getState().working).toBe(false);
-    expect(store.getState().items).toContainEqual(
-      expect.objectContaining({ kind: "user", text: "Run the model" }),
-    );
+    // Neither was sent: both are back in the message box, and only there.
+    expect(store.getState()).toMatchObject({ working: false, queue: [] });
+    expect(store.getState().items.filter((item) => item.kind === "user")).toEqual([]);
+    expect(returned.mock.calls).toEqual([[{ text: "Run the model\n\nthen plot it", pastes: [] }]]);
     create.mockRestore();
   });
 });
-
-/** A WebSocket the test opens, feeds and reads by hand. */
-class FakeSocket {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSED = 3;
-  static all: FakeSocket[] = [];
-  readyState = FakeSocket.CONNECTING;
-  sent: Record<string, unknown>[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-
-  constructor(public url: string) {
-    FakeSocket.all.push(this);
-  }
-
-  send(data: string): void {
-    this.sent.push(JSON.parse(data));
-  }
-
-  close(): void {
-    this.readyState = FakeSocket.CLOSED;
-  }
-
-  connect(): void {
-    this.readyState = FakeSocket.OPEN;
-    this.onopen?.();
-  }
-
-  receive(msg: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(msg) });
-  }
-}
-
-const IDLE = { type: "snapshot", messages: [], turn: [], busy: false, model: null };
 
 describe("session lifecycle", () => {
   beforeEach(() => {
@@ -214,11 +183,55 @@ describe("session lifecycle", () => {
     expect(socket.sent).toEqual([]); // held until the page shows the session
 
     socket.receive(IDLE);
-    expect(socket.sent).toEqual([{ type: "prompt", text: "Run the model" }]);
+    expect(socket.sent).toEqual([{ type: "prompt", text: "Run the model", id: expect.any(String) }]);
     expect(store.getState().items).toContainEqual(
       expect.objectContaining({ kind: "user", text: "Run the model" }),
     );
     expect(store.getState().busy).toBe(true);
+  });
+
+  it("changes what is typed while connecting on the page, where it still is", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    const returned = vi.fn();
+    controller.setComposerSink(null, returned);
+    for (const text of ["simulate", "dropped", "changed", "then plot it"]) controller.send(text);
+    const [dropped, changed, later] = store.getState().queue;
+
+    controller.changeQueued(dropped.id, "remove");
+    controller.changeQueued(changed.id, "edit");
+    controller.changeQueued(later.id, "later");
+    expect(returned.mock.calls).toEqual([[{ text: "changed", pastes: [] }]]);
+    expect(store.getState().queue).toEqual([{ ...later, after: true }]);
+
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    const [socket] = FakeSocket.all;
+    socket.connect();
+    socket.receive(IDLE);
+    expect(socket.sent.map((m) => [m.text, m.after])).toEqual([
+      ["simulate", undefined],
+      ["then plot it", true],
+    ]);
+    expect(store.getState().queue).toMatchObject([{ text: "then plot it", after: true }]);
+  });
+
+  it("tells how a command went that ended while the page was elsewhere", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const [socket] = FakeSocket.all;
+    socket.connect();
+    socket.receive({
+      ...IDLE,
+      busy: true,
+      missed: [
+        { type: "error", message: "no such model" },
+        { type: "credential_required", provider: "openai", label: "OpenAI", env_var: "K" },
+      ],
+    });
+    // Said in the thread, or asked for; the turn that runs is not taken for ended.
+    expect(store.getState().items).toMatchObject([{ kind: "error", message: "no such model" }]);
+    expect(store.getState()).toMatchObject({ busy: true, apiKeys: { open: true } });
   });
 
   it("stays on its session, socket and all, when a switch is refused", async () => {
@@ -332,11 +345,96 @@ describe("session lifecycle", () => {
     controller.restartRepl("Julia");
     expect(socket.sent.at(-1)).toEqual({ type: "command", command: "restart_repl", arg: "julia" });
     expect(store.getState().busy).toBe(true);
-    expect(controller.send("go on")).toBe(false);
+    controller.send("go on");
+    expect(store.getState().queue).toMatchObject([{ text: "go on", after: false }]);
     // Refused, as while a call of it runs on as a job: said, and the page is free.
     socket.receive({ type: "notice", text: "Julia is still running eval-1." });
     expect(store.getState().busy).toBe(false);
     expect(store.getState().items.at(-1)).toMatchObject({ kind: "sys-note", text: "Julia is still running eval-1." });
+  });
+
+  it("sends what is typed during a turn, which waits until the server says it joined", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive(IDLE);
+    const returned: string[] = [];
+    controller.setComposerSink(null, ({ text }) => returned.push(text));
+    const users = () => store.getState().items.flatMap((it) => (it.kind === "user" ? [it.text] : []));
+
+    controller.send("simulate");
+    socket.receive({ type: "turn_start", text: "simulate", id: socket.sent[0].id });
+    controller.send("use metres");
+    controller.send("then plot it", [], true);
+    expect(users()).toEqual(["simulate"]);
+    const [first, second] = store.getState().queue;
+    expect([first, second]).toMatchObject([
+      { text: "use metres", after: false },
+      { text: "then plot it", after: true },
+    ]);
+    expect(socket.sent.slice(1)).toEqual([
+      { type: "prompt", text: "use metres", id: first.id },
+      { type: "prompt", text: "then plot it", id: second.id, after: true },
+    ]);
+
+    socket.receive({ type: "queue", items: [second] });
+    socket.receive({ type: "user", text: "use metres", id: first.id });
+    expect(users()).toEqual(["simulate", "use metres"]);
+    expect(store.getState()).toMatchObject({ busy: true, queue: [second] });
+
+    // The turn ends, and the one that waited for that begins the next.
+    socket.receive({ type: "turn_end", text: "" });
+    socket.receive({ type: "queue", items: [] });
+    socket.receive({ type: "turn_start", text: "then plot it", id: second.id });
+    expect(users()).toEqual(["simulate", "use metres", "then plot it"]);
+    expect(store.getState()).toMatchObject({ busy: true, queue: [], lastPrompt: "then plot it" });
+
+    controller.send("and save it");
+    expect(controller.editLastQueued()).toBe(true);
+    expect(socket.sent.at(-1)).toEqual({
+      type: "queued", id: store.getState().queue[0].id, action: "edit",
+    });
+    socket.receive({ type: "queue", items: [] });
+    socket.receive({ type: "returned", text: "and save it" });
+    expect(returned).toEqual(["and save it"]);
+    expect(controller.editLastQueued()).toBe(false);
+  });
+
+  it("shows a message as waiting after all when the server has a turn under way", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive(IDLE);
+
+    controller.send("go on"); // the page did not know of the turn
+    const item = { id: String(socket.sent[0].id), text: "go on", after: false };
+    socket.receive({ type: "queue", items: [item] });
+    expect(store.getState().items.filter((it) => it.kind === "user")).toEqual([]);
+    expect(store.getState().queue).toEqual([item]);
+  });
+
+  it("is busy while a command that waited is carried out", async () => {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const { store, controller } = setup();
+    await controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive({ ...IDLE, busy: true, turn: [], queue: [] });
+    controller.compact();
+    expect(socket.sent.at(-1)).toEqual({ type: "command", command: "compact", arg: "" });
+
+    const item = { id: "c", text: "/compact", after: true, command: true };
+    socket.receive({ type: "queue", items: [item] });
+    socket.receive({ type: "turn_end", text: "" });
+    expect(store.getState().busy).toBe(false);
+    socket.receive({ type: "queue", items: [{ ...item, running: true }] });
+    expect(store.getState().busy).toBe(true);
+    socket.receive({ type: "queue", items: [] });
+    expect(store.getState().busy).toBe(false);
   });
 
   it("changes the approval mode under a running turn, and shows it once confirmed", async () => {

@@ -153,10 +153,10 @@ second is refused while the first is open.
 | `POST` | `/models/current` | Choose the model new sessions in a project start on, `{"model", "workspace"}` (the server's own folder when `workspace` is left out), saved as a switch in a session saves it. For a choice made before any session runs, such as when the default model has no key |
 | `POST` | `/models/pinned` | Pin a model to the top of the menu, or unpin it: `{"model", "pinned"}` |
 | `GET` | `/models/settings?model=` | What a model can be set to: `settings` (the saved `effort`, `output`, `context`), and `effort` (levels, default, current), `output` (choices, default) and `context` (sizes from `min` to `max` and `auto`, the size used when none is chosen; for a local model, `local` is true and each size has its memory and whether it stays on the GPU once `measured`), each `null` when the model does not support it |
-| `POST` | `/models/settings` | Save a model's settings, `{"model", "effort", "output", "context"}` (an omitted one runs at its default), and return them as `GET` does. A running session picks them up when its agent is rebuilt: send `set_model` again with the same model |
+| `POST` | `/models/settings` | Save a model's settings, `{"model", "effort", "output", "context"}` (an omitted one runs at its default), and return them as `GET` does. A running session picks them up when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/models/measure` | Measure a local model's memory at each context size by loading it in Ollama (seconds to a minute, once per model version): `{"model"}`, returned as `GET /models/settings` |
 | `GET` | `/settings?workspace=` | What the user's and a project's config files hold (the server's own folder when `workspace` is left out): `file` (the user's), `cores`, `user` (`model`, `approval_mode`, `compact_at`, `julia_threads`, `job_cores`, `max_live_sessions`, `update_check`), `programs` (each `name`, `used_by`, `path` where it was found, `saved`, and `project`, the path the project's config names) and `project` (`folder`, `file`, `model`, `python`, `python_for` (the plugins that need Python), `sysimage`, `start_model` (the model of a new session there); `null` with no project). Each setting is `{"value", "default", "set_by"}`: the saved value or `null`, what counts without one, and the flag or variable that fixed it at launch. Every change below answers with this |
-| `POST` | `/settings?workspace=` | Save any of the `user` settings, by name; `null` goes back to the default. They count from the next session. A running one takes a new `compact_at` when its agent is rebuilt: send `set_model` again with the same model |
+| `POST` | `/settings?workspace=` | Save any of the `user` settings, by name; `null` goes back to the default. They count from the next session. A running one takes a new `compact_at` when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/settings/project?workspace=` | Save any of the project's `model`, `python` and `sysimage` |
 | `POST` | `/settings/programs?workspace=` | Save where a program is on this machine, `{"name", "path"}`, or forget it (`"path": null`). The sessions with a plugin that uses it look again (`plugins_changed`). 400 for a path that is no program |
 | `GET` | `/models/window` | A model's context window: `window`, `window_source` (`provider`, `ollama` or `assumed`) and `compact_at` |
@@ -184,7 +184,7 @@ Messages from the server to the front end:
 
 | Message | Carries |
 | --- | --- |
-| `snapshot` | The first message on every connection: `messages`, the conversation replayed as `/sessions/{id}/messages` gives it; `busy`, whether a turn is running; `turn`, the messages that turn has sent so far, to apply as if they had arrived live; `model`, the model the session runs (`null` for the server's default); `approval_mode`, its approval mode (`ask`, `workspace` or `auto`); `context`, its context meter (`null` before an agent was built); and while busy `started_at` and `now`, when the turn began and when the snapshot was sent (epoch ms on the server's clock, as a `tool` message's `at` is); `warming`, whether Julia is still warming up, and `building` when that warm-up starts by compiling Julia packages, which takes minutes |
+| `snapshot` | The first message on every connection: `messages`, the conversation replayed as `/sessions/{id}/messages` gives it; `busy`, whether a turn is running; `turn`, the messages that turn has sent so far, to apply as if they had arrived live; `model`, the model the session runs (`null` for the server's default); `approval_mode`, its approval mode (`ask`, `workspace` or `auto`); `context`, its context meter (`null` before an agent was built); and while busy `started_at` and `now`, when the turn began and when the snapshot was sent (epoch ms on the server's clock, as a `tool` message's `at` is); `warming`, whether Julia is still warming up, and `building` when that warm-up starts by compiling Julia packages, which takes minutes; `queue`, what waits for the agent, as in a `queue` message; and `missed`, the messages with which commands that waited answered while no connection was open, if any |
 | `warm` | The warm-up a `snapshot` reported has ended |
 | `text` | A piece of the assistant's reply |
 | `reasoning` | A piece of the assistant's reasoning |
@@ -196,6 +196,10 @@ Messages from the server to the front end:
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |
+| `turn_start` | A prompt began a turn, at once or after it waited: its `text`, and the `id` it was sent with |
+| `queue` | What waits for the agent, in order, whenever that changes: `items`, each with `id`, `text`, `after` (it waits for the turn to end, not for the next step), `command` (a command, not a message) and `running` (the command is being carried out) |
+| `user` | A message that waited joined the running turn: its `text` and `id` |
+| `returned` | Messages that waited, taken out of the queue unsent (`text`): put them back in the message box |
 | `turn_end` | The turn has finished |
 | `plugins_changed` | A change of the session's plugins that waited for a turn was applied, at the turn's end or once a stopped turn has ended: read its plugins, skills and MCP servers again |
 | `ui` | A command for the front end to apply to its interface |
@@ -207,7 +211,8 @@ Messages from the server to the front end:
 | `credential_required` | A model switch needs a provider key; the front end collects it, POSTs `/credentials`, and retries |
 | `error` | Something went wrong (a bad command, a failed turn, an unknown session) |
 
-Messages from the front end to the server are a prompt to start a turn, a
+Messages from the front end to the server are a prompt, a change to one that waits
+(both [below](#messages-sent-during-a-turn)), a
 decision to answer the pending approval requests (`approve`, `reject` with an
 optional reason, `respond` with a message, or `always_allow`; one decision
 answers every pending request), a cancel to stop a running turn, a command to change a session setting
@@ -218,13 +223,36 @@ a change to the host application's selection (`host_context`, see
 [embedding](#embedding-the-host-applications-selection)), and a user-interface
 event, described next. A model switch rebuilds the agent in place, so it
 changes mid-session without losing the conversation or the REPLs' state. The
-commands other than `set_approval` are refused while a turn runs; the approval
-mode is read at each tool call, so `set_approval` is taken during a turn too.
+commands other than `set_approval` go through the queue, and wait there for a
+running turn to end; the approval mode is read at each tool call, so
+`set_approval` is taken at once.
 
 The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a
 plan as a checklist, a file edit as a diff, and so on. None of that is part of
 the contract; it is how one front end chooses to present the same stream.
+
+### Messages sent during a turn
+
+A prompt starts a turn when none runs. During a turn it waits: for the agent's
+next step, or with `after` for the turn to end. It waits for the turn to end too
+while an approval is open, and behind a command. A `cancel` drops an open
+approval.
+
+```json
+{"type": "prompt", "text": "use metres", "id": "m1"}
+{"type": "prompt", "text": "then plot it", "id": "m2", "after": true}
+```
+
+The `id` is the front end's own name for the message (the server makes one up
+without it). The server's `queue` messages list it while it waits, and `user` or
+`turn_start` names it when the agent gets it. Until then the user can change it, with
+`{"type": "queued", "id": "m1", "action": "edit"}`: `edit` takes it out of the queue
+and answers with `returned`, `remove` drops it, and `now` and `later` say
+whether it is due at the next step or after the turn. A cancel and a failed turn
+send `returned` with every message that waited; the commands stay, and run. A
+command that could not be done, such as a switch to a model without a key, returns
+the messages behind it.
 
 ### Driving the user interface
 

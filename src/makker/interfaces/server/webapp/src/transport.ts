@@ -84,6 +84,11 @@ export class Transport {
     }
   }
 
+  /** A socket is there, open or on its way: `onOpen` or `onDrop` follows. */
+  hasSocket(): boolean {
+    return this.ws !== null;
+  }
+
   isOpen(): boolean {
     return this.ready && this.ws?.readyState === WebSocket.OPEN;
   }

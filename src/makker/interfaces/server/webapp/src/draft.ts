@@ -33,6 +33,20 @@ export const cleanPaste = (text: string) =>
 /** The message a draft is sent as: what was typed, then what was pasted. */
 export const messageOf = ({ text, pastes }: Draft) => [text.trim(), ...pastes].filter(Boolean).join("\n\n");
 
+/** A sent message as a draft again: those of `pastes` it holds beside the rest. */
+export function draftOf(message: string, pastes: string[]): Draft {
+  let text = message;
+  const own: string[] = [];
+  // The longest first: a log pasted twice as it grew holds the shorter one.
+  for (const paste of [...new Set(pastes)].sort((a, b) => b.length - a.length)) {
+    const at = text.indexOf(paste);
+    if (at < 0) continue;
+    own.push(paste);
+    text = [text.slice(0, at).trimEnd(), text.slice(at + paste.length).trimStart()].filter(Boolean).join("\n\n");
+  }
+  return { text, pastes: own.sort((a, b) => message.indexOf(a) - message.indexOf(b)) };
+}
+
 // What the server takes in one message: uvicorn's limit, less the message's envelope.
 const MOST_BYTES = 16 * 1024 * 1024 - 1024;
 

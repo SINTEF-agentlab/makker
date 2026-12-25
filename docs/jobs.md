@@ -25,7 +25,9 @@ environment and `python` on its Python environment, once each has been made.
 A REPL call (`run_julia`, `run_python`, `plot_julia`) that runs past 120 seconds
 (`MAKKER_EVAL_WAIT`) answers that the code is still running and becomes a job:
 the code keeps running in the session, `wait_job` returns its result and
-`stop_job` interrupts it.
+`stop_job` interrupts it. A message you send for the agent's next step
+ends its wait early in the same way, so that the agent can answer you. A
+subagent's wait goes on: the message is for the agent that started it.
 
 ## Several at once
 
