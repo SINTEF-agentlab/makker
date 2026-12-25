@@ -4,6 +4,7 @@ and an installed application's branding for the welcome screen.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -82,12 +83,11 @@ def list_models(defaults: DefaultsDep, workspace: str | None = None) -> dict[str
 async def list_live_models() -> dict[str, Any]:
     """The full catalog refreshed from provider APIs and the Ollama daemon, for
     the "More models" list. Slower than ``/models``, so the page asks lazily."""
-    import asyncio
-
     from makker.models import discover_available_models, discover_ollama_models
 
-    cloud = await asyncio.to_thread(discover_available_models)
-    local = await discover_ollama_models()
+    cloud, local = await asyncio.gather(
+        asyncio.to_thread(discover_available_models), discover_ollama_models()
+    )
     models = [info for infos in cloud.values() for info in infos] + local
     return {"models": [info.to_wire() for info in models]}
 
@@ -102,8 +102,11 @@ async def model_menu(current: str | None = None) -> dict[str, Any]:
     from makker.recent_models import load_recent_models
 
     load_user_credentials()
-    models = [info for infos in discover_models().values() for info in infos]
-    models += await discover_ollama_models()
+    # A model server of the user's can take seconds to answer, or not to.
+    listed, local = await asyncio.gather(
+        asyncio.to_thread(discover_models), discover_ollama_models()
+    )
+    models = [info for infos in listed.values() for info in infos] + local
     sections = short_list(
         models, current=current, pinned=load_pinned(), recent=load_recent_models()
     )

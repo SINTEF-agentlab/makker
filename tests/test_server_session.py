@@ -152,6 +152,15 @@ def test_model_menu_endpoint_returns_the_short_list(tmp_path: Path, monkeypatch)
     async def ollama():
         return [models.ModelInfo("ollama:qwen3.8:27b", "qwen3.8:27b", local=True)]
 
+    listed = models.discover_models
+
+    def off_the_loop() -> Any:
+        # A model server that is down takes seconds, which no session may wait for.
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return listed()
+
+    monkeypatch.setattr(models, "discover_models", off_the_loop)
     monkeypatch.setattr(models, "discover_ollama_models", ollama)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     record_recent_model("openai:gpt-6-luna")
