@@ -323,7 +323,8 @@ def agree_to_checkout(workspace: Path, name: str) -> None:
 def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     """Read ``.makker/config.toml`` if present; else return an empty config."""
 
-    path = workspace_config_path(workspace)
+    folder = workspace or workspace_root()
+    path = workspace_config_path(folder)
     data = settings_files.read(path)
 
     def table(key: str) -> dict[str, Any]:
@@ -340,7 +341,8 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
         plugins = (sim_name, *plugins)
     programs = data.get("executables")
     executables = (
-        {str(k): str(v) for k, v in programs.items() if isinstance(v, str)}
+        # A relative path is the project folder's, whatever folder the process is in.
+        {k: str(folder / Path(v).expanduser()) for k, v in programs.items() if isinstance(v, str)}
         if isinstance(programs, dict)
         else {}
     )

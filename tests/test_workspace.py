@@ -216,6 +216,9 @@ def test_workspace_config_lists_plugins_and_reads_the_older_key(tmp_path: Path) 
     loaded = load_workspace_config(tmp_path)
     assert loaded.plugins == ("jutuldarcy", "opm", "~/plugins/viewer")
     assert loaded.executables == {"flow": "/opt/opm/bin/flow"}
+    # A relative path is the project folder's.
+    write_config(tmp_path, executables={"flow": "build/flow"})
+    assert load_workspace_config(tmp_path).executables == {"flow": str(tmp_path / "build/flow")}
 
     # A config written before the list names its one simulator under [workspace].
     path.write_text('[workspace]\nsimulator = "battmo"\n', encoding="utf-8")
