@@ -57,7 +57,7 @@ def change(path: Path) -> Iterator[MutableMapping[str, Any]]:
     unless the block raises. One lock serves every settings file."""
     import tomlkit
 
-    from makker.julia.env_setup import file_lock
+    from makker.file_lock import file_lock
 
     state_home().mkdir(parents=True, exist_ok=True)
     with file_lock(state_home() / "settings.lock"):

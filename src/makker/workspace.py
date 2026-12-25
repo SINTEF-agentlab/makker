@@ -242,8 +242,6 @@ def resolve_julia_project(workspace: Path | None = None) -> Path:
 # ---------------------------------------------------------------------------
 # Workspace config TOML schema.
 
-WorkspaceConfigError = SettingsFileError
-
 
 @dataclass(frozen=True)
 class PluginConfig:

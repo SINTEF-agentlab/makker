@@ -1062,7 +1062,7 @@ def test_what_is_prepared_is_used_while_something_else_is_being_prepared(
 ) -> None:
     import threading
 
-    from makker.julia.env_setup import file_lock
+    from makker.file_lock import file_lock
 
     plugin = _jutuldarcy()
     prepared.prepare(plugin, quiet=True)

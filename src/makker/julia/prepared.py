@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import tomli_w
 
+from makker.file_lock import file_lock
 from makker.julia import env_setup, requirements
 from makker.julia.fetch import is_own
 from makker.paths import PACKAGE_ROOT, state_home
@@ -198,7 +199,7 @@ def _locked() -> Iterator[None]:
     """One preparation at a time on the machine, across sessions and processes."""
 
     machine_dir().mkdir(parents=True, exist_ok=True)
-    with env_setup.file_lock(machine_dir() / "prepare.lock"):
+    with file_lock(machine_dir() / "prepare.lock"):
         yield
 
 

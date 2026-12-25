@@ -8,13 +8,9 @@ and what Julia says about the warm-up package.
 
 from __future__ import annotations
 
-import errno
 import json
-import os
 import re
 import sys
-import threading
-import time
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -22,6 +18,7 @@ from pathlib import Path
 
 import tomli_w
 
+from makker.file_lock import file_lock
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.plugins.base import Plugin
 from makker.workspace import (
@@ -368,47 +365,6 @@ def workspace_env_lock(workspace: Path):
     """Serialize env preparation across sessions and processes sharing a workspace."""
     with file_lock(ensure_workspace_dir(workspace) / "env-prepare.lock"):
         yield
-
-
-# The locks each thread holds, so that taking one again goes on at once.
-_held = threading.local()
-
-
-@contextmanager
-def file_lock(path: Path):
-    """Hold ``path`` as a lock, waiting for whoever has it, in this process or
-    another. A thread that holds it already goes on."""
-    held: set[Path] = _held.__dict__.setdefault("paths", set())
-    if path.resolve() in held:
-        yield
-        return
-    with path.open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-
-            lock.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EACCES:
-                        raise
-                    time.sleep(0.2)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        held.add(path.resolve())
-        try:
-            yield
-        finally:
-            held.discard(path.resolve())
-            if os.name == "nt":
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 # ``Pkg.resolve`` holds every version in the manifest fixed, so what it is asked to
