@@ -385,7 +385,7 @@ def _warn_if_plotting_unavailable() -> None:
 
 
 async def _headless_turn(host: Any, prompt: str) -> int:
-    from makker.session_host import CALL_WAITS
+    from makker.session_julia import CALL_WAITS
 
     session = host.session
     session.adopt_title(prompt)

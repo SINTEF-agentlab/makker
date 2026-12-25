@@ -604,10 +604,10 @@ async def test_start_wires_surface_and_plugin_dependencies(
     and makes the project's environment with the local packages of discovered
     and passed-in plugins."""
     import makker.kernel as kernel_mod
+    from makker import session_julia
     from makker.agent import builder as builder_mod
     from makker.julia import prepared
     from makker.julia import requirements as requirements_mod
-    from makker.julia import warmup as warmup_mod
     from makker.plugins import base as plugins_mod
 
     workspace = tmp_path / "ws"
@@ -621,7 +621,7 @@ async def test_start_wires_surface_and_plugin_dependencies(
     def _fake_warmup(*args, **kwargs):
         warmup_calls.update(kwargs)
 
-    monkeypatch.setattr(warmup_mod, "start_warmup", _fake_warmup)
+    monkeypatch.setattr(session_julia, "start_warmup", _fake_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
 
     discovered_cap = Plugin(name="discovered", julia=JuliaPackages(package="DiscoveredCap"))
@@ -673,9 +673,9 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     stops before the kernel closes, is whichever is current, not the first. And
     a restart that stopping it causes starts no warm-up of its own."""
     import makker.kernel as kernel_mod
+    from makker import session_julia
     from makker.agent import builder as builder_mod
     from makker.julia import requirements as requirements_mod
-    from makker.julia import warmup as warmup_mod
     from makker.plugins import base as plugins_mod
 
     kernel = FakeJulia()
@@ -697,7 +697,7 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
 
     monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
     monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: kernel)
-    monkeypatch.setattr(warmup_mod, "start_warmup", _start_warmup)
+    monkeypatch.setattr(session_julia, "start_warmup", _start_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
     monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
     monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
@@ -1690,22 +1690,19 @@ def test_artifact_wire_events_prefixes_base_path() -> None:
 
 
 def _plot_eval_handler(code: str):
-    """Answers for the Julia the replot path evaluates, keyed on its markers."""
-    from makker.agent import plot_julia_src as jl
+    """Answers for the plot functions the replot path calls."""
     from makker.julia.session import EvalResult
 
-    if "Bonito.Server" in code and "__MAKKER_WEB_PORT__" in code:
-        return EvalResult(output="__MAKKER_WEB_PORT__=9123\n__MAKKER_WEB_SECRET__=s3cret")
-    if "get(Main.__MAKKER_WEB_FIGS__" in code:  # a refit: echo the requested size
-        m = re.search(r"resize!\(_fig, (\d+), (\d+)\)", code)
-        return EvalResult(output=f"{jl.FIG_SIZE_MARKER}={m.group(1)}x{m.group(2)}")
-    if "__MAKKER_WEB_FIGS__[" in code:
-        return EvalResult(output=f"{jl.FIG_SIZE_MARKER}=1600x900")
-    if jl.SCREEN_PREFERENCE_MARKER in code:
-        return EvalResult(output=f"{jl.SCREEN_PREFERENCE_MARKER}=ok")
-    if jl.PICK_GUARD_MARKER in code:
-        return EvalResult(output=f"{jl.PICK_GUARD_MARKER}=ok")
-    return EvalResult(output="")
+    said = {}
+    if "MakkerWebPlots.start_server(" in code:
+        said = {"port": 9123, "secret": "s3cret"}
+    elif "MakkerWebPlots.repair_picking!(" in code:
+        said = {"open_screen": "ok", "pick": "ok"}
+    elif "MakkerWebPlots.live(" in code:
+        said = {"size": "1600x900"}
+    elif refit := re.search(r"MakkerWebPlots\.refit\([^(]*\((\d+), (\d+)\)", code):
+        said = {"size": "x".join(refit.groups())}  # echo the requested size
+    return EvalResult(output="".join(f"__MAKKER_PLOT__ {k}={v}\n" for k, v in said.items()))
 
 
 def _plot_state(tmp_path: Path):
@@ -1763,7 +1760,7 @@ async def test_replot_revive_reserves_route_and_revives_view(tmp_path: Path) -> 
     assert "regenerated a plot" in note.content
     assert "plot_reservoir(model, states)" in note.content
     # The replay served the figure and saved a fresh poster (the poster block runs).
-    assert any("__MAKKER_WEB_FIGS__[" in c and "CairoMakie.save" in c for c in session.julia.calls)
+    assert any("MakkerWebPlots.live(" in c and "poster = true" in c for c in session.julia.calls)
 
 
 async def test_replot_unknown_record_is_an_error(tmp_path: Path) -> None:
@@ -1786,13 +1783,13 @@ async def test_replot_popout_serves_independent_route_and_close_releases_it(
     # (1600x900 from the fake kernel), hosting the independent live route.
     assert ready["url"] == f"/popout/{session.session_id}?route=res--pop1&w=1600&h=900"
     assert not any(m["type"] == "viz" for m in ws.sent)  # no artifact re-recorded
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
     assert "res--pop1" in serve
-    assert "CairoMakie.save" not in serve  # poster skipped for the ephemeral view
+    assert "poster = false" in serve  # poster skipped for the ephemeral view
 
     await st._close_popout(ready["url"])
     close = session.julia.calls[-1]
-    assert "delete_route!" in close and "res--pop1" in close
+    assert "MakkerWebPlots.close_plots(" in close and "res--pop1" in close
     # A second close for the same URL is a no-op (the route is no longer ours).
     calls = len(session.julia.calls)
     await st._close_popout(ready["url"])
@@ -1808,8 +1805,8 @@ async def test_replot_with_target_size_refits_the_figure(tmp_path: Path) -> None
         {"type": "replot", "record": "artifacts/res.png", "width": 900, "height": 850}
     )
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "local _pw, _ph = 900, 850" in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit = (900, 850)" in serve
     # The viz reports the echoed size, not the request: the figure's own layout
     # has the last word on what a resize actually produced.
     viz = next(m for m in ws.sent if m["type"] == "viz")
@@ -1822,8 +1819,8 @@ async def test_replot_with_junk_size_replays_unresized(tmp_path: Path) -> None:
         {"type": "replot", "record": "artifacts/res.png", "width": "huge", "height": -3}
     )
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "resize!(_fig" not in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit =" not in serve and "size =" not in serve
 
 
 async def test_replot_without_size_fits_the_session_panel_hint(tmp_path: Path) -> None:
@@ -1833,8 +1830,8 @@ async def test_replot_without_size_fits_the_session_panel_hint(tmp_path: Path) -
     session.web_canvas_hint = (900, 1100)
     await st._start_replot({"type": "replot", "record": "artifacts/res.png"})
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "local _pw, _ph = 900, 1100" in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit = (900, 1100)" in serve
 
 
 async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
@@ -1847,8 +1844,8 @@ async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
     await st.handle({"type": "refit", "record": "artifacts/res.png", "width": 1200, "height": 1000})
     await asyncio.gather(*st._refits)
     call = session.julia.calls[-1]
-    assert "resize!(_fig, 1200, 1000)" in call
-    assert 'raw"/s3cret/viz/res"' in call
+    assert "(1200, 1000)" in call
+    assert '"/s3cret/viz/res"' in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["record"], done["width"], done["height"]) == ("artifacts/res.png", 1200, 1000)
     assert not any(m["type"] == "viz" for m in ws.sent)  # in place: no re-pin
@@ -1861,7 +1858,7 @@ async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
 
 
 def test_fit_target_is_the_panel_shape_scaled_only_by_the_floors() -> None:
-    # The one fit rule (the Python twin of jl._fig_size_block): aspect clamped
+    # The one fit rule (the Python twin of ``fit_target`` in web_plots.jl): aspect clamped
     # near the authored shape (letterbox rather than distort), fitted inside
     # the panel at full text size, scaled up only by the squash floors.
     from makker.interfaces.server.live import _fit_target
@@ -1915,7 +1912,7 @@ async def test_refit_anchors_its_floor_to_the_authored_size(tmp_path: Path) -> N
     # The aspect clamp reshapes it toward the panel (4:3, from 2:1) and the
     # squash floor then holds the authored 1600 width rather than the 1067 the
     # panel would allow. The browser scales the result down.
-    assert "resize!(_fig, 1600, 1200)" in call
+    assert "(1600, 1200)" in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["width"], done["height"]) == (1600, 1200)
 
@@ -1945,7 +1942,7 @@ async def test_refit_widens_a_tall_figure_only_to_the_distortion_bound(tmp_path:
     await st.handle({"type": "refit", "record": "artifacts/tall.png", "width": 1600, "height": 900})
     await asyncio.gather(*st._refits)
     call = session.julia.calls[-1]
-    assert "resize!(_fig, 1200, 1000)" in call
+    assert "(1200, 1000)" in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["width"], done["height"]) == (1200, 1000)
 
@@ -2013,7 +2010,7 @@ async def test_a_refit_deadline_counts_only_the_resize(tmp_path: Path) -> None:
         refit = asyncio.create_task(refit_web(session, "res", [900, 600]))
         await asyncio.sleep(0.5)  # ten deadlines
         assert not refit.done()
-        assert not any("resize!" in code for code in session.julia.calls)
+        assert not any("refit(" in code for code in session.julia.calls)
         session.julia.busy = False
         err, echoed = await asyncio.wait_for(refit, timeout=5)
     finally:
@@ -2039,7 +2036,7 @@ async def test_a_newer_refit_replaces_one_still_waiting(tmp_path: Path) -> None:
     session.julia.busy = False
     assert await asyncio.wait_for(newer, timeout=5) == (None, [900, 600])
     assert (await asyncio.wait_for(other_view, timeout=5))[0] is None
-    resizes = [code for code in session.julia.calls if "resize!" in code]
+    resizes = [code for code in session.julia.calls if "refit(" in code]
     assert len(resizes) == 2 and not any("700" in code for code in resizes)
 
 
@@ -2061,7 +2058,7 @@ async def test_refit_queues_behind_a_running_turn_without_blocking(tmp_path: Pat
         # handle() returned immediately (no await on the eval); the spawned task
         # completes on its own even though the "turn" is still running.
         await asyncio.gather(*st._refits)
-        assert any("resize!(_fig, 1500, 900)" in c for c in session.julia.calls)
+        assert any("(1500, 900)" in c for c in session.julia.calls)
     finally:
         st._turn.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -3585,14 +3582,14 @@ async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -
     st, _ws, _session = _plot_state(tmp_path)
     loop = asyncio.get_running_loop()
     first = loop.create_future()
-    st._host._warmup_task = first
+    st._host.warmup_task = first
     ws = _FakeWS()
     await st.attach(ws)
     assert ws.sent[0]["type"] == "snapshot" and ws.sent[0]["warming"] is True
 
     # A Julia restart cancels the warm-up and starts another: wait for that one.
     second = loop.create_future()
-    st._host._warmup_task = second
+    st._host.warmup_task = second
     first.cancel()
     for _ in range(3):
         await asyncio.sleep(0)

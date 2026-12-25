@@ -532,16 +532,16 @@ def test_julia_on_a_folder_makker_did_not_make_has_the_projects_behind_it(
 ) -> None:
     import os
 
-    from makker.session_host import _behind
+    from makker.session_julia import behind
 
     made = prepared.Made(tmp_path / "env")
     monkeypatch.delenv("JULIA_LOAD_PATH", raising=False)
-    assert _behind(tmp_path / "env", made) == {}
+    assert behind(tmp_path / "env", made) == {}
     # An empty entry is Julia's own load path, so the folder's packages come first.
-    behind = {"JULIA_LOAD_PATH": os.pathsep + str(tmp_path / "env")}
-    assert _behind(tmp_path / "study", made) == behind
+    project_behind = {"JULIA_LOAD_PATH": os.pathsep + str(tmp_path / "env")}
+    assert behind(tmp_path / "study", made) == project_behind
     monkeypatch.setenv("JULIA_LOAD_PATH", "/mine")
-    assert _behind(tmp_path / "study", made)["JULIA_LOAD_PATH"].startswith("/mine" + os.pathsep)
+    assert behind(tmp_path / "study", made)["JULIA_LOAD_PATH"].startswith("/mine" + os.pathsep)
 
 
 def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_own(
@@ -550,7 +550,7 @@ def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_
     from types import SimpleNamespace
 
     from makker.plugins.base import JuliaPackages, Plugin
-    from makker.session_host import _reached
+    from makker.session_julia import reached
 
     def env(name: str, *packages: str) -> Path:
         folder = tmp_path / name
@@ -570,7 +570,7 @@ def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_
 
     def on(chosen, env_dir):
         julia = SimpleNamespace(chosen=chosen, made=made)
-        return [p.name for p in _reached([jutul, battmo], julia, project, env_dir)]
+        return [p.name for p in reached([jutul, battmo], julia, project, env_dir)]
 
     assert on(None, project) == ["jutuldarcy"]
     assert on(study, study) == ["jutuldarcy"]
@@ -1437,7 +1437,7 @@ async def test_a_julia_that_starts_again_keeps_the_sessions_virtual_display(
     def xvfb(**_kwargs: Any):
         started.append(f":{7 + len(started)}")
         try:
-            yield started[-1]
+            yield {"DISPLAY": started[-1]}
         finally:
             stopped.append(started[-1])
 
@@ -2011,7 +2011,8 @@ def test_an_upgrade_prepares_again_what_the_machine_had_and_this_makker_outgrew(
     for name in ("base", "jutuldarcy"):
         (prepared.env_dir(name) / prepared.STAMP).write_text("an older Makker\n")
     assert main(["upgrade", "--env-only", *here]) == 0
-    assert "(the base, JutulDarcy)" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "(the base)" in said and "(JutulDarcy)" in said
     assert prepared.ready() and prepared.ready(_jutuldarcy())
     assert not prepared.env_dir("battmo").exists()
     assert prepared.current(tmp_path, [_jutuldarcy()])

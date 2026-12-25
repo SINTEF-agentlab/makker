@@ -349,8 +349,11 @@ def test_the_approval_card_says_what_a_plugin_is_and_starts(tmp_path: Path) -> N
         encoding="utf-8",
     )
     card = "\n".join(_plugin_sections(str(plugin), tmp_path))
-    assert "**Tides**: Work with tide tables." in card
-    assert "Starts the MCP server tide-server: `tides --serve`" in card
+    assert card.startswith("`Tides`, from ")
+    # What it starts comes first, what it says of itself after.
+    assert card.index("MCP server `tide-server`: `tides --serve`") < card.index(
+        "Work with tide tables."
+    )
     assert "no plugin named" in "\n".join(_plugin_sections("nothing", tmp_path))
 
     from makker.approval_preview import _tool_sections
