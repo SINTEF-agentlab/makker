@@ -26,6 +26,7 @@ from makker.session import (
     read_last_session,
     recorded_model,
     resolve_session_id,
+    resumed_approval,
     session_dir,
     write_last_session,
 )
@@ -254,7 +255,12 @@ async def _run_session(
         )
         return 1
 
-    approval_mode = parse_approval_mode(args.approval_mode)
+    # The mode saved in the settings is for a session someone watches.
+    saved_mode = None if headless else load_user_config().approval_mode
+    mode = args.approval_mode or saved_mode
+    if resume_id and not headless:
+        mode = resumed_approval(mode, session_dir(resume_id))
+    approval_mode = parse_approval_mode(mode)
     host = await SessionHost.start(
         surface="cli" if headless else "tui",
         model=args.model,

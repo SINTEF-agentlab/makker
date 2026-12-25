@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from makker import ollama_client
 from makker.ollama_client import _matches, host, model_name
+from makker.user_config import UserConfig, write_user_config
 
 
 class _Model:
@@ -63,8 +66,42 @@ def test_matches_handles_latest_tag() -> None:
 def test_host_defaults_and_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     assert host() == "http://localhost:11434"
+    write_user_config(UserConfig(ollama_host="http://gpu:11434"))
+    assert host() == "http://gpu:11434"
     monkeypatch.setenv("OLLAMA_HOST", "http://box:1234")
     assert host() == "http://box:1234"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "gpu",
+        "gpu:80",
+        "10.0.0.2",
+        ":5000",
+        "[::1]",
+        "[::1]:5000",
+        "http://gpu",
+        "https://gpu/ollama/",
+        "gpu/ollama",
+    ],
+)
+def test_an_address_is_read_as_the_ollama_package_reads_it(address: str) -> None:
+    from ollama import Client
+
+    ours, theirs = Client(ollama_client.full_address(address)), Client(address)
+    named = str(ours._client.base_url).replace("localhost", "127.0.0.1")
+    assert named == str(theirs._client.base_url)
+
+
+async def test_a_server_that_never_answers_is_given_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Silent:
+        async def list(self) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(ollama_client, "_client", _Silent)
+    monkeypatch.setattr(ollama_client, "_ANSWER_TIMEOUT_S", 0.01)
+    assert not await ollama_client.is_reachable()
 
 
 async def test_is_reachable_true_and_false(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,3 +406,21 @@ async def test_pull_yields_progress_with_fraction(monkeypatch: pytest.MonkeyPatc
     assert progress[0].fraction == 0.5
     assert progress[1].status == "success"
     assert progress[1].fraction is None
+
+
+async def test_a_missing_model_is_pulled_where_ollama_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    from makker.models import local_model_error
+
+    async def yes() -> bool:
+        return True
+
+    async def none() -> list[str]:
+        return []
+
+    monkeypatch.setattr(ollama_client, "is_reachable", yes)
+    monkeypatch.setattr(ollama_client, "installed_models", none)
+    monkeypatch.setenv("OLLAMA_HOST", "localhost")
+    assert "Run `ollama pull qwen3`, then" in (await local_model_error("ollama:qwen3") or "")
+    monkeypatch.setenv("OLLAMA_HOST", "gpu")
+    said = await local_model_error("ollama:qwen3") or ""
+    assert "http://gpu:11434" in said and "`ollama pull qwen3` on that machine" in said

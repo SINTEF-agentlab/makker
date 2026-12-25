@@ -207,6 +207,69 @@ export function Switch({
   );
 }
 
+/** One value, typed or pasted, and its Save. A refusal is said under it. */
+export function SaveField({
+  label,
+  placeholder,
+  initial = "",
+  secret = false,
+  autoFocus = false,
+  inputRef,
+  onSave,
+  onSaved,
+}: {
+  label: string;
+  placeholder: string;
+  initial?: string;
+  secret?: boolean;
+  autoFocus?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
+  /** Resolves to why it was not saved, else null. */
+  onSave: (value: string) => Promise<string | null>;
+  onSaved?: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = !saving && !!value.trim() && value !== initial;
+
+  const save = async () => {
+    if (!ready) return;
+    setSaving(true);
+    const problem = await onSave(value.trim());
+    setSaving(false);
+    setError(problem);
+    if (problem) return;
+    if (secret) setValue("");
+    onSaved?.();
+  };
+
+  return (
+    <>
+      <div className="api-keys-entry">
+        <input
+          ref={inputRef}
+          type={secret ? "password" : "text"}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus={autoFocus}
+          aria-label={label}
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void save();
+          }}
+        />
+        <button className="btn" disabled={!ready} onClick={() => void save()}>
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+      {error ? <p className="api-keys-error">{error}</p> : null}
+    </>
+  );
+}
+
 /** The form behind Add: its fields, then where it is saved, Cancel and Add. */
 export function AddForm({
   title,

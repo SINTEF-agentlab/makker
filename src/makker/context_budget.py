@@ -133,15 +133,13 @@ def save_compact_percent(percent: int) -> None:
 
     A running agent keeps its budget until it is rebuilt (a model switch, or the
     web UI's ``set_model`` with the same model)."""
-    from dataclasses import replace
-
-    from makker.user_config import load_user_config, write_user_config
+    from makker.user_config import update_user_config
 
     low, high = COMPACT_PERCENT_RANGE
     if not low <= percent <= high:
         raise ValueError(f"The compaction point must be between {low}% and {high}%.")
     chosen = None if percent == DEFAULT_COMPACT_PERCENT else percent
-    write_user_config(replace(load_user_config(), compact_at=chosen))
+    update_user_config(compact_at=chosen)
 
 
 def _output_reserve(model: Any) -> int:

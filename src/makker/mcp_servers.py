@@ -390,24 +390,24 @@ def _forget_allow(name: str, target: Path) -> None:
 
 def set_server_enabled(name: str, enabled: bool) -> None:
     """Turn a server on or off, wherever it is configured, in the user config."""
-    from makker.user_config import load_user_config, write_user_config
+    from makker.user_config import editing_user_config, write_user_config
 
-    config = load_user_config()
-    off = [n for n in config.disabled_mcp_servers if n != name]
-    if not enabled:
-        off.append(name)
-    write_user_config(replace(config, disabled_mcp_servers=tuple(sorted(off))))
+    with editing_user_config() as config:
+        off = [n for n in config.disabled_mcp_servers if n != name]
+        if not enabled:
+            off.append(name)
+        write_user_config(replace(config, disabled_mcp_servers=tuple(sorted(off))))
 
 
 def set_server_allowed(name: str, allowed: bool) -> None:
     """Let a server's tools run without asking in every session, or ask again."""
-    from makker.user_config import load_user_config, write_user_config
+    from makker.user_config import editing_user_config, write_user_config
 
-    config = load_user_config()
-    names = [n for n in config.allowed_mcp_servers if n != name]
-    if allowed:
-        names.append(name)
-    write_user_config(replace(config, allowed_mcp_servers=tuple(sorted(names))))
+    with editing_user_config() as config:
+        names = [n for n in config.allowed_mcp_servers if n != name]
+        if allowed:
+            names.append(name)
+        write_user_config(replace(config, allowed_mcp_servers=tuple(sorted(names))))
 
 
 # ---------------------------------------------------------------------------

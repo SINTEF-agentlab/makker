@@ -31,7 +31,9 @@ the code keeps running in the session, `wait_job` returns its result and
 
 Each job says how many cores it uses. A session's jobs start while their cores
 fit the machine and wait in a queue when they do not, so an ensemble of runs
-can be started in one go without overloading the machine. A session counts
+can be started in one go without overloading the machine. To leave cores for
+other work, set `job_cores` in the [user config](configuration.md#user-config)
+or **Cores for jobs** in the web UI's settings. A session counts
 only the jobs it started: two sessions, or a job kept from an earlier one, can
 together use more cores than the machine has.
 

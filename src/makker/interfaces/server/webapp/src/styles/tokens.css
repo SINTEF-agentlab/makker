@@ -1,26 +1,29 @@
 /* Design tokens and base reset. The single source of truth for colour, type, and
-   elevation; every other layer references these custom properties, so theming
-   (including the dark scheme below) happens here and nowhere else. */
+   elevation; every other layer references these custom properties. A colour that
+   differs in the dark scheme is written light-dark(<light>, <dark>), here and
+   elsewhere, never by a media query, which does not know the scheme Settings chose. */
 
 :root {
-  --bg: #f7f7f5;
-  --surface: #ffffff;
-  --surface-2: #f0f1ee;
-  --border: #e3e3df;
-  --text: #1f2328;
-  --muted: #6b7280;
+  --bg: light-dark(#f7f7f5, #1a1b1e);
+  --surface: light-dark(#ffffff, #25262b);
+  --surface-2: light-dark(#f0f1ee, #2d2f36);
+  --border: light-dark(#e3e3df, #34363d);
+  --text: light-dark(#1f2328, #e6e7ea);
+  --muted: light-dark(#6b7280, #9aa0a8);
   /* REPL/terminal output panel (run_julia/execute) */
-  --term-bg: #fbfaf7;
-  --term-fg: #2b2f36;
-  --accent: #0e7490;
-  --accent-soft: #0e74901a;
+  --term-bg: light-dark(#fbfaf7, #1b1d22);
+  --term-fg: light-dark(#2b2f36, #cfd3da);
+  --accent: light-dark(#0e7490, #38bdf8);
+  --accent-soft: light-dark(#0e74901a, #38bdf81f);
   --user-bg: #0e7490;
-  --user-text: #ffffff;
+  --user-text: light-dark(#ffffff, #f0fbff);
   /* Session-list dot: a session whose host is still resident. */
-  --live: #16a34a;
+  --live: light-dark(#16a34a, #4ade80);
   /* What deletes: a menu item, a button. */
-  --danger: #dc2626;
-  --shadow: 0 1px 2px #0000000d, 0 1px 8px #0000000a;
+  --danger: light-dark(#dc2626, #f87171);
+  --shadow:
+    0 1px 2px light-dark(#0000000d, #00000040), 0 1px 8px light-dark(#0000000a, transparent),
+    0 2px 12px light-dark(transparent, #00000033);
   --radius: 14px;
   --maxw: 760px;
   --app-h: 100vh; /* the window's height; less while a phone's keyboard shows (screen.ts) */
@@ -30,7 +33,7 @@
   --canvas-w: 46%;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: light dark;
+  color-scheme: light dark; /* as the system is, unless Settings names one (theme.ts) */
 }
 
 /* Without what a phone's browser lays over the page as its bars come and go. */
@@ -40,24 +43,11 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1a1b1e;
-    --surface: #25262b;
-    --surface-2: #2d2f36;
-    --border: #34363d;
-    --text: #e6e7ea;
-    --muted: #9aa0a8;
-    --term-bg: #1b1d22;
-    --term-fg: #cfd3da;
-    --accent: #38bdf8;
-    --accent-soft: #38bdf81f;
-    --user-bg: #0e7490;
-    --user-text: #f0fbff;
-    --live: #4ade80;
-    --danger: #f87171;
-    --shadow: 0 1px 2px #00000040, 0 2px 12px #00000033;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 *,

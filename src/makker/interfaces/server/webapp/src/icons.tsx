@@ -101,6 +101,43 @@ export function PlugIcon() {
   );
 }
 
+export function GearIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.87-1.1l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003.09 14H3a2 2 0 010-4h.09a1.65 1.65 0 001.1-2.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.87 1.1l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+    </svg>
+  );
+}
+
+export function SlidersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3" />
+      <circle cx="15" cy="6" r="2" />
+      <circle cx="9" cy="12" r="2" />
+      <circle cx="15" cy="18" r="2" />
+    </svg>
+  );
+}
+
+export function LayersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5" />
+    </svg>
+  );
+}
+
+export function ChipIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+    </svg>
+  );
+}
+
 export function PluginIcon() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>

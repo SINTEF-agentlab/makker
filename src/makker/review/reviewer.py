@@ -71,12 +71,12 @@ async def review_transcript(
     ``events`` are the session's trace events, for the checks that need no model
     (``grounding``); their findings join the model's.
     """
-    from langchain.chat_models import init_chat_model
     from langchain_core.messages import HumanMessage, SystemMessage
 
+    from makker.models import plain_chat_model
     from makker.review.grounding import ungrounded_writes
 
-    model = init_chat_model(model_id)
+    model = plain_chat_model(model_id)
     user = build_user_message(_clip(transcript), plugins=plugins, ground_truth=ground_truth)
     reply = await model.ainvoke([SystemMessage(content=SYSTEM), HumanMessage(content=user)])
     data = _extract_json(_coerce_text(reply.content))

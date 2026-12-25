@@ -281,7 +281,7 @@ async def create_session(
             await asyncio.to_thread(listing.put_on, workspace or workspace_root(), req.plugins)
         host = await manager.create(
             model=model,
-            approval_mode=req.approval_mode or defaults.approval_mode,
+            approval_mode=req.approval_mode or defaults.new_session_approval(),
             workspace=workspace,
             plugins=_request_plugins(req.tools, req.host_context),
         )
@@ -358,7 +358,7 @@ async def resume_session(
     # stored with the session. It has to be resolved here, before the build,
     # because it is a system-prompt layer: reading it after start would mean
     # rebuilding the agent we just built.
-    from makker.session import read_host_context, recorded_model
+    from makker.session import read_host_context, recorded_model, resumed_approval
 
     stored = _stored_session(session_id)
     if stored is None:  # before anything starts a kernel for it
@@ -374,7 +374,8 @@ async def resume_session(
             session_id,
             # The model it last ran, unless the request names one.
             model=req.model or recorded_model(state_dir) or defaults.model,
-            approval_mode=req.approval_mode or defaults.approval_mode,
+            approval_mode=req.approval_mode
+            or resumed_approval(defaults.new_session_approval(), state_dir),
             workspace=workspace,
             plugins=_request_plugins(req.tools, host_context),
         )

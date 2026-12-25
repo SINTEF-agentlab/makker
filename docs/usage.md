@@ -188,8 +188,8 @@ that window finishes.
 At launch, Makker also prints a one-line notice when a newer version is
 available (a background check, cached for a day; it never delays startup), and
 the web UI shows Makker's version at the foot of the sidebar (a plugin's
-package version is in the Plugins dialog). Turn the check off with
-`MAKKER_NO_UPDATE_CHECK=1`.
+package version is in the Plugins dialog). Turn the check off in the web UI's
+**Settings** or with `MAKKER_NO_UPDATE_CHECK=1`.
 
 The web UI can do the same update without a terminal. When a release is out,
 the foot of the sidebar says so; click it to update. Makker upgrades

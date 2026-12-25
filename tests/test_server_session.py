@@ -186,17 +186,6 @@ def test_model_settings_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert load_settings("openai:x").effort == "high"
 
 
-def test_the_compaction_point_over_http(tmp_path: Path) -> None:
-    from makker.context_budget import compact_percent
-
-    with _client(echo_agent, tmp_path) as client:
-        assert client.post("/context/settings", json={"compact_percent": 70}).json() == {
-            "compact_percent": 70
-        }
-        assert client.post("/context/settings", json={"compact_percent": 30}).status_code == 422
-    assert compact_percent() == 70
-
-
 def test_a_new_session_counts_as_a_recent_use_of_its_model(tmp_path: Path) -> None:
     from makker.recent_models import load_recent_models
 
@@ -223,10 +212,11 @@ def test_a_session_resumed_from_disk_runs_the_model_it_last_ran(tmp_path: Path) 
     trace = TraceLog(sessions_root() / sid / "trace.sqlite")
     trace.append(MODEL, {"model": "anthropic:recorded"})
     trace.close()
-    asked: list[str | None] = []
+    (sessions_root() / sid / "approval-mode").write_text("ask")
+    asked: list[tuple[str | None, str | None]] = []
 
     async def factory(**kw: Any) -> SessionHost:
-        asked.append(kw["model"])
+        asked.append((kw["model"], kw["approval_mode"]))
         session = Session.create(
             julia=FakeJulia(),
             session_id=kw["session_id"] or default_session_id(),
@@ -234,13 +224,18 @@ def test_a_session_resumed_from_disk_runs_the_model_it_last_ran(tmp_path: Path) 
         )
         return SessionHost(session=session, agent=echo_agent())
 
-    app = create_app(SessionManager(host_factory=factory), default_model="openai:launch")
+    app = create_app(
+        SessionManager(host_factory=factory),
+        default_model="openai:launch",
+        default_approval_mode="auto",
+    )
     with TestClient(app) as client:
         for resumed in (sid, _on_disk(default_session_id())):
             r = client.post(f"/sessions/{resumed}/resume", json={})
             assert r.status_code == 200, r.text
-    # The recorded model beats the launch default; a session with none gets it.
-    assert asked == ["anthropic:recorded", "openai:launch"]
+    # The recorded model beats the launch default, as the mode chosen in the session
+    # does where it asks more; a session with none gets the launch's.
+    assert asked == [("anthropic:recorded", "ask"), ("openai:launch", "auto")]
 
 
 def test_models_endpoint_reports_the_launch_default_model(tmp_path: Path) -> None:
@@ -317,6 +312,10 @@ def test_post_credentials_saves_and_is_reflected(
         assert (
             client.post("/credentials", json={"provider": "bogus", "value": "x"}).status_code == 400
         )
+        assert client.delete(f"/credentials/{provider}").status_code == 200
+        gone = {p["provider"]: p for p in client.get("/credentials").json()["providers"]}
+        assert not gone[provider]["is_set"]
+        assert client.delete("/credentials/bogus").status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -2295,8 +2294,16 @@ def test_max_live_sessions_is_configurable(monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.setenv("MAKKER_MAX_LIVE_SESSIONS", bad)
         assert cap() == DEFAULT_MAX_LIVE, bad
 
-    # An explicit argument still wins, which is what the tests here rely on.
+    # The user's own setting counts from when it is saved, under the variable.
+    from makker.user_config import update_user_config
+
+    manager = SessionManager()
+    update_user_config(max_live_sessions=7)
+    assert manager._max_live == 7
     monkeypatch.setenv("MAKKER_MAX_LIVE_SESSIONS", "10")
+    assert manager._max_live == 10
+
+    # An explicit argument still wins, which is what the tests here rely on.
     assert SessionManager(max_live=2)._max_live == 2
 
 

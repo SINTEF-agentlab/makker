@@ -242,7 +242,7 @@ def resolve_julia_project(workspace: Path | None = None) -> Path:
 
 
 class WorkspaceConfigError(ValueError):
-    """A ``.makker/config.toml`` that cannot be read: the file and the reason."""
+    """A config, the project's or the user's, that cannot be read: the file and the reason."""
 
 
 @dataclass(frozen=True)

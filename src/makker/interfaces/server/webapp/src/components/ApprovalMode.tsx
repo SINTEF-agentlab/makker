@@ -5,7 +5,7 @@ import { useController, useSel } from "../context";
 import { CheckIcon } from "../icons";
 import { MenuButton, MenuItem } from "./Menu";
 
-const MODES = [
+export const MODES = [
   { mode: "ask", name: "Ask", does: "Asks before edits and shell commands" },
   { mode: "workspace", name: "Accept edits", does: "Edits files in the project without asking" },
   { mode: "auto", name: "Auto", does: "Never asks" },

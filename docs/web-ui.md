@@ -81,7 +81,7 @@ a folder, and Makker keeps its settings in `.makker` inside it. Each has its
 chats under it, and a click on its name folds them away. The plus beside a
 project starts a chat there, with that folder's own plugins and
 model. **New chat** at the top starts one in the project of the chat you are
-in. The folder's name under the message box says where a chat works. Until
+in, on the project's model. The folder's name under the message box says where a chat works. Until
 the first message it is a menu that moves the chat to another project; after
 it, a click opens the folder's tree in the canvas. **Open
 folder** adds one: type the folder's path, and pick from the folders listed as
@@ -172,7 +172,29 @@ its tools, why it did not start, and whether its tools run without asking. **Add
 takes a command line, a URL or a pasted JSON entry, for you or for this folder.
 A server this folder's `.mcp.json` brings waits for **Trust**.
 
-The foot of the sidebar names Makker's version. When a new
+**Settings** at the foot of the sidebar (or `/settings`) changes how Makker is set
+up. A change is saved as you make it:
+
+- **General**: light or dark appearance and notifications when a chat finishes
+  (both for this browser), the [approval mode](approval.md#modes) new chats start
+  in, and the check for updates.
+- **Models**: the default [model](models.md), where a long conversation is
+  [compacted](context.md#growth-and-its-limits), and the providers: their keys,
+  where [Ollama](models.md#local-models-ollama) answers, and
+  [servers of your own](own-model-server.md).
+- **Compute**: Julia's threads, the cores a chat's [jobs](jobs.md) share, how many
+  chats keep their REPLs in memory, and where the programs plugins need are on
+  this machine.
+- **The open project**, by its name: the model of new chats in it, whether they
+  have the Python REPL, and whether Julia starts from the project's
+  [system image](sysimage.md), if it has one.
+
+A new default counts from the next chat, and for an open one with no message yet.
+What a flag or an environment variable set when Makker was started is shown, and
+cannot be changed there. The settings are in two files you can edit too, one for
+you and one for the project; see [Configuration](configuration.md).
+
+The foot of the sidebar also names Makker's version. When a new
 release or an environment update is due, a link there opens the update dialog,
 which runs the update and reloads the page when it is done (see
 [Upgrading](usage.md#upgrading)).

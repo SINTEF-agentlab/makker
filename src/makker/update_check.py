@@ -12,7 +12,8 @@ confusion. This module powers two things:
 
 Everything degrades to silence: no network, an unpublished package, or a
 missing ``packaging`` all just mean "no notice", never an error. Set
-``MAKKER_NO_UPDATE_CHECK=1`` to turn the whole thing off.
+``MAKKER_NO_UPDATE_CHECK=1``, or ``update_check = false`` in the user config, to
+turn the whole thing off.
 """
 
 from __future__ import annotations
@@ -279,8 +280,21 @@ def refresh_cache(*, force: bool = False) -> str | None:
 # The launch notice.
 
 
+def disabled_by_env() -> bool:
+    return os.environ.get(DISABLE_ENV_VAR, "").strip().lower() in {"1", "true", "yes"}
+
+
 def is_enabled() -> bool:
-    return os.environ.get(DISABLE_ENV_VAR, "").strip().lower() not in {"1", "true", "yes"}
+    """Whether to look for a new release: not turned off by the variable, nor in
+    the user config (``update_check``)."""
+    if disabled_by_env():
+        return False
+    from makker.user_config import load_user_config
+
+    try:
+        return load_user_config().update_check is not False
+    except (OSError, ValueError):  # a config that cannot be read is said elsewhere
+        return True
 
 
 def pending_update() -> str | None:

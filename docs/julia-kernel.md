@@ -112,7 +112,7 @@ eval ignores it, the supervisor falls back to a restart (the only case where
 REPL state is lost).
 
 `N` (the compute thread count) defaults to physical cores minus one and is set by
-the `--threads` flag or `MAKKER_JULIA_THREADS` (see
+the `--threads` flag, `MAKKER_JULIA_THREADS` or the web UI's **Settings** (see
 [configuration](configuration.md)); a threaded solver, such as Jutul's assembly
 and preconditioner, uses those threads for a single solve. Evaluation runs use
 the same default.

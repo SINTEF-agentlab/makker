@@ -235,7 +235,7 @@ def save_endpoint(
 
 def remove_endpoint(name: str) -> bool:
     """Take ``name`` out of ``providers.toml``; whether it was there. Its saved key
-    stays in the global ``.env``."""
+    stays in the global ``.env`` (``credentials.remove_credential``)."""
     data = _read()
     if name not in data:
         return False

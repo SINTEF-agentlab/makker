@@ -338,8 +338,8 @@ and prints a one-line notice when a newer version exists (cached for a day;
 runs in the background so it never delays startup). The web UI shows
 Makker's version at the foot of the sidebar, with an "available" note when a
 newer release exists; clicking it runs the same update from the browser (see
-[Upgrading](usage.md#upgrading)). Disable the check with
-`MAKKER_NO_UPDATE_CHECK=1`.
+[Upgrading](usage.md#upgrading)). Disable the check in the web UI's **Settings**
+or with `MAKKER_NO_UPDATE_CHECK=1`.
 
 ## makker transcript
 

@@ -15,7 +15,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import dotenv_values, load_dotenv, set_key
+from dotenv import dotenv_values, load_dotenv, set_key, unset_key
 
 from makker.models import ProviderInfo, key_env_var, provider_info, provider_key_vars, providers
 from makker.paths import state_home, workspace_root
@@ -81,6 +81,10 @@ def missing_credential(model_id: str) -> str | None:
     return env_var
 
 
+# The environment's own keys that a saved one took the place of in this process.
+_replaced: dict[str, str] = {}
+
+
 def store_credential(env_var: str, value: str) -> Path:
     """Persist ``env_var`` to the global ``.env`` and set it in the environment.
 
@@ -94,9 +98,28 @@ def store_credential(env_var: str, value: str) -> Path:
     # Restrict to the owner on POSIX; a no-op on Windows.
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
+    before = os.environ.get(env_var)
+    if before and before != dotenv_values(path).get(env_var):
+        _replaced[env_var] = before
     set_key(str(path), env_var, value)
     os.environ[env_var] = value
     return path
+
+
+def remove_credential(env_var: str) -> None:
+    """Forget the key saved as ``env_var``. One the environment sets is used again."""
+    path = user_env_path()
+    saved = dotenv_values(path).get(env_var)
+    if saved is None:
+        return
+    unset_key(str(path), env_var)
+    own = _replaced.pop(env_var, None)
+    if os.environ.get(env_var) != saved:
+        return
+    if own:
+        os.environ[env_var] = own
+    else:
+        del os.environ[env_var]
 
 
 # --- Provider-key management (the `key` command, the web UI, doctor) ---------

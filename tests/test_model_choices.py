@@ -93,3 +93,13 @@ def test_remember_model_records_it_and_saves_it_where_asked(tmp_path: Path) -> N
     assert load_user_config().model == "openai:gpt-6"
     assert load_workspace_config(tmp_path).model == "openai:gpt-7"
     assert load_recent_models()[:2] == ["openai:gpt-6", "openai:gpt-7"]
+
+
+def test_a_folder_without_a_model_goes_on_following_the_users_default(tmp_path: Path) -> None:
+    from makker.user_config import update_user_config
+    from makker.workspace import load_workspace_config
+
+    update_user_config(model="openai:gpt-6")
+    remember_model("openai:gpt-6", workspace=tmp_path)
+    assert load_workspace_config(tmp_path).model is None
+    assert load_recent_models()[:1] == ["openai:gpt-6"]

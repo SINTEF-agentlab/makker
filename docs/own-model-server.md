@@ -11,7 +11,8 @@ Use your server's name and address instead.
 
 ## 1. Add the server
 
-In the web UI, open the model menu and choose **Add a provider…**:
+In the web UI, open **Settings**, and under **Models** choose **Add provider**
+(the model menu has it too):
 
 1. Give it a short name (lowercase letters, digits, `-` and `_`), its address
    (usually ending in `/v1`) and your key.
@@ -67,7 +68,7 @@ Edits to the file count from the next start of Makker.
 makker key gateway
 ```
 
-or paste it in the web UI's **API keys…**. It is saved as `GATEWAY_API_KEY` in
+or enter it with the server in the web UI's **Settings**, under **Models**. It is saved as `GATEWAY_API_KEY` in
 the `.env` in Makker's data folder, with the other keys, never in
 `providers.toml`. A server that takes no key still needs one saved: save any
 value.

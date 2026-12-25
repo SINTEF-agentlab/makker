@@ -74,10 +74,11 @@ async def _match_findings(
         return _fallback_decisions(findings, issues)
 
     try:
-        from langchain.chat_models import init_chat_model
         from langchain_core.messages import HumanMessage, SystemMessage
 
-        reply = await init_chat_model(model_id).ainvoke(
+        from makker.models import plain_chat_model
+
+        reply = await plain_chat_model(model_id).ainvoke(
             [
                 SystemMessage(content=_SYSTEM),
                 HumanMessage(content=_decisions_prompt(findings, issues)),

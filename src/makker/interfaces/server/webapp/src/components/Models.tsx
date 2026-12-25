@@ -11,6 +11,7 @@ import { useController, useSel } from "../context";
 import { formatTokens } from "../format";
 import { CheckIcon, ChevronRight, CloseIcon, StarIcon } from "../icons";
 import { isTouch } from "../screen";
+import { Dialog } from "./Dialog";
 
 const EFFORT_LABELS: Record<string, string> = {
   none: "None",
@@ -38,9 +39,7 @@ function bareName(id: string): string {
   return id.includes(":") ? id.slice(id.indexOf(":") + 1) : id;
 }
 
-function useLabel(id: string | null): string {
-  const models = useSel((s) => s.models);
-  if (!id) return "No model";
+export function modelLabel(models: ModelInfo[], id: string): string {
   return models.find((m) => m.id === id)?.label ?? bareName(id);
 }
 
@@ -49,7 +48,8 @@ export function ModelControl() {
   const open = useSel((s) => s.modelMenu === "menu");
   const settings = useSel((s) => s.modelSettings);
   const controller = useController();
-  const label = useLabel(model);
+  const models = useSel((s) => s.models);
+  const label = model ? modelLabel(models, model) : "No model";
 
   useEffect(() => {
     void controller.loadModelSettings(model);
@@ -237,7 +237,12 @@ function ModelMenuPopover() {
               <span className="model-check" />
               <span className="model-name">More models…</span>
             </button>
-            <button type="button" role="menuitem" className="model-row" onClick={() => controller.openKeys()}>
+            <button
+              type="button"
+              role="menuitem"
+              className="model-row"
+              onClick={() => controller.openSettings({ page: "models" })}
+            >
               <span className="model-check" />
               <span className="model-name">API keys…</span>
             </button>
@@ -245,10 +250,10 @@ function ModelMenuPopover() {
               type="button"
               role="menuitem"
               className="model-row"
-              onClick={() => controller.openProviders()}
+              onClick={() => controller.openSettings({ page: "models", provider: "" })}
             >
               <span className="model-check" />
-              <span className="model-name">Add a provider…</span>
+              <span className="model-name">Add provider…</span>
             </button>
           </div>
         </div>
@@ -402,28 +407,39 @@ function SettingMenu({
   );
 }
 
-/** The whole catalog, searchable, newest first per provider, with pins. */
 export function MoreModels() {
   const open = useSel((s) => s.modelMenu === "more");
+  const current = useSel((s) => s.model);
+  const controller = useController();
+  if (!open) return null;
+  return (
+    <ModelSearch
+      current={current}
+      onPick={(id) => controller.setModel(id)}
+      onClose={() => controller.closeModelMenu()}
+    />
+  );
+}
+
+/** The whole catalog, searchable, newest first per provider, with pins. */
+export function ModelSearch({
+  current,
+  onPick,
+  onClose,
+}: {
+  current: string | null;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
   const models = useSel((s) => s.models);
   const pinned = useSel((s) => s.pinned);
-  const current = useSel((s) => s.model);
   const credentials = useSel((s) => s.credentials);
   const controller = useController();
   const [query, setQuery] = useState("");
-
+  const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (open) setQuery("");
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") controller.closeModelMenu();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, controller]);
+    if (!isTouch()) search.current?.focus();
+  }, []);
 
   const typed = query.trim();
   const groups = useMemo(() => {
@@ -436,81 +452,72 @@ export function MoreModels() {
     return [...byProvider];
   }, [models, typed]);
 
-  if (!open) return null;
   const providerLabel = (p: string) =>
     credentials.find((c) => c.provider === p)?.label ?? (p === "ollama" ? "Ollama" : p);
   // Any provider:model the provider accepts can be typed in.
   const freeText = typed.includes(":") && !models.some((m) => m.id === typed) ? typed : null;
 
   return (
-    <div className="modal-backdrop" onClick={() => controller.closeModelMenu()}>
-      <div
-        className="modal more-models"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Models"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <h2>Models</h2>
-          <button className="icon-btn" aria-label="Close" onClick={() => controller.closeModelMenu()}>
-            <CloseIcon />
-          </button>
-        </div>
-        <input
-          className="more-search"
-          type="search"
-          placeholder="Search, or type provider:model"
-          aria-label="Search models"
-          autoFocus={!isTouch()}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && freeText) controller.setModel(freeText);
-          }}
-        />
-        <div className="more-list">
-          {freeText ? (
-            <div className="more-row">
-              <button type="button" className="more-pick" onClick={() => controller.setModel(freeText)}>
-                <span className="model-name">Use {freeText}</span>
-              </button>
-            </div>
-          ) : null}
-          {groups.map(([provider, rows]) => (
-            <div key={provider} role="group" aria-label={providerLabel(provider)}>
-              <div className="model-menu-title">{providerLabel(provider)}</div>
-              {rows.map((m) => {
-                const isPinned = pinned.includes(m.id);
-                return (
-                  <div key={m.id} className={`more-row${m.id === current ? " current" : ""}`}>
-                    <button
-                      type="button"
-                      className="more-pick"
-                      title={m.id}
-                      onClick={() => controller.setModel(m.id)}
-                    >
-                      <span className="model-name">{m.label}</span>
-                      {m.note ? <span className="model-detail">{m.note}</span> : null}
-                    </button>
-                    <button
-                      type="button"
-                      className={`more-pin${isPinned ? " on" : ""}`}
-                      aria-pressed={isPinned}
-                      aria-label={`Pin ${m.label}`}
-                      title={isPinned ? "Unpin" : "Pin to the model menu"}
-                      onClick={() => void controller.pinModel(m.id, !isPinned)}
-                    >
-                      <StarIcon filled={isPinned} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-          {!groups.length && !freeText ? <p className="more-empty">No models match.</p> : null}
-        </div>
+    <Dialog className="more-models" label="Models" onClose={onClose}>
+      <div className="modal-head">
+        <h2>Models</h2>
+        <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <CloseIcon />
+        </button>
       </div>
-    </div>
+      <input
+        className="more-search"
+        type="search"
+        placeholder="Search, or type provider:model"
+        aria-label="Search models"
+        ref={search}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && freeText) onPick(freeText);
+        }}
+      />
+      <div className="more-list">
+        {freeText ? (
+          <div className="more-row">
+            <button type="button" className="more-pick" onClick={() => onPick(freeText)}>
+              <span className="model-name">Use {freeText}</span>
+            </button>
+          </div>
+        ) : null}
+        {groups.map(([provider, rows]) => (
+          <div key={provider} role="group" aria-label={providerLabel(provider)}>
+            <div className="model-menu-title">{providerLabel(provider)}</div>
+            {rows.map((m) => {
+              const isPinned = pinned.includes(m.id);
+              return (
+                <div key={m.id} className={`more-row${m.id === current ? " current" : ""}`}>
+                  <button
+                    type="button"
+                    className="more-pick"
+                    title={m.id}
+                    onClick={() => onPick(m.id)}
+                  >
+                    <span className="model-name">{m.label}</span>
+                    {m.note ? <span className="model-detail">{m.note}</span> : null}
+                  </button>
+                  <button
+                    type="button"
+                    className={`more-pin${isPinned ? " on" : ""}`}
+                    aria-pressed={isPinned}
+                    aria-label={`Pin ${m.label}`}
+                    title={isPinned ? "Unpin" : "Pin to the model menu"}
+                    onClick={() => void controller.pinModel(m.id, !isPinned)}
+                  >
+                    <StarIcon filled={isPinned} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        {!groups.length && !freeText ? <p className="more-empty">No models match.</p> : null}
+      </div>
+    </Dialog>
   );
 }

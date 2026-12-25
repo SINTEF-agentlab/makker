@@ -14,8 +14,8 @@ makker plugins unset flow                   # forget that path again
 ```
 
 The list is the `plugins` key of the [workspace config](configuration.md).
-`set` is for the machine: the path goes in your user config, and every project
-finds the program there ([where a program is looked for](configuration.md#user-config)).
+`set` is for the machine, as **Settings** in the web UI is: the path goes in your
+user config, and every project finds the program there ([where a program is looked for](configuration.md#user-config)).
 
 Makker ships these:
 

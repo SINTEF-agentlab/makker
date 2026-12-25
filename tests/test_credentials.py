@@ -14,6 +14,7 @@ from makker.credentials import (
     mask_secret,
     missing_credential,
     provider_by_name,
+    remove_credential,
     store_credential,
     store_credential_for_provider,
     user_env_path,
@@ -44,6 +45,26 @@ def test_store_credential_writes_file_and_sets_env() -> None:
     assert os.environ[_VAR] == "secret-value"
     assert _VAR in path.read_text(encoding="utf-8")
     assert "secret-value" in path.read_text(encoding="utf-8")
+
+
+def test_a_removed_key_is_forgotten_but_the_environments_stays() -> None:
+    store_credential(_VAR, "saved")
+    remove_credential(_VAR)
+    assert _VAR not in os.environ
+    assert _VAR not in user_env_path().read_text(encoding="utf-8")
+
+    store_credential(_VAR, "saved")
+    os.environ[_VAR] = "from the shell"
+    remove_credential(_VAR)
+    assert os.environ[_VAR] == "from the shell"
+    assert _VAR not in user_env_path().read_text(encoding="utf-8")
+
+    # So does one that a saved key took the place of, however often it was replaced.
+    store_credential(_VAR, "saved over it")
+    store_credential(_VAR, "saved again")
+    assert os.environ[_VAR] == "saved again"
+    remove_credential(_VAR)
+    assert os.environ[_VAR] == "from the shell"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode")

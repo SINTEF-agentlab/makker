@@ -102,6 +102,7 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
     monkeypatch.setattr(ollama_client, "context_window", lambda name: 262144)
     monkeypatch.setattr(ollama_client, "num_ctx", lambda name, **kw: 65536)
     monkeypatch.setattr(ollama_client, "thinks", lambda name: True)
+    monkeypatch.setattr(ollama_client, "host", lambda: "http://gpu:11434")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
     # Every cloud model is built here, even one that wants no other argument:
@@ -122,6 +123,7 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
     assert isinstance(model, ChatOllamaParallelTools)
     assert model.model == "local-test-model:tag"
     assert getattr(model, "num_ctx", None) == 65536
+    assert getattr(model, "base_url", None) == "http://gpu:11434"
     # Thinking-capable local models get think mode requested explicitly, so
     # the thinking is separated instead of silently swallowing the turn.
     assert getattr(model, "reasoning", None) is True

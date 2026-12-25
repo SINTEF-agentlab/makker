@@ -33,9 +33,9 @@ async def generate_session_title(model_id: str | None, conversation: str) -> str
     if not model_id or not conversation.strip():
         return None
     try:
-        from langchain.chat_models import init_chat_model
+        from makker.models import plain_chat_model
 
-        model = init_chat_model(model_id)
+        model = plain_chat_model(model_id)
         resp = await model.ainvoke(
             [
                 {"role": "system", "content": _SYSTEM},

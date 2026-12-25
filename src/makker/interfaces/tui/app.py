@@ -603,7 +603,7 @@ class TUIApp(App[None]):
         # Cycling never answers the card on screen: going from "accept edits" back
         # to "default" passes through "auto", which would approve it. The new mode
         # applies from the next tool call; `/approval-mode` resolves a pending card.
-        self._approval.mode = self._approval.mode.cycle_next()
+        self._host.set_approval_mode(self._approval.mode.cycle_next().value)
         label = self._approval.mode.display_label()
         pending = " (from the next tool call; answer the card above)"
         await self._note(f"Permission mode: {label}{pending if self._pending_interrupts else ''}")
@@ -1099,8 +1099,8 @@ class TUIApp(App[None]):
 
         if not await ollama_client.is_reachable():
             await self._note(
-                f"Ollama isn't reachable at {ollama_client.host()}. Start it with "
-                "`ollama serve` (or install it from https://ollama.com), then try again."
+                f"Ollama isn't reachable at {ollama_client.host()}. "
+                f"{ollama_client.how_to_start()}, then try again."
             )
             return
         if is_ollama_cloud(model_id):
