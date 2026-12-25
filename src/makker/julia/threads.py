@@ -27,11 +27,12 @@ from makker.julia import machine
 THREADS_ENV_VAR = "MAKKER_JULIA_THREADS"
 
 # HYPRE's BoomerAMG (JutulDarcy's CPR pressure preconditioner) is OpenMP-threaded
-# via ``HYPRE.SetNumThreads``. Both HYPRE.jl and users report that many threads
-# hurt its solver performance, so we cap it well below the Julia compute-thread count.
-# A positive integer in the env var overrides.
+# via ``HYPRE.SetNumThreads``. Many threads hurt it, so we cap it well below the Julia
+# compute-thread count: on an 18-core Mac, 4 threads solve models of 6,000 to 100,000
+# cells 1.1 to 1.8 times as fast as 8 do, and one of 500,000 cells as fast. A positive
+# integer in the env var overrides.
 HYPRE_THREADS_ENV_VAR = "MAKKER_HYPRE_THREADS"
-HYPRE_MAX_THREADS = 8
+HYPRE_MAX_THREADS = 4
 
 
 def resolve_compute_threads(cli_value: str | None = None) -> int:
@@ -116,8 +117,8 @@ def subagents_at_once() -> int:
 def resolve_hypre_threads() -> int:
     """OpenMP threads for HYPRE's BoomerAMG preconditioner.
 
-    Defaults to physical cores minus one, capped at 8. This is enough to speed up the
-    pressure solve without the slowdown HYPRE shows at high thread counts. A positive
+    Defaults to physical cores minus one, capped at 4. This is enough to speed up the
+    pressure solve without the slowdown HYPRE shows at higher thread counts. A positive
     integer in ``MAKKER_HYPRE_THREADS`` overrides. Applied in Julia by
     :data:`makker.julia.warmup.HYPRE_THREADS_SETUP`.
     """
