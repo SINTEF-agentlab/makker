@@ -17,8 +17,8 @@ import GLMakie
 
 include("ensemble.jl")   # submodule MakkerEnsemble (Distributed addprocs + pmap)
 include("plots.jl")      # submodule MakkerPlots (native and web figure capture)
-include("web_views.jl")  # submodule MakkerWebViews (live browser views)
 include("controls.jl")   # submodule MakkerControls (a figure's sliders, menus, camera)
+include("web_views.jl")  # submodule MakkerWebViews (live browser views)
 
 using .MakkerEnsemble: run_ensemble, warm_addprocs
 export run_ensemble, warm_addprocs

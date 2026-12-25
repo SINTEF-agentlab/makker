@@ -47,6 +47,10 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
   two messages as one group, its summary, and what the status line says.
 - `src/ansi.ts`, `src/julia.ts`, `src/toolPolicy.ts` — terminal-output rendering,
   Julia highlighting, and how one tool call reads on its line (all pure, all tested).
+- `src/screen.ts`, `src/styles/mobile.css` — phones and tablets: whether the screen
+  is narrow or worked by touch, the room an on-screen keyboard leaves, and every
+  rule for them, after the other styles. Touch on a live plot is not here but in
+  `julia_runtime/Makker/src/touch.js`, in the figure's own page.
 - `src/components/` — the UI (Thread, Composer, Canvas, Sidebar, Topbar, SessionPanel, …).
 - `src/canvas/registry.tsx` — **the extension seam.** A pinned view has a `kind`;
   the canvas looks up a panel for it. Built-ins render in an iframe or an image.

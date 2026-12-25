@@ -142,12 +142,18 @@ function useLiveReady(url: string, enabled: boolean, resetKey: number): boolean 
   return ready;
 }
 
+/** How far "fill" squeezes a figure, as a share of the size it was made at. The
+ *  reservoir explorer, made 1600 wide, keeps its controls apart down to 800. */
+const FILL_FLOOR = 0.5;
+
 /** The stage rectangle for a figure of design size ``w x h`` in a ``bw x bh``
  *  panel. "scale" fits the figure at its own layout, shrunk as needed (never
  *  upscaled: a canvas grown by CSS blurs) and centered; "fill" hands the figure
- *  the whole panel to reflow into. A stage grown past a *live* figure is not
- *  handled here but by a kernel-side re-fit (see the refit effect below), which
- *  resizes the served figure itself, and this geometry then sees matching sizes. */
+ *  the whole panel to reflow into, shrunk where the panel is under half its
+ *  size: controls do not shrink with a figure, and would run off it. A stage
+ *  grown past a *live* figure is not handled here but by a kernel-side re-fit
+ *  (see the refit effect below), which resizes the served figure itself, and this
+ *  geometry then sees matching sizes. */
 export function stageGeometry(
   mode: ViewMode,
   w: number,
@@ -155,8 +161,12 @@ export function stageGeometry(
   bw: number,
   bh: number,
 ): { left: number; top: number; width: number; height: number; scale: number } {
-  if (mode === "fill" || bw <= 0 || bh <= 0 || w <= 0 || h <= 0) {
+  if (bw <= 0 || bh <= 0 || w <= 0 || h <= 0) {
     return { left: 0, top: 0, width: bw, height: bh, scale: 1 };
+  }
+  if (mode === "fill") {
+    const scale = Math.min(bw / (w * FILL_FLOOR), bh / (h * FILL_FLOOR), 1);
+    return { left: 0, top: 0, width: bw, height: bh, scale };
   }
   const scale = Math.min(bw / w, bh / h, 1);
   const width = Math.round(w * scale);
@@ -176,6 +186,8 @@ export interface StagedFrameProps {
   /** The figure's design pixel size; without it the frame just fills. */
   width?: number | null;
   height?: number | null;
+  /** The size its code made it at, where that is known to differ. */
+  authored?: [number, number] | null;
   mode: ViewMode;
   active: boolean;
   /** Cache-busting token appended to the URL (a same-slot refresh). */
@@ -207,6 +219,7 @@ export function StagedFrame({
   title,
   width,
   height,
+  authored,
   mode,
   active,
   token,
@@ -287,8 +300,15 @@ export function StagedFrame({
   if (!ready) return null; // keep the canvas's own loading spinner up while probing
   if (!active && !wasActive.current) return null;
 
-  const g = sized ? stageGeometry(mode, width, height, box.w, box.h) : null;
-  const scaled = g !== null && mode === "scale" && g.scale < 1;
+  const design = mode === "fill" && authored ? authored : [width ?? 0, height ?? 0];
+  const g = sized ? stageGeometry(mode, design[0], design[1], box.w, box.h) : null;
+  // The frame's own viewport, which the transform shrinks to its place.
+  const inner =
+    g === null || g.scale >= 1
+      ? null
+      : mode === "scale"
+        ? design
+        : [Math.round(g.width / g.scale), Math.round(g.height / g.scale) - nudge];
   const frameStyle: React.CSSProperties =
     g && mode === "scale"
       ? { left: g.left, top: g.top, width: g.width, height: g.height }
@@ -308,10 +328,10 @@ export function StagedFrame({
           onLoad={handleLoad}
           onError={onLoaded}
           style={
-            scaled
+            g && inner
               ? {
-                  width: width ?? undefined,
-                  height: height ?? undefined,
+                  width: inner[0],
+                  height: inner[1],
                   transform: `scale(${g.scale})`,
                   transformOrigin: "top left",
                 }
@@ -467,12 +487,13 @@ export function IframePanel({ view, active, reloadToken, onLoaded }: PanelProps)
       title: view.title,
       width: view.width,
       height: view.height,
+      authored: view.authored,
       nonce: view.nonce,
     });
     for (const f of released) {
       if (f.sessionId === sessionId) downgradeView(f.viewId);
     }
-  }, [live, sessionId, view.id, view.url, view.title, view.width, view.height, view.nonce, downgradeView]);
+  }, [live, sessionId, view.id, view.url, view.title, view.width, view.height, view.authored, view.nonce, downgradeView]);
 
   if (live) return null;
   // A live WebGL figure reflows once right after `load` (WGLMakie sizes to its
@@ -485,6 +506,7 @@ export function IframePanel({ view, active, reloadToken, onLoaded }: PanelProps)
       title={view.title}
       width={view.width}
       height={view.height}
+      authored={view.authored}
       mode={sized ? (view.mode ?? "scale") : "fill"}
       active={active}
       token={reloadToken}

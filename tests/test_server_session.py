@@ -1453,6 +1453,7 @@ def test_artifact_wire_events_live_plot_uses_live_url() -> None:
             "live_url": "http://127.0.0.1:9123/viz/reservoir",
             "source_code": "plot_reservoir(model, states)",
             "size_px": [1600, 900],
+            "authored_px": [1200, 800],
         },
     ]
     (event,) = artifact_wire_events(payloads, "sid")
@@ -1468,6 +1469,7 @@ def test_artifact_wire_events_live_plot_uses_live_url() -> None:
         "record": "artifacts/reservoir.png",
         "width": 1600,
         "height": 900,
+        "authored": [1200, 800],
         "tool_call_id": None,
     }
 

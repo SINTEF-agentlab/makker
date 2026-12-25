@@ -103,6 +103,8 @@ export type ServerMessage =
        *  designed shape (the scale stage) instead of crushing it. */
       width?: number | null;
       height?: number | null;
+      /** The size its code made it at, before it was fitted to a panel. */
+      authored?: [number, number] | null;
       tool_call_id?: string | null;
       /** The file a page was copied from: a reply that links it opens the view. */
       file?: string | null;

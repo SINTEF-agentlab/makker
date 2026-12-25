@@ -4,6 +4,7 @@
 // live in a single place (Canvas.tsx reads them for the grip, the controller
 // for the hint).
 
+import { isNarrow } from "../screen";
 import { readStored } from "../storage";
 
 /** The canvas width as a viewport fraction, persisted so the split survives a
@@ -12,7 +13,8 @@ export const CANVAS_W_KEY = "jutul.canvas-w";
 export const clampFrac = (frac: number) => Math.min(Math.max(frac, 0.3), 0.62);
 
 // Mirrors layout.css: the default --canvas-w, the breakpoint below which the
-// canvas overlays at a fixed width, and the header row above the stage.
+// canvas overlays at a fixed width, and the header row above the stage. On a
+// phone it covers the window (mobile.css).
 const DEFAULT_FRAC = 0.46;
 const OVERLAY_BREAKPOINT = 1024;
 const OVERLAY_WIDTH = 640;
@@ -32,6 +34,10 @@ export function stageSize(): { width: number; height: number } {
   const saved = Number(readStored("local", CANVAS_W_KEY));
   const frac = Number.isFinite(saved) && saved > 0 ? clampFrac(saved) : DEFAULT_FRAC;
   const width =
-    winW <= OVERLAY_BREAKPOINT ? Math.min(OVERLAY_WIDTH, winW) : Math.round(winW * frac);
+    winW > OVERLAY_BREAKPOINT
+      ? Math.round(winW * frac)
+      : isNarrow()
+        ? winW
+        : Math.min(OVERLAY_WIDTH, winW);
   return { width, height: Math.max(0, winH - HEAD_HEIGHT) };
 }

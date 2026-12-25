@@ -115,6 +115,7 @@ _POPOUT_WRAPPER_HTML = """<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Makker plot</title>
 <style>
   /* `color-scheme` is what stops the white flash on a window resize, and no
@@ -138,15 +139,18 @@ _POPOUT_WRAPPER_HTML = """<!doctype html>
   let W = __W__, H = __H__;
   const REFIT = "__REFIT__";
   const DRAWN = "__DRAWN__";
+  // The window's size. Not innerWidth, which on a phone counts what the figure's
+  // own size sticks out of the window.
+  const page = document.documentElement;
   function fit() {
-    const s = Math.min(innerWidth / W, innerHeight / H, 1);
+    const s = Math.min(page.clientWidth / W, page.clientHeight / H, 1);
     const stage = document.getElementById("stage");
     const frame = document.getElementById("frame");
     frame.style.width = W + "px";
     frame.style.height = H + "px";
     stage.style.transform = s < 1 ? "scale(" + s + ")" : "none";
-    stage.style.left = Math.max(0, (innerWidth - W * s) / 2) + "px";
-    stage.style.top = Math.max(0, (innerHeight - H * s) / 2) + "px";
+    stage.style.left = Math.max(0, (page.clientWidth - W * s) / 2) + "px";
+    stage.style.top = Math.max(0, (page.clientHeight - H * s) / 2) + "px";
   }
   let timer;
   addEventListener("resize", () => {
@@ -156,12 +160,12 @@ _POPOUT_WRAPPER_HTML = """<!doctype html>
       // The scaled figure leaves too much of the window unused (grown past it,
       // or a shape mismatch): have the kernel re-fit the live figure to the
       // window, then stage the size it echoes; the floors may have held.
-      const s = Math.min(innerWidth / W, innerHeight / H, 1);
-      const coverage = (W * s * H * s) / (innerWidth * innerHeight);
+      const s = Math.min(page.clientWidth / W, page.clientHeight / H, 1);
+      const coverage = (W * s * H * s) / (page.clientWidth * page.clientHeight);
       if (coverage >= 0.75) return;
       try {
         const resp = await fetch(
-          REFIT + "&w=" + innerWidth + "&h=" + innerHeight, { method: "POST" });
+          REFIT + "&w=" + page.clientWidth + "&h=" + page.clientHeight, { method: "POST" });
         if (resp.ok) {
           const d = await resp.json();
           if (d && d.width >= 100 && d.height >= 100) { W = d.width; H = d.height; fit(); }

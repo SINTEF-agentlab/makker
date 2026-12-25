@@ -46,8 +46,8 @@ button {
   border: 0;
   background: transparent;
   color: var(--muted);
-  width: 30px;
-  height: 30px;
+  width: var(--btn);
+  height: var(--btn);
   border-radius: 8px;
   display: grid;
   place-items: center;

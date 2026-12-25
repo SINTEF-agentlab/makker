@@ -171,6 +171,31 @@ release or an environment update is due, a link there opens the update dialog,
 which runs the update and reloads the page when it is done (see
 [Upgrading](usage.md#upgrading)).
 
+## On a phone or a tablet
+
+**Return** starts a new line, and the arrow button sends. On a phone, the sidebar
+and the overview lie over the chat and close when you choose something. The canvas
+covers the chat there, so it opens only when you open a view, from its card in the
+chat or with **Views** at the top.
+
+A live plot answers to fingers:
+
+| Gesture | What it does |
+| --- | --- |
+| Tap | A click: a button, a toggle, a menu, a cell |
+| Drag | Pans a 2D plot, turns a 3D one, moves a slider |
+| Pinch, or drag two fingers | Zooms, or moves the view |
+| Double tap | Puts the view back |
+| Hold, then drag | Zooms a 2D plot to a rectangle |
+
+A plot made for a wide window is small when all of it is shown. The button that
+fills the panel, above the plot, gives larger text and controls.
+
+The server listens on your computer only. To open it from another device, put it
+behind something that you trust to carry it there, such as an SSH tunnel or a
+private network, and open the link with its token; `--host` sets the address it
+listens on (see [who may use it](server-interface.md#who-may-use-it)).
+
 ## How it is built and shipped
 
 The UI is a React and TypeScript application, built with Vite. The source lives in

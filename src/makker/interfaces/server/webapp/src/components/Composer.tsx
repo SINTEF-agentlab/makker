@@ -1,7 +1,7 @@
 // The composer: the message box plus its keyboard-driven slash-command menu, prompt
 // history (↑/↓), and file attach, with the model and context controls below it. Enter
-// sends; a return key shows once there is something to send, and a stop button while
-// a turn runs.
+// sends (on a touch screen it starts a new line, and the button sends); a return key
+// shows once there is something to send, and a stop button while a turn runs.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -11,7 +11,8 @@ import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";
 import { ModelControl } from "./Models";
 import { ProjectChip } from "./Projects";
-import { AttachIcon, ReturnIcon, StopIcon } from "../icons";
+import { AttachIcon, ReturnIcon, SendIcon, StopIcon } from "../icons";
+import { isTouch } from "../screen";
 import { replyDecision } from "../store";
 
 type MenuEntry = SlashCommand & { skill?: boolean };
@@ -56,10 +57,11 @@ export function Composer() {
     slashMenu.current?.querySelector(".slash-item.active")?.scrollIntoView?.({ block: "nearest" });
   }, [slashIndex, slashOpen]);
 
-  // Only a hint that says something: an empty box needs no label.
+  // Only a hint that says something: an empty box needs no label. Not `undefined`:
+  // Safari does not draw a hint given to a box that had none.
   const placeholder = pending && replyDecision(pending.allowed)
     ? "Tell the agent what to do instead…"
-    : undefined;
+    : "";
 
   // Auto-grow the textarea up to a cap.
   useLayoutEffect(() => {
@@ -146,7 +148,7 @@ export function Composer() {
       if (recall(1)) e.preventDefault();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && (!isTouch() || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       submit();
     }
@@ -212,7 +214,7 @@ export function Composer() {
           </button>
         ) : value.trim() ? (
           <button className="send" aria-label="Send" onClick={submit}>
-            <ReturnIcon />
+            {isTouch() ? <SendIcon /> : <ReturnIcon />}
           </button>
         ) : null}
       </div>

@@ -10,6 +10,7 @@ import { api, type ProjectInfo } from "../api";
 import { useController, useSel } from "../context";
 import type { Refusal } from "../controller";
 import { CheckIcon, ChevronRight, FolderIcon, MoreIcon, PlusIcon } from "../icons";
+import { isTouch } from "../screen";
 import { Dialog } from "./Dialog";
 import { MenuButton, MenuItem } from "./Menu";
 
@@ -19,11 +20,13 @@ export function ProjectRow({
   current,
   closed,
   onToggle,
+  onLeave,
 }: {
   project: ProjectInfo;
   current: boolean;
   closed: boolean;
   onToggle: () => void;
+  onLeave?: () => void;
 }) {
   const controller = useController();
   return (
@@ -41,7 +44,10 @@ export function ProjectRow({
         className="icon-btn project-act"
         title="New chat in this project"
         aria-label={`New chat in ${project.name}`}
-        onClick={() => void controller.newChatIn(project.path)}
+        onClick={() => {
+          onLeave?.();
+          void controller.newChatIn(project.path);
+        }}
       >
         <PlusIcon />
       </button>
@@ -217,10 +223,16 @@ export function FolderDialog({
     };
   }, [path]);
 
+  // Not being typed in, the field shows a long path's end, where the list goes on.
+  useEffect(() => {
+    const el = field.current;
+    if (el && el !== document.activeElement) el.scrollLeft = el.scrollWidth;
+  }, [path]);
+
   const pick = (folder: string) => {
     setError(null);
     setPath(folder + sep);
-    field.current?.focus();
+    if (!isTouch()) field.current?.focus(); // a keyboard would cover the list
   };
   const submit = async () => {
     const folder = path.trim();

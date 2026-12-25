@@ -30,6 +30,7 @@ import type {
   ServerMessage,
 } from "./protocol";
 import { HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
+import { isNarrow } from "./screen";
 import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
@@ -74,6 +75,8 @@ export interface View {
   /** The figure's own pixel size (the scale stage's geometry). */
   width?: number | null;
   height?: number | null;
+  /** The size its code made it at: "fill" squeezes it no further than half of it. */
+  authored?: [number, number] | null;
   mode?: ViewMode;
   /** Tab closed, record kept: the thread's chip reopens it (a closed live view
    *  comes back as its poster plus the regenerate button). */
@@ -586,6 +589,7 @@ export function createSessionStore() {
           record: msg.record ?? null,
           width: msg.width ?? null,
           height: msg.height ?? null,
+          authored: msg.authored ?? null,
           file: msg.file ?? null,
           // The upsert spreads the patch over the old view, so carry the mode the
           // user chose for this slot across the refresh explicitly.
@@ -598,7 +602,10 @@ export function createSessionStore() {
           items: [...s.items, { kind: "viz-chip", id: nextId(), viewId: id, title, viewKind: kind }],
         }));
       }
-      get().openView(id);
+      // On a phone the panel would cover the chat, and what is being typed there:
+      // the view waits behind its card and the Views button.
+      if (isNarrow() && !get().canvasOpen) set({ activeView: id });
+      else get().openView(id);
     };
 
     const onArtifact = (msg: Extract<ServerMessage, { type: "artifact" }>) => {
@@ -997,8 +1004,11 @@ export function createSessionStore() {
         });
       },
 
-      pinDoc: (url, title, slot, chip = true) =>
-        onViz({ type: "viz", url, title, kind: "report", slot, poster: null }, false, chip),
+      pinDoc: (url, title, slot, chip = true) => {
+        const msg = { type: "viz", url, title, kind: "report", slot, poster: null } as const;
+        onViz(msg, false, chip);
+        get().openView(viewIdOf(msg)); // asked for, so it opens on a phone too
+      },
 
       setViewMode: (id, mode) =>
         set((s) =>

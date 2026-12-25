@@ -3,12 +3,13 @@
 // each frame's state. Panels come from the canvas registry, so new view kinds plug
 // in without touching this component.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { LiveFrames } from "../canvas/LiveFrames";
 import { isImageView, panelFor } from "../canvas/registry";
 import { CANVAS_W_KEY, clampFrac } from "../canvas/stageSize";
 import { useController, useSel } from "../context";
+import { isNarrow } from "../screen";
 import { readStored, writeStored } from "../storage";
 import {
   BackIcon,
@@ -40,6 +41,7 @@ export function Canvas() {
   const removeView = useSel((s) => s.removeView);
   const closeCanvas = useSel((s) => s.closeCanvas);
   const setViewMode = useSel((s) => s.setViewMode);
+  const busy = useSel((s) => s.busy);
   const controller = useController();
 
   // Per-(session, view, reload) "has loaded" set drives the spinner; a new
@@ -63,7 +65,29 @@ export function Canvas() {
   const active = activeView ? views[activeView] : null;
   const showLoading = !!active && !active.expired && !loaded.has(loadKey(active.id, tokenOf(active.id)));
 
+  // A plot being drawn again, which can take minutes. A phone shows only the panel,
+  // so the panel says so, and gives way to the chat, which says what went wrong.
+  const [redrawn, setRedrawn] = useState<{ key: string; id: string } | null>(null);
+  const showChat = () => isNarrow() && closeCanvas();
+  const regenerate = (id: string) => {
+    if (controller.regenerate(id)) setRedrawn({ key: loadKey(id, tokenOf(id)), id });
+    else showChat();
+  };
+  const redrawing = redrawn !== null && redrawn.key === loadKey(redrawn.id, tokenOf(redrawn.id));
+  useEffect(() => {
+    if (!redrawn || busy) return;
+    if (redrawing) showChat();
+    setRedrawn(null);
+  }, [redrawn, busy]);
+
   useEffect(restoreCanvasWidth, []);
+
+  // More tabs than fit scroll; the open one is among those that show.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const tab = tabs.current?.querySelector(".tab.active");
+    tab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeView, canvasOpen]);
 
   const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -110,7 +134,7 @@ export function Canvas() {
     <aside className="canvas" hidden={!canvasOpen}>
       <div className="canvas-grip" title="Drag to resize" onPointerDown={onResizeStart} />
       <div className="canvas-head">
-        <div className="canvas-tabs">
+        <div className="canvas-tabs" ref={tabs}>
           {viewOrder.map((id) => {
             const view = views[id];
             if (!view) return null;
@@ -162,7 +186,7 @@ export function Canvas() {
                   ? "Regenerate (re-run the plot's code)"
                   : "Regenerate this plot (re-run its recorded code)"
               }
-              onClick={() => controller.regenerate(active.id)}
+              onClick={() => regenerate(active.id)}
             >
               <RegenerateIcon />
             </button>
@@ -210,10 +234,10 @@ export function Canvas() {
             />
           );
         })}
-        {showLoading ? (
+        {showLoading || (redrawing && redrawn.id === activeView) ? (
           <div className="canvas-loading on">
             <span className="spinner" />
-            <span>Loading view…</span>
+            <span>{redrawing ? "Drawing the plot again…" : "Loading view…"}</span>
           </div>
         ) : null}
       </div>

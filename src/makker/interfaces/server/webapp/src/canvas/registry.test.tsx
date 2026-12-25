@@ -340,13 +340,22 @@ describe("stageGeometry", () => {
   });
 
   it("fill hands the figure the whole box", () => {
-    expect(stageGeometry("fill", 1600, 900, 736, 952)).toEqual({
+    expect(stageGeometry("fill", 900, 600, 736, 952)).toEqual({
       left: 0,
       top: 0,
       width: 736,
       height: 952,
       scale: 1,
     });
+  });
+
+  it("fill squeezes a figure to half its size, and shrinks it from there", () => {
+    // The reservoir explorer on a phone, upright and on its side.
+    const upright = stageGeometry("fill", 1600, 1000, 389, 796);
+    expect([upright.width, upright.height]).toEqual([389, 796]);
+    expect(389 / upright.scale).toBeCloseTo(800);
+    const side = stageGeometry("fill", 1600, 1000, 843, 342);
+    expect(342 / side.scale).toBeCloseTo(500);
   });
 
   it("an unmeasured box degrades to fill-at-zero, not NaN", () => {
@@ -386,6 +395,22 @@ describe("IframePanel stage", () => {
     expect(iframe.style.height).toBe("900px");
     expect(iframe.style.transform).toContain("scale(");
     expect(container.querySelector(".canvas-stage .stage-frame")).not.toBeNull();
+  });
+
+  it("a filled plot is laid out at half the size it was made at, at the least", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    // Fitted to a small panel at three times its size, which is less than the
+    // figure was made at.
+    const fitted: View = { ...plotView, width: 1167, height: 1062, authored: [1840, 1000], mode: "fill" };
+    const { container } = renderWithStore(
+      <IframePanel view={fitted} active reloadToken={0} onLoaded={() => {}} />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const iframe = container.querySelector("iframe")!;
+    expect(iframe.style.width).toBe("920px");
+    expect(iframe.style.transform).toBe("scale(0.8)");
   });
 
   it("a plot without a recorded size fills the stage", async () => {

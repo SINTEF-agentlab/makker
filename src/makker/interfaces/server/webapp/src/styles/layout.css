@@ -7,7 +7,7 @@
 .workspace {
   position: relative;
   display: flex;
-  height: 100vh;
+  height: var(--app-h);
   min-width: 0;
 }
 /* The sidebar toggle stays in one place, over the sidebar's head row when it is
@@ -15,7 +15,7 @@
    again without moving the pointer. Both rows are --bar-h tall. */
 .sidebar-toggle {
   position: absolute;
-  top: calc((var(--bar-h) - 30px) / 2);
+  top: calc((var(--bar-h) - var(--btn)) / 2);
   left: 0.7rem;
   z-index: 80;
 }
@@ -36,12 +36,12 @@
    head when it shows, and otherwise over room kept free in the top bar. */
 .panel-toggle {
   position: absolute;
-  top: calc((var(--bar-h) - 30px) / 2);
+  top: calc((var(--bar-h) - var(--btn)) / 2);
   right: 0.7rem;
   z-index: 80;
 }
 .main:not(:has(> .session-panel)) .topbar {
-  padding-right: calc(0.7rem + 30px + 0.6rem);
+  padding-right: calc(0.7rem + var(--btn) + 0.6rem);
 }
 /* The conversation and the overview, which takes its room from the conversation
    as the canvas does. App.tsx mirrors the widths: where the conversation would
@@ -51,7 +51,7 @@
   min-width: 320px; /* never let the canvas squeeze the conversation away */
   display: flex;
   position: relative;
-  height: 100vh;
+  height: var(--app-h);
 }
 .main:has(> .session-panel:not(.over)) {
   min-width: calc(320px + 18rem);
@@ -61,7 +61,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: var(--app-h);
 }
 /* Drag-a-file overlay on the conversation pane. */
 .app.dropping {
@@ -218,7 +218,7 @@ button.works-with[aria-expanded="true"] {
   flex: 0 1 var(--sidebar-w);
   width: var(--sidebar-w);
   min-width: 200px;
-  height: 100vh;
+  height: var(--app-h);
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
@@ -260,7 +260,7 @@ button.works-with[aria-expanded="true"] {
   pointer-events: none;
 }
 .sidebar-closed .topbar {
-  padding-left: calc(0.7rem + 30px + 0.8rem);
+  padding-left: calc(0.7rem + var(--btn) + 0.8rem);
 }
 .sidebar-head {
   flex: none;
@@ -624,7 +624,7 @@ button.works-with[aria-expanded="true"] {
   flex: 0 1 var(--canvas-w);
   min-width: 360px;
   max-width: 64%;
-  height: 100vh;
+  height: var(--app-h);
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
@@ -847,6 +847,10 @@ body.canvas-resizing iframe {
   float: right;
   margin: 0 0 0.4rem 0.8rem;
 }
+/* These scroll sideways in the width they get, so not beside the button. */
+.canvas-file .markdown :is(table, pre) {
+  clear: right;
+}
 /* The project folder's tree: a row per entry, a folder's entries under it. */
 .file-tree {
   list-style: none;
@@ -926,25 +930,13 @@ body.canvas-resizing iframe {
 }
 
 /* ---- Responsive ---- */
-/* On a narrow screen the sidebar overlays the conversation instead of squeezing it. */
-@media (max-width: 760px) {
-  .sidebar {
-    --sidebar-w: 256px;
-    position: absolute;
-    z-index: 70;
-    box-shadow: var(--shadow);
-  }
-  .sidebar-grip {
-    display: none;
-  }
-}
 /* Medium and narrow screens: three columns get cramped, so the canvas overlays the
-   conversation (full width on a phone, a wide panel on a laptop). The grip is hidden
-   since there is nothing to resize against. */
+   conversation. The grip is hidden since there is nothing to resize against. What
+   more a phone changes is in mobile.css. */
 @media (max-width: 1024px) {
   /* The overview's button is over the canvas's head then. */
   .canvas-head {
-    padding-right: calc(0.7rem + 30px + 0.6rem);
+    padding-right: calc(0.7rem + var(--btn) + 0.6rem);
   }
   .canvas {
     position: fixed;
@@ -959,17 +951,13 @@ body.canvas-resizing iframe {
     display: none;
   }
 }
-@media (max-width: 680px) {
-  .canvas {
-    width: 100%;
-  }
-}
 
 /* --- Modal dialog (the API-keys prompt) --------------------------------- */
 
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  inset: 0 0 auto;
+  height: var(--app-h);
   background: #00000055;
   backdrop-filter: blur(2px);
   display: grid;
@@ -982,7 +970,7 @@ body.canvas-resizing iframe {
 .modal {
   width: 540px;
   max-width: 100%;
-  max-height: 90vh;
+  max-height: min(90vh, calc(var(--app-h) - 2rem));
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1960,7 +1948,7 @@ body.canvas-resizing iframe {
 .session-panel {
   flex: 0 0 18rem;
   width: 18rem;
-  height: 100vh;
+  height: var(--app-h);
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--border);

@@ -229,6 +229,7 @@ def viz_to_wire(
     record: str | None = None,
     width: int | None = None,
     height: int | None = None,
+    authored: list[int] | None = None,
     tool_call_id: str | None = None,
     file: str | None = None,
 ) -> dict[str, Any]:
@@ -244,7 +245,8 @@ def viz_to_wire(
     ``record`` names the plot's trace record when its source code was recorded,
     which is what a client sends back in a ``replot`` request (regenerate a dead
     view, or build an independent popout view). ``width``/``height`` are the
-    figure's own pixel size, so a client can present it at its designed shape.
+    figure's own pixel size, so a client can present it at its designed shape;
+    ``authored`` is the size its code made it at, before it was fitted to a panel.
     ``tool_call_id`` is the call that made it, as on an ``artifact``: a front end
     shows a call's pictures on that call's step. ``file`` is the file a page
     was copied from, so a reply that links that file opens the view.
@@ -262,6 +264,7 @@ def viz_to_wire(
         "width": width,
         "height": height,
         "tool_call_id": tool_call_id,
+        **({"authored": authored} if authored else {}),
         **({"file": file} if file else {}),
     }
 

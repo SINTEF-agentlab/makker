@@ -21,9 +21,10 @@ import { Thread } from "./components/Thread";
 import { Topbar } from "./components/Topbar";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { Controller } from "./controller";
-import { SessionProvider, useSel } from "./context";
+import { SessionProvider, useController, useSel } from "./context";
 import { installDebug } from "./debug";
 import { SidebarIcon } from "./icons";
+import { fitToKeyboard, useNarrow } from "./screen";
 import { readStored, writeStored } from "./storage";
 import { createSessionStore } from "./store";
 
@@ -59,6 +60,29 @@ function ReconnectingBar() {
   );
 }
 
+/** On a narrow screen the sidebar and the overview lie over the chat, one at a
+ *  time: what is behind them is dimmed, and a tap there closes them. */
+function Scrim({ sidebar, closeSidebar }: { sidebar: boolean; closeSidebar: () => void }) {
+  const controller = useController();
+  const overview = useSel((s) => s.panelOpen && s.panelOver);
+  // A row of the overview that opens a view leads to it.
+  const view = useSel((s) => (s.canvasOpen ? s.activeView : null));
+  useEffect(() => {
+    if (view && overview) controller.setPanel(false);
+    // Only when a view opens, not when the overview does.
+  }, [view]);
+  if (!sidebar && !overview) return null;
+  return (
+    <div
+      className="scrim"
+      onClick={() => {
+        closeSidebar();
+        if (overview) controller.setPanel(false);
+      }}
+    />
+  );
+}
+
 export function App() {
   const ctx = useMemo(() => {
     const store = createSessionStore();
@@ -74,16 +98,20 @@ export function App() {
     return () => ctx.controller.transport.close();
   }, [ctx]);
 
-  const [collapsed, setCollapsed] = useState(() => {
-    const v = readStored("local", "ja_sidebar");
-    return v === "collapsed" || (v === null && window.innerWidth <= 760);
-  });
-  const toggleSidebar = () =>
-    setCollapsed((c) => {
-      const next = !c;
-      writeStored("local", "ja_sidebar", next ? "collapsed" : "open");
-      return next;
-    });
+  useEffect(fitToKeyboard, []);
+
+  // Beside the chat the sidebar stays as it was left. Over it, on a narrow
+  // screen, it is there to choose from and gone again.
+  const narrow = useNarrow();
+  const [folded, setFolded] = useState(() => readStored("local", "ja_sidebar") === "collapsed");
+  const [over, setOver] = useState(false);
+  const collapsed = narrow ? !over : folded;
+  const toggleSidebar = () => {
+    if (narrow) return setOver(!over);
+    writeStored("local", "ja_sidebar", folded ? "open" : "collapsed");
+    setFolded(!folded);
+  };
+  const closeOver = () => setOver(false);
 
   const [dropping, setDropping] = useState(false);
   const dragDepth = useRef(0);
@@ -112,7 +140,7 @@ export function App() {
         >
           <SidebarIcon />
         </button>
-        <Sidebar collapsed={collapsed} />
+        <Sidebar collapsed={collapsed} onLeave={closeOver} />
         {!collapsed && <SidebarGrip />}
         <div className="main" ref={main}>
           <PanelToggle />
@@ -147,6 +175,7 @@ export function App() {
           </div>
           <SessionPanel />
         </div>
+        {narrow ? <Scrim sidebar={over} closeSidebar={closeOver} /> : null}
         <ErrorBoundary what="panel">
           <Canvas />
         </ErrorBoundary>
