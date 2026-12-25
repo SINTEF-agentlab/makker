@@ -118,8 +118,8 @@ workspace `.env`; its other variables are left alone. The workspace is the
 folder Makker was started in: a server reads that folder's `.env` once, not
 the one of each project opened in the window. Ollama needs none. The agent's
 shell commands, REPLs and jobs run without these variables, or any other
-named like a credential (ending in `_API_KEY`, `_ADMIN_KEY`, `_TOKEN` or
-`_SECRET`, such as `GITHUB_TOKEN`), so a command that prints its environment
+named like a credential (ending in `_KEY`, `_TOKEN`, `_SECRET`, `_PAT`,
+`PASSWORD`, `PASSWD` or `PASSPHRASE`), so a command that prints its environment
 cannot copy one into the session's trace or transcript.
 
 You never have to edit that file by hand. `makker key` lists which provider

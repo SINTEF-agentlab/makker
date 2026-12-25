@@ -26,9 +26,10 @@ def secrets(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_secret_names() -> None:
-    for name in (*_SECRETS, "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY"):
+    others = ("AWS_SECRET_ACCESS_KEY", "PGPASSWORD", "GITHUB_PAT", "SSH_PASSPHRASE")
+    for name in (*_SECRETS, "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", *others):
         assert is_secret_env_var(name), name
-    for name in ("PATH", "HOME", "DISPLAY", "JULIA_DEPOT_PATH", "AZURE_OPENAI_ENDPOINT"):
+    for name in ("PATH", "HOME", "DISPLAY", "JULIA_DEPOT_PATH", "KEYMAP", "AZURE_OPENAI_ENDPOINT"):
         assert not is_secret_env_var(name), name
 
 

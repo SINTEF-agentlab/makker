@@ -42,9 +42,9 @@ def load_user_credentials() -> None:
         load_dotenv(path, override=False)
 
 
-# Name endings that mark a credential (``*_API_KEY``, ``OPENAI_ADMIN_KEY``,
-# ``GITHUB_TOKEN``, ``AZURE_CLIENT_SECRET``, ...).
-_SECRET_SUFFIXES = ("_API_KEY", "_ADMIN_KEY", "_TOKEN", "_SECRET")
+# Name endings that mark a credential (``OPENAI_API_KEY``, ``AWS_SECRET_ACCESS_KEY``,
+# ``GITHUB_TOKEN``, ``PGPASSWORD``, ...).
+_SECRET_SUFFIXES = ("_KEY", "_TOKEN", "_SECRET", "_PAT", "PASSWORD", "PASSWD", "PASSPHRASE")
 
 
 def is_secret_env_var(name: str) -> bool:
