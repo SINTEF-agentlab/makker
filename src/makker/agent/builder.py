@@ -45,6 +45,7 @@ from makker.agent.offload import ToolResultOffloadMiddleware
 from makker.agent.prompts import assemble_session_prompt
 from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
+from makker.agent.replies import Replies
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
 from makker.agent.stream_usage import enable_summed_stream_usage
@@ -770,10 +771,11 @@ def build_agent(
                         backend=backend, sources=skills
                     ).modify_request,
                 ),
-                # Innermost, so the recorder sees one call however often it is tried.
+                # Inside the recorder, which sees one call however often it is tried.
                 ModelRetryMiddleware(
                     retry_on=_rate_limited, on_failure="error", **_RATE_LIMIT_RETRY
                 ),
+                Replies(),
             )
             if m is not None
         ],

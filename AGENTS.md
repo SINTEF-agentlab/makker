@@ -111,7 +111,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/agent/builder.py`: deepagents wiring (composite backend,
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
-  `turns.py`, and `added_dirs.py`, which records `/add-dir` folders);
+  `turns.py`, `replies.py`, which leaves out of a request what only another
+  provider can read, and `added_dirs.py`, which records `/add-dir` folders);
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
@@ -303,6 +304,8 @@ silently at runtime. The contacts:
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.
+- `agent/replies.py`: takes the provider a model is from `_get_ls_params`.
+  `tests/test_switched_chats.py` sends a Claude reply through the real OpenAI client.
 - `agent/openrouter.py`: overrides `ChatOpenRouter._create_message_dicts` to
   serialize canonical tool images until upstream supports them, and to send
   a streamed reasoning detail's `format` once instead of concatenated. Tests exercise
