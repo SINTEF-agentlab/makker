@@ -316,7 +316,7 @@ async def live_plot_proxy(
     port-forwarded setup (an SSH tunnel, VS Code/Cursor remote, Docker) only
     this app server's own port is known to whatever is forwarding connections,
     so the raw port is a permanent, unfixable connection-refused. Bonito's
-    ``proxy_url`` (set in ``plot_julia_src.web_server_start``) already writes
+    ``proxy_url`` (set in ``plot_julia._start_live_server``) already writes
     every URL it hands the browser as ``/live/<session_id>/...``, so this route
     only needs to strip that prefix and forward to the real port.
     """

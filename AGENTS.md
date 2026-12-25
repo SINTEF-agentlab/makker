@@ -126,8 +126,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   waits out a provider's rate limit;
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
-  files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
-  `julia_runtime/Makker` package, with `controls.jl`, which lists and sets a
+  files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). What `plot_julia` does in Julia lives in the
+  `julia_runtime/Makker` package (`plots.jl` draws for the terminal, `web_plots.jl` sizes,
+  serves and saves a figure for the browser), and `plot_julia_src.py` writes the calls to
+  it; `controls.jl` there lists and sets a
   figure's sliders, menus, buttons and 3D camera for the agent; `julia_runtime/figures.jl`, which the
   session's Julia includes at its start, saves a still picture of what
   `run_julia` code displays or ends with. The full system prompt is assembled in
@@ -426,6 +428,11 @@ sampling, which iPhones cannot read: a figure there has no text. `float_textures
 wraps WebGL's `texStorage`/`texSubImage`, in the order three.js calls them. Where the
 device lacks `OES_texture_float_linear` it keeps them as 16-bit floats, and data that
 16 bits cannot tell apart as 32-bit ones without smoothing.
+
+A click reaches a live figure that picks on it because `repair_picking!`
+(`julia_runtime/Makker/src/web_plots.jl`) replaces `Makie.getscreen` and
+`WGLMakie`'s `pick` once per session. A replacement that no longer applies is
+printed as a warning, and `tests/integration/web_plots.jl` fails.
 
 A film recorded while WGLMakie is active is drawn by CairoMakie:
 `julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each
