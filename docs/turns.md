@@ -43,6 +43,32 @@ The runner consumes deepagents' typed projection streams:
 - Interrupts are collected at the end: if a gated tool paused the graph,
   the result carries the pending requests instead of a final answer.
 
+## Messages sent during a turn
+
+What the user sends while a turn runs goes into the session's queue
+(`message_queue.py`), which the TUI and the web server share. A message for the
+agent's next step is taken up by a middleware (`agent/queued.py`) before the
+next model call, when every tool call of the step has its result: it joins the
+conversation as a user message, with a line that says it was sent during the
+work. Without that line, models answered the message and dropped the task they
+were on. Messages for the same step join as one, and one that comes before the
+turn's first model call is added to the prompt: of two user messages in a row, a
+model may answer only the last. A long REPL call or `wait_job` would keep the
+message waiting, so it ends the wait (not the work, which goes on as a
+[job](jobs.md)).
+
+The user can also have a message read at once (`SessionHost.send_now`). A wait for
+Julia, Python or a job then ends without the few seconds it is otherwise given to
+finish. If the agent does something else, such as think or run a shell command, the
+turn is stopped and the message starts the next one. Its line asks the agent to do
+again what was cut off: without that, models reported the call as failed.
+
+A message for after the turn, and a command that needs the agent at rest,
+stay in the queue until the turn has ended. The front end then carries out the
+commands and starts the next turn with the first message. A turn that is
+stopped or fails hands the messages back to the user, and so does a command that
+could not be done.
+
 ## Approval round-trips
 
 A turn that hits a gated tool returns with `interrupts` set. The caller

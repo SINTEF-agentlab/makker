@@ -39,6 +39,18 @@ export interface ContextReport {
   compact_percent?: number;
 }
 
+/** A message or command that waits for the agent. */
+export interface QueuedItem {
+  id: string;
+  text: string;
+  /** Waits for the turn to end, rather than for the agent's next step. */
+  after: boolean;
+  /** A command (a model switch, a compaction): it always waits for the end. */
+  command?: boolean;
+  /** The command is being carried out. */
+  running?: boolean;
+}
+
 /** Messages the server streams to the client over the WebSocket. */
 export type ServerMessage =
   | { type: "text"; text: string }
@@ -71,6 +83,15 @@ export type ServerMessage =
   /** The context meter, after every model call, a turn's end, a compaction and a
    *  model switch. */
   | ({ type: "context" } & ContextMeter)
+  /** A prompt has begun a turn, at once or after it waited. `id` is the one it
+   *  was sent with. */
+  | { type: "turn_start"; text: string; id?: string | null }
+  /** A message that waited has joined the running turn: the agent sees it now. */
+  | { type: "user"; text: string; id?: string | null }
+  /** All that waits for the agent, whenever it changes. */
+  | { type: "queue"; items: QueuedItem[] }
+  /** Messages taken out of the queue unsent, for the message box. */
+  | { type: "returned"; text: string }
   | { type: "turn_end"; text: string; cancelled?: boolean }
   | {
       type: "artifact";
@@ -153,6 +174,10 @@ export type ServerMessage =
       warming?: boolean;
       /** The warm-up starts with Julia's packages being compiled (minutes). */
       building?: boolean;
+      /** What waits for the agent. */
+      queue?: QueuedItem[];
+      /** How a command that waited went, while no page was there to be told. */
+      missed?: ServerMessage[];
     }
   /** The warm-up a snapshot reported has ended. */
   | { type: "warm" }
@@ -167,7 +192,11 @@ export type ServerMessageType = ServerMessage["type"];
 
 /** Messages the client sends to the server. */
 export type ClientMessage =
-  | { type: "prompt"; text: string }
+  /** While a turn runs, a prompt waits for the agent's next step, or with `after`
+   *  for the turn to end. `id` names it in the answers. */
+  | { type: "prompt"; text: string; id?: string; after?: boolean }
+  /** Change what waits: back into the message box, away, or when it is due. */
+  | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
   | {
@@ -226,6 +255,9 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "popout_ready",
   "refit_done",
   "approval_mode",
+  "queue",
+  "returned",
+  "user",
 ]);
 
 /** A `ui` action the client consumes internally (a history-refresh signal) instead

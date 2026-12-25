@@ -98,6 +98,16 @@ def find_command(name: str) -> SlashCommandSpec | None:
     return next((spec for spec in ALL_COMMANDS if spec.name == name), None)
 
 
+def needs_rest(name: str, arg: str) -> bool:
+    """Whether a command must wait for a running turn to end: it rebuilds the agent,
+    rewrites the conversation, or takes over the screen. ``/model`` is not one of
+    them: it asks what it has to first, and only its switch waits."""
+
+    if name == "/memory":
+        return arg.partition(" ")[0] == "edit"
+    return name == "/compact" or (name in ("/effort", "/add-dir") and bool(arg))
+
+
 def matching_specs(prefix: str, specs: list[SlashCommandSpec]) -> list[SlashCommandSpec]:
     """Subset of ``specs`` whose names start with ``prefix``."""
 

@@ -17,6 +17,7 @@ from typing import Any
 from makker.context_budget import ContextBudget
 from makker.julia.session import JuliaSession
 from makker.julia.warmup import WarmPackage
+from makker.message_queue import MessageQueue
 from makker.paths import session_output_dir, workspace_state_dir
 from makker.trace import TraceLog
 from makker.trace.schema import (
@@ -349,6 +350,8 @@ class Session:
     julia_figures: Path | None = field(default=None, kw_only=True)
     # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
     jobs: Any | None = field(default=None, kw_only=True)
+    # What the user sent while a turn runs, until the agent gets it.
+    queue: MessageQueue = field(default_factory=MessageQueue, kw_only=True)
     # What the agent changes the session's plugin list through
     # (``makker.plugins.listing.PluginControl``), when the list can change.
     plugin_control: Any | None = field(default=None, kw_only=True)

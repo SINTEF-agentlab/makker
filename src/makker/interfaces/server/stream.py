@@ -11,13 +11,14 @@ import asyncio
 import contextlib
 import sys
 import time
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from makker.agent.approval import SUPPORTED_APPROVAL_DECISIONS, build_resume_payload
-from makker.agent.turns import TurnUsage
+from makker.agent.turns import TurnUsage, TurnUserMessage
 from makker.context_panel import context_meter
 from makker.interfaces.server import protocol
 from makker.interfaces.server.deps import ManagerDep
@@ -95,9 +96,20 @@ def _measuring_note(model_id: str) -> str:
     return f"Measuring what context size {name} can run with on this machine…"
 
 
-_TURN_CONTENT = frozenset({"text", "reasoning", "tool", "viz", "artifact", "ui"})
+_TURN_CONTENT = frozenset({"text", "reasoning", "tool", "viz", "artifact", "ui", "user"})
 
-# How long a message waits for the agent to be rebuilt around a change of its
+# What a command answers that a snapshot does not show anyway.
+_ANSWERS = frozenset({"notice", "error", "credential_required"})
+
+# The commands that need the agent at rest, as the queue shows one that waits.
+_AT_REST = {
+    "set_model": "/model {}",
+    "add_dir": "/add-dir {}",
+    "compact": "/compact",
+    "restart_repl": "Restart {}",
+}
+
+# How long a decision waits for the agent to be rebuilt around a change of its
 # plugins or MCP servers (moments: what takes long is made beside the turns).
 REBUILD_WAIT_S = 30.0
 
@@ -159,6 +171,17 @@ class _SessionStream:
         self._refits: set[asyncio.Task[None]] = set()
         # Waits for the Julia warm-up a snapshot reported; see ``_tell_when_warm``.
         self._warm_watch: asyncio.Task[None] | None = None
+        # What the user sent while a turn ran, and the tasks that send it to the
+        # page and take it up once the turn has ended.
+        self._queue = host.session.queue
+        self._queue.on_change = self._queue_changed
+        self._queue_tasks: set[asyncio.Task[None]] = set()
+        self._queue_unsent = False
+        # The messages that wait go back to the user, once a page is there to take
+        # them, rather than to the agent.
+        self._returning = False
+        # What a command that waited answered while no page was there, for the next.
+        self._missed: list[dict[str, Any]] = []
 
     async def handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
@@ -171,7 +194,11 @@ class _SessionStream:
         if kind == "prompt":
             text = str(message.get("text") or "")
             _log_prompt(self._host.session_id, text)
-            await self._start_prompt(text)
+            await self._start_prompt(
+                text, str(message.get("id") or "") or None, after=bool(message.get("after"))
+            )
+        elif kind == "queued":
+            await self._change_queued(str(message.get("id") or ""), message.get("action"))
         elif kind == "decision":
             await self._start_decision(message)
         elif kind == "cancel":
@@ -255,19 +282,30 @@ class _SessionStream:
         Rebuilds the agent in place — the kernel, the conversation history, and the
         live Julia state all survive — so a front end can offer these as commands.
         """
-        command = message.get("command")
+        command = str(message.get("command") or "")
         arg = str(message.get("arg") or "")
         # The approval mode is read at each tool call, so it changes under a
         # running turn too. The rest rebuild the agent, rewrite the conversation
-        # or restart a REPL, none of which may happen under a turn or a rebuild.
-        if command != "set_approval" and (self._busy() or self._host.rebuilding):
-            reason = (
-                "finish the current turn before changing settings" if self._busy() else CHANGING
-            )
-            await self._send(protocol.error_to_wire(reason))
+        # or restart a REPL, none of which may happen under a turn or a rebuild:
+        # they wait in the queue for it to end. In the queue with no turn either: the
+        # socket is read on meanwhile, and a message sent now waits for the command.
+        # An open approval is not waited for: ``_run_command`` says to answer it.
+        if command in _AT_REST and (self._busy() or not self._pending):
+            run = partial(self._run_command, command, arg)
+            # A ``set_model`` without a model has the agent take up saved settings.
+            again = command == "set_model" and not arg
+            text = "New settings" if again else _AT_REST[command].format(arg).strip()
+            at_once = not self._busy() and not self._queue.items
+            self._queue.add(text, run=run, brief=at_once)
+            self._queue_task(self._go_on())
             return
+        await self._run_command(command, arg)
+
+    async def _run_command(self, command: str, arg: str) -> bool:
+        """Carry out a command and answer it; whether it could be done."""
         try:
             if command == "set_model":
+                arg = arg or self._host.model or ""
                 # A model switch under a paused approval would rebuild the agent
                 # out from under the pending interrupt (the TUI refuses this too).
                 if self._pending or await self._host.pending_interrupts():
@@ -276,7 +314,7 @@ class _SessionStream:
                             "answer the pending approval before switching models"
                         ),
                     )
-                    return
+                    return False
                 # Mirror the TUI: a model whose key is missing prompts for it
                 # instead of failing the switch. The UI saves the key, then retries.
                 from makker.credentials import missing_credential
@@ -291,7 +329,7 @@ class _SessionStream:
                 problem = missing_provider_error(arg)
                 if problem is not None:
                     await self._send(protocol.error_to_wire(problem))
-                    return
+                    return False
                 env_var = missing_credential(arg)
                 if env_var is not None:
                     info = provider_info(arg)
@@ -302,13 +340,13 @@ class _SessionStream:
                             env_var=env_var,
                         ),
                     )
-                    return
+                    return False
                 # A local model that isn't reachable/pulled/tool-capable fails
                 # here with a reason, not opaquely on the next turn.
                 problem = await local_model_error(arg)
                 if problem is not None:
                     await self._send(protocol.error_to_wire(problem))
-                    return
+                    return False
                 # A local model not used here before is loaded to see what fits
                 # this machine. The rebuild would do that on the event loop and
                 # stop every session meanwhile, so it is done first, off it.
@@ -318,7 +356,7 @@ class _SessionStream:
                 switched = arg != self._host.model
                 self._host.reconfigure(model=arg)
                 # Saved like the terminal's switch: the next session here starts on it.
-                # The same model sent again (its settings changed) is no choice of one.
+                # The same model again (its settings changed) is no choice of one.
                 if switched:
                     from makker.model_choices import remember_model
                     from makker.paths import workspace_root
@@ -344,26 +382,104 @@ class _SessionStream:
                     await self._send(
                         protocol.error_to_wire("answer the pending approval before compacting"),
                     )
-                    return
+                    return False
                 note, _result = await self._host.compact()
                 await self._send(protocol.notice_to_wire(note))
                 await self._send_context()
             else:
                 await self._send(protocol.error_to_wire(f"unknown command {command!r}"))
-                return
+                return False
         except HostBusy as exc:
             # Not a failure to retry: a note of what is in the way, as a sentence.
             said = str(exc)
             await self._send(protocol.notice_to_wire(f"{said[:1].upper()}{said[1:]}."))
+            return False
         except Exception as exc:  # surface a bad model/mode, keep the session alive
             await self._send(protocol.error_to_wire(f"could not apply {command}: {exc}"))
+            return False
+        return True
 
-    async def _start_prompt(self, text: str) -> None:
-        if self._busy():
-            await self._send(protocol.error_to_wire("a turn is already running"))
+    async def _start_prompt(
+        self, text: str, message_id: str | None = None, *, after: bool = False
+    ) -> None:
+        """Start a turn on a message, or have it wait while one is under way, the
+        agent is rebuilt around a change of its plugins or MCP servers, or
+        something else waits before it."""
+        if self._under_way() or self._host.rebuilding or self._queue.items:
+            self._queue.add(text, id=message_id, after=after)
+            self._queue_task(self._go_on())
             return
-        if await self._refused_while_rebuilding():
-            return
+        await self._begin_turn(text, message_id)
+
+    async def _change_queued(self, item_id: str, action: Any) -> None:
+        """What the user does with a message that waits: ``edit`` puts it back in
+        the message box, ``remove`` drops it, ``now`` has the agent read it at once.
+        One the agent has taken up meanwhile is left alone."""
+        if action == "now":
+            # A task of its own: it can take a moment.
+            self._queue_task(self._host.send_now(item_id, self._stop))
+        elif action in ("edit", "remove"):
+            item = self._queue.remove(item_id)
+            if item is not None and action == "edit":
+                await self._send(protocol.returned_to_wire(item.text))
+        else:
+            await self._send(protocol.error_to_wire(f"unknown action {action!r}"))
+
+    def _queue_changed(self) -> None:
+        self._queue_unsent = True
+        self._queue_task(self._send_queue())
+
+    async def _send_queue(self) -> None:
+        """Send what waits, if it changed: ahead of any message that follows from
+        the change (``_send``), such as the start of the turn it became."""
+        if self._queue_unsent:
+            self._queue_unsent = False
+            if self._ws is not None:
+                await _safe_send(self._ws, protocol.queue_to_wire(self._queue.listed))
+
+    def _queue_task(self, coro: Any) -> None:
+        task = asyncio.ensure_future(coro)
+        self._queue_tasks.add(task)
+        task.add_done_callback(self._queue_tasks.discard)
+
+    async def _hand_back(self) -> None:
+        """Put the messages that wait back in the user's message box: now, or with
+        no page there to take them, once one is."""
+        text = self._queue.give_back()
+        self._returning = bool(text) and not await self._send(protocol.returned_to_wire(text))
+        if self._returning:
+            self._queue.add(text, after=True)
+
+    async def _go_on(self) -> None:
+        """Take up what waited for a turn to end: the commands, up to the next
+        message, which starts a turn. That turn's end comes back here.
+
+        A turn that failed was not what those messages were written for, and the
+        next would likely fail the same way: they go back to the user. So do those
+        behind a command that could not be done, such as a switch to the model
+        they were meant for.
+        """
+        while self._queue.items:
+            if self._returning:
+                await self._hand_back()
+                if self._returning:
+                    return
+                continue
+            while self._host.rebuilding:  # moments: what takes long is made beside it
+                await asyncio.sleep(0.1)
+            if self._under_way():
+                return
+            await self._flush_host_context()
+            if self._under_way() or (item := self._queue.next()) is None:
+                return
+            if item.run is None:
+                self._queue.remove(item.id)
+                await self._begin_turn(item.text, item.id, cut_in=item.cut_in)
+            elif not await self._queue.carry_out(item):
+                self._returning = True
+        self._returning = False
+
+    async def _begin_turn(self, text: str, message_id: str | None, *, cut_in: bool = False) -> None:
         # Name the session from its first prompt, like the CLI/TUI do, so it reads
         # well in the history list. Idempotent (only the first prompt sets it).
         with contextlib.suppress(Exception):
@@ -371,8 +487,10 @@ class _SessionStream:
         # The runner is read when the turn starts: a plugin change the host
         # applies first builds a new one.
         self._spawn(
-            lambda: self._host.runner.run_prompt(text, on_message=self._on_message), prompt=text
+            lambda: self._host.runner.run_prompt(text, cut_in=cut_in, on_message=self._on_message),
+            prompt=text,
         )
+        await self._send(protocol.turn_start_to_wire(text, message_id))
 
     async def _start_decision(self, message: dict[str, Any]) -> None:
         if self._busy():
@@ -619,8 +737,16 @@ class _SessionStream:
             )
             note_live_routes(self._host.session, result.output)
 
-    def _busy(self) -> bool:
+    def _turn_runs(self) -> bool:
         return self._host.busy or (self._turn is not None and not self._turn.done())
+
+    def _busy(self) -> bool:
+        """A turn runs, or a command that waited for one is being carried out."""
+        return self._turn_runs() or self._queue.busy
+
+    def _under_way(self) -> bool:
+        """Whether a turn runs, or has stopped at an approval and goes on after it."""
+        return self._busy() or bool(self._pending)
 
     @property
     def working(self) -> bool:
@@ -634,7 +760,7 @@ class _SessionStream:
 
     async def _refused_while_rebuilding(self) -> bool:
         """The agent is being rebuilt around a change of plugins or MCP servers,
-        which takes moments: the message waits for it. One that would wait longer
+        which takes moments: a decision waits for it. One that would wait longer
         than ``REBUILD_WAIT_S`` is refused with a word (the host would refuse its
         turn without one)."""
         deadline = time.monotonic() + REBUILD_WAIT_S
@@ -655,6 +781,8 @@ class _SessionStream:
         """
         snapshot = self._snapshot()
         self._ws = websocket
+        self._queue_unsent = False  # the snapshot has it, and what was missed
+        self._missed = []
         await _safe_send(websocket, snapshot)
         if snapshot["warming"] and (self._warm_watch is None or self._warm_watch.done()):
             self._warm_watch = asyncio.create_task(self._tell_when_warm())
@@ -665,6 +793,7 @@ class _SessionStream:
                 self._pending = list(await self._host.runner.pending_interrupts())
         for interrupt in self._pending:
             await self._send_interrupt(interrupt)
+        self._queue_task(self._go_on())
 
     def detach(self, websocket: WebSocket) -> None:
         """Stop sending to ``websocket``; a running turn carries on regardless."""
@@ -705,7 +834,7 @@ class _SessionStream:
         the tool has, so it can't show a turn in progress.
         """
         session = self._host.session
-        busy = self._busy()
+        busy = self._turn_runs()
         events = session.trace.iter_events()
         if busy:
             events = [event for event in events if event.id <= self._turn_start_id]
@@ -722,13 +851,15 @@ class _SessionStream:
         return protocol.snapshot_to_wire(
             messages,
             self._turn_log if busy else [],
-            busy=busy,
+            busy=self._busy(),
             model=self._host.model,
             approval_mode=self._host.approval_mode,
             context=context_meter(session.trace),
-            started_at=self._turn_started_at,
+            started_at=self._turn_started_at if busy else None,
             warming=self._warming(),
             building=self._building(),
+            queue=self._queue.items,
+            missed=self._missed,
         )
 
     async def _send_context(self) -> None:
@@ -736,12 +867,17 @@ class _SessionStream:
         with contextlib.suppress(Exception):
             await self._send(protocol.context_to_wire(context_meter(self._host.session.trace)))
 
-    async def _send(self, message: dict[str, Any]) -> None:
-        """Send to the attached socket, if any, keeping the running turn's content."""
-        if message.get("type") in _TURN_CONTENT and self._busy():
+    async def _send(self, message: dict[str, Any]) -> bool:
+        """Send to the attached socket, if any, keeping the running turn's content
+        and, with nobody there, what a command that waited answers. Whether it went."""
+        await self._send_queue()
+        if message.get("type") in _TURN_CONTENT and self._turn_runs():
             self._keep(message)
-        if self._ws is not None:
-            await _safe_send(self._ws, message)
+        if self._ws is not None and await _safe_send(self._ws, message):
+            return True
+        if message.get("type") in _ANSWERS and self._queue.busy:
+            self._missed.append(message)
+        return False
 
     def _keep(self, message: dict[str, Any]) -> None:
         """Add a turn message to the turn's log, merged as the client merges it:
@@ -793,6 +929,8 @@ class _SessionStream:
             task.cancel()
             return
         self._turn = task
+        self._returning = False
+        task.add_done_callback(lambda _task: self._queue_task(self._go_on()))
         # Before the task first runs, so a socket attaching at any point of the
         # turn finds its start.
         self._turn_start_id = self._side_output_id = self._latest_event_id()
@@ -824,6 +962,7 @@ class _SessionStream:
             await self._end_turn(protocol.turn_cancelled_to_wire())
             raise
         except Exception as exc:
+            self._returning = True
             with contextlib.suppress(Exception):
                 await self._flush_side_outputs()
             await self._send_context()
@@ -896,6 +1035,8 @@ class _SessionStream:
         events since the last flush are read, so a long turn does not re-scan the
         whole trace on every tool completion."""
         for event in self._host.session.trace.events_after(self._side_output_id):
+            if event.id <= self._side_output_id:  # another flush has sent it meanwhile
+                continue
             self._side_output_id = event.id
             if event.kind == schema.ARTIFACT:
                 for wire in artifact_wire_events(
@@ -933,6 +1074,8 @@ class _SessionStream:
         wire = protocol.to_wire(event)
         if wire is None:
             return
+        if isinstance(event, TurnUserMessage):
+            await self._flush_side_outputs()  # what the step before it made comes first
         if wire.get("type") == "tool":
             cid = wire.get("tool_call_id")
             kind = wire.get("event")
@@ -1023,14 +1166,37 @@ class _SessionStream:
         cancel that answers nothing leaves a page reload as the only escape. If
         the client believes a turn is in flight and the server does not, the
         client is the one stuck.
+
+        What waited for the agent goes back to the user at once, so nothing is
+        sent after a stop but what they send again: that may be before the turn
+        has ended, and then waits for it.
+
+        A turn stopped at an approval ends too, with the approval unanswered. A
+        command under way goes on, and its end is the answer.
         """
+        await self._hand_back()
+        if not await self._stop() and not self._queue.busy:
+            await self._send(protocol.turn_cancelled_to_wire())
+            self._queue_task(self._go_on())
+
+    async def _stop(self) -> bool:
+        """Stop the turn that runs, or that waits at an approval; whether there is one."""
         task = self._turn
         if task is not None and not task.done():
-            task.cancel()  # the turn answers for itself as it unwinds
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-            return
+            # The turn answers for itself as it unwinds, which another cancel
+            # meanwhile would cut short.
+            if not task.cancelling():
+                task.cancel()
+            return True
+        if self._queue.busy or not self._pending:
+            return False
+        with contextlib.suppress(Exception):
+            await self._host.runner.drop_interrupts()
+        self._pending = []
+        await self._send(protocol.interrupt_resolved_to_wire())
         await self._send(protocol.turn_cancelled_to_wire())
+        self._queue_task(self._go_on())
+        return True
 
 
 # How much of a prompt the server log shows: enough to tell which log lines a
@@ -1047,7 +1213,10 @@ def _log_prompt(session_id: str, text: str) -> None:
     print(f"INFO:     received message [{session_id}]: {preview!r}", file=sys.stderr, flush=True)
 
 
-async def _safe_send(websocket: WebSocket, message: dict[str, Any]) -> None:
-    """Send a JSON message, ignoring a socket that is already closing."""
-    with contextlib.suppress(Exception):
+async def _safe_send(websocket: WebSocket, message: dict[str, Any]) -> bool:
+    """Send a JSON message; ``False`` for a socket that is already closing."""
+    try:
         await websocket.send_json(message)
+    except Exception:
+        return False
+    return True

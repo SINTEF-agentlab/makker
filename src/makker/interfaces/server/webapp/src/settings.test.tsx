@@ -218,6 +218,7 @@ describe("the Settings dialog", () => {
 
   it("gives a chat with no message yet the new defaults, and leaves a started one", async () => {
     const { store, controller } = await open({ page: "models" });
+    act(() => store.setState({ sessionId: "s1" }));
     const setModel = vi.spyOn(controller, "setModel").mockImplementation(() => {});
     const setApproval = vi.spyOn(controller, "setApproval").mockImplementation(() => {});
     const now = settingsListing({

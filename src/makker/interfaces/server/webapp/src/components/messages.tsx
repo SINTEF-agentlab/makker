@@ -496,16 +496,15 @@ export function SysNote({ text, level, ask }: { text: string; level?: "warn"; as
 }
 
 /** A button that sends `text` to the agent as the user's message, for what the
- *  agent can do and the user was refused. It waits for a running turn. */
+ *  agent can do and the user was refused. */
 export function AskAgent({ text, onAsked }: { text: string; onAsked?: () => void }) {
   const controller = useController();
-  const busy = useSel((s) => s.busy);
   const [asked, setAsked] = useState(false);
   return (
     <button
       className="btn"
-      disabled={busy || asked}
-      title={asked ? undefined : busy ? "Once this turn ends" : `Sends “${text}”`}
+      disabled={asked}
+      title={asked ? undefined : `Sends “${text}”`}
       onClick={() => {
         if (!controller.send(text)) return;
         setAsked(true);

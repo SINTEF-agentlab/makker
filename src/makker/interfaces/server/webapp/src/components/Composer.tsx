@@ -1,9 +1,10 @@
 // The composer: the message box plus its keyboard-driven slash-command menu, prompt
 // history (↑/↓), and file attach, with the model and context controls below it. Enter
 // sends (on a touch screen it starts a new line, and the button sends); a return key
-// shows once there is something to send, and a stop button while a turn runs. The box
-// grows with its text to a share of the window, and from there a button makes it tall.
-// A long paste stays a line of its own above the text.
+// shows once there is something to send, and a stop button while a turn runs. What is
+// sent meanwhile waits above the box (``Queue``). The box grows with its text to a
+// share of the window, and from there a button makes it tall. A long paste stays a
+// line of its own above the text.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -13,16 +14,10 @@ import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";
 import { ModelControl } from "./Models";
 import { ProjectChip } from "./Projects";
+import { Queue } from "./Queue";
+import { SendButton } from "./Send";
 import { cleanPaste, isLongPaste, NO_DRAFT, readDraft, sizeOf, writeDraft } from "../draft";
-import {
-  AttachIcon,
-  CloseIcon,
-  FileIcon,
-  ReturnIcon,
-  SendIcon,
-  StopIcon,
-  TallIcon,
-} from "../icons";
+import { AttachIcon, CloseIcon, FileIcon, StopIcon, TallIcon } from "../icons";
 import { isTouch } from "../screen";
 import { replyDecision } from "../store";
 
@@ -111,21 +106,32 @@ export function Composer() {
   // An uploaded file's path (from the attach button or a drag-drop) is appended to
   // the message box through this sink, so the user can reference it in their prompt.
   useEffect(() => {
-    controller.setComposerSink((t) => {
-      setDraft((d) => ({ ...d, text: d.text + (d.text && !/\s$/.test(d.text) ? " " : "") + t + " " }));
-      textarea.current?.focus();
-    });
+    controller.setComposerSink(
+      (t) => {
+        setDraft((d) => ({ ...d, text: d.text + (d.text && !/\s$/.test(d.text) ? " " : "") + t + " " }));
+        textarea.current?.focus();
+      },
+      // A message that waited comes back unsent, ahead of what has been typed since.
+      (back) => {
+        setDraft((d) => ({
+          text: [back.text, d.text].filter((t) => t.trim()).join("\n\n"),
+          pastes: [...back.pastes, ...d.pastes],
+        }));
+        textarea.current?.focus();
+      },
+    );
     return () => controller.setComposerSink(null);
   }, [controller]);
 
   const focus = () => textarea.current?.focus();
 
   const canSend = !!value.trim() || pastes.length > 0;
-  const submit = () => {
-    if (!canSend || !controller.send(value, pastes)) return;
+  const command = isCommand(value, callableSkills(skillsListing));
+  const submit = (after = false) => {
+    if (!canSend || !controller.send(value, pastes, after)) return;
     setTall(false);
     // A command leaves what was pasted for the message to come.
-    if (isCommand(value, callableSkills(skillsListing))) setValue("");
+    if (command) setValue("");
     else setDraft(NO_DRAFT);
   };
 
@@ -202,11 +208,11 @@ export function Composer() {
       if (e.key === "Enter") {
         e.preventDefault();
         // A fully-typed command runs; a partial one completes to the highlighted item.
-        if (menuEntries.some((c) => c.name === value.trim())) return submit();
+        if (menuEntries.some((c) => c.name === value.trim())) return submit(e.ctrlKey || e.metaKey);
         return completeSlash(highlighted);
       }
     } else if (e.key === "ArrowUp" && atStart()) {
-      if (recall(-1)) e.preventDefault();
+      if ((!value && !pastes.length && controller.editLastQueued()) || recall(-1)) e.preventDefault();
       return;
     } else if (e.key === "ArrowDown" && atEnd()) {
       // Only recall forward from the end of the draft, mirroring ArrowUp-at-start,
@@ -216,7 +222,8 @@ export function Composer() {
     }
     if (e.key === "Enter" && !e.shiftKey && (!isTouch() || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      submit();
+      // On a touch screen these keys are what sends at all.
+      submit(!isTouch() && (e.ctrlKey || e.metaKey));
     }
   };
 
@@ -243,6 +250,7 @@ export function Composer() {
           ))}
         </div>
       ) : null}
+      <Queue />
       <div className={`composer${tall ? " tall" : ""}`}>
         {pastes.length ? (
           <div className="pastes">
@@ -319,14 +327,21 @@ export function Composer() {
               <TallIcon tall={tall} />
             </button>
           ) : null}
-          {busy ? (
-            <button className="send" aria-label="Stop" onClick={() => controller.stop()}>
-              <StopIcon />
-            </button>
-          ) : canSend ? (
-            <button className="send" aria-label="Send" onClick={submit}>
-              {isTouch() ? <SendIcon /> : <ReturnIcon />}
-            </button>
+          {canSend || busy ? (
+            <div className="send-keys">
+              {canSend ? (
+                <SendButton
+                  choose={busy && !command}
+                  now={pending ? "Send as the answer" : "Send at the next step"}
+                  send={submit}
+                />
+              ) : null}
+              {busy ? (
+                <button className="send" aria-label="Stop" onClick={() => controller.stop()}>
+                  <StopIcon />
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </div>

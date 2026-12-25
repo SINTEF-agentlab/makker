@@ -366,7 +366,6 @@ function McpRow() {
 function ContextPart() {
   const meter = useSel((s) => s.context);
   const report = useSel((s) => s.contextView.report);
-  const busy = useSel((s) => s.busy);
   const controller = useController();
   const size = meter?.window ?? 0;
   useEffect(() => {
@@ -411,8 +410,7 @@ function ContextPart() {
           <button
             type="button"
             className="panel-text-btn"
-            disabled={busy}
-            title={busy ? BUSY : "Summarise the conversation so far, to make room"}
+            title="Summarise the conversation so far, to make room"
             onClick={() => controller.compact()}
           >
             Compact

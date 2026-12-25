@@ -20,6 +20,7 @@ import inspect
 import os
 import shutil
 import sys
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -29,7 +30,7 @@ from makker.agent.approval import ApprovalPolicy, build_resume_payload, parse_ap
 from makker.agent.job_tools import julia_busy, julia_jobs
 from makker.agent.memory import ensure_memory_dir
 from makker.agent.pictures import keep_linked_pictures
-from makker.agent.turns import TurnRunner
+from makker.agent.turns import TurnRunner, TurnUserMessage
 from makker.context_budget import context_budget
 from makker.jobs.manager import duration, trace_payload
 from makker.julia import prepared
@@ -146,6 +147,10 @@ CHANGING = "the session is changing its plugins or tools: try again when that is
 
 # How often a change of plugins made while a turn ran looks for the turn's end.
 _IDLE_POLL_S = 0.5
+
+# How long the agent has to read a message once its waits have been let go of,
+# before the turn is stopped for it: something else in the step still runs.
+_LET_GO_S = 1.5
 
 # What a Julia call is told when it arrives before the packages are built.
 COMPILING = (
@@ -353,14 +358,15 @@ class SessionHost:
 
     @property
     def holds_work(self) -> bool:
-        """Whether jobs that end with the session still run.
+        """Whether jobs that end with the session still run, or something the user
+        sent waits in its queue.
 
         Separate from ``busy`` because a job outlives the turn that started it:
         a turn may start beside it, but nothing may close the session for being
         idle until it has ended.
         """
         jobs = self.session.jobs
-        return jobs is not None and jobs.unfinished()
+        return bool(self.session.queue.items) or (jobs is not None and jobs.unfinished())
 
     @property
     def rebuilding(self) -> bool:
@@ -707,6 +713,25 @@ class SessionHost:
             [plugin for plugin in borrowed if plugin.name not in had],
         )
 
+    async def send_now(self, item_id: str, stop: Callable[[], Awaitable[bool]]) -> None:
+        """Have the agent read a message that waits at once, not at its next step.
+
+        If all it does is wait for Julia, Python or a job, it stops waiting, and
+        reads the message while that runs on. Anything else (it thinks, or runs a
+        shell command) ends only with the turn. ``stop`` stops that and says whether
+        one ran: the front end then starts the next turn with the message.
+        """
+        queue, jobs = self.session.queue, self.session.jobs
+        if (item := queue.hurry(item_id)) is None:
+            return
+        with jobs.let_go() if jobs is not None else contextlib.nullcontext(False) as waited:
+            deadline = time.monotonic() + (_LET_GO_S if waited else 0)
+            while item in queue.items and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if item in queue.items:
+                item.cut_in = True
+                item.cut_in = await stop()
+
     def recheck_plugins(self) -> None:
         """Have the agent told anew what its plugins need, once no turn runs: the
         user said where a program is."""
@@ -1026,6 +1051,13 @@ class SessionHost:
         """
         self._driving += 1
         self._turns += 1
+        # Not awaited where the agent takes a message up: a stop that came in
+        # there would lose the message.
+        telling: set[asyncio.Future[Any]] = set()
+        if on_message is not None:
+            self.session.queue.on_joined = lambda item: telling.add(
+                asyncio.ensure_future(_told(on_message, TurnUserMessage(item.text, item.id)))
+            )
         try:
             # A change that still waits: one whose rebuild failed, say.
             if self.plugins_waiting and not await self.pending_interrupts():
@@ -1044,6 +1076,7 @@ class SessionHost:
             return result
         finally:
             self._driving -= 1
+            self.session.queue.on_joined = None
 
     def _keep_linked_pictures(self, since: int) -> None:
         """Keep a copy of the pictures the agent's replies since ``since`` link."""
@@ -1073,7 +1106,9 @@ class SessionHost:
         if self.titled:
             return None
         events = self.session.trace.iter_events()
-        user_msgs = [e for e in events if e.kind == schema.MESSAGE_USER]
+        user_msgs = [
+            e for e in events if e.kind == schema.MESSAGE_USER and not e.payload.get("joined")
+        ]
         if len(user_msgs) != 1:
             return None
         self.titled = True
@@ -1119,6 +1154,7 @@ class SessionHost:
 
     async def aclose(self) -> None:
         """Tear down the kernel and checkpointer, then close the session."""
+        self.session.queue.clear()
         self._stop_rewarming()
         if self._applying is not None:
             self._applying.cancel()
@@ -1479,6 +1515,10 @@ class SessionHost:
             session.julia_figures = julia_figures if julia_repl is not None else None
             session.jobs = jobs
             if jobs is not None:
+                if with_agent:
+                    from makker.agent.queued import message_for_this_agent
+
+                    jobs.cut_short = partial(message_for_this_agent, session.queue)
                 jobs.on_event = lambda event, job: session.trace.append(
                     JOB, trace_payload(event, job)
                 )
@@ -1604,6 +1644,12 @@ class SessionHost:
             # session. Its packages are compiled where they are not, then loaded.
             host._warmup_task = julia_repl.begin()
         return host
+
+
+async def _told(on_message: Callable[[Any], Any], event: Any) -> None:
+    outcome = on_message(event)
+    if inspect.isawaitable(outcome):
+        await outcome
 
 
 class HostBusy(RuntimeError):

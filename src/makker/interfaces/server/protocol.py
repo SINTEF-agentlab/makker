@@ -18,6 +18,7 @@ loading the web server stack.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +30,10 @@ from makker.agent.turns import (
     TurnTextDelta,
     TurnTextEnd,
     TurnToolEvent,
+    TurnUserMessage,
     final_assistant_text,
 )
+from makker.message_queue import Queued
 from makker.tool_labels import tool_label
 
 __all__ = [
@@ -46,12 +49,15 @@ __all__ = [
     "note_to_wire",
     "notice_to_wire",
     "popout_ready_to_wire",
+    "queue_to_wire",
     "replay_message",
     "replay_tool_event",
+    "returned_to_wire",
     "snapshot_to_wire",
     "to_wire",
     "turn_cancelled_to_wire",
     "turn_end_to_wire",
+    "turn_start_to_wire",
     "ui_command",
     "viz_to_wire",
     "warm_to_wire",
@@ -85,7 +91,8 @@ def to_wire(event: Any) -> dict[str, Any] | None:
     """Serialize one streamed ``TurnRunner`` event, or ``None`` if it carries nothing.
 
     Handles the event types the runner emits to ``on_message``: assistant text
-    chunks, reasoning deltas, tool-call lifecycle events, compactions and notes. Anything else
+    chunks, reasoning deltas, tool-call lifecycle events, compactions, notes and the user's
+    messages that joined the turn. Anything else
     (and an empty text/reasoning delta) returns ``None`` so the caller can skip it.
     """
 
@@ -116,6 +123,9 @@ def to_wire(event: Any) -> dict[str, Any] | None:
 
     if isinstance(event, TurnNote):
         return note_to_wire(event.text)
+
+    if isinstance(event, TurnUserMessage):
+        return {"type": "user", "text": event.text, "id": event.id}
 
     return None
 
@@ -183,6 +193,45 @@ def context_to_wire(meter: dict[str, Any] | None) -> dict[str, Any]:
     """
 
     return {"type": "context", **(meter or {})}
+
+
+def turn_start_to_wire(text: str, message_id: str | None = None) -> dict[str, Any]:
+    """A prompt has begun a turn: at once, or after it waited in the queue.
+
+    ``id`` is the one the client sent with the prompt, by which it knows a prompt
+    it already shows.
+    """
+
+    return {"type": "turn_start", "text": text, "id": message_id}
+
+
+def queue_to_wire(items: Sequence[Queued]) -> dict[str, Any]:
+    """All that waits for the agent, in order. Sent whenever it changes.
+
+    ``after`` says an item waits for the turn to end, rather than for the agent's
+    next step. ``command`` marks one that is not a message, and ``running`` the
+    one being carried out.
+    """
+
+    return {
+        "type": "queue",
+        "items": [
+            {
+                "id": item.id,
+                "text": item.text,
+                "after": item.after,
+                "command": item.run is not None,
+                "running": item.running,
+            }
+            for item in items
+        ],
+    }
+
+
+def returned_to_wire(text: str) -> dict[str, Any]:
+    """Messages taken out of the queue unsent, for the user's message box."""
+
+    return {"type": "returned", "text": text}
 
 
 def turn_end_to_wire(messages: list[Any]) -> dict[str, Any]:
@@ -294,7 +343,8 @@ def refit_done_to_wire(record: str, width: int, height: int) -> dict[str, Any]:
 
 def interrupt_resolved_to_wire() -> dict[str, Any]:
     """The pending approval was resolved without a decision from the client (a
-    change of mode now allows it): its card goes, and the turn is running again."""
+    change of mode now allows it, or a cancel ends the turn, as the next message then
+    says): its card goes, and the turn is running again."""
 
     return {"type": "interrupt_resolved"}
 
@@ -363,6 +413,8 @@ def snapshot_to_wire(
     started_at: float | None = None,
     warming: bool = False,
     building: bool = False,
+    queue: Sequence[Queued] = (),
+    missed: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """The session as a newly connected front end finds it; the first message.
 
@@ -377,7 +429,9 @@ def snapshot_to_wire(
     server's clock, as is a turn message's ``at``), so the front end can time
     the turn from its own clock. ``warming`` says Julia is still warming up; a
     ``warm`` message follows once it is done. ``building`` says the warm-up
-    starts with Julia's packages being compiled, which takes minutes.
+    starts with Julia's packages being compiled, which takes minutes. ``queue`` is
+    what waits for the agent (see ``queue_to_wire``). ``missed`` holds the messages
+    that said how a command from the queue went while no front end was connected.
     """
 
     wire: dict[str, Any] = {
@@ -389,9 +443,12 @@ def snapshot_to_wire(
         "approval_mode": approval_mode,
         "context": context,
         "warming": warming,
+        "queue": queue_to_wire(queue)["items"],
     }
     if building:
         wire["building"] = True
+    if missed:
+        wire["missed"] = list(missed)
     if busy and started_at is not None:
         wire["started_at"] = started_at
         wire["now"] = time.time() * 1000

@@ -1,13 +1,13 @@
 // Long input: what the message box does with a long paste, how the draft is kept,
 // and how a long message shows once it is sent.
 
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "./components/Composer";
 import { Thread } from "./components/Thread";
 import { UserBubble } from "./components/messages";
-import { cleanPaste, isLongPaste, messageOf, sizeOf, tooLarge } from "./draft";
+import { cleanPaste, draftOf, isLongPaste, messageOf, sizeOf, tooLarge } from "./draft";
 import { renderWithStore } from "./test/util";
 
 const log = (n: number) => Array.from({ length: n }, (_, i) => `step ${i + 1}`).join("\n");
@@ -32,6 +32,19 @@ describe("a paste", () => {
   it("loses the blank lines around it, and keeps the first line's indent", () => {
     expect(cleanPaste("\r\n  \r\n    a = 1\r\n    b = 2\r\n\r\n")).toBe("    a = 1\n    b = 2");
     expect(messageOf({ text: " why? ", pastes: ["    a", "b"] })).toBe("why?\n\n    a\n\nb");
+  });
+
+  it("is found again in the message it was sent in", () => {
+    const [short, long] = [log(40), `    ${log(90)}`];
+    for (const draft of [
+      { text: "why?", pastes: [long, "other"] },
+      { text: "", pastes: [long] },
+      { text: "no paste", pastes: [] },
+    ]) {
+      expect(draftOf(messageOf(draft), ["other", short, long, short])).toEqual(draft);
+    }
+    // Two messages that come back as one.
+    expect(draftOf(`one\n\n${short}\n\ntwo`, [short])).toEqual({ text: "one\n\ntwo", pastes: [short] });
   });
 });
 
@@ -101,6 +114,25 @@ describe("the message box", () => {
     press("ArrowDown");
     expect(box().value).toBe("another draft");
     expect(pasted()).toEqual([]);
+  });
+
+  it("waits as one line with its paste, and comes back as it was written", () => {
+    const { store, controller } = open();
+    act(() => store.setState({ busy: true }));
+    type("why does it stop?");
+    paste(log(300));
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    expect(sent).toEqual([`why does it stop?\n\n${log(300)}`]);
+    expect([box().value, pasted()]).toEqual(["", []]);
+    const row = screen.getByRole("listitem");
+    expect(row.textContent!.length).toBeLessThan(600);
+    expect(within(row).getByText("After this turn")).toBeInTheDocument();
+
+    type("and this");
+    paste(log(50));
+    act(() => controller["effects"]({ type: "returned", text: sent[0] }));
+    expect(box().value).toBe("why does it stop?\n\nand this");
+    expect(pasted()).toEqual(["step 1300 lines", "step 150 lines"]);
   });
 
   it("keeps a waiting paste while it goes through earlier messages", () => {

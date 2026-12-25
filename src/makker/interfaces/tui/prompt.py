@@ -86,14 +86,10 @@ class PromptTextArea(TextArea):
     )
 
     class Submitted(Message):
-        """Posted when the user submits the prompt.
+        """Posted when the user submits the prompt, with what it showed."""
 
-        ``value`` is what the prompt showed; ``text`` has the pasted text in it.
-        """
-
-        def __init__(self, value: str, text: str) -> None:
+        def __init__(self, value: str) -> None:
             self.value = value
-            self.text = text
             super().__init__()
 
     class HistoryPrevious(Message):
@@ -114,13 +110,13 @@ class PromptTextArea(TextArea):
         # The pasted text by its mark. Kept for the session, so a prompt recalled
         # from the history has its text.
         self._pastes: dict[str, str] = {}
-        self._approval_nav_handler: Callable[[str], bool | Awaitable[bool]] | None = None
+        self._empty_key_handler: Callable[[str], bool | Awaitable[bool]] | None = None
 
-    def set_approval_nav_handler(
+    def set_empty_key_handler(
         self,
         handler: Callable[[str], bool | Awaitable[bool]] | None,
     ) -> None:
-        self._approval_nav_handler = handler
+        self._empty_key_handler = handler
 
     @property
     def value(self) -> str:
@@ -132,14 +128,6 @@ class PromptTextArea(TextArea):
         lines = text.split("\n")
         last_row = max(0, len(lines) - 1)
         self.move_cursor((last_row, len(lines[last_row])))
-
-    @property
-    def disabled(self) -> bool:
-        return self.read_only
-
-    @disabled.setter
-    def disabled(self, value: bool) -> None:
-        self.read_only = value
 
     @property
     def cursor_position(self) -> int:
@@ -186,9 +174,16 @@ class PromptTextArea(TextArea):
         event.prevent_default()
         await super()._on_paste(events.Paste(text))
 
-    def _full_text(self, value: str) -> str:
+    def full_text(self, value: str) -> str:
         """``value`` with the pasted text in place of its marks."""
         return _PASTE_MARK.sub(lambda mark: self._pastes.get(mark[0], mark[0]), value)
+
+    def with_marks(self, text: str) -> str:
+        """``text`` as the prompt shows it, with a mark for each long paste in it."""
+        # The longest first: a log pasted twice as it grew holds the shorter one.
+        for mark in sorted(self._pastes, key=lambda mark: -len(self._pastes[mark])):
+            text = text.replace(self._pastes[mark], mark)
+        return text
 
     def edit(self, edit: Edit) -> EditResult:
         """Make an edit, by any key or by code, that leaves no mark half there."""
@@ -226,10 +221,10 @@ class PromptTextArea(TextArea):
         self.post_message(self.HistoryNext())
 
     async def _on_key(self, event: events.Key) -> None:
-        if self._approval_nav_handler is not None and not self.text:
+        if self._empty_key_handler is not None and not self.text:
             nav_keys = {"up", "down", "enter", "escape"}
             if event.key in nav_keys:
-                result = self._approval_nav_handler(event.key)
+                result = self._empty_key_handler(event.key)
                 if inspect.isawaitable(result):
                     handled = await result
                 else:
@@ -260,7 +255,7 @@ class PromptTextArea(TextArea):
             value = self.text.strip()
             if value:
                 self._in_history = False
-                self.post_message(self.Submitted(value, self._full_text(value)))
+                self.post_message(self.Submitted(value))
             return
 
         await super()._on_key(event)

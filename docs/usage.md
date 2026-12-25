@@ -297,6 +297,13 @@ another field or look from above, and the plot you have open follows.
 | `Ctrl+L` | Clear the visible log |
 | `Shift+Tab` | Cycle approval mode |
 | `Ctrl+P` / `↑` | Previous history entry |
+| `Enter` during a turn | Send at the agent's next step |
+| `Tab` during a turn | Send when the turn has ended |
+| `Enter` in an empty prompt during a turn | Have the agent stop and read the last message that waits now |
+| `↑` in an empty prompt during a turn | Take back the last message or command that waits |
+
+What you send during a turn waits above the prompt until its time comes, as in
+[the web UI](web-ui.md); cancelling the turn puts it back in the prompt.
 
 Approval modes: `ask` (default) prompts before shell commands, file edits and
 deletes, `workspace` auto-allows file edits inside the workspace, `auto` allows

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langgraph.constants import END
 from langgraph.types import Command
 
 from makker.agent.skills import pinned_skill_names
@@ -118,6 +119,15 @@ class TurnNote:
 
 
 @dataclass(frozen=True)
+class TurnUserMessage:
+    """A message the user sent during the turn has joined it: the agent sees it at
+    the model call that comes next. ``id`` is its id in the queue."""
+
+    text: str
+    id: str
+
+
+@dataclass(frozen=True)
 class TurnUsage:
     """A model call finished and its usage was recorded: the context size changed.
 
@@ -150,18 +160,24 @@ class TurnRunner:
         self,
         prompt: str,
         *,
+        cut_in: bool = False,
         on_message: MessageCallback | None = None,
     ) -> TurnRunResult:
+        """Run a turn on what the user said. With ``cut_in`` the one before was stopped
+        for it, and the agent is told to go on with that work after."""
         if self._news is not None and (news := self._news()):
             await self.add_user_action(news)
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": prompt})
+        note = ""
+        if cut_in:
+            from makker.agent.queued import CUT_IN as note
         # ``skills_metadata: None`` has the skills middleware list the skill
         # folders again, so a skill added or removed since the last message counts.
         # A message that starts with ``/name`` pins that skill: its instructions
         # join the conversation whether or not the model would have read them.
         stream_input: dict[str, Any] = {
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": prompt + note}],
             "skills_metadata": None,
         }
         if pinned := pinned_skill_names(prompt):
@@ -201,6 +217,10 @@ class TurnRunner:
             for interrupt in getattr(task, "interrupts", ()) or ()
         ]
         return _dedup_interrupts(raw)
+
+    async def drop_interrupts(self) -> None:
+        """End a turn that is paused on an approval, with the approval unanswered."""
+        await self._agent.aupdate_state(self._config, None, as_node=END)
 
     async def messages(self) -> list[BaseMessage]:
         """The conversation as checkpointed, which is what a stopped turn leaves."""
