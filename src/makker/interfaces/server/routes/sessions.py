@@ -249,7 +249,7 @@ def session_messages(session_id: str, manager: ManagerDep, base_path: BasePathDe
         raise HTTPException(status_code=404, detail="no such session")
     from makker.trace import TraceLog
 
-    with TraceLog(state_dir / "trace.sqlite") as log:
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
         events = list(log.iter_events())
     live = host is not None and host.session.web_plot_port is not None
     bp = host.session.base_path if host is not None else base_path

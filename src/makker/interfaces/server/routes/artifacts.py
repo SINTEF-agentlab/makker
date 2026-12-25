@@ -222,7 +222,7 @@ def _kept_copy(session_id: str, host: Any, path: str, workspace: Path | None) ->
     if named is None or state_dir is None or out_dir is None:
         return None
     # A connection of its own: this route runs in a threadpool (see ``get_context``).
-    with TraceLog(state_dir / "trace.sqlite") as log:
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
         return linked_copy(log, out_dir, named)
 
 
@@ -233,7 +233,7 @@ def _transcript(session_id: str, host: Any, *, markdown: bool) -> str:
         raise HTTPException(status_code=404, detail="no such session")
     from makker.transcript import render_html, render_markdown
 
-    with TraceLog(state_dir / "trace.sqlite") as log:
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
         events = list(log.iter_events())
     if markdown:
         return render_markdown(events)
@@ -310,7 +310,7 @@ def get_context(session_id: str, manager: ManagerDep) -> dict[str, Any]:
 
     # A fresh connection on the trace file: this endpoint runs in a threadpool, and
     # the session's own SQLite connection is bound to the event loop's thread.
-    with TraceLog(host.session.state_dir / "trace.sqlite") as log:
+    with TraceLog.open_readonly(host.session.state_dir / "trace.sqlite") as log:
         return context_report(log)
 
 
