@@ -10,9 +10,10 @@ import pytest
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
-from makker.agent import builder
-from makker.agent.builder import _rate_limited, build_agent
-from makker.agent.turns import TurnRunner, TurnTextDelta, TurnTextEnd
+from makker.agent import rate_limit
+from makker.agent.builder import build_agent
+from makker.agent.rate_limit import rate_limited
+from makker.agent.turns import TurnNote, TurnRunner, TurnTextDelta, TurnTextEnd
 from makker.lab.fakes import FakeJulia, ScriptedChatModel, scripted_final
 from makker.session import Session
 
@@ -42,13 +43,16 @@ class _RefusedFirst(ScriptedChatModel):
 
 
 def test_what_counts_as_a_rate_limit() -> None:
-    assert _rate_limited(_Refused(429))  # OpenAI, Anthropic, OpenRouter, Ollama
-    assert _rate_limited(_GoogleStyle())
+    assert rate_limited(_Refused(429))  # OpenAI, Anthropic, OpenRouter, Ollama
+    assert rate_limited(_GoogleStyle())
     wrapped = RuntimeError("model call failed")
     wrapped.__cause__ = _Refused(429)
-    assert _rate_limited(wrapped)
-    assert not _rate_limited(_Refused(500))
-    assert not _rate_limited(ValueError("bad request"))
+    assert rate_limited(wrapped)
+    assert not rate_limited(_Refused(500))
+    assert not rate_limited(ValueError("bad request"))
+    no_credit = _Refused(429)
+    no_credit.code = "insufficient_quota"  # OpenAI: waiting does not help
+    assert not rate_limited(no_credit)
 
 
 def _session(tmp_path: Path) -> Session:
@@ -57,19 +61,22 @@ def _session(tmp_path: Path) -> Session:
 
 @pytest.fixture(autouse=True)
 def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        builder, "_RATE_LIMIT_RETRY", {"max_retries": 2, "initial_delay": 0.0, "jitter": False}
-    )
+    monkeypatch.setattr(rate_limit, "_WAITS", (0.0, 0.0))
 
 
-async def test_a_rate_limited_call_is_tried_again(tmp_path: Path) -> None:
+async def test_a_rate_limited_call_is_tried_again_and_says_so(tmp_path: Path) -> None:
     session = _session(tmp_path)
     model = _RefusedFirst(responses=[scripted_final("answered")], error=_Refused(429))
     agent, _ = build_agent(session, model=model)
 
-    result = await TurnRunner(agent, thread_id=session.session_id).run_prompt("go")
+    seen: list[Any] = []
+    runner = TurnRunner(agent, thread_id=session.session_id)
+    result = await runner.run_prompt("go", on_message=seen.append)
 
     assert model.calls == 2
+    assert [e.text for e in seen if isinstance(e, TurnNote)] == [
+        "The provider's rate limit is reached. Trying again in 0 s."
+    ]
     assert "answered" in str(result.messages[-1].content)
     session.finalize()
 
@@ -97,6 +104,7 @@ async def test_a_new_attempt_is_not_added_to_a_reply_that_broke_off(tmp_path: Pa
     assert seen == [
         TurnTextDelta("Hel"),
         TurnTextEnd(),
+        TurnNote("The provider's rate limit is reached. Trying again in 0 s."),
         TurnTextDelta("Hello "),
         TurnTextDelta("there"),
         TurnTextEnd(),

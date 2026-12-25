@@ -1,7 +1,7 @@
-"""Recover the turn when the model ends it without doing anything useful.
+"""Recover the turn when the model ends it before its work is done.
 
-Two failure modes leave the agent silent with no work done, and the loop
-reads both as a finished turn:
+Three failure modes stop the agent halfway, and the loop reads each as a
+finished turn:
 
 - **Unparseable tool calls.** A reply whose only tool calls have malformed
   JSON arguments never routes to the tool node. The motivating case was a
@@ -13,10 +13,13 @@ reads both as a finished turn:
   reasoning block without emitting an answer or a tool call, so the loop sees
   nothing to route and stops. The reasoning is separated into its own channel,
   so the reply's visible text is empty, which is the signal.
+- **Replies cut off at the output limit.** A long file written in one call
+  arrives as half a call, and asking for the same call again only repeats it, so
+  the model is told of the limit and to take smaller steps.
 
-For both, this middleware sends the model around for another attempt (feeding
-back the parse errors as error tool results, or nudging an empty turn to act or
-answer), bounded so a model that cannot recover doesn't spin forever.
+This middleware sends the model around for another attempt (feeding back the
+parse errors as error tool results, or nudging it to go on), bounded so a model
+that cannot recover doesn't spin forever.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from typing import Any
 
 from langchain.agents.middleware.types import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from makker.trace.subagents import current_task
 
 # Consecutive recoveries allowed before giving up: a model that cannot emit a
 # valid tool call (or any answer) twice in a row will not manage it on the
@@ -37,6 +42,15 @@ _EMPTY_TURN_MARK = "empty_turn_recovery"
 _EMPTY_TURN_NUDGE = (
     "Your last turn had no reply and no tool call. If the task isn't finished, "
     "call a tool to continue; otherwise, state your final answer now."
+)
+_CUT_OFF_NUDGE = (
+    "Your last reply was cut off at the limit on the length of one reply. Continue from "
+    "where it stopped."
+)
+# The agent gets a subagent's last reply alone.
+_CUT_OFF_REPORT_NUDGE = (
+    "Your last reply was cut off at the limit on the length of one reply, and only your last "
+    "reply is passed on. If it was your report, write it again, shorter; otherwise go on."
 )
 
 
@@ -62,17 +76,30 @@ def _recover(state: Any) -> dict[str, Any] | None:
     if last.invalid_tool_calls:
         return _recover_invalid_tool_calls(last, messages)
     if _is_empty_turn(last):
-        return _recover_empty_turn(messages)
+        return _nudge(messages, _EMPTY_TURN_NUDGE)
+    if _cut_off(last):
+        return _nudge(messages, _CUT_OFF_REPORT_NUDGE if current_task() else _CUT_OFF_NUDGE)
     return None
+
+
+def _cut_off(message: AIMessage) -> bool:
+    """Whether the reply ended at the output limit, by the names providers give it."""
+    metadata = message.response_metadata or {}
+    names = ("normalized_finish_reason", "finish_reason", "done_reason")
+    return any(metadata.get(name) == "length" for name in names)
 
 
 def _recover_invalid_tool_calls(last: AIMessage, messages: list[Any]) -> dict[str, Any] | None:
     if _consecutive_marked(messages, ToolMessage, _RECOVERY_MARK) >= _MAX_CONSECUTIVE_RECOVERIES:
         return None
+    cut_off = _cut_off(last)
     errors = [
         ToolMessage(
             content=(
-                f"Tool call could not be parsed: {call.get('error') or 'invalid arguments'}. "
+                "Not run: the call was cut off at the limit on the length of one reply. Do it "
+                "in smaller steps, such as a long file written in parts."
+                if cut_off
+                else f"Tool call could not be parsed: {call.get('error') or 'invalid arguments'}. "
                 "Re-issue it as a single tool call with one valid JSON object as arguments."
             ),
             tool_call_id=str(call.get("id") or "invalid_tool_call"),
@@ -85,10 +112,10 @@ def _recover_invalid_tool_calls(last: AIMessage, messages: list[Any]) -> dict[st
     return {"messages": errors, "jump_to": "model"}
 
 
-def _recover_empty_turn(messages: list[Any]) -> dict[str, Any] | None:
+def _nudge(messages: list[Any], text: str) -> dict[str, Any] | None:
     if _consecutive_marked(messages, HumanMessage, _EMPTY_TURN_MARK) >= _MAX_CONSECUTIVE_RECOVERIES:
         return None
-    nudge = HumanMessage(content=_EMPTY_TURN_NUDGE, additional_kwargs={_EMPTY_TURN_MARK: True})
+    nudge = HumanMessage(content=text, additional_kwargs={_EMPTY_TURN_MARK: True})
     return {"messages": [nudge], "jump_to": "model"}
 
 

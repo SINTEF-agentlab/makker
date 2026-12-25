@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from makker.agent.builder import build_agent
@@ -36,6 +37,20 @@ def test_recover_feeds_errors_back_and_jumps() -> None:
     assert error.tool_call_id == "call_bad_1"
     assert error.status == "error"
     assert "could not be parsed" in str(error.content)
+
+
+@pytest.mark.parametrize(
+    "ended", [{"normalized_finish_reason": "length"}, {"finish_reason": "length"}]
+)
+def test_a_reply_cut_off_at_the_output_limit_goes_on_in_smaller_steps(ended: dict) -> None:
+    half_a_call = _invalid_message().model_copy(update={"response_metadata": ended})
+    [error] = _recover({"messages": [half_a_call]})["messages"]
+    assert isinstance(error, ToolMessage) and "smaller steps" in str(error.content)
+
+    [nudge] = _recover({"messages": [AIMessage(content="Half a", response_metadata=ended)]})[
+        "messages"
+    ]
+    assert isinstance(nudge, HumanMessage) and "cut off" in str(nudge.content)
 
 
 def test_recover_ignores_valid_calls_and_plain_replies() -> None:
@@ -164,6 +179,8 @@ def test_what_counts_as_ending_without_a_reply() -> None:
     assert ended_without_reply([go, AIMessage(content="  \n")])
     assert ended_without_reply([go, AIMessage(content=[{"type": "reasoning", "reasoning": "x"}])])
     assert ended_without_reply([go, _invalid_message()])  # its recovery ran out
+    beside_text = AIMessage(content="I write the file.", invalid_tool_calls=[_INVALID])
+    assert ended_without_reply([go, beside_text])
     assert not ended_without_reply([go, AIMessage(content="done")])
     assert not ended_without_reply([go, AIMessage(content=[{"type": "text", "text": "done"}])])
     call = {"name": "ls", "args": {}, "id": "c1", "type": "tool_call"}

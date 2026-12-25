@@ -332,8 +332,9 @@ class _TurnReader:
 
     The one place that knows what the graph streams: ``messages`` parts carry the
     model's reply as it is written, ``custom`` parts the tool calls as they run
-    (``ToolEvents``), what subagents do (``SubagentRecorder``) and the end of a reply
-    that broke off (``Replies``), and ``values`` parts the conversation so far and any
+    (``ToolEvents``), what subagents do (``SubagentRecorder``), the end of a reply
+    that broke off (``Replies``) and what the user is told meanwhile
+    (``RateLimitRetryMiddleware``), and ``values`` parts the conversation so far and any
     approval the turn waits for.
     """
 
@@ -358,6 +359,8 @@ class _TurnReader:
                 yield TurnSubagentEvent(str(task_of(data)), unwrapped(data))
             elif isinstance(data, TurnTextEnd) and self._replying:
                 yield from self._reply_ends()
+            elif isinstance(data, TurnNote):
+                yield data
         elif part["type"] == "values":
             self.messages = [m for m in data.get("messages") or () if isinstance(m, BaseMessage)]
             self.interrupts.extend(part.get("interrupts") or ())
@@ -433,16 +436,19 @@ def final_assistant_text(messages: list[Any]) -> str:
 
 
 def ended_without_reply(messages: list[Any]) -> bool:
-    """Whether the turn ended on an assistant reply with no text and no tool call.
+    """Whether the turn ended on an assistant reply that neither answers nor calls a tool.
 
-    A model can end on reasoning alone, or on tool calls that could not be parsed,
-    after the recovery middleware's retries have run out. The user would then see
-    the agent stop with nothing to say why, so every front end notes it.
+    A model can end on reasoning alone, or on tool calls that could not be parsed
+    (whatever it wrote beside them), after the recovery middleware's retries have
+    run out. The user would then see the agent stop with nothing to say why, so
+    every front end notes it.
     """
 
     last = messages[-1] if messages else None
     if not isinstance(last, AIMessage) or last.tool_calls:
         return False
+    if last.invalid_tool_calls:
+        return True
     return not final_assistant_text([last]).strip()
 
 

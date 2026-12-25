@@ -27,7 +27,7 @@ from deepagents import HarnessProfile, create_deep_agent, register_harness_profi
 from deepagents.backends import CompositeBackend
 from deepagents.middleware.filesystem import EXECUTE_TOOL_DESCRIPTION
 from deepagents.middleware.summarization import SummarizationMiddleware
-from langchain.agents.middleware import ModelRetryMiddleware, TodoListMiddleware
+from langchain.agents.middleware import TodoListMiddleware
 
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
@@ -40,6 +40,7 @@ from makker.agent.memory import (
 from makker.agent.offload import ToolResultOffloadMiddleware
 from makker.agent.prompts import assemble_session_prompt
 from makker.agent.queued import QueuedMessages
+from makker.agent.rate_limit import RateLimitRetryMiddleware
 from makker.agent.real_paths import enable_real_paths
 from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.replies import Replies
@@ -224,23 +225,6 @@ def _provider_timeout(provider: str) -> Any:
     from openai import Timeout
 
     return Timeout(connect=15.0, read=_PROVIDER_READ_TIMEOUT_S, write=120.0, pool=60.0)
-
-
-def _rate_limited(exc: BaseException) -> bool:
-    """Whether a model call failed on the provider's rate limit (HTTP 429)."""
-    for error in (exc, exc.__cause__):
-        if error is not None and 429 in (
-            getattr(error, "status_code", None),
-            getattr(error, "code", None),
-        ):
-            return True
-    return False
-
-
-# A rate limit is per minute at most providers, and OpenRouter's client does not
-# retry one at all: the call is retried after 10, 20, 40 and 60 seconds before the
-# turn fails on it. Other errors fail as before.
-_RATE_LIMIT_RETRY = {"max_retries": 4, "initial_delay": 10.0, "backoff_factor": 2.0}
 
 
 def _ollama_settings(model_id: str) -> dict[str, Any]:
@@ -727,7 +711,7 @@ def build_agent(
     def sending() -> list[Any]:
         # Inside the recorder, which sees one call however often it is tried.
         return [
-            ModelRetryMiddleware(retry_on=_rate_limited, on_failure="error", **_RATE_LIMIT_RETRY),
+            RateLimitRetryMiddleware(),
             Replies(),
         ]
 
