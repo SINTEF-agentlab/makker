@@ -55,6 +55,7 @@ def max_live_from_env() -> int | None:
         return None
     return value if value > 0 else None
 
+
 # How long a session opened for a page is kept for it to connect. Without this, tabs
 # that open together past the cap close each other's sessions, over and over.
 CONNECT_WITHIN_S = 10.0

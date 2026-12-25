@@ -834,7 +834,7 @@ class SessionHost:
 
         Returns the note to show and the ``CompactResult`` (``None`` when there
         was nothing to compact). It counts as a turn: the session is ``busy``.
-        Raises ``HostBusy`` beside a turn, or before an approval is answered.
+        Raises ``HostBusy`` beside a turn or a rebuild, or before an approval is answered.
         """
         from makker.agent.summarization import (
             COMPACTION_NOTE,
@@ -844,6 +844,8 @@ class SessionHost:
 
         if self._driving:
             raise HostBusy("wait for the turn to end, then try again")
+        if self._rebuilding:
+            raise HostBusy(CHANGING)
         self._driving += 1
         try:
             # It rewrites the conversation, which would drop the paused call.

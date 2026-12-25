@@ -479,6 +479,8 @@ class _SessionStream:
             if self._under_way():
                 return
             await self._flush_host_context()
+            if self._host.rebuilding:  # it began meanwhile
+                continue
             if self._under_way() or (item := self._queue.next()) is None:
                 return
             if item.run is None:
@@ -569,7 +571,10 @@ class _SessionStream:
         # An optional target size the client measured (the stage on a regenerate,
         # the popup window on a popout): the replay re-fits the figure to it.
         size = _sane_size(message.get("width"), message.get("height"))
-        self._spawn_task(self._replot_turn(record, target, size))
+        try:
+            self._spawn_task(self._replot_turn(record, target, size))
+        except HostBusy as exc:  # a rebuild began while the approvals were read
+            await self._send(protocol.error_to_wire(str(exc)))
 
     async def _replot_turn(self, record: str, target: str, size: list[int] | None) -> None:
         """Run a replay so that it always ends its turn, whatever happens.
@@ -935,10 +940,12 @@ class _SessionStream:
         self._spawn_task(self._run_turn(factory), prompt=prompt)
 
     def _spawn_task(self, coro, *, prompt: str | None = None) -> None:
+        """Run ``coro`` as the session's turn. Raises ``HostBusy`` when the host takes
+        none now, for the caller to answer: the page waits for the turn's end."""
         task = asyncio.create_task(coro)
         if not self._host.claim_turn(task):
             task.cancel()
-            return
+            raise HostBusy(CHANGING)
         self._turn = task
         self._returning = False
         task.add_done_callback(lambda _task: self._queue_task(self._go_on()))

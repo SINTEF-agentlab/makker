@@ -4245,3 +4245,18 @@ async def test_a_message_sent_while_an_approval_is_open_waits_for_it(tmp_path: P
     await _soon(lambda: _sent(ws, "turn_start") == ["and then plot it"])
     ends.put_nowait(None)
     await _soon(lambda: not st.working)
+
+
+async def test_a_rebuild_that_begins_under_a_command_is_answered_too(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+
+    async def rebuild_begins() -> list:
+        st._host._rebuilding = True
+        return []
+
+    st._host.pending_interrupts = rebuild_begins
+    await st.handle({"type": "replot", "record": "artifacts/res.png"})
+    assert not await st._run_command("compact", "")
+    assert [m["type"] for m in ws.sent] == ["error", "notice"]
+    assert all("changing its plugins" in str(m.values()) for m in ws.sent)
+    assert not st._busy()
