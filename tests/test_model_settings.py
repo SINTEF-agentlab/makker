@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from makker import model_settings, ollama_client
 from makker.model_settings import ModelSettings, load_settings, options, save_settings
+from makker.models import bundled_profile as _BUNDLED
 
 PROFILES = {
     "openai:gpt-test": {
@@ -143,6 +146,30 @@ def test_the_build_asks_for_the_chosen_effort(
     save_settings(model_id, ModelSettings(effort=chosen))
     settings = builder._MODEL_SETTINGS[model_id.partition(":")[0]](model_id)
     assert expected.items() <= settings.items()
+
+
+def test_every_model_with_levels_runs_at_the_chosen_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One model of each kind in the providers' own data: what the menu offers is sent."""
+    from importlib import import_module
+
+    from makker import models
+    from makker.agent import builder
+
+    monkeypatch.setattr(models, "bundled_profile", _BUNDLED)
+    kinds: dict[tuple, str] = {}
+    for provider in ("openai", "anthropic", "google_genai", "openrouter"):
+        monkeypatch.setenv(models.PROVIDERS[provider].key_env_var, "test")
+        profiles = import_module(f"langchain_{provider}.data._profiles")._PROFILES
+        for name, profile in profiles.items():
+            levels = tuple(profile.get("reasoning_effort_levels") or ())
+            if levels:
+                kind = (provider, levels, profile.get("temperature"), "reasoning_output" in profile)
+                kinds.setdefault(kind, f"{provider}:{name}")
+    assert {kind[0] for kind in kinds} == {"openai", "anthropic", "google_genai", "openrouter"}
+    for (_, levels, *_), model_id in kinds.items():
+        save_settings(model_id, ModelSettings(effort=levels[-1]))
+        built = builder._recorded_settings(builder._resolve_model_for_agent(model_id))
+        assert f'"{levels[-1]}"' in json.dumps(built), (model_id, built)
 
 
 def test_the_build_asks_for_the_chosen_output_limit(monkeypatch: pytest.MonkeyPatch) -> None:

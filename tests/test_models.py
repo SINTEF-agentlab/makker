@@ -261,6 +261,7 @@ def test_openrouter_discovery_without_key_makes_no_request(openrouter_http, monk
 
 def test_ollama_cloud_detection() -> None:
     assert is_ollama_cloud("ollama:test-model:cloud")
+    assert is_ollama_cloud("ollama:test-model:120b-cloud")
     assert not is_ollama_cloud("ollama:test-model")
     assert not is_ollama_cloud("openai:test-model")
 

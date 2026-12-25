@@ -146,8 +146,8 @@ def is_local(model_id: str) -> bool:
 
 
 def is_ollama_cloud(model_id: str) -> bool:
-    """Ollama-hosted (``:cloud``) models run remotely; no local pull needed."""
-    return provider_of(model_id) == "ollama" and model_id.endswith(":cloud")
+    """Ollama-hosted models (tag ``cloud``, or ``120b-cloud``) run remotely, with no pull."""
+    return provider_of(model_id) == "ollama" and model_id.endswith((":cloud", "-cloud"))
 
 
 def resolve_model(

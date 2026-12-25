@@ -186,7 +186,7 @@ def register_provider_profiles() -> None:
 # requested; older Claude models think only when given a budget, newer ones
 # think adaptively but keep it hidden unless a summary is asked for; Gemini
 # thinks by default but keeps the thoughts hidden.
-_OPENAI_EFFORT = "medium"
+_REASONING_EFFORT = "medium"
 _ANTHROPIC_THINKING_BUDGET_TOKENS = 10_000
 # The keyword each provider takes a chosen output limit under (``model_settings``).
 _OUTPUT_LIMIT_KEY = {
@@ -227,12 +227,27 @@ def _provider_timeout(provider: str) -> Any:
     return Timeout(connect=15.0, read=_PROVIDER_READ_TIMEOUT_S, write=120.0, pool=60.0)
 
 
+def _reasons(profile: dict[str, Any]) -> bool:
+    """Whether a model reasons: its profile says so, or lists levels to do it at."""
+    return bool(profile.get("reasoning_output") or profile.get("reasoning_effort_levels"))
+
+
+def _reasoning(model_id: str) -> dict[str, Any]:
+    """The reasoning asked of an OpenAI or OpenRouter model, at the level it runs at."""
+    level = effort(model_id) or _REASONING_EFFORT
+    # A summary keeps the reasoning visible; with none there is nothing to show.
+    return {"effort": level} if level == "none" else {"effort": level, "summary": "auto"}
+
+
 def _ollama_settings(model_id: str) -> dict[str, Any]:
     from makker import ollama_client
     from makker.models import local_context
 
     name = ollama_client.model_name(model_id)
-    settings: dict[str, Any] = {"base_url": ollama_client.host()}
+    settings: dict[str, Any] = {
+        "base_url": ollama_client.host(),
+        "client_kwargs": ollama_client.client_options(),
+    }
     # A hosted (``:cloud``) model runs at its maximum context unless told
     # otherwise; only a local one needs a size that fits this machine's memory.
     if not is_ollama_cloud(model_id):
@@ -262,11 +277,8 @@ def _openai_settings(model_id: str) -> dict[str, Any] | None:
     # Provider profiles lag new model releases. GPT-6+ reasoning models need
     # the Responses API for function tools, even before their profile ships.
     newer_reasoning = not profile and major is not None and int(major[1]) >= 6
-    if profile.get("reasoning_output") or newer_reasoning:
-        level = effort(model_id) or _OPENAI_EFFORT
-        # A summary keeps the reasoning visible; with none there is nothing to show.
-        reasoning = {"effort": level} if level == "none" else {"effort": level, "summary": "auto"}
-        return {"reasoning": reasoning, "use_responses_api": True}
+    if _reasons(profile) or newer_reasoning:
+        return {"reasoning": _reasoning(model_id), "use_responses_api": True}
     return None
 
 
@@ -284,7 +296,7 @@ def _azure_openai_settings(model_id: str) -> dict[str, Any] | None:
 
 def _anthropic_settings(model_id: str) -> dict[str, Any] | None:
     profile = model_profile(model_id)
-    if not profile.get("reasoning_output"):
+    if not _reasons(profile):
         return None
     # The models that dropped the sampling settings (Opus 4.7 on, Sonnet 5 on,
     # Haiku 5.5, Fable) also dropped the fixed thinking budget and refuse it.
@@ -293,7 +305,7 @@ def _anthropic_settings(model_id: str) -> dict[str, Any] | None:
     # all; its effort levels miss Haiku 5.5.
     # A chosen output limit replaces the cap in ``_resolve_model_for_agent``.
     limit = load_settings(model_id).output or DEFAULT_OUTPUT["anthropic"]
-    if profile.get("temperature") is False:
+    if not profile.get("temperature"):
         # Thinking is only valid after the exact prompt, tools and messages it
         # came from. A resume, a plugin or Julia starting changes those in a chat
         # that goes on, which the API refuses unless asked to leave out the
@@ -306,12 +318,12 @@ def _anthropic_settings(model_id: str) -> dict[str, Any] | None:
             },
             "betas": ["thinking-binding-controls-2026-08-01"],
         }
-        if chosen := chosen_effort(model_id):
-            settings["output_config"] = {"effort": chosen}
     else:
         # The budget must stay under the output limit it spends from.
         budget = min(_ANTHROPIC_THINKING_BUDGET_TOKENS, limit // 2)
         settings = {"thinking": {"type": "enabled", "budget_tokens": budget}}
+    if chosen := chosen_effort(model_id):
+        settings["output_config"] = {"effort": chosen}
     return {**settings, "max_tokens": DEFAULT_OUTPUT["anthropic"]}
 
 
@@ -321,7 +333,7 @@ def _google_settings(model_id: str) -> dict[str, Any] | None:
     # newer than the package's data, and those all think; the data marks the
     # legacy non-thinking models explicitly.
     profile = model_profile(model_id)
-    if profile.get("reasoning_output") or not profile:
+    if _reasons(profile) or not profile:
         settings: dict[str, Any] = {"include_thoughts": True}
         if chosen := chosen_effort(model_id):
             settings["reasoning_effort"] = chosen  # Gemini's thinking_level
@@ -335,8 +347,8 @@ def _openrouter_settings(model_id: str) -> dict[str, Any] | None:
     # We construct the model before create_deep_agent sees it, so preserve
     # the framework's provider defaults (attribution and upstream routing).
     settings = apply_provider_profile(model_id)
-    if model_profile(model_id).get("reasoning_output"):
-        settings["reasoning"] = {"effort": "medium", "summary": "auto"}
+    if _reasons(model_profile(model_id)):
+        settings["reasoning"] = _reasoning(model_id)
     return settings
 
 

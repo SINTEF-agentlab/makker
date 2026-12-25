@@ -132,7 +132,8 @@ provider:
   temperature support; true reasoning models do not).
 - Anthropic: adaptive thinking at the model's default effort or the chosen
   one, and a 10k-token budget on the older models that take one (output
-  capped at 24k so thinking leaves room for the answer). The thinking text
+  capped at 24k so thinking leaves room for the answer), at the chosen effort
+  where they have levels. The thinking text
   streams into the same card. When a chat's prompt or tools change (it is
   resumed, a plugin is added), Claude goes on without its thinking from
   before the change, since newer models refuse it.
@@ -142,8 +143,8 @@ provider:
   newer than the bundled data thinks; the legacy non-thinking ones are
   marked explicitly in the data.
 - OpenRouter: models whose bundled profile supports reasoning receive
-  `reasoning={"effort": "medium", "summary": "auto"}` through the dedicated
-  integration, which preserves reasoning across tool calls.
+  `reasoning={"effort": "medium", "summary": "auto"}`, or the effort chosen in
+  the [settings](#settings), through the dedicated integration, which preserves reasoning across tool calls.
 - Ollama: think mode is requested explicitly for models the daemon
   reports as thinking-capable. Left at the daemon default, the thinking
   segment is dropped on the client side, and a turn the model spends
