@@ -856,6 +856,44 @@ async def test_manager_aclose_isolates_a_failing_teardown(tmp_path: Path) -> Non
     assert manager.list_ids() == []  # and both removed from the registry
 
 
+async def test_a_session_still_closing_is_waited_for(tmp_path: Path) -> None:
+    # Its REPLs and database are open until the close ends: a session started from
+    # the same files before that, or a record deleted under it, would clash with it.
+    manager = _manager(echo_agent, tmp_path)
+    host = await manager.create()
+    release = asyncio.Event()
+    really_close = host.aclose
+
+    async def slow_close() -> None:
+        await release.wait()
+        await really_close()
+
+    host.aclose = slow_close  # type: ignore[method-assign]
+    closing = asyncio.ensure_future(manager.close(host.session_id))
+    await asyncio.sleep(0)
+    others = {
+        asyncio.ensure_future(manager.resume(host.session_id)),
+        asyncio.ensure_future(manager.stop(host.session_id)),
+    }
+    done, _ = await asyncio.wait(others, timeout=0.05)
+    assert manager.list_ids() == [] and not done
+
+    release.set()
+    await asyncio.wait({closing, *others})
+    assert manager.list_ids() == [host.session_id]
+
+    # The server going down waits for one that was already closing.
+    release.clear()
+    again = manager.get(host.session_id)
+    again.aclose = slow_close  # type: ignore[union-attr, method-assign]
+    closing = asyncio.ensure_future(manager.close(host.session_id))
+    await asyncio.sleep(0)
+    down = asyncio.ensure_future(manager.aclose())
+    assert not (await asyncio.wait({down}, timeout=0.05))[0]
+    release.set()
+    await asyncio.wait({closing, down})
+
+
 def test_reattach_leaves_the_live_host_as_is(tmp_path: Path) -> None:
     # Reattaching to a live idle session must NOT reconfigure it from the resume
     # request. The live host is authoritative: an in-session model/approval change
