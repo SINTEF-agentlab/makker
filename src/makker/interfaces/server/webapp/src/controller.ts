@@ -882,10 +882,7 @@ export class Controller {
       this.s.addSysNote("Finish the current turn before regenerating a plot.", "warn");
       return false;
     }
-    if (!this.transport.isOpen()) {
-      this.s.addSysNote("Not connected; reload the page and try again.", "warn");
-      return false;
-    }
+    if (!this.connected()) return false;
     this.sendCanvasHint();
     this.transport.send({ type: "replot", record: view.record });
     this.s.beginWorking(); // the refreshed viz + turn_end (or an error) clears it
@@ -957,6 +954,7 @@ export class Controller {
         this.s.addSysNote("This request can't take a reply. Choose an option above.");
         return false;
       }
+      if (!this.connected()) return false;
       this.s.addUser(trimmed);
       this.s.pinBottom();
       this.sendDecision(decision, trimmed);
@@ -1054,7 +1052,7 @@ export class Controller {
   }
 
   sendDecision(decision: string, message?: string): void {
-    if (!this.s.pending) return;
+    if (!this.s.pending || !this.connected()) return;
     this.transport.send({ type: "decision", decision, ...(message ? { message } : {}) });
     if (decision === "reject") this.s.markRejected(this.s.pending.actions);
     this.s.clearInterrupt();
@@ -1418,6 +1416,15 @@ export class Controller {
     this.sendCommand("set_approval", mode, `/approval-mode ${mode}`, () => {
       if (note) this.s.addSysNote(`Approval policy set to ${mode}.`);
     });
+  }
+
+  /** Whether the session can be told something now. If not, the thread says so,
+   *  and the page goes back to the session. */
+  private connected(): boolean {
+    if (this.transport.isOpen()) return true;
+    this.s.addSysNote("Not connected to the session. Try again in a moment.", "warn");
+    if (!this.transport.hasSocket()) void this.reconnect();
+    return false;
   }
 
   /** Send a command, shown as `text` while it waits for a connection; `then` once it

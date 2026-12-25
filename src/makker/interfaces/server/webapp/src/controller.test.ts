@@ -637,6 +637,22 @@ describe("session lifecycle", () => {
     expect(FakeSocket.all).toHaveLength(2); // one socket, however many events asked
   });
 
+  it("says that it is not connected rather than drop a decision", async () => {
+    const { store, controller, socket } = await connected();
+    vi.spyOn(api, "resumeSession").mockReturnValue(new Promise(() => {}));
+    const card = { type: "interrupt", actions: [{ name: "execute" }], allowlist: [] };
+    socket.receive({ ...card, interrupt_id: "a", allowed_decisions: ["approve", "reject"] });
+    socket.drop();
+    controller.sendDecision("approve");
+    expect(controller.send("no, use the other file")).toBe(false); // the draft stays
+    const said = store.getState().items.filter((it) => it.kind === "sys-note");
+    expect(said.map(({ text }) => text)).toEqual(
+      Array(2).fill("Not connected to the session. Try again in a moment."),
+    );
+    expect(store.getState().pending).not.toBeNull();
+    expect(store.getState().busy).toBe(false);
+  });
+
   it("asks for the key a reopened chat's model lacks, and goes on once it is saved", async () => {
     const { store, controller, socket } = await connected();
     const resume = vi.spyOn(api, "resumeSession").mockRejectedValueOnce(missingKey);

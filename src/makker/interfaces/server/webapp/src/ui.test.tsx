@@ -28,7 +28,7 @@ describe("message box", () => {
     fireEvent.keyDown(box, { key: "Enter", keyCode: 229 }); // Safari, as the word ends
     expect(send).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(send).toHaveBeenCalledWith("こんにちは");
+    expect(send).toHaveBeenCalledWith("こんにちは", [], false);
   });
 });
 
@@ -801,7 +801,9 @@ describe("approval", () => {
   });
 
   it("renders the request and clears it on approve", () => {
-    const { store } = renderWithStore(<Thread />);
+    const { store, controller } = renderWithStore(<Thread />);
+    vi.spyOn(controller.transport, "isOpen").mockReturnValue(true);
+    vi.spyOn(controller.transport, "send").mockReturnValue(true);
     drive(store, {
       type: "interrupt",
       interrupt_id: "x",
