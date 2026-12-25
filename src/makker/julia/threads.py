@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import os
 
+from makker.julia import machine
+
 # Operator/user override (the ``--threads`` CLI flag takes precedence over it).
-# A positive integer pins the count; ``auto`` uses every logical core. Unset
-# falls back to the user config's ``julia_threads``, then to the conservative
+# A positive integer pins the count; ``auto`` uses every logical core Makker may use.
+# Unset falls back to the user config's ``julia_threads``, then to the conservative
 # default (physical cores minus one). Julia always
 # also gets one interactive thread on top (the kernel's eval/interrupt thread);
 # see kernel._thread_flag.
@@ -75,7 +77,7 @@ def _parse_threads(value: str | None) -> int | None:
     if not v:
         return None
     if v == "auto":
-        return os.cpu_count() or 1
+        return machine.cpus()
     try:
         return max(1, int(v))
     except ValueError:
@@ -89,7 +91,7 @@ def default_threads() -> int:
 
 
 def _physical_cores() -> int:
-    """Best-effort physical core count.
+    """Best-effort physical core count, of those Makker may use.
 
     ``psutil`` reports it directly across platforms; without it we can only see
     logical CPUs, so we assume 2-way SMT and halve — a safe under-estimate that
@@ -101,11 +103,10 @@ def _physical_cores() -> int:
 
         physical = psutil.cpu_count(logical=False)
         if physical:
-            return int(physical)
+            return min(int(physical), machine.cpus())
     except Exception:
         pass
-    logical = os.cpu_count() or 1
-    return max(1, logical // 2)
+    return max(1, machine.cpus() // 2)
 
 
 # What a subagent's Julia gets of the machine. The session's own takes nearly all
@@ -116,10 +117,8 @@ _SUBAGENT_MEMORY = 4 * 1024**3
 
 def subagents_at_once() -> int:
     """How many subagents may have Julia running at once, beside the session's own."""
-    from makker.julia.precompile import _total_memory_bytes
-
     fits = _physical_cores() // SUBAGENT_THREADS
-    if memory := _total_memory_bytes():
+    if memory := machine.memory():
         fits = min(fits, memory // _SUBAGENT_MEMORY - 1)
     return max(1, fits)
 

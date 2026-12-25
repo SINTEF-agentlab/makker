@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from makker.jobs import runner
+from makker.julia import machine
 from makker.kernel.text import render_terminal_output
 from makker.procgroup import spawn_kwargs
 
@@ -311,7 +312,7 @@ class Jobs:
         self._env = env or {}
         self._julia_project = julia_project
         # How many cores the process jobs of this session may use together.
-        self.cores = cores or os.cpu_count() or 1
+        self.cores = cores or machine.cpus()
         # How long a REPL call holds its caller before it becomes a job.
         self.eval_wait = eval_wait
         self._procs: dict[str, subprocess.Popen] = {}  # job id -> its runner

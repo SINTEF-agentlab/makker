@@ -35,13 +35,18 @@ def test_default_is_physical_cores_minus_one():
         assert resolve_compute_threads() == 5
 
 
+def test_default_counts_the_cores_makker_may_use():
+    with _with_env(None), mock.patch("makker.julia.machine.cpus", return_value=1):
+        assert resolve_compute_threads() == resolve_hypre_threads() == 1
+
+
 def test_default_clamped_to_one_on_single_core():
     with _with_env(None), _physical(1):
         assert resolve_compute_threads() == 1
 
 
 def test_auto_env_is_logical_cpu_count():
-    with _with_env("auto"), mock.patch("os.cpu_count", return_value=6):
+    with _with_env("auto"), mock.patch("makker.julia.machine.cpus", return_value=6):
         assert resolve_compute_threads() == 6
 
 
@@ -66,7 +71,7 @@ def test_cli_value_takes_precedence_over_env():
 
 
 def test_cli_auto_overrides_env():
-    with _with_env("2"), mock.patch("os.cpu_count", return_value=16):
+    with _with_env("2"), mock.patch("makker.julia.machine.cpus", return_value=16):
         assert resolve_compute_threads("auto") == 16
 
 
@@ -142,6 +147,6 @@ def test_hypre_env_override():
 )
 def test_as_many_subagents_run_julia_as_the_machine_has_room_for(cores, gigabytes, julias):
     memory = None if gigabytes is None else gigabytes * 1024**3
-    known = mock.patch("makker.julia.precompile._total_memory_bytes", return_value=memory)
+    known = mock.patch("makker.julia.machine.memory", return_value=memory)
     with _physical(cores), known:
         assert subagents_at_once() == julias

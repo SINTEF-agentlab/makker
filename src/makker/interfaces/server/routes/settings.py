@@ -8,7 +8,6 @@ used, so it counts from the next session with no restart.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -24,6 +23,7 @@ from makker.interfaces.server.deps import (
     request_folder,
 )
 from makker.interfaces.server.manager import DEFAULT_MAX_LIVE, MAX_LIVE_ENV_VAR, max_live_from_env
+from makker.julia import machine
 from makker.user_config import UserConfig, load_user_config, set_program, update_user_config
 from makker.workspace import (
     WorkspaceConfig,
@@ -80,7 +80,7 @@ def _user(config: UserConfig, defaults: ServerDefaults) -> dict[str, Any]:
         ),
         "compact_at": _setting(config.compact_at, DEFAULT_COMPACT_PERCENT),
         "julia_threads": _setting(config.julia_threads, default_threads(), threads, threads_by),
-        "job_cores": _setting(config.job_cores, os.cpu_count() or 1),
+        "job_cores": _setting(config.job_cores, machine.cpus()),
         "max_live_sessions": _setting(
             config.max_live_sessions, DEFAULT_MAX_LIVE, max_live_from_env(), MAX_LIVE_ENV_VAR
         ),
@@ -151,7 +151,7 @@ def _listing(workspace: str | None, defaults: ServerDefaults) -> dict[str, Any]:
     project = WorkspaceConfig() if folder is None else load_workspace_config(folder)
     return {
         "file": str(user_config_path()),
-        "cores": os.cpu_count() or 1,
+        "cores": machine.cpus(),
         "user": _user(user, defaults),
         "programs": _programs(folder or workspace_root(), user, project),
         "project": None if folder is None else _project(folder, user, project, defaults),
