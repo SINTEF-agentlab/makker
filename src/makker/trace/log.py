@@ -74,7 +74,7 @@ class TraceLog:
         self = cls.__new__(cls)
         self.path = path
         self._readonly = True
-        self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        self._conn = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True)
         return self
 
     def append(self, kind: str, payload: dict[str, Any], *, at: datetime | None = None) -> Event:
