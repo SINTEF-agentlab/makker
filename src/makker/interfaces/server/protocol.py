@@ -11,8 +11,9 @@ end-of-turn events (interrupts, usage, final text) are built from the
 ``TurnRunResult`` after the turn drains. ``artifact``/``viz``/``ui`` are emitted
 out of band by the server and plugin tools.
 
-Import-light on purpose (no FastAPI): the schema can be used and tested without
-loading the web server stack.
+Import-light on purpose (no FastAPI, and the agent stack only once there is a turn):
+the schema can be used and tested without loading the web server stack, and the
+server answers before a session's code is loaded.
 """
 
 from __future__ import annotations
@@ -26,17 +27,6 @@ from pathlib import Path
 from typing import Any
 
 from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
-from makker.agent.turns import (
-    TurnCompaction,
-    TurnNote,
-    TurnReasoningDelta,
-    TurnSubagentEvent,
-    TurnTextDelta,
-    TurnTextEnd,
-    TurnToolEvent,
-    TurnUserMessage,
-    final_assistant_text,
-)
 from makker.message_queue import Queued
 from makker.tool_labels import tool_label
 from makker.trace import Event, schema
@@ -124,6 +114,16 @@ def to_wire(event: Any) -> dict[str, Any] | None:
     notes and the user's messages that joined the turn. Anything else (and an empty
     text/reasoning delta) returns ``None`` so the caller can skip it.
     """
+    from makker.agent.turns import (
+        TurnCompaction,
+        TurnNote,
+        TurnReasoningDelta,
+        TurnSubagentEvent,
+        TurnTextDelta,
+        TurnTextEnd,
+        TurnToolEvent,
+        TurnUserMessage,
+    )
 
     if isinstance(event, TurnTextDelta):
         return {"type": "text", "text": event.text} if event.text else None
@@ -276,6 +276,7 @@ def turn_end_to_wire(messages: list[Any]) -> dict[str, Any]:
     ``final_assistant_text`` picks the last *assistant* message, not just the
     last message, so a trailing ToolMessage never surfaces as prose.
     """
+    from makker.agent.turns import final_assistant_text
 
     return {"type": "turn_end", "text": final_assistant_text(messages)}
 

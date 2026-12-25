@@ -12,8 +12,6 @@ from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from typing import Any
 
-from langgraph.config import get_config
-
 from makker.trace.log import Event, TraceLog
 from makker.trace.schema import MESSAGE_USER, SUBAGENT, TASK_TOOL, TOOL_CALL, TOOL_RESULT
 
@@ -28,6 +26,8 @@ subagent_listener: ContextVar[Callable[[Any], None] | None] = ContextVar(
 def current_task() -> str | None:
     """The id of the ``task`` call the subagent now running works for, or None in
     the agent itself. deepagents puts it in the subagent's run config."""
+    from langgraph.config import get_config  # not for a reader of traces to load
+
     try:
         metadata = get_config().get("metadata") or {}
     except RuntimeError:  # not in a graph

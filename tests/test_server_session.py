@@ -553,8 +553,8 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
     # The folder-fixed launch knobs (--threads/--add-dir/--ephemeral-memory/
     # --julia-project) ride in the default host factory's closure and are handed
     # to SessionHost.start for every session, so the server honours them.
-    from makker.interfaces.server import manager as manager_mod
     from makker.interfaces.server.manager import SessionLaunchDefaults, make_host_factory
+    from makker.session_host import SessionHost
 
     captured: dict[str, Any] = {}
 
@@ -562,7 +562,7 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         captured.update(kwargs)
         return SimpleNamespace(session=SimpleNamespace())
 
-    monkeypatch.setattr(manager_mod.SessionHost, "start", staticmethod(fake_start))
+    monkeypatch.setattr(SessionHost, "start", staticmethod(fake_start))
 
     factory = make_host_factory(
         SessionLaunchDefaults(

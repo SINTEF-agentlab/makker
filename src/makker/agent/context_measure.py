@@ -17,10 +17,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from makker.context_panel import PARTS
 from makker.tool_labels import tool_label
-
-# The parts of a request, in the order the context view lists them.
-PARTS = ("system", "tools", "skills", "memory", "summary", "user", "assistant", "tool_results")
 
 # How many of the largest tool results the view names, and how much of what
 # each was asked about.

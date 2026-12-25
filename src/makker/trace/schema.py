@@ -35,6 +35,9 @@ TASK_TOOL = "task"
 HITL_REQUEST = "hitl_request"
 HITL_RESPONSE = "hitl_response"
 CONTEXT_COMPACTION = "context_compaction"
+# The note every front end shows when the conversation was compacted, by /compact
+# or automatically. The trace and transcripts keep the details.
+COMPACTION_NOTE = "Context compacted."
 # Older tool results moved out of the conversation into files to free context.
 CONTEXT_OFFLOAD = "context_offload"
 # A turn ended on a model reply with no text and no tool call; every reader shows

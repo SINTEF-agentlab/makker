@@ -247,7 +247,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   commands in `command_handlers.py` and `/model` in `model_switch.py`), and the `server`
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
-  the UI mount; `routes/` holds the REST routers by group (sessions, models, settings,
+  the UI mount, and serves the page while a thread imports what sessions are built
+  from (`agent/stack.py`): no route the page needs before a session may import
+  LangChain; `routes/` holds the REST routers by group (sessions, models, settings,
   update, artifacts, skills, plugins, projects, mcp, jobs); `stream.py` is the per-session turn WebSocket; `live.py`
   the live-plot proxy and popout routes; `replay.py` reads a recorded session
   back for the browser; `archive.py` streams a project or a session as one zip; `deps.py` holds the shared state routes read from

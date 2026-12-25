@@ -25,12 +25,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from makker.session_host import SessionHost
+from makker.agent.stack import import_agent_stack
 
 if TYPE_CHECKING:
     from makker.plugins.base import Plugin
+    from makker.session_host import SessionHost
 
-HostFactory = Callable[..., Awaitable[SessionHost]]
+HostFactory = Callable[..., Awaitable["SessionHost"]]
 
 # How many live sessions (and so Julia kernels) to keep at once. A single user
 # works in one session at a time; a few extra cover quickly flipping between
@@ -131,7 +132,9 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
         session_id: str | None,
         plugins: Sequence[Plugin],
     ) -> SessionHost:
+        await asyncio.to_thread(import_agent_stack, model)
         from makker.paths import workspace_root
+        from makker.session_host import SessionHost
 
         # A Julia project and added folders named at the launch are for the
         # folder the server was started in, not for another project.

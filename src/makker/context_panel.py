@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from makker.agent.context_measure import PARTS
 from makker.trace import TraceLog
 from makker.trace.schema import CONTEXT_COMPACTION, CONTEXT_OFFLOAD, MODEL, MODEL_USAGE
 
@@ -30,6 +29,7 @@ _HIGH_SHARE = 0.9
 # Shown instead of the split while the figure is an estimate.
 ESTIMATE_NOTE = "The breakdown updates after the next model call."
 
+# The parts of a request, in the order the view lists them.
 PART_LABELS = {
     "system": "System prompt",
     "tools": "Tool definitions",
@@ -40,6 +40,7 @@ PART_LABELS = {
     "assistant": "Agent messages",
     "tool_results": "Tool results",
 }
+PARTS = tuple(PART_LABELS)
 
 
 def format_tokens(count: int) -> str:

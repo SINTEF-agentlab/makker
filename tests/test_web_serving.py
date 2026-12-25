@@ -207,3 +207,17 @@ def test_popout_wrapper_stages_the_live_route() -> None:
             client.get("/popout/sid-1", params={"route": "res", "w": 9, "h": 600}).status_code
             == 404
         )
+
+
+def test_the_server_loads_the_agent_stack_behind_its_page(monkeypatch):
+    import queue
+
+    from makker.agent import stack
+
+    loaded: queue.Queue[str | None] = queue.Queue()
+    monkeypatch.setattr(stack, "import_agent_stack", loaded.put)
+    with TestClient(create_app(default_model="openai:gpt-6.2-sol")):
+        assert loaded.get(timeout=10) == "openai:gpt-6.2-sol"
+    # A host that brings its own sessions loads what they need itself.
+    with TestClient(create_app(SessionManager())):
+        assert loaded.empty()

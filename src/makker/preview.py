@@ -101,6 +101,21 @@ def task_title(description: str) -> str:
     return ""
 
 
+# One ``read_file`` gutter row: a right-justified line marker, optionally with a
+# ``.<n>`` suffix marking the continuation of an over-long line, then the
+# separator. Two spaces is the separator the framework emits today; the tab is
+# the older ``cat -n`` form, which stored transcripts still carry. The separator
+# belongs to the framework and has changed before, so this pattern lives in one
+# place and every surface that shows ``read_file`` output strips through it.
+READ_FILE_GUTTER = re.compile(r"^ *\d+(?:\.\d+)?(?:\t|  )")
+
+
+def strip_read_file_gutter(text: str) -> str:
+    """Drop the line-number gutter from each ``read_file`` row that carries one."""
+
+    return "\n".join(READ_FILE_GUTTER.sub("", line, count=1) for line in text.splitlines())
+
+
 # Under this, a duration is not worth showing: a number that flashes up is noise.
 WORTH_TIMING = 2.0
 

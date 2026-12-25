@@ -7,9 +7,9 @@ import json
 import re
 from typing import Any
 
-from makker.agent.tool_output import strip_read_file_gutter
 from makker.preview import (
     fenced_block,
+    strip_read_file_gutter,
     truncate_preview,
 )
 

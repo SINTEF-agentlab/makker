@@ -59,6 +59,7 @@ from makker.plugins.base import (
     select_for_surface,
 )
 from makker.plugins.folder import AgentCanAdd, PluginError
+from makker.session import CHANGING, HostBusy
 from makker.session_julia import (
     SessionJulia,
     in_environment,
@@ -97,10 +98,6 @@ def _drop_staged(staging: asyncio.Future[Path | None]) -> None:
     if not staging.cancelled() and staging.exception() is None and staging.result():
         shutil.rmtree(staging.result(), ignore_errors=True)
 
-
-# What is refused while the agent is rebuilt around a change of its plugins or
-# of the MCP servers.
-CHANGING = "the session is changing its plugins or tools: try again when that is done"
 
 # How often a change of plugins made while a turn ran looks for the turn's end.
 _IDLE_POLL_S = 0.5
@@ -837,7 +834,6 @@ class SessionHost:
         Raises ``HostBusy`` beside a turn or a rebuild, or before an approval is answered.
         """
         from makker.agent.summarization import (
-            COMPACTION_NOTE,
             MANUAL_KEEP_MESSAGES,
             compact_thread,
         )
@@ -865,7 +861,7 @@ class SessionHost:
                 f"Nothing to compact yet: the newest {MANUAL_KEEP_MESSAGES} messages are kept.",
                 None,
             )
-        return COMPACTION_NOTE, result
+        return schema.COMPACTION_NOTE, result
 
     def add_dir(self, path: str) -> str:
         """Give the agent read/write access to another folder; return a result note."""
@@ -1450,10 +1446,6 @@ async def _told(on_message: Callable[[Any], Any], event: Any) -> None:
     outcome = on_message(event)
     if inspect.isawaitable(outcome):
         await outcome
-
-
-class HostBusy(RuntimeError):
-    """The session cannot take this change now; the message says what to wait for."""
 
 
 def _repl_env(workspace: Path, compute_threads: int) -> dict[str, str]:

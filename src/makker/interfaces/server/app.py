@@ -11,10 +11,11 @@ wrap fakes; the default manager stands up real sessions.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import threading
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 
@@ -100,6 +101,13 @@ def _register_web_mime_types() -> None:
     mimetypes.add_type("font/woff2", ".woff2")
 
 
+def _load_agent_stack(defaults: ServerDefaults) -> None:
+    from makker.agent.stack import import_agent_stack
+
+    with contextlib.suppress(Exception):  # the session that needs it says what is wrong
+        import_agent_stack(defaults.new_session_model())
+
+
 def create_app(
     manager: SessionManager | None = None,
     *,
@@ -124,6 +132,13 @@ def create_app(
     # factory; an injected manager (tests) brings its own. The model is a default
     # a request can still override, so it is applied at the create/resume endpoint.
     base = normalize_base_path(base_path)
+    defaults = ServerDefaults(
+        model=default_model,
+        approval_mode=default_approval_mode,
+        threads=threads,
+        sysimage=sysimage,
+    )
+    own_manager = manager is None
     if manager is None:
         from makker.interfaces.server.manager import (
             SessionLaunchDefaults,
@@ -145,8 +160,11 @@ def create_app(
             )
         )
 
-    @asynccontextmanager
+    @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if own_manager:
+            # The page is served at once; what a session is built from loads behind it.
+            threading.Thread(target=_load_agent_stack, args=(defaults,), daemon=True).start()
         yield
         # The server is leaving: a build that is still going leaves with it.
         from makker.julia.run import stop_running
@@ -167,12 +185,7 @@ def create_app(
         # Embedded or under test: report updates, but never run one.
         updater = Updater(workspace_root(), local=False)
     app.state.updater = updater
-    app.state.defaults = ServerDefaults(
-        model=default_model,
-        approval_mode=default_approval_mode,
-        threads=threads,
-        sysimage=sysimage,
-    )
+    app.state.defaults = defaults
     # Only those with the token, and only from this server's own pages, may drive
     # it; see interfaces/server/access.py. ``local_only`` (a server for this
     # computer only) also checks Host. Without a token (tests, an embedding host

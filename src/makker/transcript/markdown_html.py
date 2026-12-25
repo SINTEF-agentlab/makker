@@ -7,7 +7,7 @@ from functools import lru_cache
 
 from markdown_it import MarkdownIt
 
-from makker.agent.tool_output import READ_FILE_GUTTER, strip_read_file_gutter
+from makker.preview import READ_FILE_GUTTER, strip_read_file_gutter
 from makker.transcript.math import math_plugin
 
 _MD_MARKERS = re.compile(

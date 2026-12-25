@@ -63,7 +63,7 @@ from makker.plugins.base import (
     select_for_surface,
 )
 from makker.session import Session
-from makker.trace import SubagentRecorder, TraceRecorder
+from makker.trace.recorder import SubagentRecorder, TraceRecorder
 from makker.trace.schema import MODEL, model_payload
 
 __all__ = [

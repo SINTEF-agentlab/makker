@@ -14,7 +14,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from makker.agent.summarization import COMPACTION_NOTE
 from makker.interfaces.server import protocol
 from makker.interfaces.server.urls import public_url
 from makker.session import last_write
@@ -158,7 +157,7 @@ def replay_events(
                 wires if task is None else (protocol.subagent_to_wire(task, w) for w in wires)
             )
         elif ev.kind == schema.CONTEXT_COMPACTION:
-            items.append(protocol.compaction_to_wire(COMPACTION_NOTE, ev.payload))
+            items.append(protocol.compaction_to_wire(schema.COMPACTION_NOTE, ev.payload))
         elif ev.kind == schema.TURN_NO_REPLY:
             items.append(protocol.note_to_wire(schema.NO_REPLY_NOTE))
         elif ev.kind == schema.MCP_SERVERS:

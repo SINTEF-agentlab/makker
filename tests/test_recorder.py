@@ -6,7 +6,8 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphInterrupt
 
-from makker.trace import TraceLog, TraceRecorder
+from makker.trace import TraceLog
+from makker.trace.recorder import TraceRecorder
 
 
 def _request(tool_call_id: str = "call-1", name: str = "echo") -> object:

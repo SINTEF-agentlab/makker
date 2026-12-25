@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from makker.agent.tool_output import READ_FILE_GUTTER
+from makker.preview import READ_FILE_GUTTER
 from makker.transcript.markdown_html import (
     looks_like_markdown,
     render_markdown_html,

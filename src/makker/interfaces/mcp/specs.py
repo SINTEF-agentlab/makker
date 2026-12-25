@@ -83,7 +83,7 @@ def tool_specs(workspace: Path) -> tuple[dict[str, Any], ...]:
 
     Built once, on the server's own thread: it imports the tools (and LangChain),
     which must not happen while the session's start imports the rest of the stack
-    in another thread (see ``runtime._import_agent_stack``). The tools only bind
+    in another thread (see ``agent.stack.import_agent_stack``). The tools only bind
     their session, so a stand-in with nothing behind it is enough to read them.
     """
     from types import SimpleNamespace

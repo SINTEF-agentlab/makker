@@ -5,6 +5,5 @@ Event kind names and shared payload constructors live in
 """
 
 from makker.trace.log import Event, TraceLog
-from makker.trace.recorder import SubagentRecorder, TraceRecorder
 
-__all__ = ["Event", "SubagentRecorder", "TraceLog", "TraceRecorder"]
+__all__ = ["Event", "TraceLog"]

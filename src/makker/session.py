@@ -28,11 +28,19 @@ from makker.trace.schema import (
     SESSION_TITLE,
 )
 
+# What is refused while the agent is rebuilt around a change of its plugins or
+# of the MCP servers.
+CHANGING = "the session is changing its plugins or tools: try again when that is done"
+
 TITLE_FILENAME = "title"
 HOST_CONTEXT_FILENAME = "host_context.json"
 APPROVAL_FILENAME = "approval-mode"
 _SLUG_MAX_CHARS = 32
 _TITLE_MAX_CHARS = 80
+
+
+class HostBusy(RuntimeError):
+    """The session cannot take this change now; the message says what to wait for."""
 
 
 def default_session_id(now: datetime | None = None) -> str:
