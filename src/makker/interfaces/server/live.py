@@ -41,10 +41,10 @@ _ROUTE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:--pop\d+)?")
 def _fit_target(stage: list[int], authored: Any) -> list[int]:
     """The size a re-fit resizes a live figure to, for a ``stage``-sized panel.
 
-    The Python twin of the serve-time fit in ``jl._fig_size_block``, whose one
-    rule is stated in full there: aspect clamped near the authored shape
-    (letterbox rather than distort), fitted inside the panel at full text size,
-    then grown so neither dimension falls below the squash floor. The two
+    The Python twin of the serve-time fit, ``fit_target`` in the Makker package's
+    ``web_plots.jl``, whose one rule is stated in full there: aspect clamped near
+    the authored shape (letterbox rather than distort), fitted inside the panel at
+    full text size, then grown so neither dimension falls below the squash floor. The two
     fractions are read from that module so the twins cannot drift apart.
     Anchoring to the authored size, not the current one, makes refitting
     idempotent. Without a recorded authored size the stage itself is target.

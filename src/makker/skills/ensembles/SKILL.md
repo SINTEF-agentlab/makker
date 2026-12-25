@@ -26,7 +26,8 @@ run_ensemble(run_case, cases; nworkers=4, setup=:(using MySim))
 
 - `run_case` — a function applied to each case; it runs **on a worker process**.
 - `cases` — the inputs to sweep (a vector). Results come back in this order.
-- `nworkers` — how many worker processes to spawn (capped at `length(cases)`).
+- `nworkers` — how many worker processes to spawn: one per core unless given, never
+  more than there are cases.
 - `setup` — an expression run on every worker first, to load whatever `run_case`
   needs. Required whenever `run_case` uses a package.
 

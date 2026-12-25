@@ -173,8 +173,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/skills/`: the skills every session has, whatever its plugins.
 - `src/makker/julia/`: the `JuliaSession` Protocol (`session.py`), the
   Julia toolchain checks (`requirements.py`), the `Pkg` steps behind an
-  environment (`env_setup.py`), the warm-up package (`warmup.py`), and
-  `run.py`, through which every one-shot `julia` runs (version probe, `Pkg`
+  environment (`env_setup.py`), the warm-up package (`warmup.py`),
+  the cores and memory Makker may use (`machine.py`), and `run.py`, through which every one-shot `julia` runs (version probe, `Pkg`
   steps, image build). `fetch.py` is Makker's own Julia, which `makker setup`
   downloads for a machine without one (the version and its checksums are
   listed there) and which then comes first on the process's PATH.
