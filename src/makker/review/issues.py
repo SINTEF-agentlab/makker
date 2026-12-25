@@ -17,6 +17,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from makker.paths import write_json, write_text
 from makker.review.findings import Finding, ReviewReport, now_iso, review_dir
 
 _SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2}
@@ -88,7 +89,23 @@ def save_issues(issues: dict[str, Issue]) -> None:
     path = issues_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {k: v.to_dict() for k, v in issues.items()}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _curated_path():
+    return review_dir() / "curated.json"
+
+
+def load_curated() -> set[str]:
+    """The reports the issues already count, so that none is counted twice."""
+    try:
+        return set(json.loads(_curated_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def save_curated(reports: set[str]) -> None:
+    write_json(_curated_path(), sorted(reports))
 
 
 def _slug(title: str) -> str:

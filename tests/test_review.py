@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 import types
 
 import pytest
@@ -119,9 +118,7 @@ async def test_review_transcript_parses_findings(monkeypatch):
         '"evidence": "perm=500", "suggestion": "convert_to_si", "fix_target": "case-validation"}'
         "]}\n```"
     )
-    fake = types.ModuleType("langchain.chat_models")
-    fake.init_chat_model = lambda _id: _FakeModel(reply)
-    monkeypatch.setitem(sys.modules, "langchain.chat_models", fake)
+    monkeypatch.setattr("makker.agent.builder.chat_model", lambda _id: _FakeModel(reply))
 
     report = await review_transcript(
         "agent set permeability=500", session_id="sX", title="bad", model_id="openai:gpt-5.4-mini"
@@ -249,10 +246,8 @@ async def test_curate_creates_then_merges(monkeypatch):
     perm_id = next(i.id for i in issues.values() if i.fix_target == "case-validation")
 
     # Second report: the matcher (mocked) maps a reworded perm finding to the same issue.
-    fake = types.ModuleType("langchain.chat_models")
     decision = f'{{"decisions": [{{"finding": 0, "issue": "{perm_id}"}}]}}'
-    fake.init_chat_model = lambda _id: _FakeModel(decision)
-    monkeypatch.setitem(sys.modules, "langchain.chat_models", fake)
+    monkeypatch.setattr("makker.agent.builder.chat_model", lambda _id: _FakeModel(decision))
 
     f_perm2 = Finding(
         "validation-gap", "high", "Perm not SI", "perm=250", "convert", "case-validation"
@@ -327,9 +322,7 @@ async def test_curate_falls_back_to_titles_when_no_api_key(monkeypatch):
     def _boom(_id):  # a model call here would be a bug
         raise AssertionError("must not call the model when the key is missing")
 
-    fake = types.ModuleType("langchain.chat_models")
-    fake.init_chat_model = _boom
-    monkeypatch.setitem(sys.modules, "langchain.chat_models", fake)
+    monkeypatch.setattr("makker.agent.builder.chat_model", _boom)
 
     f = Finding("tooling-gap", "high", "CaseValidation missing", "UndefVarError", "pin", "code")
     await curate_report(_report("sess-A", f), model_id="openai:gpt-5.4")
@@ -340,6 +333,30 @@ async def test_curate_falls_back_to_titles_when_no_api_key(monkeypatch):
     only = next(iter(issues.values()))
     assert only.count == 2
     assert only.sessions == ["sess-A", "sess-B"]
+
+
+async def test_a_logged_report_is_counted_once_and_a_rebuild_replaces_at_the_end(monkeypatch):
+    from makker.review import curate
+    from makker.review.findings import append_report
+    from makker.review.issues import load_issues, set_status
+
+    monkeypatch.setattr(curate, "missing_credential", lambda _model: "OPENAI_API_KEY")
+    report = _report("sess-A", Finding("tooling-gap", "high", "One", "e", "s", "code"))
+    append_report(report)
+    await curate.curate_report(report, model_id="m")
+    [issue_id] = load_issues()
+    set_status(issue_id, "fixed")
+    for _ in range(2):
+        [issue] = (await curate.curate_log(model_id="m")).values()
+        assert (issue.count, issue.status) == (1, "fixed")
+
+    async def offline(*_args, **_kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(curate, "_match_findings", offline)
+    with pytest.raises(OSError):
+        await curate.curate_log(model_id="m", rebuild=True)
+    assert list(load_issues()) == [issue_id]
 
 
 # ---- cross-workspace discovery ---------------------------------------------

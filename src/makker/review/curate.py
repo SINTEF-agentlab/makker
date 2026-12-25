@@ -14,9 +14,11 @@ from makker.credentials import missing_credential
 from makker.review.findings import Finding, ReviewReport
 from makker.review.issues import (
     Issue,
+    load_curated,
     load_issues,
     merge_finding,
     new_issue,
+    save_curated,
     save_issues,
 )
 from makker.review.reviewer import _coerce_text, _extract_json
@@ -105,32 +107,37 @@ async def _match_findings(
 
 async def curate_report(report: ReviewReport, *, model_id: str) -> dict[str, Issue]:
     """Merge ``report``'s findings into the issue store and persist it."""
-    issues = load_issues()
-    if not report.findings:
-        return issues
-
-    decisions = await _match_findings(report.findings, issues, model_id=model_id)
-    for finding, decision in zip(report.findings, decisions, strict=False):
-        target = decision.get("issue")
-        if target and target in issues:
-            merge_finding(issues[target], finding, report)
-        else:
-            issue = new_issue(finding, report, title=decision.get("title"), existing=issues)
-            issues[issue.id] = issue
-    save_issues(issues)
-    return issues
+    return await _curate([report], load_issues(), load_curated(), model_id=model_id)
 
 
 async def curate_log(*, model_id: str, rebuild: bool = False) -> dict[str, Issue]:
-    """(Re)build the issue store from the raw findings log.
+    """Fold every logged report that is not in the issue store yet into it.
 
-    With ``rebuild`` it starts from an empty store, so the whole history is
-    re-clustered; otherwise it folds every logged report into the current store.
+    With ``rebuild`` the store is made anew from the whole log, and takes the
+    place of the old one when it is done.
     """
     from makker.review.findings import load_reports
 
-    if rebuild:
-        save_issues({})
-    for report in load_reports():
-        await curate_report(report, model_id=model_id)
-    return load_issues()
+    issues, curated = ({}, set()) if rebuild else (load_issues(), load_curated())
+    return await _curate(load_reports(), issues, curated, model_id=model_id)
+
+
+async def _curate(
+    reports: list[ReviewReport], issues: dict[str, Issue], curated: set[str], *, model_id: str
+) -> dict[str, Issue]:
+    for report in reports:
+        key = f"{report.session_id}@{report.created_at}"
+        if key in curated:
+            continue
+        decisions = await _match_findings(report.findings, issues, model_id=model_id)
+        for finding, decision in zip(report.findings, decisions, strict=False):
+            target = decision.get("issue")
+            if target and target in issues:
+                merge_finding(issues[target], finding, report)
+            else:
+                issue = new_issue(finding, report, title=decision.get("title"), existing=issues)
+                issues[issue.id] = issue
+        curated.add(key)
+    save_issues(issues)
+    save_curated(curated)
+    return issues
