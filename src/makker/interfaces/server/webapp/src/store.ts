@@ -230,6 +230,8 @@ export interface SessionState {
   working: boolean;
   // when the running turn started, for the clock on the status line
   turnStartedAt: number | null;
+  // when the user asked the running turn to stop, which a tool can hold up
+  stoppingSince: number | null;
   // the socket dropped and we are re-establishing it (shows the reconnecting bar)
   reconnecting: boolean;
   // thread
@@ -316,6 +318,7 @@ export interface SessionActions {
   /** Show a message as waiting, until the server says what waits. */
   enqueue: (item: QueuedItem) => void;
   beginWorking: () => void;
+  markStopping: () => void;
   pinBottom: () => void;
   clearInterrupt: () => void;
   markRejected: (actions: InterruptAction[]) => void;
@@ -363,6 +366,7 @@ const initialState: SessionState = {
   building: false,
   working: false,
   turnStartedAt: null,
+  stoppingSince: null,
   reconnecting: false,
   items: [],
   liveAssistantId: null,
@@ -688,6 +692,7 @@ export function createSessionStore() {
         busy: false,
         working: false,
         turnStartedAt: null,
+        stoppingSince: null,
         liveAssistantId: null,
         // close the live reasoning once the turn is done, and settle a tool
         // step that never heard its end (the record replays those as done)
@@ -706,6 +711,7 @@ export function createSessionStore() {
         busy: false,
         working: false,
         turnStartedAt: null,
+        stoppingSince: null,
         items: [
           ...s.items,
           { kind: "error", id: nextId(), message, retry: s.pending ? null : s.lastPrompt || null },
@@ -974,6 +980,12 @@ export function createSessionStore() {
           working: true,
           turnStartedAt: (s.busy && s.turnStartedAt) || Date.now(),
         })),
+
+      // A command that waited runs to its end: a stop ends only a turn.
+      markStopping: () =>
+        set((s) =>
+          s.queue.some((item) => item.running) ? {} : { stoppingSince: s.stoppingSince ?? Date.now() },
+        ),
 
       pinBottom: () => set((s) => ({ bottomPin: s.bottomPin + 1 })),
 

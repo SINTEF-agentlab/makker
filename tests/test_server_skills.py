@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from makker.agent.skills import project_skills_dir, user_skills_dir
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionManager
-from makker.lab.fakes import FakeJulia, ScriptedV3Agent
+from makker.lab.fakes import FakeJulia, ScriptedAgent
 from makker.plugins.base import Plugin
 from makker.session import Session
 from makker.session_host import SessionHost
@@ -32,7 +32,7 @@ def _client(tmp_path: Path) -> tuple[TestClient, SessionManager]:
             session_id=kwargs.get("session_id"),
             state_root=tmp_path,
         )
-        return SessionHost(session=session, agent=ScriptedV3Agent([]))
+        return SessionHost(session=session, agent=ScriptedAgent([]))
 
     manager = SessionManager(host_factory=host_factory)
     return TestClient(create_app(manager)), manager
@@ -105,7 +105,7 @@ def test_the_dialog_lists_the_guides_of_the_sessions_plugins(tmp_path: Path) -> 
 
     async def host_factory(**kwargs) -> SessionHost:
         session = Session.create(julia=None, state_root=tmp_path)
-        return SessionHost(session=session, agent=ScriptedV3Agent([]), plugins=[layer])
+        return SessionHost(session=session, agent=ScriptedAgent([]), plugins=[layer])
 
     with TestClient(create_app(SessionManager(host_factory=host_factory))) as client:
         sid = client.post("/sessions", json={}).json()["session_id"]

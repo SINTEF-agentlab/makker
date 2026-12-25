@@ -954,6 +954,7 @@ class _SessionStream:
         try:
             await self._drive(factory)
         except asyncio.CancelledError:
+            await self._drop_pending()
             # Surface whatever the turn produced before it was stopped.
             with contextlib.suppress(Exception):
                 await self._flush_side_outputs()
@@ -1007,10 +1008,10 @@ class _SessionStream:
         if self._pending:
             # The turn paused for approval. Send the requests and wait for a
             # decision; the turn ends only once it runs to completion.
-            self._turn_ended = True
             await self._send_context()
             for interrupt in self._pending:
                 await self._send_interrupt(interrupt)
+            self._turn_ended = True
             return
         await self._send_context()
         await self._end_turn(protocol.turn_end_to_wire(result.messages))
@@ -1190,13 +1191,19 @@ class _SessionStream:
             return True
         if self._queue.busy or not self._pending:
             return False
+        await self._drop_pending()
+        await self._send(protocol.turn_cancelled_to_wire())
+        self._queue_task(self._go_on())
+        return True
+
+    async def _drop_pending(self) -> None:
+        """Leave the approval a stopped turn waits at unanswered, if it waits at one."""
+        if not self._pending:
+            return
         with contextlib.suppress(Exception):
             await self._host.runner.drop_interrupts()
         self._pending = []
         await self._send(protocol.interrupt_resolved_to_wire())
-        await self._send(protocol.turn_cancelled_to_wire())
-        self._queue_task(self._go_on())
-        return True
 
 
 # How much of a prompt the server log shows: enough to tell which log lines a

@@ -1,17 +1,16 @@
 """Turn runner for streaming agent messages and HITL interrupts.
 
-Consumes deepagents' v3 ``astream_events`` stream via the typed projections
-(``run.messages`` / ``run.tool_calls`` / ``run.interrupts`` / ``run.output``).
-Owns the trace contract for user messages and HITL requests/responses so
-call sites don't have to remember.
+Reads the graph's stream (``astream``) as one ordered sequence and turns each part
+into the ``Turn*`` events every front end renders (``_TurnReader``). Owns the trace
+contract for user messages and HITL requests/responses so call sites don't have
+to remember.
 """
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +19,6 @@ from langgraph.constants import END
 from langgraph.types import Command
 
 from makker.agent.skills import pinned_skill_names
-from makker.agent.tool_output import is_interrupt_payload, normalize_tool_output
 from makker.trace import TraceLog
 from makker.trace.messages import content_to_str
 from makker.trace.schema import (
@@ -30,26 +28,17 @@ from makker.trace.schema import (
     MESSAGE_USER,
     MODEL_USAGE,
     NO_REPLY_NOTE,
-    TOOL_CALL,
-    TOOL_RESULT,
     TURN_NO_REPLY,
 )
-
-# The turn runs on langgraph's v3 event stream on purpose, which warns that it is
-# experimental at every turn: nothing a user can act on. Filtered here, after the
-# imports above, because importing langchain_core turns its beta warnings back on
-# (``surface_langchain_beta_warnings``) ahead of any earlier filter.
-warnings.filterwarnings("ignore", message="The v3 streaming protocol on Pregel is experimental")
 
 MessageCallback = Callable[[Any], Awaitable[None] | None]
 ResumePayload = dict[str, dict[str, list[dict[str, str]]]]
 
 # langchain's ``create_agent`` (which deepagents builds on) runs the model in a
 # graph node named ``"model"``, and middleware hooks in ``"{name}.before_model"`` /
-# ``".after_model"``. The v3 ``run.messages`` projection leaves tool results out
-# (they come on ``run.tool_calls``) but surfaces a whole message that any other
-# node writes. Only the model node's streams are the assistant's visible turn, so
-# we render text and reasoning from that node alone.
+# ``".after_model"``. The stream also carries tool results and whole messages that
+# other nodes write. Only the model node's messages are the assistant's visible
+# turn, so we render text and reasoning from that node alone.
 _MODEL_NODE = "model"
 
 
@@ -90,7 +79,9 @@ class TurnReasoningDelta:
 
 @dataclass(frozen=True)
 class TurnToolEvent:
-    """Lifecycle event for one streamed tool call."""
+    """What happened to one tool call: ``composing`` when the model starts writing
+    it and ``requested`` once it is whole, then ``started``, ``delta`` for live
+    output, and ``finished`` or ``error`` (see ``agent/tool_events.py``)."""
 
     event: str
     tool_name: str
@@ -139,7 +130,7 @@ class TurnUsage:
 
 
 class TurnRunner:
-    """Run one agent turn over the v3 typed-projection stream."""
+    """Run one agent turn over the graph's stream."""
 
     def __init__(
         self,
@@ -247,6 +238,20 @@ class TurnRunner:
         if self._trace is not None:
             self._trace.append(MESSAGE_USER, {"content": content, "note": True})
 
+    async def _keep_finished_calls(self) -> None:
+        """Keep the results of the calls that had finished when a turn was cut short.
+
+        Calls made together are one step of the graph, and new input drops what an
+        open step has done. An update as ``END`` closes the step with the results it
+        has. The other calls are answered when the next turn starts
+        (``PatchToolCallsMiddleware``).
+        """
+        # Whatever fails here must not hide what ended the turn.
+        with suppress(Exception):
+            snapshot = await self._agent.aget_state(self._config)
+            if any(task.result for task in snapshot.tasks):
+                await self._agent.aupdate_state(self._config, None, as_node=END)
+
     async def _run(
         self,
         stream_input: dict[str, Any] | Command,
@@ -254,24 +259,33 @@ class TurnRunner:
         on_message: MessageCallback | None,
     ) -> TurnRunResult:
         notes = _ContextWatch(self._trace, on_message)
-        run = await self._agent.astream_events(
+        reader = _TurnReader()
+        stream = self._agent.astream(
             stream_input,
-            config=self._config,
-            version="v3",
+            self._config,
+            stream_mode=["messages", "custom", "values"],
+            version="v2",
         )
-
-        # Drain the projection streams concurrently. Each owns its own
-        # arrival-order iterator; ordering across projections is not strict,
-        # but the TUI keys tool blocks by tool_call_id so that's fine.
-        forward = notes.relay if on_message is not None else None
-        await asyncio.gather(
-            _drain_messages(run, forward),
-            _drain_tool_calls(run, forward, self._trace),
-        )
+        try:
+            # Closed on the way out: a front end's callback that raises would otherwise
+            # leave the graph, and the tool it is in, running on its own.
+            async with aclosing(stream):
+                async for part in stream:
+                    for event in reader.read(part):
+                        await notes.relay(event)
+        except BaseException:
+            await self._keep_finished_calls()
+            raise
         await notes.surface()
 
-        interrupts = await _collect_interrupts(run, self._trace)
-        messages = await _final_messages(run)
+        interrupts = _dedup_interrupts(reader.interrupts)
+        if self._trace is not None:
+            for interrupt in interrupts:
+                self._trace.append(
+                    HITL_REQUEST,
+                    {"interrupt_id": interrupt.interrupt_id, "value": interrupt.value},
+                )
+        messages = reader.messages
         if not interrupts and ended_without_reply(messages):
             if self._trace is not None:
                 self._trace.append(TURN_NO_REPLY, {})
@@ -281,229 +295,70 @@ class TurnRunner:
 
 
 # ---------------------------------------------------------------------------
-# Projection drains.
+# From the graph's stream to the turn's events.
 
 
-async def _drain_messages(run: Any, on_message: MessageCallback | None) -> None:
-    """Stream text + reasoning + tool-call deltas from ``run.messages``.
+class _TurnReader:
+    """Reads the graph's stream, part by part, as the turn's events.
 
-    Each ``run.messages`` item is one node's message stream. Only the model
-    node carries the assistant's visible turn; for every other stream (a
-    message a middleware node wrote) we still drain the projections
-    so the caller-driven pump advances, but emit nothing. See ``_MODEL_NODE``.
+    The one place that knows what the graph streams: ``messages`` parts carry the
+    model's reply as it is written, ``custom`` parts the tool calls as they run
+    (``ToolEvents``) and the end of a reply that broke off (``Replies``), and
+    ``values`` parts the conversation so far and any approval the turn waits for.
     """
 
-    async for message_stream in run.messages:
-        is_model = getattr(message_stream, "node", None) == _MODEL_NODE
-        emit = on_message if is_model else None
-        await asyncio.gather(
-            _drain_text(message_stream, emit),
-            _drain_reasoning(message_stream, emit),
-            _drain_tool_call_chunks(message_stream, emit),
-        )
-        if on_message is not None and is_model:
-            await _emit(on_message, TurnTextEnd())
+    def __init__(self) -> None:
+        self.messages: list[BaseMessage] = []
+        self.interrupts: list[Any] = []
+        self._replying = False  # a reply has begun and is not in the conversation yet
+        self._composing: set[str] = set()  # the calls it has named so far
 
+    def read(self, part: dict[str, Any]) -> Iterator[Any]:
+        data = part["data"]
+        if part["type"] == "messages":
+            message, metadata = data
+            if metadata.get("langgraph_node") == _MODEL_NODE and isinstance(message, AIMessage):
+                yield from self._reply(message)
+        elif part["type"] == "custom":
+            if isinstance(data, TurnToolEvent):
+                yield data
+            elif isinstance(data, TurnTextEnd) and self._replying:
+                yield from self._reply_ends()
+        elif part["type"] == "values":
+            self.messages = [m for m in data.get("messages") or () if isinstance(m, BaseMessage)]
+            self.interrupts.extend(part.get("interrupts") or ())
+            if self._replying:
+                yield from self._calls_requested()
+                yield from self._reply_ends()
 
-async def _drain_text(message_stream: Any, on_message: MessageCallback | None) -> None:
-    if on_message is None:
-        async for _ in message_stream.text:
-            pass
-        return
-    async for delta in message_stream.text:
-        if delta:
-            await _emit(on_message, TurnTextDelta(text=str(delta)))
-
-
-async def _drain_reasoning(message_stream: Any, on_message: MessageCallback | None) -> None:
-    if on_message is None:
-        async for _ in message_stream.reasoning:
-            pass
-        return
-    async for delta in message_stream.reasoning:
-        if delta:
-            await _emit(on_message, TurnReasoningDelta(text=delta))
-
-
-async def _drain_tool_call_chunks(message_stream: Any, on_message: MessageCallback | None) -> None:
-    """Surface each tool call: ``composing`` at its first chunk, ``requested``
-    with its arguments once it is whole.
-
-    The tool-call projection is both async-iterable (partial chunks) and
-    awaitable (the finalized list); the iterator has to be exhausted before the
-    awaitable resolves.
-    """
-
-    composing: set[str] = set()
-    try:
-        async for chunk in message_stream.tool_calls:
+    def _reply(self, message: AIMessage) -> Iterator[Any]:
+        """The model's reply: a chunk of it, or all of it from a model that does not stream."""
+        self._replying = True
+        for block in message.content_blocks:
+            if block["type"] == "text" and block.get("text"):
+                yield TurnTextDelta(text=block["text"])
+            elif block["type"] == "reasoning" and block.get("reasoning"):
+                yield TurnReasoningDelta(text=block["reasoning"])
+        for call in getattr(message, "tool_call_chunks", ()):
             # Name the call as soon as the model starts writing it: one with long
             # arguments (a file's contents) takes a while to arrive in full.
-            call_id = chunk.get("id") if isinstance(chunk, dict) else None
-            name = chunk.get("name") if isinstance(chunk, dict) else None
-            if on_message is None or not call_id or not name or call_id in composing:
-                continue
-            composing.add(call_id)
-            await _emit(
-                on_message,
-                TurnToolEvent(event="composing", tool_name=name, tool_call_id=str(call_id)),
-            )
-        finalized = await message_stream.tool_calls
-    except (TypeError, AttributeError):
-        return
+            call_id, name = call.get("id"), call.get("name")
+            if call_id and name and call_id not in self._composing:
+                self._composing.add(call_id)
+                yield TurnToolEvent("composing", name, call_id)
 
-    if on_message is None:
-        return
+    def _calls_requested(self) -> Iterator[Any]:
+        """The calls as the conversation has them, rather than put together from
+        chunks: a reply that broke off and was tried again has chunks of both."""
+        last = self.messages[-1] if self.messages else None
+        for call in last.tool_calls if isinstance(last, AIMessage) else ():
+            if call["id"] and call["name"]:
+                yield TurnToolEvent("requested", call["name"], call["id"], call["args"])
 
-    seen: set[str] = set()
-    for call in finalized or ():
-        tool_id = str(call.get("id") or "")
-        if not tool_id or tool_id in seen:
-            continue
-        name = call.get("name")
-        if not isinstance(name, str) or not name:
-            continue
-        seen.add(tool_id)
-        args = call.get("args") if isinstance(call.get("args"), dict) else {}
-        await _emit(
-            on_message,
-            TurnToolEvent(
-                event="requested",
-                tool_name=name,
-                tool_call_id=tool_id,
-                args=args,
-            ),
-        )
-
-
-async def _drain_tool_calls(
-    run: Any, on_message: MessageCallback | None, trace: TraceLog | None = None
-) -> None:
-    """Stream ``tool-started`` / ``tool-finished`` / ``tool-error`` lifecycle."""
-
-    results = _ResultStatus(trace)
-    async for call in run.tool_calls:
-        tool_name = getattr(call, "tool_name", None) or "tool"
-        tool_call_id = getattr(call, "tool_call_id", None)
-        args = getattr(call, "input", None)
-        args_dict = args if isinstance(args, dict) else None
-
-        if on_message is not None:
-            await _emit(
-                on_message,
-                TurnToolEvent(
-                    event="started",
-                    tool_name=tool_name,
-                    tool_call_id=tool_call_id,
-                    args=args_dict,
-                ),
-            )
-
-        # Stream partial tool output when the graph exposes output deltas.
-        try:
-            async for delta in call.output_deltas:
-                if on_message is not None and delta:
-                    await _emit(
-                        on_message,
-                        TurnToolEvent(
-                            event="delta",
-                            tool_name=tool_name,
-                            tool_call_id=tool_call_id,
-                            content=str(delta),
-                        ),
-                    )
-        except (TypeError, AttributeError):
-            pass
-
-        if on_message is None:
-            continue
-        # A tool paused by an interrupt ends the run with neither output nor
-        # error; it finishes when the run resumes, so it isn't finished now.
-        if call.error is None and call.output is None:
-            continue
-        if call.error is not None:
-            if _should_skip_tool_error(call.error):
-                continue
-            await _emit(
-                on_message,
-                TurnToolEvent(
-                    event="error",
-                    tool_name=tool_name,
-                    tool_call_id=tool_call_id,
-                    content=_stringify_tool_output(call.error),
-                ),
-            )
-        else:
-            failed = await results.failed(tool_call_id)
-            await _emit(
-                on_message,
-                TurnToolEvent(
-                    event="error" if failed else "finished",
-                    tool_name=tool_name,
-                    tool_call_id=tool_call_id,
-                    content=_stringify_tool_output(call.output),
-                ),
-            )
-
-
-class _ResultStatus:
-    """Whether a tool that returned says it failed, in its result's status.
-
-    The stream hands over a result's text without its status. The trace has the
-    whole result, written once the tool's middleware has run, which can be a
-    little after the stream reports the end. The recorder writes a call before
-    it runs, so a call on the trace waits for its result, up to ``RESULT_WAIT``
-    seconds; one not on it (nothing records this run) has none coming. Each
-    event is read once, from where the run began (calls made together run
-    together, so a later call's result can be on the trace before this loop
-    reaches it).
-    """
-
-    def __init__(self, trace: TraceLog | None) -> None:
-        self._trace = trace
-        self._mark = trace.max_id() if trace is not None else 0
-        self._called: set[str] = set()
-        self._seen: dict[str, bool] = {}
-
-    async def failed(self, tool_call_id: str | None) -> bool:
-        if self._trace is None or tool_call_id is None:
-            return False
-        cid = str(tool_call_id)
-        deadline = asyncio.get_running_loop().time() + RESULT_WAIT
-        while True:
-            for event in self._trace.events_after(self._mark, kinds=(TOOL_CALL, TOOL_RESULT)):
-                self._mark = event.id
-                if event.kind == TOOL_CALL:
-                    self._called.add(str(event.payload.get("id")))
-                else:
-                    failed = event.payload.get("status") == "error"
-                    self._seen[str(event.payload.get("tool_call_id"))] = failed
-            if cid in self._seen:
-                self._called.discard(cid)
-                return self._seen.pop(cid)
-            if cid not in self._called or asyncio.get_running_loop().time() >= deadline:
-                return False
-            await asyncio.sleep(0.005)
-
-
-# How long a finished call's event waits for its result on the trace. The result
-# lands in milliseconds unless the machine is busy (a simulation on every core),
-# and a call the trace recorded always gets one, so this only bounds the wait.
-RESULT_WAIT = 5.0
-
-
-async def _collect_interrupts(run: Any, trace: TraceLog | None) -> list[TurnInterrupt]:
-    """Read ``run.interrupts`` after the stream drains."""
-
-    raw = await _maybe_await(getattr(run, "interrupts", []))
-    interrupts = _dedup_interrupts(raw or ())
-    if trace is not None:
-        for interrupt in interrupts:
-            trace.append(
-                HITL_REQUEST,
-                {"interrupt_id": interrupt.interrupt_id, "value": interrupt.value},
-            )
-    return interrupts
+    def _reply_ends(self) -> Iterator[Any]:
+        self._replying = False
+        self._composing.clear()
+        yield TurnTextEnd()
 
 
 def _dedup_interrupts(raw: Any) -> list[TurnInterrupt]:
@@ -520,14 +375,6 @@ def _dedup_interrupts(raw: Any) -> list[TurnInterrupt]:
             TurnInterrupt(interrupt_id=interrupt_id, value=getattr(itp, "value", None))
         )
     return interrupts
-
-
-async def _final_messages(run: Any) -> list[BaseMessage]:
-    output = await _maybe_await(getattr(run, "output", None))
-    if isinstance(output, dict):
-        items = output.get("messages") or []
-        return [m for m in items if isinstance(m, BaseMessage)]
-    return []
 
 
 # ---------------------------------------------------------------------------
@@ -567,22 +414,6 @@ def ended_without_reply(messages: list[Any]) -> bool:
 
 # ---------------------------------------------------------------------------
 # Misc helpers.
-
-
-async def _maybe_await(value: Any) -> Any:
-    if callable(value):
-        value = value()
-    if inspect.isawaitable(value):
-        return await value
-    return value
-
-
-def _stringify_tool_output(value: Any) -> str:
-    return normalize_tool_output(value)
-
-
-def _should_skip_tool_error(value: Any) -> bool:
-    return is_interrupt_payload(_stringify_tool_output(value))
 
 
 class _ContextWatch:

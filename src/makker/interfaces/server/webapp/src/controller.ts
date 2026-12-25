@@ -1037,7 +1037,7 @@ export class Controller {
   }
 
   stop(): void {
-    this.transport.send({ type: "cancel" });
+    if (this.transport.send({ type: "cancel" }) && this.s.busy) this.s.markStopping();
   }
 
   sendDecision(decision: string, message?: string): void {

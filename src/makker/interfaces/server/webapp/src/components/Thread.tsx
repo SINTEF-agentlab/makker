@@ -128,6 +128,7 @@ export function Thread() {
   const items = useSel((s) => s.items);
   const busy = useSel((s) => s.busy);
   const turnStartedAt = useSel((s) => s.turnStartedAt);
+  const stopping = useSel((s) => s.stoppingSince);
   const liveAssistantId = useSel((s) => s.liveAssistantId);
   const pending = useSel((s) => s.pending);
   const bottomPin = useSel((s) => s.bottomPin);
@@ -208,7 +209,7 @@ export function Thread() {
         {busy ? (
           <ErrorBoundary what="item">
             {/* Under the steps it continues; not under a reply still arriving. */}
-            {writing ? null : <Status steps={live} since={since} />}
+            {writing && !stopping ? null : <Status steps={live} since={since} stopping={stopping} />}
             {plan ? <Plan todos={plan} /> : null}
           </ErrorBoundary>
         ) : null}

@@ -219,7 +219,7 @@ async def test_a_plugin_change_that_could_not_be_applied_is_tried_again_at_the_n
         monkeypatch.setattr(host, "reconfigure", fail_once)
         result = await host.drive_turn(lambda: host.runner.run_prompt("work with the tide tables"))
         # The turn ends as it did, on the agent as it was, and the change waits.
-        assert result.messages[-1].content == "added" and builds == [[]]
+        assert result.messages[-1].text == "added" and builds == [[]]
         assert host.plugin_problems == [
             "the session's plugins changed, which its agent does not have yet: "
             "no agent could be built"

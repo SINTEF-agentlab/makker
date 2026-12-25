@@ -49,7 +49,7 @@ from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.replies import Replies
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
-from makker.agent.stream_usage import enable_summed_stream_usage
+from makker.agent.tool_events import ToolEvents
 from makker.agent.tools import session_tools
 from makker.context_budget import OUTPUT_LIMIT_KEYS, ContextBudget, context_budget
 from makker.credentials import safe_environ
@@ -415,10 +415,6 @@ def _resolve_model_for_agent(model: Any) -> Any:
                 from makker.agent.openrouter import ChatOpenRouterWithToolImages
 
                 instance = ChatOpenRouterWithToolImages(model=model.partition(":")[2], **kwargs)
-            elif provider == "ollama":
-                from makker.agent.ollama import ChatOllamaParallelTools
-
-                instance = ChatOllamaParallelTools(model=model.partition(":")[2], **kwargs)
             else:
                 from langchain.chat_models import init_chat_model
 
@@ -628,6 +624,13 @@ def build_backend(
     return backend
 
 
+def _keeping_replies(spec: dict[str, Any]) -> dict[str, Any]:
+    """A subagent with ``Replies``: it has none of the main agent's middleware."""
+    if "runnable" in spec or "graph_id" in spec:  # an agent built elsewhere
+        return spec
+    return {**spec, "middleware": [*spec.get("middleware", ()), Replies()]}
+
+
 def build_agent(
     session: Session,
     *,
@@ -658,8 +661,6 @@ def build_agent(
     # The file tools run on real paths: stop deepagents' path validation from
     # rooting a relative path at "/" or rejecting a Windows ``C:\\...`` path.
     enable_real_paths()
-    # Record a streamed reply's cache reads and thinking tokens (see stream_usage).
-    enable_summed_stream_usage()
 
     memory_dir = ensure_memory_dir(
         session.memory_dir(workspace_memory=workspace_memory_dir(session.workspace))
@@ -695,7 +696,7 @@ def build_agent(
         if isinstance(approval_mode, ApprovalPolicy)
         else ApprovalPolicy(approval_mode)
     )
-    subagents = collect_subagents(active, session)
+    subagents = [_keeping_replies(spec) for spec in collect_subagents(active, session)]
     skills = skill_sources(
         workspace=session.workspace,
         plugins=collect_skill_dirs(active),
@@ -765,6 +766,8 @@ def build_agent(
                 # after the recorder's (after_model composes in reverse): the
                 # model call is traced before a recovery jump re-enters the model.
                 InvalidToolCallRecoveryMiddleware(),
+                # Around the recorder: a tool that raises has its error result by then.
+                ToolEvents(),
                 # The skills index joins the prompt after this middleware runs; the
                 # recorder adds it the same way to measure the request as sent.
                 TraceRecorder(

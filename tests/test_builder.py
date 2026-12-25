@@ -117,10 +117,7 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
     # is the size measured for this machine, and; crucially; our
     # harness profile now resolves for it (it does NOT for such a spec as a string).
     model = _resolve_model_for_agent("ollama:local-test-model:tag")
-    from makker.agent.ollama import ChatOllamaParallelTools
-
-    # Built so parallel tool calls stream as separate calls (tests/test_ollama_tool_calls.py).
-    assert isinstance(model, ChatOllamaParallelTools)
+    assert isinstance(model, BaseChatModel)
     assert model.model == "local-test-model:tag"
     assert getattr(model, "num_ctx", None) == 65536
     assert getattr(model, "base_url", None) == "http://gpu:11434"

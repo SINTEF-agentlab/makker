@@ -167,6 +167,12 @@ testpaths = ["tests"]
 addopts = "-ra --ignore=tests/live --timeout=120"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# What langgraph or langchain is about to remove fails here first, when the pin moves
+# (or in deps-canary), and not in an install once it is gone.
+filterwarnings = [
+    "error::langgraph.warnings.LangGraphDeprecationWarning",
+    "error::langchain_core._api.deprecation.LangChainDeprecationWarning",
+]
 markers = [
     "integration: requires a live Julia runtime (the kernel tests need only base Julia; the simulator/plot tests need an instantiated env)",
 ]

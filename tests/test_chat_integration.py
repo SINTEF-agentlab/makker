@@ -83,7 +83,7 @@ async def test_run_julia_output_streams_live_into_tool_card(
 ) -> None:
     """End-to-end live streaming: a run_julia producing carriage-return progress
     delivers each fragment to the tool card *before* the call finishes, through the
-    real graph (tool -> delta writer -> output_deltas -> TurnToolEvent -> ToolBlock).
+    real graph (tool -> output writer -> stream -> TurnToolEvent -> ToolBlock).
 
     The final ``set_result`` overwrites the streamed buffer, so we spy on
     ``append_output`` to observe that the deltas actually flowed live (and in

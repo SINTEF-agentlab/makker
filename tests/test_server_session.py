@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from _server import open_stream
+from makker.agent.turns import TurnInterrupt, TurnRunResult
 from makker.interfaces.server.app import create_app
 from makker.interfaces.server.manager import SessionBusyError, SessionManager, busy_detail
 from makker.interfaces.server.replay import artifact_wire_events
@@ -3294,6 +3295,65 @@ async def test_cancel_answers_even_with_no_turn_running(tmp_path: Path) -> None:
     await st.cancel_turn()
     assert [m["type"] for m in ws.sent] == ["turn_end"]
     assert ws.sent[0]["cancelled"] is True
+
+
+async def test_a_slow_stop_does_not_hold_up_the_socket(tmp_path: Path) -> None:
+    # A REPL can take ten seconds and more to stop what it runs. Asking again must
+    # not cut that short, and the page's other messages are read meanwhile.
+    st, ws, session = _plot_state(tmp_path)
+    started, may_stop = asyncio.Event(), asyncio.Event()
+
+    async def slow_to_stop(*_args: Any, **_kwargs: Any) -> Any:
+        try:
+            started.set()
+            await asyncio.sleep(30)
+        finally:
+            await may_stop.wait()
+
+    st._host.drive_turn = slow_to_stop  # type: ignore[assignment]
+    await st._start_prompt("go")
+    await started.wait()
+    async with asyncio.timeout(5):
+        for _ in range(2):
+            await st.handle({"type": "cancel"})
+        await st.handle({"type": "ui_event", "payload": {"kind": "seen"}})
+    assert st._host.busy
+    assert not [m for m in ws.sent if m["type"] == "turn_end"]
+    assert [e.payload for e in session.trace.events_of("ui_event")] == [
+        {"payload": {"kind": "seen"}}
+    ]
+
+    may_stop.set()
+    await asyncio.wait({st._turn}, timeout=5)
+    assert [m["cancelled"] for m in ws.sent if m["type"] == "turn_end"] == [True]
+    assert not st._host.busy
+
+
+async def test_a_stop_while_the_approval_is_sent_ends_the_turn(tmp_path: Path) -> None:
+    # The page has no card to answer yet, so nothing else would free its composer.
+    st, ws, _session = _plot_state(tmp_path)
+    sending = asyncio.Event()
+
+    async def paused(*_args: Any, **_kwargs: Any) -> Any:
+        return TurnRunResult(messages=[], interrupts=[TurnInterrupt("i1", {})])
+
+    async def slow_to_send(_interrupt: Any) -> None:
+        sending.set()
+        await asyncio.sleep(30)
+
+    st._host.drive_turn = paused  # type: ignore[assignment]
+    st._send_interrupt = slow_to_send  # type: ignore[method-assign]
+    await st._start_prompt("go")
+    await sending.wait()
+    await st.cancel_turn()
+    await asyncio.wait({st._turn}, timeout=5)
+    assert [m["cancelled"] for m in ws.sent if m["type"] == "turn_end"] == [True]
+    # Nor does the next message wait for an answer to it.
+    sending.clear()
+    await st._start_prompt("again")
+    await asyncio.wait_for(sending.wait(), timeout=5)
+    await st.cancel_turn()
+    await asyncio.wait({st._turn}, timeout=5)
 
 
 async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -> None:

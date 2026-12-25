@@ -116,8 +116,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/agent/builder.py`: deepagents wiring (composite backend,
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
-  `turns.py`, `replies.py`, which leaves out of a request what only another
-  provider can read, and `added_dirs.py`, which records `/add-dir` folders);
+  `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
+  `replies.py`, which keeps each reply in LangChain's standard blocks, and
+  `added_dirs.py`, which records `/add-dir` folders);
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
   files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
@@ -291,21 +292,21 @@ same way (`docs/adding-a-simulator.md`).
 We pin deepagents (see `[tool.uv] exclude-newer` in `pyproject.toml`) and
 touch a few non-public surfaces. `tests/test_deepagents_canaries.py` asserts
 each one still exists, so a bump fails at test time rather than degrading
-silently at runtime. The contacts:
+silently at runtime. A langgraph or langchain deprecation fails the suite too
+(`filterwarnings` in `pyproject.toml`): move off what is going, do not silence it.
+The contacts:
 
-- `agent/tools.py`: reads `langgraph.pregel._tools._tool_call_writer`
-  (ContextVar) to stream a REPL call's live output as tool-output deltas.
-  Import-guarded: if it moves, streaming silently disables.
-- `agent/turns.py` + `makker/lab/fakes.py`: consume the v3
-  `astream_events` typed projections (`run.messages` / `run.tool_calls` /
-  `run.interrupts` / `run.output`), and most turn tests run on the fakes. A
-  canary drives one tool call through the real graph and through the fakes
-  and requires both to yield the shape `turns.py` reads. The tool-call
-  projection hands over a result's text without its status, so `turns.py`
-  reads whether a call failed from the trace (a test drives failing calls
-  through the real graph); it announces a call (`composing`) from the first
-  tool-call chunk that carries its id and name, and skips that if the chunk
-  shape moves.
+- `agent/turns.py` + `makker/lab/fakes.py`: read the parts of the graph's public
+  stream (`astream(version="v2")`). Not private, but the shape matters: a canary
+  drives one tool call through the real graph and requires the parts the fakes
+  make. Tool calls reach the stream from our own middleware
+  (`agent/tool_events.py`), not from langgraph's tool events.
+- `agent/replies.py`: converts each finished reply to LangChain's standard blocks
+  and marks it `output_version: "v1"`, the mark LangChain's clients go by. The
+  provider a model is comes from `_get_ls_params`. It hears the calls as they are
+  written through a callback in the runnable config, to drop the ones that are not
+  whole, which `astream` would run. `tests/test_streamed_replies.py`
+  runs a chat on a stand-in of each provider's API and goes on with every other.
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.
@@ -315,16 +316,6 @@ silently at runtime. The contacts:
   serialize canonical tool images until upstream supports them, and to send
   a streamed reasoning detail's `format` once instead of concatenated. Tests exercise
   the real SDK with mocked HTTP for ordinary and streaming requests.
-- `agent/ollama.py`: numbers Ollama's streamed tool calls, which arrive whole
-  and without an index, so langchain-core's stream bridge
-  (`language_models/_compat_bridge.py`) keeps parallel calls apart instead of
-  joining them into one unparseable call. A canary in
-  `tests/test_ollama_tool_calls.py` fails once the bridge does this itself.
-- `agent/stream_usage.py`: replaces the same bridge's `_accumulate_usage`,
-  which keeps the last chunk's usage details instead of adding them up. Gemini
-  reports usage on several chunks, so its cache reads and thinking tokens were
-  recorded as 0. A canary in `tests/test_stream_usage.py` fails once the bridge
-  adds them up itself.
 - `agent/backend.py`: subclasses `CompositeBackend` (overriding `glob` for
   Windows drive patterns) and `LocalShellBackend` (overriding `write`/`edit`/
   `delete` to refuse depot writes, and the private `_execute` to refuse a plain

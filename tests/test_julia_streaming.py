@@ -1,19 +1,17 @@
 """Live streaming of run_julia output to the UI.
 
 Covers the *producer* half: ``run_julia`` forwards each kernel output fragment
-to langgraph's active tool-output-delta writer, so the TUI's existing
-``output_deltas`` -> ``TurnToolEvent(delta)`` -> ``ToolBlock.append_output`` path
-renders it live. The display half (terminal-correct rendering of those deltas)
-lives in ``test_widgets.py``; the turns -> delta plumbing in ``test_turns.py``.
+to the writer set around the call (``ToolEvents``), so the TUI's
+``TurnToolEvent(delta)`` -> ``ToolBlock.append_output`` path renders it live. The
+display half (terminal-correct rendering of those deltas) lives in
+``test_widgets.py``; the turn's part in ``test_turns.py``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from langgraph.pregel._tools import _tool_call_writer
-
-from makker.agent.tools import make_run_julia_tool
+from makker.agent.tools import make_run_julia_tool, tool_output_writer
 from makker.julia.session import EvalResult
 from makker.lab.fakes import FakeJulia
 from makker.session import Session
@@ -33,13 +31,13 @@ async def test_run_julia_streams_chunks_as_output_deltas(tmp_path: Path) -> None
     output fragment is forwarded as a tool-output delta, in order."""
 
     captured: list[str] = []
-    token = _tool_call_writer.set(captured.append)
+    token = tool_output_writer.set(captured.append)
     try:
         julia = FakeJulia(stream_chunks=["tick 1\n", "tick 2\n"], answers={"work()": "done"})
         tool = make_run_julia_tool(_session(julia, tmp_path))
         out = await _call(tool, code="work()")
     finally:
-        _tool_call_writer.reset(token)
+        tool_output_writer.reset(token)
 
     assert captured == ["tick 1\n", "tick 2\n"]
     assert out.strip() == "done"  # the final result is unchanged by streaming
