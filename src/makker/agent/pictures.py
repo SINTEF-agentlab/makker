@@ -57,6 +57,9 @@ def model_image(source: Path | bytes) -> str:
 
     raw = source if isinstance(source, bytes) else None
     with Image.open(io.BytesIO(raw) if raw is not None else source) as im:
+        if im.has_transparency_data:  # on white, as a page shows it
+            im = im.convert("RGBA")
+            im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
         im = im.convert("RGB")
         im.thumbnail((MODEL_MAX_EDGE, MODEL_MAX_EDGE))  # only shrinks; keeps the aspect
         buf = io.BytesIO()
@@ -241,9 +244,11 @@ def record_shown(
     )
 
 
-# A picture in Markdown: ``![caption](file)``, the file perhaps in ``<>`` or
-# followed by a title.
-_LINKED = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
+# A picture in Markdown: ``![caption](file)``. A file with a space in its name stands
+# in ``<>``, one may have parentheses in pairs, and a title may follow.
+_LINKED = re.compile(
+    r"!\[([^\]]*)\]\(\s*(?:<([^<>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s[^)]*)?\)"
+)
 
 
 def linked_file(path: str, workspace: Path | None, own: Path | None = None) -> Path | None:
@@ -285,8 +290,8 @@ def keep_linked_pictures(session: Session, text: str) -> None:
     ``show`` made counts), is not copied again.
     """
     artifacts = (session.output_dir / "artifacts").resolve()
-    for caption, link in _LINKED.findall(text):
-        source = linked_picture(link, session.workspace)
+    for caption, bracketed, bare in _LINKED.findall(text):
+        source = linked_picture(bracketed or bare, session.workspace)
         if source is None or source.resolve().is_relative_to(artifacts):
             continue
         last = linked_copy(session.trace, session.output_dir, source)

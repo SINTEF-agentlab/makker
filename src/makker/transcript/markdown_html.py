@@ -14,7 +14,7 @@ _MD_MARKERS = re.compile(
     r"(^|\n)(#{1,6}\s|\*\*[^*]+\*\*|```|^\s*[-*+]\s|^\s*\d+\.\s|\|.+\|)",
     re.MULTILINE,
 )
-_MD_PICTURE = re.compile(r"!\[[^\]]*\]\([^)\s]+\)")
+_MD_PICTURE = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 _YAML_FRONTMATTER = re.compile(r"^---\s*\n.*?\n---\s*\n", re.DOTALL)
 
 
