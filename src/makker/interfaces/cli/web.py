@@ -166,7 +166,7 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     from makker.interfaces.cli._helpers import resolve_add_dirs
-    from makker.interfaces.server.app import create_app
+    from makker.interfaces.server.app import create_app, ui_note
     from makker.paths import workspace_root
     from makker.workspace import load_workspace_config
 
@@ -217,6 +217,8 @@ def run(args: argparse.Namespace) -> int:
     else:
         link = url
     print(f"Open {link}", file=sys.stderr)
+    if note := ui_note():
+        print(f"note: {note}", file=sys.stderr)
     # Serving this computer only: no reverse proxy in front (that would set
     # --base-path), and bound to a loopback address.
     local = is_loopback_host(args.host) and not args.base_path

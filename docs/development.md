@@ -17,6 +17,16 @@ when dependencies change. Inspect AI, which the bench runs on, is part of every
 install. `uv run` also refreshes the checkout's installed version when its Git commit or
 tags change; fetching a new release tag does not require a manual reinstall.
 
+The web UI is not in git. To see it with `uv run makker`, build it first, with
+[Node.js](https://nodejs.org/) 22.12 or newer:
+
+```sh
+cd src/makker/interfaces/server/webapp && npm ci && npm run build
+```
+
+`makker` says when it is missing or older than its source. The Python tests do
+not need it.
+
 ## Repository layout
 
 ```
@@ -71,8 +81,8 @@ The workflows in `.github/workflows/`:
 - `ci.yml`, on every PR and push to main: lint (ruff check + format) and the default
   suite on Linux, macOS and Windows with Python 3.12, plus Linux on 3.14. Two
   pytest workers run test files in parallel; the workflow installs no Julia. A
-  `web-ui` job typechecks, tests and builds the web UI, and fails if the
-  committed `web_dist` is not what the source builds.
+  `web-ui` job typechecks and tests the web UI, then builds the package and
+  serves the UI in it.
 - `simulators.yml`, on every PR and push to main, weekly and by hand. A kernel
   job runs the live Julia kernel and whole eval samples on scripted models on
   Linux and Windows. A smoke job per plugin with a Julia environment
@@ -88,10 +98,10 @@ The workflows in `.github/workflows/`:
   ignoring the `exclude-newer` pin, and runs the default suite. It fails when
   the suite does: a new install from PyPI ignores the lock and gets these
   versions.
-- `install.yml`, when an install script or `makker setup` changes, and weekly:
-  runs `docs/install.sh` and `docs/install.ps1` on Linux, macOS and Windows
-  machines without uv, with Makker from the checkout (`MAKKER_PACKAGE`) and
-  Julia left out.
+- `install.yml`, when an install script, `hatch_build.py` or `makker setup`
+  changes, and weekly: runs `docs/install.sh` and `docs/install.ps1` on Linux,
+  macOS and Windows machines without uv, with Makker from the checkout
+  (`MAKKER_PACKAGE`) and Julia left out.
 - `docs.yml` builds this site (below), and `release.yml` publishes a release
   (see [Releasing](#releasing)).
 
@@ -160,9 +170,10 @@ runtime reads the version back through `importlib.metadata`
 latest release published on PyPI.
 
 Publishing is automated by `.github/workflows/release.yml`, which runs when a
-GitHub Release is published: it builds the sdist and wheel, verifies the built
-version equals the release tag, and uploads to PyPI with trusted publishing
-(OIDC), so no API token is stored in the repository. Trusted publishing is
+GitHub Release is published. One job builds the sdist and wheel, with the web UI,
+and verifies the built version equals the release tag. A second one uploads them
+to PyPI with trusted publishing (OIDC), so no API token is stored in the
+repository. Trusted publishing is
 configured once on PyPI (a publisher for owner `SINTEF-agentlab`, repository
 `makker`, workflow `release.yml`, environment `pypi`) against a GitHub
 Environment of the same name.

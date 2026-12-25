@@ -105,7 +105,7 @@ def run(args: argparse.Namespace) -> int:
         where = f" (in {info.location})" if info.location else ""
         print(
             f"\nThis is a development checkout{where}. Update it with "
-            "`git pull && uv sync`, then run `makker upgrade` again to update "
+            f"`{upgrade_command(info)}`, then run `makker upgrade` again to update "
             "this folder's Julia environment."
         )
         return 0

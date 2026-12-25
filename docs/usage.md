@@ -175,7 +175,8 @@ makker upgrade --check  # just report what's installed, what's latest, and the p
 ```
 
 `upgrade` does the right thing for how you installed: a tool install runs
-`uv tool upgrade makker`; a dev checkout is told to `git pull && uv sync`.
+`uv tool upgrade makker`; a dev checkout is told to pull, sync and
+build the web UI again.
 Then it prepares again the Julia packages this machine has prepared, when the
 new Makker ships others, so the first session after the update starts without
 that wait. A folder's environment follows at its next session, in seconds.

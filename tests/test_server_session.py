@@ -808,13 +808,6 @@ def test_second_connection_to_a_session_is_refused(tmp_path: Path) -> None:
             assert _drain_turn(ws3)[-1]["type"] == "turn_end"
 
 
-def test_web_ui_is_served(tmp_path: Path) -> None:
-    with _client(echo_agent, tmp_path) as client:
-        root = client.get("/")
-    assert root.status_code == 200
-    assert "<title>Makker</title>" in root.text
-
-
 def test_create_list_delete(tmp_path: Path) -> None:
     with _client(echo_agent, tmp_path) as client:
         sid = client.post("/sessions", json={}).json()["session_id"]

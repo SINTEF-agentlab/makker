@@ -106,10 +106,16 @@ source = "vcs"
 [tool.hatch.build.hooks.vcs]
 version-file = "src/makker/_version.py"
 
+# hatch_build.py builds the web UI into interfaces/server/web_dist, which git ignores.
+[tool.hatch.build.hooks.custom]
+
+[tool.hatch.build]
+artifacts = ["src/makker/interfaces/server/web_dist"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/makker"]
-# The web UI ships pre-built (interfaces/server/web_dist). Its React/TS source and
-# node_modules under interfaces/server/webapp are dev-only — never ship them.
+# The web UI ships built. Its React/TS source and node_modules under
+# interfaces/server/webapp are dev-only — never ship them.
 exclude = ["src/makker/interfaces/server/webapp"]
 
 # Whitelist what ships in the source distribution. Keeps local development
@@ -123,6 +129,7 @@ include = [
     "plugins",
     ".claude-plugin",
     "pyproject.toml",
+    "hatch_build.py",
     "README.md",
     "AGENTS.md",
 ]

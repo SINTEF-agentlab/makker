@@ -139,7 +139,9 @@ def upgrade_command(info: InstallInfo | None = None) -> str:
 
     info = info or install_info()
     if info.method == "editable":
-        return "git pull && uv sync"
+        # The web UI is not in git: a pull brings its source, not its build.
+        npm = "npm --prefix src/makker/interfaces/server/webapp"
+        return f"git pull && uv sync && {npm} ci && {npm} run build"
     # Both git and registry tool installs upgrade the same way.
     return f"uv tool upgrade {uv_tool_name()}"
 

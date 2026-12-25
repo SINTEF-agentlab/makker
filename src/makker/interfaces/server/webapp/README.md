@@ -6,14 +6,13 @@ wire protocol is `../protocol.py`, mirrored in `src/protocol.ts`).
 
 ## How it ships
 
-The app is **built ahead of time** into `../web_dist`, which is committed and
-shipped in the package, so end users install with `pip`/`uv` and never need Node.
-The server serves that build directly (`app.py:_ui_dir`).
-
-**After changing anything in `src/`, rebuild and commit `../web_dist`:**
+The server serves the build in `../web_dist` (`app.py:_ui_dir`). Building the package
+builds it (`hatch_build.py` at the repository root), so end users install with
+`pip`/`uv` and never need Node. Git ignores it: in a checkout, build it yourself, and
+again after a change in `src/`.
 
 ```sh
-npm install        # first time only
+npm ci             # first time, and when package-lock.json changed
 npm run build      # tsc typecheck + vite build -> ../web_dist
 ```
 

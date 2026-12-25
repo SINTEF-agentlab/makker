@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -83,13 +85,19 @@ def test_install_info_unknown_when_not_installed(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("method", "expected"),
     [
-        ("editable", "git pull && uv sync"),
         ("git", "uv tool upgrade makker"),
         ("registry", "uv tool upgrade makker"),
     ],
 )
 def test_upgrade_command(method: str, expected: str) -> None:
     assert u.upgrade_command(InstallInfo(method)) == expected  # type: ignore[arg-type]
+
+
+def test_a_checkout_is_told_to_build_its_web_ui() -> None:
+    command = u.upgrade_command(InstallInfo("editable"))
+    assert command.startswith("git pull && uv sync && npm ")
+    webapp = re.search(r"--prefix (\S+) run build", command)
+    assert webapp and (Path(__file__).parents[1] / webapp[1] / "package.json").is_file()
 
 
 # ---------------------------------------------------------------------------

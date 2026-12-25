@@ -19,7 +19,7 @@ from html import escape
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from makker.interfaces.server import live, stream
@@ -41,8 +41,9 @@ from makker.interfaces.server.updates import Updater
 from makker.interfaces.server.urls import normalize_base_path, public_url
 from makker.workspace import WorkspaceConfigError
 
-# The web UI ships pre-built next to this module: ``web_dist`` is the Vite build of
-# ``webapp/`` (the React app), committed and shipped so an install needs no Node.
+# The web UI is served from ``web_dist``, the Vite build of ``webapp/`` (the React app).
+# Packaging builds it (``hatch_build.py``), so an install needs no Node; a checkout has
+# it once it is built there.
 _SERVER_DIR = Path(__file__).resolve().parent
 WEB_DIST_DIR = _SERVER_DIR / "web_dist"
 
@@ -50,6 +51,33 @@ WEB_DIST_DIR = _SERVER_DIR / "web_dist"
 def _ui_dir() -> Path | None:
     """The directory to serve the web UI from, or ``None`` if it is not built."""
     return WEB_DIST_DIR if (WEB_DIST_DIR / "index.html").is_file() else None
+
+
+def ui_note() -> str | None:
+    """What to do about a checkout's web UI that is not built, or was before its
+    source last changed; ``None`` when it is fine."""
+    webapp = _SERVER_DIR / "webapp"
+    if _ui_dir() is None:
+        problem = "is not built"
+    elif webapp.is_dir() and _newest(webapp) > _mtime(WEB_DIST_DIR / "index.html"):
+        problem = "is older than its source"
+    else:
+        return None
+    return (
+        f"The web UI {problem}. Run `npm ci` and `npm run build` in {webapp}, "
+        "then start Makker again."
+    )
+
+
+def _newest(webapp: Path) -> float:
+    return max(map(_mtime, [webapp / "package-lock.json", *(webapp / "src").rglob("*")]))
+
+
+def _mtime(file: Path) -> float:
+    try:
+        return file.stat().st_mtime
+    except OSError:  # a link to nothing, as Emacs keeps for an open file, or just removed
+        return 0.0
 
 
 def _register_web_mime_types() -> None:
@@ -206,5 +234,11 @@ def create_app(
         assets = ui_dir / "assets"
         if assets.is_dir():
             app.mount("/assets", StaticFiles(directory=assets), name="web-assets")
+    elif ui:
+        note = ui_note()
+
+        @app.get("/")
+        def ui_not_built() -> PlainTextResponse:
+            return PlainTextResponse(note, status_code=503)
 
     return app

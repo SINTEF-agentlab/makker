@@ -300,8 +300,8 @@ makker mcp login docs                       # sign in, in a browser (logout forg
 Bring everything up to date, in three steps:
 
 1. Makker itself, when a newer release exists: a tool install runs
-   `uv tool upgrade makker`, and a dev checkout is pointed at
-   `git pull && uv sync`.
+   `uv tool upgrade makker`, and a dev checkout is told how to pull,
+   sync and build the web UI again.
 2. The Julia packages prepared on this machine. What `makker setup` or a
    first session prepared is prepared again when the new version ships other
    packages, here rather than behind the next session. Nothing is prepared
