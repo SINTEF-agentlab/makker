@@ -57,11 +57,11 @@ describe("the message box", () => {
     expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(send).toHaveBeenCalledWith("Hello");
+    expect(send).toHaveBeenCalledWith("Hello", []);
     // A keyboard with the keys for it sends from there.
     fireEvent.change(box, { target: { value: "Again" } });
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
-    expect(send).toHaveBeenLastCalledWith("Again");
+    expect(send).toHaveBeenLastCalledWith("Again", []);
   });
 });
 

@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { framePool } from "./canvas/framePool";
 import { stageSize } from "./canvas/stageSize";
+import { messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
 import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
 import { HISTORY_CHANGED, type ServerMessage } from "./protocol";
@@ -86,6 +87,12 @@ export function skillCalls(text: string, skills: SkillInfo[]): string[] {
     calls.push(word.slice(1));
   }
   return calls;
+}
+
+/** Whether typed text is a command: one plain word after the slash, naming no
+ *  skill. A message may well start with a path. */
+export function isCommand(text: string, skills: SkillInfo[]): boolean {
+  return /^\s*\/[\w-]*(\s|$)/.test(text) && !skillCalls(text, skills).length;
 }
 
 const APPROVAL_MODES = ["ask", "workspace", "auto"];
@@ -185,7 +192,7 @@ export function preparePopoutDocument(doc: Document, title: string): void {
 export class Controller {
   readonly transport: Transport;
   private notifyAsked = false;
-  private promptHistory: string[] = [];
+  private promptHistory: Draft[] = [];
   private historyPos = -1;
   private historyDraft = "";
   // The composer registers a sink so an uploaded file's path can be appended to the
@@ -841,18 +848,28 @@ export class Controller {
 
   // --- composing / sending --------------------------------------------------
 
-  /** Send what the user typed. False when it was not taken (a turn is running),
-   *  so the composer keeps the draft instead of discarding it. */
-  send(text: string): boolean {
-    const trimmed = text.trim();
-    if (!trimmed) return false;
-    // `/name` that names a skill is a message that calls it up; anything else
-    // starting with a slash is a command.
-    if (trimmed.startsWith("/") && !skillCalls(trimmed, callableSkills(this.s.skills)).length) {
-      this.runSlash(trimmed);
-      return true;
+  /** Send what the user typed, with what they pasted beside it. False when it was
+   *  not taken (a turn is running, there is no such command, or it is too large), so
+   *  the composer keeps the draft instead of discarding it. */
+  send(text: string, pastes: string[] = []): boolean {
+    const typed = text.trim();
+    // `/name` that names a skill is a message that calls it up. A command takes
+    // none of the pasted text.
+    if (isCommand(typed, callableSkills(this.s.skills))) {
+      this.runSlash(typed);
+      return SLASH_COMMANDS.some((c) => c.name === typed.split(/\s+/)[0]);
     }
+    const trimmed = messageOf({ text, pastes });
+    if (!trimmed) return false;
     if (this.s.busy) return false;
+    const size = tooLarge(trimmed);
+    if (size) {
+      this.s.addSysNote(
+        `This message is too large to send (${size} MB, and 16 is the most). Attach the text as a file instead.`,
+        "warn",
+      );
+      return false;
+    }
     if (this.s.pending) {
       const decision = replyDecision(this.s.pending.allowed);
       if (!decision) {
@@ -866,7 +883,7 @@ export class Controller {
     }
     this.s.startTurn(trimmed);
     this.s.pinBottom();
-    this.pushPrompt(trimmed);
+    this.pushPrompt({ text: typed, pastes });
     this.requestNotifyPermission();
     this.deliver({ type: "prompt", text: trimmed });
     return true;
@@ -1766,26 +1783,32 @@ export class Controller {
 
   // --- prompt history (↑/↓) -------------------------------------------------
 
-  private pushPrompt(text: string): void {
-    if (this.promptHistory.at(-1) !== text) this.promptHistory.push(text);
+  private pushPrompt(draft: Draft): void {
+    const last = this.promptHistory.at(-1);
+    if (!last || messageOf(last) !== messageOf(draft)) this.promptHistory.push(draft);
     this.historyPos = -1;
   }
 
-  recall(dir: -1 | 1, draft: string): string | null {
+  /** An earlier prompt in place of the draft, or the draft again past the newest
+   *  one. What was pasted for the message to come stays with either. */
+  recall(dir: -1 | 1, draft: Draft): Draft | null {
     if (!this.promptHistory.length) return null;
+    let waiting = draft.pastes;
     if (this.historyPos === -1) {
       if (dir > 0) return null;
-      this.historyDraft = draft;
+      this.historyDraft = draft.text;
       this.historyPos = this.promptHistory.length - 1;
     } else {
+      waiting = withoutPastes(draft.pastes, this.promptHistory[this.historyPos].pastes);
       this.historyPos += dir;
     }
     if (this.historyPos < 0) this.historyPos = 0;
     if (this.historyPos >= this.promptHistory.length) {
       this.historyPos = -1;
-      return this.historyDraft;
+      return { text: this.historyDraft, pastes: waiting };
     }
-    return this.promptHistory[this.historyPos];
+    const { text, pastes } = this.promptHistory[this.historyPos];
+    return { text, pastes: [...pastes, ...waiting] };
   }
 
   // --- notifications --------------------------------------------------------

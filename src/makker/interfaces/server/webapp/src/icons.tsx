@@ -174,6 +174,15 @@ export function BackIcon() {
   );
 }
 
+/** Makes the message box tall, or small again. */
+export function TallIcon({ tall }: { tall: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
+      {tall ? <path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7" /> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
+    </svg>
+  );
+}
+
 export function PopoutIcon() {
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" {...stroke}>

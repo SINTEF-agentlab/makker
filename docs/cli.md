@@ -78,7 +78,9 @@ that takes `--plugin`.
 makker tui [options]
 ```
 
-Launches the interactive terminal UI.
+Launches the interactive terminal UI. A paste of more than 30 lines or 4,000
+characters shows in the prompt as `[Pasted text 1: 300 lines]` and is sent whole;
+backspace after it removes it.
 
 | Option | Meaning |
 |---|---|

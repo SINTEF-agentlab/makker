@@ -10,3 +10,6 @@ class ResizeObserverStub {
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 }
+
+// The message box keeps its draft there, for a reload; a test starts without one.
+afterEach(() => sessionStorage.clear());

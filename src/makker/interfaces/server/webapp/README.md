@@ -39,6 +39,8 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
 - `src/controller.ts` — imperative glue (REST + transport + store); the commands
   components call (send, resume, slash commands, upload, …).
 - `src/api.ts` — typed REST calls.
+- `src/draft.ts` — the unsent message: its text, the long pastes kept beside it, and
+  the copy that survives a reload.
 - `src/markdown.tsx` — assistant prose via `react-markdown` + `rehype-sanitize`
   (no raw HTML, so model/tool output can't inject markup).
 - `src/math.ts` — math in that prose: maps `$…$`, `$$…$$`, `\(…\)` and `\[…\]` to

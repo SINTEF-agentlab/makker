@@ -1,17 +1,28 @@
 // The composer: the message box plus its keyboard-driven slash-command menu, prompt
 // history (↑/↓), and file attach, with the model and context controls below it. Enter
 // sends (on a touch screen it starts a new line, and the button sends); a return key
-// shows once there is something to send, and a stop button while a turn runs.
+// shows once there is something to send, and a stop button while a turn runs. The box
+// grows with its text to a share of the window, and from there a button makes it tall.
+// A long paste stays a line of its own above the text.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { SLASH_COMMANDS, callableSkills, type SlashCommand } from "../controller";
+import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../controller";
 import { useController, useSel } from "../context";
 import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";
 import { ModelControl } from "./Models";
 import { ProjectChip } from "./Projects";
-import { AttachIcon, ReturnIcon, SendIcon, StopIcon } from "../icons";
+import { cleanPaste, isLongPaste, NO_DRAFT, readDraft, sizeOf, writeDraft } from "../draft";
+import {
+  AttachIcon,
+  CloseIcon,
+  FileIcon,
+  ReturnIcon,
+  SendIcon,
+  StopIcon,
+  TallIcon,
+} from "../icons";
 import { isTouch } from "../screen";
 import { replyDecision } from "../store";
 
@@ -24,8 +35,12 @@ export function Composer() {
   const pending = useSel((s) => s.pending);
   const skillsListing = useSel((s) => s.skills);
 
-  const [value, setValue] = useState("");
+  const [draft, setDraft] = useState(readDraft);
+  const { text: value, pastes } = draft;
+  const setValue = (text: string) => setDraft((d) => ({ ...d, text }));
   const [slashIndex, setSlashIndex] = useState(0);
+  const [tall, setTall] = useState(false);
+  const [overflows, setOverflows] = useState(false);
 
   const textarea = useRef<HTMLTextAreaElement>(null);
   const slashMenu = useRef<HTMLDivElement>(null);
@@ -63,19 +78,41 @@ export function Composer() {
     ? "Tell the agent what to do instead…"
     : "";
 
-  // Auto-grow the textarea up to a cap.
-  useLayoutEffect(() => {
+  // The box is as high as its text, up to what the stylesheet allows. Its shell keeps
+  // its size while the text is measured, or the chat above would jump.
+  const fit = () => {
     const el = textarea.current;
-    if (!el) return;
+    const shell = el?.parentElement;
+    if (!el || !shell) return;
+    shell.style.height = `${shell.offsetHeight}px`;
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 200) + "px";
-  }, [value]);
+    const needed = el.scrollHeight;
+    el.style.height = tall ? "" : `${needed}px`;
+    shell.style.height = "";
+    setOverflows(needed > el.clientHeight + 1);
+  };
+  useLayoutEffect(fit, [value, tall]);
+  // The same text needs more lines in a narrower box, and a lower window allows fewer.
+  const refit = useRef(fit);
+  refit.current = fit;
+  useEffect(() => {
+    const again = () => refit.current();
+    const watch = new ResizeObserver(again);
+    if (textarea.current) watch.observe(textarea.current);
+    window.addEventListener("resize", again);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", again);
+    };
+  }, []);
+
+  useEffect(() => writeDraft(draft), [draft]);
 
   // An uploaded file's path (from the attach button or a drag-drop) is appended to
   // the message box through this sink, so the user can reference it in their prompt.
   useEffect(() => {
     controller.setComposerSink((t) => {
-      setValue((v) => v + (v && !/\s$/.test(v) ? " " : "") + t + " ");
+      setDraft((d) => ({ ...d, text: d.text + (d.text && !/\s$/.test(d.text) ? " " : "") + t + " " }));
       textarea.current?.focus();
     });
     return () => controller.setComposerSink(null);
@@ -83,10 +120,39 @@ export function Composer() {
 
   const focus = () => textarea.current?.focus();
 
+  const canSend = !!value.trim() || pastes.length > 0;
   const submit = () => {
-    const text = value.trim();
-    if (!text) return;
-    if (controller.send(text)) setValue("");
+    if (!canSend || !controller.send(value, pastes)) return;
+    setTall(false);
+    // A command leaves what was pasted for the message to come.
+    if (isCommand(value, callableSkills(skillsListing))) setValue("");
+    else setDraft(NO_DRAFT);
+  };
+
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = cleanPaste(e.clipboardData.getData("text/plain"));
+    if (!isLongPaste(pasted)) return;
+    e.preventDefault();
+    // It takes the place of what is selected. The browser takes that out where it can,
+    // so that its undo brings it back.
+    const { selectionStart, selectionEnd } = e.currentTarget;
+    if (selectionStart !== selectionEnd && !document.execCommand?.("delete")) {
+      setDraft((d) => ({ ...d, text: d.text.slice(0, selectionStart) + d.text.slice(selectionEnd) }));
+    }
+    setDraft((d) => ({ ...d, pastes: [...d.pastes, pasted] }));
+  };
+
+  /** Move pasted text into the message, where it can be read and changed. */
+  const unfold = (index: number) => {
+    const before = value.trim() ? value.trimEnd() + "\n\n" : "";
+    setDraft({ text: before + pastes[index], pastes: pastes.filter((_, i) => i !== index) });
+    requestAnimationFrame(() => {
+      const el = textarea.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+      if (!before) el.scrollTop = 0;
+    });
   };
 
   const completeSlash = (cmd: MenuEntry) => {
@@ -95,9 +161,9 @@ export function Composer() {
   };
 
   const recall = (dir: -1 | 1) => {
-    const next = controller.recall(dir, value);
+    const next = controller.recall(dir, draft);
     if (next == null) return false;
-    setValue(next);
+    setDraft(next);
     requestAnimationFrame(() => {
       const el = textarea.current;
       if (el) el.setSelectionRange(el.value.length, el.value.length);
@@ -177,7 +243,36 @@ export function Composer() {
           ))}
         </div>
       ) : null}
-      <div className="composer">
+      <div className={`composer${tall ? " tall" : ""}`}>
+        {pastes.length ? (
+          <div className="pastes">
+            {pastes.map((text, i) => (
+              <div className="paste" key={i}>
+                <button
+                  className="paste-open"
+                  title="Edit in the message"
+                  aria-label={`Pasted text, ${sizeOf(text)}: edit in the message`}
+                  onClick={() => unfold(i)}
+                >
+                  <FileIcon />
+                  <span className="paste-start">{text.trimStart().split("\n", 1)[0].slice(0, 200)}</span>
+                  <span className="paste-size">{sizeOf(text)}</span>
+                </button>
+                <button
+                  className="paste-drop"
+                  title="Remove"
+                  aria-label="Remove the pasted text"
+                  onClick={() => {
+                    setDraft({ ...draft, pastes: pastes.filter((_, j) => j !== i) });
+                    focus();
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <button
           className="attach"
           title="Attach a file"
@@ -207,16 +302,33 @@ export function Composer() {
             setSlashIndex(0);
           }}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
         />
-        {busy ? (
-          <button className="send" aria-label="Stop" onClick={() => controller.stop()}>
-            <StopIcon />
-          </button>
-        ) : value.trim() ? (
-          <button className="send" aria-label="Send" onClick={submit}>
-            {isTouch() ? <SendIcon /> : <ReturnIcon />}
-          </button>
-        ) : null}
+        <div className="composer-keys">
+          {tall || overflows ? (
+            <button
+              className="tall-key"
+              title={tall ? "Smaller" : "Larger"}
+              aria-label="Larger message box"
+              aria-pressed={tall}
+              onClick={() => {
+                setTall(!tall);
+                focus();
+              }}
+            >
+              <TallIcon tall={tall} />
+            </button>
+          ) : null}
+          {busy ? (
+            <button className="send" aria-label="Stop" onClick={() => controller.stop()}>
+              <StopIcon />
+            </button>
+          ) : canSend ? (
+            <button className="send" aria-label="Send" onClick={submit}>
+              {isTouch() ? <SendIcon /> : <ReturnIcon />}
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="composer-foot">
         <ProjectChip />

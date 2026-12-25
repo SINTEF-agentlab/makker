@@ -72,6 +72,7 @@ from makker.interfaces.tui.commands import (
     InputHistory,
     SlashCommandSpec,
     find_command,
+    looks_like_command,
     matching_specs,
 )
 from makker.interfaces.tui.model_menu import (
@@ -234,6 +235,7 @@ class TUIApp(App[None]):
         background: $background;
         border-top: solid $surface-lighten-1;
     }
+    /* The prompt takes more of a high screen: see on_resize. */
     #input-row {
         height: auto;
         max-height: 10;
@@ -696,7 +698,13 @@ class TUIApp(App[None]):
         else:
             reveal_path(target)
 
-    def on_resize(self, _event: events.Resize) -> None:
+    def on_resize(self, event: events.Resize) -> None:
+        # Not a share of the screen in the stylesheet: the panel around the prompt
+        # would take its height from the text, not from what shows of it.
+        lines = max(8, event.size.height // 3)
+        for selector, height in (("#prompt", lines), ("#input-row", lines + 2)):
+            for widget in self.query(selector):
+                widget.styles.max_height = height
         if self._resize_timer is not None:
             self._resize_timer.stop()
         self._resize_timer = self.set_timer(
@@ -760,17 +768,18 @@ class TUIApp(App[None]):
     async def on_prompt_text_area_submitted(self, event: PromptTextArea.Submitted) -> None:
         if self._busy:
             return
-        text = event.value.strip()
-        if not text:
+        shown = event.value.strip()
+        if not shown:
             return
 
-        self._history.record(text)
+        self._history.record(shown)
         self._history.reset()
         self._prompt.clear()
 
-        if text.startswith("/") and not self._calls_skill(text):
-            await self._handle_command(text)
+        if looks_like_command(shown) and not self._calls_skill(shown):
+            await self._handle_command(shown)
             return
+        text = event.text.strip()
 
         if self._pending_interrupts:
             # Typing a message while approval is pending is the "No, and tell the
@@ -803,7 +812,7 @@ class TUIApp(App[None]):
         self._julia_running_on_cancel = False
 
         await self._mount_welcome_if_empty()
-        user_block = MessageBlock("You", "user", text, markdown="\n" in text)
+        user_block = MessageBlock("You", "user", shown, markdown="\n" in shown)
         await self._log.mount(user_block)
         self._jump_to_latest()
         self._set_status("thinking…")
@@ -1798,7 +1807,7 @@ class TUIApp(App[None]):
             return f"History {idx}/{total} · Ctrl+P/↑ prev · Ctrl+N/↓ next"
         if self._pending_interrupts:
             value = self._prompt.value
-            if value.startswith("/"):
+            if looks_like_command(value):
                 return self._command_guide(value)
             if value.strip():
                 return "Enter sends this to the agent as what to do instead"
@@ -1808,7 +1817,7 @@ class TUIApp(App[None]):
         if self._busy:
             return "Ctrl+G cancel"
         value = self._prompt.value
-        if value.startswith("/"):
+        if looks_like_command(value):
             return self._command_guide(value)
         if self._tools_expanded:
             tool_hint = " · Ctrl+O condense steps"
