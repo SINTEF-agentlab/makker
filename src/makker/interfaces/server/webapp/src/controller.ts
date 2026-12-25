@@ -245,6 +245,9 @@ export class Controller {
   private recovering = false;
   // The chat whose connection could not be got back.
   private lost: string | null = null;
+  // Set while a past chat is opened in place of the one shown (`resume`): a chat that
+  // still starts, or whose connection broke, gives way to it.
+  private opening: object | null = null;
   // Bumped per reenter so a superseding one (e.g. a sidebar switch during a reconnect)
   // makes the older flow bail instead of the two clobbering each other's socket.
   private reenterSeq = 0;
@@ -262,8 +265,12 @@ export class Controller {
   // server. The server closes every session for it, so nothing reconnects meanwhile.
   private updating = false;
   // What to do once a missing API key is saved: re-run the action the key blocked
-  // (start the session, or apply the model switch). Cleared when the modal closes.
-  private keyRetry: (() => void) | null = null;
+  // (start the session, reopen a chat, or apply the model switch), on another model
+  // when one was chosen instead. Cleared when the modal closes.
+  private keyRetry: ((model?: string) => void) | null = null;
+  // What the model menu chooses for, when that is not the open chat: an action a
+  // missing key blocked. Cleared when the menu closes.
+  private choosingFor: ((model?: string) => void) | null = null;
   // The model new chats in the open project start on; the open one can run another.
   private startModel: string | null = null;
   private settingsSeq = 0;
@@ -303,7 +310,7 @@ export class Controller {
     // made mid-turn is shaped for the panel as it is now, not as it was when
     // the turn started. Debounced: only the settled size matters.
     //
-    // Both listeners live as long as the page does, so neither is torn down.
+    // The listeners live as long as the page does, so none is torn down.
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
@@ -324,7 +331,9 @@ export class Controller {
     } finally {
       this.arriving = false;
       // The load failed before it had a chat: a prompt sent meanwhile starts one.
-      if (this.held.length && !this.s.sessionId && !this.starting) void this.startSession();
+      // One that waits for an API key goes out once that is there.
+      const waits = this.s.sessionId || this.starting || this.keyRetry;
+      if (this.held.length && !waits) void this.startSession();
     }
   }
 
@@ -377,12 +386,14 @@ export class Controller {
   /** Reopen the chat this tab showed before a reload, or start one when it is
    *  gone. Retried briefly: the server may not have let go of the old page's
    *  socket yet. */
-  private async comeBack(id: string, project: string): Promise<void> {
+  private async comeBack(id: string, project: string, model?: string): Promise<void> {
+    this.opening = {};
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await this.reenter(id, project);
+        await this.reenter(id, project, model);
         return;
       } catch (e) {
+        if (this.askForKey(e, (other) => void this.comeBack(id, project, other))) return;
         if (!(e instanceof ApiError) || e.status !== 409) break;
         await sleep(500 * 2 ** attempt);
       }
@@ -521,6 +532,7 @@ export class Controller {
     // and so does a start in another project.
     const seq = ++this.reenterSeq;
     const stale = () => seq !== this.reenterSeq;
+    this.opening = null;
     this.starting = { seq, workspace };
     const label = this.s.branding?.display_name || "the session";
     this.store.setState({ meta: `starting ${label}…` });
@@ -544,18 +556,13 @@ export class Controller {
     } catch (e) {
       // Superseded: only the start the page waits for says how it went.
       if (stale()) return;
-      const required = credentialRequiredOf(e);
-      if (required) {
-        // The model has no API key yet: prompt for it, then start the session. Any
-        // queued prompt is kept so it sends once the key lands and the socket opens.
-        this.store.setState({ meta: "waiting for an API key", busy: false, working: false });
-        this.keyRetry = () => void this.startSession();
-        this.s.openApiKeys(required);
-        return;
-      }
+      const again = (other?: string) =>
+        void (other ? this.chooseBeforeSession(other) : this.startSession());
+      if (this.askForKey(e, again)) return;
       const message = failureMessage(e, "Could not start a session.");
       this.returnHeld();
-      this.store.setState({ meta: "could not start a session", busy: false, working: false });
+      const meta = "could not start a session";
+      this.store.setState({ meta, busy: false, working: false, reconnecting: false });
       this.s.addSysNote(message, "warn");
     } finally {
       if (this.starting?.seq === seq) this.starting = null;
@@ -1036,7 +1043,7 @@ export class Controller {
 
   private hold(item: Prompt | HeldCommand): void {
     this.held.push(item);
-    if (this.transport.hasSocket()) return;
+    if (this.transport.hasSocket() || this.opening) return;
     if (this.s.sessionId) void this.reconnect();
     else if (!this.starting && !this.arriving) void this.startSession();
   }
@@ -1105,6 +1112,7 @@ export class Controller {
   }
 
   closeModelMenu(): void {
+    this.choosingFor = null;
     this.s.setModelMenu("closed");
   }
 
@@ -1179,16 +1187,21 @@ export class Controller {
   }
 
   setModel(id: string): void {
+    const blocked = this.choosingFor;
     this.closeModelMenu();
     if (!id) return;
     // Prompt for a missing key before switching, so the switch doesn't bounce off
     // the server's guard. After the key is saved, retry this same switch.
     const required = this.credentialMissingFor(id);
     if (required) {
-      this.keyRetry = () => this.setModel(id);
+      this.keyRetry = (other = id) => {
+        this.choosingFor = blocked;
+        this.setModel(other);
+      };
       this.s.openApiKeys(required);
       return;
     }
+    if (blocked) return blocked(id);
     // No session yet (the first one waits on a key it lacks): choose the model it
     // starts on instead, and start it.
     if (!this.hasChat()) {
@@ -1202,7 +1215,7 @@ export class Controller {
 
   /** The page has a chat, or one is on its way. */
   private hasChat(): boolean {
-    return Boolean(this.s.sessionId || this.starting || this.arriving);
+    return Boolean(this.s.sessionId || this.starting || this.arriving || this.opening);
   }
 
   private async chooseBeforeSession(id: string): Promise<void> {
@@ -1228,11 +1241,31 @@ export class Controller {
     return { provider: cred.provider, label: cred.label, env_var: cred.env_var };
   }
 
+  /** Ask for the API key a refused request lacked, and make the request again once
+   *  it is saved, or on another model. False when it was refused for something else.
+   *  A prompt that waits is kept, and goes out once the session is there. */
+  private askForKey(e: unknown, retry: (model?: string) => void): boolean {
+    const required = credentialRequiredOf(e);
+    if (!required) return false;
+    this.opening = null;
+    if (this.transport.isOpen()) {
+      this.store.setState({ meta: "" }); // another chat asked: this one goes on
+    } else {
+      const meta = "waiting for an API key";
+      this.store.setState({ meta, busy: false, working: false, reconnecting: false });
+    }
+    this.keyRetry = retry;
+    this.s.openApiKeys(required);
+    return true;
+  }
+
   /** Leave a key prompt for the model menu, to run another model instead. */
   useAnotherModel(): void {
+    const blocked = this.keyRetry;
     this.closeKeys(false);
     this.closeSettings(); // the prompt can lie over it, and the menu is under it
     this.openModelMenu();
+    this.choosingFor = blocked;
   }
 
   /** Save a provider's key, or forget the saved one (null). Returns an error
@@ -1778,14 +1811,22 @@ export class Controller {
   // --- session lifecycle ----------------------------------------------------
 
   /** Reopen a chat. One in another project takes the page to that project. */
-  async resume(id: string, project?: string): Promise<void> {
+  async resume(id: string, project?: string, model?: string): Promise<void> {
     if (id === this.s.sessionId) return;
+    const mine = (this.opening = {});
     try {
-      if (await this.reenter(id, project)) this.returnHeld(true);
+      if (await this.reenter(id, project, model)) this.returnHeld(true);
     } catch (e) {
+      if (this.opening !== mine) return; // the page has gone on to another chat
+      this.opening = null;
       // The page is still on the session it showed, socket and all.
+      if (this.askForKey(e, (other) => void this.resume(id, project, other))) return;
       this.store.setState({ meta: "" });
       this.s.addSysNote(failureMessage(e, "Could not resume that session."), "warn");
+      // Unless its connection broke meanwhile, or it was still starting.
+      if (this.transport.hasSocket()) return;
+      if (this.s.sessionId) void this.reconnect();
+      else void this.startSession();
     }
   }
 
@@ -1797,7 +1838,7 @@ export class Controller {
   // session is open in another tab) leaves that one working, on its own model.
   // Throws on failure; callers decide how to report it. False when a newer one
   // superseded it.
-  private async reenter(id: string, project?: string): Promise<boolean> {
+  private async reenter(id: string, project?: string, model?: string): Promise<boolean> {
     const seq = ++this.reenterSeq;
     const stale = () => seq !== this.reenterSeq; // a newer reenter superseded this one
     const resuming = "resuming…";
@@ -1815,7 +1856,8 @@ export class Controller {
     let body: { session_id: string; kernel_restarted: boolean };
     try {
       body = await api.resumeSession(id, {
-        // No model: a session resumes on the one it last ran.
+        // None as a rule: a session resumes on the one it last ran.
+        model,
         // An older session reopened from the sidebar is brought up to date with
         // what the application has selected now, and pointed at where it listens
         // now, rather than what it had when the conversation was last touched.
@@ -1831,6 +1873,7 @@ export class Controller {
     const there =
       project && project !== this.s.project ? await this.projectStart(project) : null;
     if (stale()) return false;
+    this.opening = null;
     void this.refreshHistory(); // liveness is decided by now
     this.transport.close();
     if (project && there) {
@@ -1851,27 +1894,35 @@ export class Controller {
   // Recover after the socket dropped (a network blip, sleep/wake, or a proxy idle
   // timeout). Reattaches to the still-live session (keeping its REPL), or resumes it
   // from disk if the server let it go. Retried with backoff against the brief window
-  // where the server has not yet released the old connection.
-  private async reconnect(): Promise<void> {
+  // where the server has not yet released the old connection. A server that stays
+  // away is tried again when the machine is back online, the tab is looked at, or
+  // the user sends something, which waits until then.
+  private async reconnect(model?: string): Promise<void> {
     const id = this.s.sessionId;
     if (!id || this.recovering || this.updating) return;
     this.recovering = true;
-    this.store.setState({ reconnecting: true });
     try {
-      for (let attempt = 0; ; attempt++) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (attempt) await sleep(500 * 2 ** (attempt - 1));
+        if (this.s.sessionId !== id) return; // the page has gone to another chat
+        this.store.setState({ reconnecting: !this.opening });
+        if (this.opening) return; // or is about to: it comes back here if refused
         try {
-          await this.reenter(id); // the new socket clears `reconnecting` on open
+          await this.reenter(id, undefined, model); // the new socket clears `reconnecting`
           return;
-        } catch {
-          if (attempt >= 3) throw new Error("unreachable");
-          await sleep(Math.min(500 * 2 ** attempt, 4000));
+        } catch (e) {
+          if (this.askForKey(e, (other) => void this.reconnect(other))) {
+            this.transport.close(); // not asked again each time the tab is looked at
+            return;
+          }
         }
       }
-    } catch {
+      if (this.s.sessionId !== id) return;
       this.returnHeld();
+      this.store.setState({ reconnecting: false, busy: false, working: false, meta: "" });
+      if (this.lost === id) return;
       this.lost = id;
-      this.store.setState({ reconnecting: false, busy: false, working: false });
-      this.s.addSysNote("Connection lost. Reload the page to continue.", "warn");
+      this.s.addSysNote("Connection lost. Send a message to try again.", "warn");
     } finally {
       this.recovering = false;
     }

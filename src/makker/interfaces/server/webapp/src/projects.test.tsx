@@ -159,6 +159,24 @@ describe("the open project", () => {
     expect(store.getState().project).toBe("/work/other");
   });
 
+  it("asks for the key that chat's model lacks, and comes back to it once it is saved", async () => {
+    leftTab("/work/here", "/work/here", "a");
+    const calls = server([here, other]);
+    const required = { provider: "openai", label: "OpenAI", env_var: "OPENAI_API_KEY" };
+    vi.spyOn(api, "resumeSession")
+      .mockRejectedValueOnce(new ApiError(400, { error: "credential_required", ...required }))
+      .mockResolvedValue({ session_id: "a", kernel_restarted: false });
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    vi.spyOn(controller.transport, "open").mockImplementation(() => {});
+    await controller.init();
+    expect(store.getState().apiKeys).toEqual({ open: true, required });
+
+    controller.closeKeys(true);
+    await waitFor(() => expect(store.getState().sessionId).toBe("a"));
+    expect(calls.create).not.toHaveBeenCalled();
+  });
+
   it("sends a message typed while it comes back to that chat, not to a new one", async () => {
     leftTab("/work/here", "/work/here", "a");
     const calls = server([here, other]);
