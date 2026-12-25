@@ -39,7 +39,9 @@
     min-height: 40px;
   }
   .attach,
-  .send {
+  .send,
+  .tall-key,
+  .paste-drop {
     width: 40px;
     height: 40px;
   }
@@ -380,7 +382,7 @@
 }
 
 /* A phone on its side with its keyboard up (screen.ts): room for the field alone. */
-[data-low] :is(.topbar, .sidebar-toggle, .panel-toggle, .slash-menu),
+[data-low] :is(.topbar, .sidebar-toggle, .panel-toggle, .slash-menu, .pastes),
 [data-low] .composer-foot:not(:focus-within) {
   display: none;
 }

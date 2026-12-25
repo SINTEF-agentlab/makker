@@ -6,6 +6,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "re
 
 import { terminalSegments } from "../ansi";
 import { useController, useSel } from "../context";
+import { isLongMessage } from "../draft";
 import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { languageOf, type Language } from "../highlight";
@@ -98,15 +99,24 @@ export function UserBubble({ text }: { text: string }) {
   const calls = skillCalls(text, callableSkills(listing));
   let rest = text.trim();
   for (const name of calls) rest = rest.slice(name.length + 1).trimStart();
+  const long = isLongMessage(text);
+  const [whole, setWhole] = useState(false);
   return (
     <div className="msg user">
       <div className="bubble">
-        {calls.map((name) => (
-          <span className="skill-chip" key={name}>
-            /{name}
-          </span>
-        ))}
-        {calls.length ? rest : text}
+        <div className={long && !whole ? "folded" : undefined}>
+          {calls.map((name) => (
+            <span className="skill-chip" key={name}>
+              /{name}
+            </span>
+          ))}
+          {calls.length ? rest : text}
+        </div>
+        {long ? (
+          <button className="bubble-more" onClick={() => setWhole(!whole)}>
+            {whole ? "Show less" : "Show all"}
+          </button>
+        ) : null}
       </div>
     </div>
   );

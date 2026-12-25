@@ -154,6 +154,9 @@ export function Thread() {
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   };
+  // Something opened by a click makes the chat longer without a scroll: whether its end
+  // is still in view is seen anew, or the next change would take the reader there.
+  const onClick = () => requestAnimationFrame(onScroll);
   // After any content change, keep the view pinned to the bottom if it already was.
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -166,7 +169,8 @@ export function Thread() {
     stick.current = true;
     if (el && started) el.scrollTop = el.scrollHeight;
   }, [bottomPin]);
-  // The same as its height changes: a keyboard comes up, a phone is turned.
+  // The same as its height changes: the message box below grows, a keyboard comes up,
+  // a phone is turned.
   useEffect(() => {
     const el = scroller.current;
     if (!el || !started) return; // a new chat's welcome is read from its top
@@ -178,7 +182,7 @@ export function Thread() {
   }, [started]);
 
   return (
-    <main className="conversation" ref={scroller} onScroll={onScroll}>
+    <main className="conversation" ref={scroller} onScroll={onScroll} onClick={onClick}>
       <div className="thread">
         {started ? null : <Welcome />}
         {blocks.map((block) => {

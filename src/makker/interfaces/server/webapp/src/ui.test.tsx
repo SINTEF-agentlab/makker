@@ -207,7 +207,7 @@ describe("composer", () => {
 
     fireEvent.change(composer, { target: { value: "plot the pressure" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(send).toHaveBeenCalledWith("plot the pressure");
+    expect(send).toHaveBeenCalledWith("plot the pressure", []);
 
     act(() => store.setState({ busy: true }));
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();

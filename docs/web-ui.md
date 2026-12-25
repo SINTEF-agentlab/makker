@@ -60,6 +60,12 @@ link to it does, and a dot marks what was written since the session started.
 The tree is read again when the agent finishes a turn. Hidden files (a name
 that starts with a dot) are left out.
 
+The message box grows with its text to a good third of the window, and from there a
+button in its corner makes it as large as the window allows. A paste of more than 30
+lines or 4,000 characters shows as one line above the text, so what you write about
+it stays in view. It follows your text in the message; click it to move it into the
+box and change it. An unsent message is still there after the page is reloaded.
+
 Under the message box are the chat's project, its model and its
 [approval mode](approval.md#modes): what the agent does without asking you
 first. A click on the mode changes it, also while the agent works.

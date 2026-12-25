@@ -78,6 +78,26 @@
   white-space: pre-wrap;
   word-wrap: break-word;
 }
+/* A long message shows its first lines, and the rest on request. */
+.bubble .folded {
+  max-height: 12lh;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+.bubble-more {
+  margin-top: 0.3rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+.bubble-more:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
 .msg.assistant .markdown {
   max-width: 100%;
 }
@@ -747,6 +767,7 @@ button.line:hover .line-chevron {
   max-width: var(--maxw);
   margin: 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.5rem;
   background: var(--surface);
@@ -761,6 +782,7 @@ button.line:hover .line-chevron {
 /* The text input: a seamless, borderless field inside the composer shell. */
 .composer textarea {
   flex: 1;
+  min-width: 0;
   border: 0;
   outline: 0;
   resize: none;
@@ -769,8 +791,102 @@ button.line:hover .line-chevron {
   font-family: inherit;
   font-size: 1rem;
   line-height: 1.5;
-  max-height: 200px;
+  max-height: calc(var(--app-h) * 0.4);
   padding: 0.3rem 0;
+  /* Kept free, so the text wraps the same with the bar and without it. */
+  scrollbar-gutter: stable;
+}
+/* Always drawn when there is more text: some systems show a bar only as it moves. */
+.composer textarea::-webkit-scrollbar {
+  width: 8px;
+}
+.composer textarea::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.composer textarea::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+/* For writing something long: the window but for the bar, the foot and the pastes. */
+.composer.tall textarea {
+  height: max(calc(var(--app-h) - 15rem), calc(var(--app-h) * 0.4));
+  max-height: none;
+}
+/* Beside the text: its size at the top, send or stop at the bottom. */
+.composer-keys {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-self: stretch;
+}
+.composer-keys:empty {
+  display: none;
+}
+.tall-key {
+  margin-bottom: auto;
+}
+/* A long paste: its first line and its size, above the text it will follow. */
+.pastes {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  max-height: 6.5rem;
+  overflow-y: auto;
+  padding: 0.15rem 0 0.1rem;
+}
+.paste {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: 9px;
+}
+.paste button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.paste button:hover,
+.paste button:focus-visible {
+  color: var(--text);
+}
+.paste-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.2rem 0.35rem 0.6rem;
+  text-align: left;
+}
+.paste-open svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.paste-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.paste-size {
+  flex: none;
+  margin-left: auto;
+}
+.paste-drop {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
 }
 .attach {
   border: 0;
@@ -792,7 +908,8 @@ button.line:hover .line-chevron {
 }
 /* Send and stop: quiet until hovered, the same size as the attach button so the
    box keeps its height when the key comes and goes. */
-.send {
+.send,
+.tall-key {
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -807,7 +924,9 @@ button.line:hover .line-chevron {
     color 0.12s;
 }
 .send:hover,
-.send:focus-visible {
+.send:focus-visible,
+.tall-key:hover,
+.tall-key:focus-visible {
   background: var(--surface-2);
   color: var(--text);
 }
