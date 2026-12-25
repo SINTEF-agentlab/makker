@@ -140,6 +140,49 @@ def test_a_base_that_does_not_start_is_not_called_prepared(
     assert not prepared.ready()
 
 
+def test_a_preparation_that_fails_leaves_what_was_prepared_and_projects_run_on(
+    pkg: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline after an update, no project could start Julia: the old base was
+    gone before the new one was resolved."""
+    from makker.julia import env_setup
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    env = prepared.project_env(old).path
+    files = {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()}
+    resolve = env_setup.resolve_and_instantiate
+
+    def offline(project: Path, **_: Any) -> None:
+        (project / "Manifest.toml").write_text("half a list", encoding="utf-8")
+        raise EnvSetupError("Julia failed (exit code 1):\ncould not download CSV")
+
+    monkeypatch.setattr(env_setup, "resolve_and_instantiate", offline)
+    with pytest.raises(EnvSetupError, match="could not download"):
+        prepared.prepare_base(force=True)
+    assert {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()} == files
+
+    pkg["version"] = (1, 13, 0)  # so the base is prepared again
+    made = prepared.project_env(old)
+    assert made.path == env and "could not download CSV" in made.note
+    assert "as it was" in made.note and prepared.due(old)
+    with pytest.raises(EnvSetupError, match="could not download"):
+        prepared.project_env(new)  # nothing to go on with there
+
+    # A preparation that was killed left the old one aside: that one comes back.
+    prepared.env_dir().rename(prepared.env_dir().with_name("base.before"))
+    prepared.env_dir().mkdir()
+    with pytest.raises(EnvSetupError):
+        prepared.prepare_base(force=True)
+    assert {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()} == files
+
+    monkeypatch.setattr(env_setup, "resolve_and_instantiate", resolve)
+    prepared.project_env(old)
+    assert prepared.ready() and prepared.current(old)
+    assert [p.name for p in prepared.env_dir().parent.iterdir()] == ["base"]
+
+
 def test_a_project_gets_a_copy_of_the_base_at_its_first_call(
     julia: dict[str, Any], tmp_path: Path
 ) -> None:
