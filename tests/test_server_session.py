@@ -1478,13 +1478,13 @@ async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) ->
     # the turn just as a step ends.
     for p in (3, 4):
         session.trace.append(schema.UI_COMMAND, {"action": "set_param", "payload": {"p": p}})
-    send = ws.send_json
+    send = ws.send_text
 
-    async def slow(message: dict) -> None:
+    async def slow(message: str) -> None:
         await asyncio.sleep(0.01)
         await send(message)
 
-    ws.send_json = slow
+    ws.send_text = slow
     await asyncio.gather(st._flush_side_outputs(), st._flush_side_outputs())
     assert sorted(m["payload"]["p"] for m in ws.sent[2:]) == [3, 4]
 
@@ -1496,9 +1496,9 @@ async def test_side_outputs_are_sent_once_when_two_calls_end_together(tmp_path: 
     sent: list[str] = []
 
     class SlowWS(_FakeWS):
-        async def send_json(self, message: dict) -> None:
+        async def send_text(self, message: str) -> None:
             await asyncio.sleep(0)  # a send lets others run
-            sent.append(message["action"])
+            sent.append(json.loads(message)["action"])
 
     st = _stream(SlowWS(), SessionHost(session=session, agent=None))
     for action in ("a", "b", "c"):

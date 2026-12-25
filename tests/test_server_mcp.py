@@ -118,6 +118,24 @@ def test_the_dialog_adds_trusts_turns_off_allows_and_removes(tmp_path: Path) -> 
         assert not _servers(listing)["mine"]["enabled"] and "brought" in _servers(listing)
 
 
+def test_the_dialog_lists_what_the_sessions_own_plugins_serve(tmp_path: Path) -> None:
+    # A plugin on the session's list, and not on the project's.
+    folder = tmp_path / "viewer"
+    folder.mkdir()
+    (folder / "plugin.json").write_text(json.dumps({"name": "viewer", "version": "1"}))
+    (folder / "mcp.json").write_text(json.dumps({"mcpServers": {"view": {"command": "unused"}}}))
+    client, manager = _client(tmp_path)
+    with client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        manager.get(sid).plugin_entries = (str(folder),)
+        url = f"/sessions/{sid}/mcp"
+        view = _servers(client.post(f"{url}/restart").json())["view"]
+        assert view["state"] == "not trusted"  # its folder lies in the project
+        agreed = {"trusted": True, "digest": view["digest"]}
+        view = _servers(client.patch(f"{url}/view", json=agreed).json())["view"]
+        assert view["state"] == "connected" and "echo" in view["tools"]
+
+
 async def test_a_prompt_sent_while_the_agent_is_rebuilt_waits_for_it_or_hears_why(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

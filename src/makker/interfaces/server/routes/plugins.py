@@ -18,7 +18,8 @@ from makker.plugins import folder as plugin_folder
 from makker.plugins import listing
 from makker.plugins.folder import AgentCanAdd, PluginError
 from makker.session_host import HostBusy
-from makker.workspace import WorkspaceConfigError, load_workspace_config
+from makker.settings_files import SettingsFileError
+from makker.workspace import load_workspace_config
 
 router = APIRouter()
 
@@ -46,7 +47,7 @@ def _listing(host: Any) -> dict[str, Any]:
     # project's config cannot be read now.
     try:
         programs = load_workspace_config(workspace).executables
-    except WorkspaceConfigError:
+    except SettingsFileError:
         folders = {item.name: (item, needs) for item, needs in host.plugin_folders}
     else:
         julia = host.session.julia is not None

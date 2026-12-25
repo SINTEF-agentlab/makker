@@ -40,7 +40,7 @@ from makker.interfaces.server.routes import (
 from makker.interfaces.server.routes import mcp as mcp_routes
 from makker.interfaces.server.updates import Updater
 from makker.interfaces.server.urls import normalize_base_path, public_url
-from makker.workspace import WorkspaceConfigError
+from makker.settings_files import SettingsFileError
 
 # The web UI is served from ``web_dist``, the Vite build of ``webapp/`` (the React app).
 # Packaging builds it (``hatch_build.py``), so an install needs no Node; a checkout has
@@ -191,9 +191,9 @@ def create_app(
         )
     app.add_middleware(OriginGuard, local_only=local_only, allowed_origins=allowed_origins)
 
-    @app.exception_handler(WorkspaceConfigError)
-    async def unreadable_config(_request: Request, exc: WorkspaceConfigError) -> JSONResponse:
-        """A config that cannot be read: the line a command prints."""
+    @app.exception_handler(SettingsFileError)
+    async def unreadable_config(_request: Request, exc: SettingsFileError) -> JSONResponse:
+        """A settings file that cannot be read: the line a command prints."""
         return JSONResponse(status_code=400, content={"detail": f"{exc}."})
 
     for group in (

@@ -18,7 +18,6 @@ from pydantic import BaseModel
 from makker.interfaces.server.deps import ManagerDep, require_host
 from makker.mcp_servers import (
     ORIGIN_PROJECT,
-    McpConfigError,
     ServerEntry,
     add_server,
     disabled_servers,
@@ -34,7 +33,9 @@ from makker.mcp_servers import (
     user_config_file,
 )
 from makker.paths import workspace_root
+from makker.plugins import listing
 from makker.session_host import HostBusy
+from makker.settings_files import SettingsFileError
 
 router = APIRouter()
 
@@ -53,8 +54,10 @@ class ServerChange(BaseModel):
 
 
 def _entries(host: Any) -> list[ServerEntry]:
+    """The configured servers, with those of the session's own plugin list."""
     workspace = host.workspace or workspace_root()
-    return load_servers(workspace, launch=host.mcp_launch or ())
+    extra = listing.servers(host.plugin_entries, workspace)
+    return load_servers(workspace, launch=host.mcp_launch or (), extra=extra)
 
 
 def _listing(host: Any) -> dict[str, Any]:
@@ -62,7 +65,7 @@ def _listing(host: Any) -> dict[str, Any]:
     try:
         entries = _entries(host)
         problem = None
-    except McpConfigError as exc:
+    except SettingsFileError as exc:
         entries, problem = [], str(exc)
     # How each fared in this session, while its entry is the one that started.
     statuses = {status.name: status for status in host.mcp_servers}
@@ -103,13 +106,11 @@ def _listing(host: Any) -> dict[str, Any]:
 
 async def _restart(host: Any, change: Any = None) -> dict[str, Any]:
     """Make ``change`` and start the servers again; 409, with nothing saved, when the
-    session cannot take it now, and 400 for an entry that is not right."""
+    session cannot take it now."""
     try:
         await host.restart_mcp(change)
     except HostBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except McpConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _listing(host)
 
 
@@ -146,10 +147,7 @@ async def change(
 ) -> dict[str, Any]:
     host = require_host(manager, session_id)
     workspace = host.workspace or workspace_root()
-    try:
-        entry = next((e for e in _entries(host) if e.name == name), None)
-    except McpConfigError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    entry = next((e for e in _entries(host) if e.name == name), None)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"no server named {name!r}")
     toggle = req.enabled is not None and req.enabled != entry.enabled
