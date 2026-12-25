@@ -20,6 +20,7 @@ from html import escape
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -186,6 +187,9 @@ def create_app(
         updater = Updater(workspace_root(), local=False)
     app.state.updater = updater
     app.state.defaults = defaults
+    # The page and a live figure's scripts are 2 MB, which a phone or a slow line
+    # waits for. The low level costs this computer a few milliseconds.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
     # Only those with the token, and only from this server's own pages, may drive
     # it; see interfaces/server/access.py. ``local_only`` (a server for this
     # computer only) also checks Host. Without a token (tests, an embedding host
