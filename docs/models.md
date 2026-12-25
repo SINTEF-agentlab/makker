@@ -15,7 +15,8 @@ context ring. Its menu lists your pinned and recent models, the three newest
 models of each provider you have a key for (OpenRouter's are found by
 search), and your installed local models. **More models…** searches everything,
 pins a model to the top of the menu, and takes any `provider:model` typed in;
-**API keys…** sets a provider's key. `/model` opens the same menu, and
+**API keys…** goes to the providers in **Settings**, where the default model for
+every project is too. `/model` opens the same menu, and
 `/model provider:model` switches directly. In the terminal, `/model` opens the
 same short list, and typing searches everything.
 
@@ -99,7 +100,7 @@ window is unknown.
 Any server that speaks OpenAI's chat completions API (an institution's model
 gateway, vLLM, SGLang, llama.cpp, LM Studio, or a hosted service such as Groq
 or Together) can be added without a code change, from the model menu's
-**Add a provider…** or in `providers.toml` in the data folder. Its models are
+**Add provider…** or in `providers.toml` in the data folder. Its models are
 then `<name>:<model>`, and `makker doctor --model <name>:<model>` checks that
 the server answers, takes the key and serves the model. See
 [your own model server](own-model-server.md).
@@ -165,8 +166,11 @@ source knows is assumed to have 200K tokens (see
 
 ## Local models (Ollama)
 
-Local models run through Ollama with no key. What the harness handles for
-you:
+Local models run through Ollama with no key. It is looked for on this machine; to
+use one on another, give its address in the web UI's **Settings**, under
+**Models** (`ollama_host` in the [user config](configuration.md#user-config)), or
+in `$OLLAMA_HOST`. A new address counts from the next chat. What the harness
+handles for you:
 
 - Capability gating: the selector checks that a model supports tool
   calling before offering it, and can pull a model that is not installed

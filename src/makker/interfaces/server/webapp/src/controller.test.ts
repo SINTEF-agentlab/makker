@@ -48,12 +48,12 @@ describe("model catalog refresh", () => {
 });
 
 describe("a project's sessions", () => {
-  it("start with the project's list, named after its plugins", async () => {
+  it("start with the project's list and model, whatever the open chat runs", async () => {
     const spies = [
       vi.spyOn(api, "start").mockResolvedValue({
         welcome: { display_name: "OPM Flow", examples: [] },
       }),
-      vi.spyOn(api, "models").mockResolvedValue({ default: null, providers: [], models: [] }),
+      vi.spyOn(api, "models").mockResolvedValue({ default: "ollama:qwen", providers: [], models: [] }),
       vi.spyOn(api, "credentials").mockResolvedValue([]),
       vi.spyOn(api, "liveModels").mockResolvedValue({ models: [] }),
     ];
@@ -66,6 +66,10 @@ describe("a project's sessions", () => {
       await controller.init();
       expect(store.getState().welcome?.display_name).toBe("OPM Flow");
       expect(create.mock.calls[0][0].plugins).toBeUndefined();
+
+      store.setState({ model: "openai:gpt-6" }); // an earlier chat was opened
+      await controller.newChat();
+      expect(create.mock.lastCall![0].model).toBe("ollama:qwen");
     } finally {
       for (const spy of [...spies, create, history]) spy.mockRestore();
     }

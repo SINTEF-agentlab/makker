@@ -9,6 +9,7 @@ from makker.julia.threads import (
     HYPRE_THREADS_ENV_VAR,
     THREADS_ENV_VAR,
     blas_thread_env,
+    fixed_threads,
     resolve_compute_threads,
     resolve_hypre_threads,
 )
@@ -69,6 +70,24 @@ def test_cli_auto_overrides_env():
 def test_blank_cli_defers_to_env():
     with _with_env("5"), _physical(32):
         assert resolve_compute_threads("  ") == 5
+
+
+def test_the_users_setting_counts_under_the_variable():
+    from makker.user_config import update_user_config
+
+    update_user_config(julia_threads=3)
+    with _with_env(None), _physical(32):
+        assert resolve_compute_threads() == 3
+    with _with_env("5"):
+        assert resolve_compute_threads() == 5
+
+
+def test_a_variable_that_names_no_count_fixes_nothing():
+    with _with_env("max"):
+        assert fixed_threads() is None
+        assert fixed_threads("4") == (4, "--threads")
+    with _with_env(" AUTO "):
+        assert fixed_threads() == ("auto", "MAKKER_JULIA_THREADS")
 
 
 def test_blas_left_alone_when_single_threaded():

@@ -148,10 +148,6 @@ class MeasureRequest(BaseModel):
     model: str
 
 
-class ContextSettingsRequest(BaseModel):
-    compact_percent: int
-
-
 @router.get("/models/settings")
 def get_model_settings(model: str) -> dict[str, Any]:
     """The settings ``model`` supports, each with its choices, default and current
@@ -202,20 +198,6 @@ def model_window(model: str | None = None) -> dict[str, Any]:
     }
 
 
-@router.post("/context/settings")
-def set_context_settings(req: ContextSettingsRequest) -> dict[str, Any]:
-    """Save where automatic compaction runs, in percent of the window, for every
-    session. A running session picks it up when its agent is rebuilt (the
-    ``set_model`` command, sent again with the same model)."""
-    from makker.context_budget import compact_percent, save_compact_percent
-
-    try:
-        save_compact_percent(req.compact_percent)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"compact_percent": compact_percent()}
-
-
 @router.get("/credentials")
 def list_credentials() -> dict[str, Any]:
     """Which provider keys are configured, so the UI can prompt for a missing one.
@@ -255,6 +237,18 @@ def set_credential(req: CredentialRequest) -> dict[str, Any]:
     except ValueError as exc:  # empty key
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"provider": info.name, "env_var": info.key_env_var, "path": str(path)}
+
+
+@router.delete("/credentials/{provider}")
+def delete_credential(provider: str) -> dict[str, Any]:
+    """Forget a provider's saved key. One the environment sets stays in use."""
+    from makker.credentials import provider_by_name, remove_credential
+
+    info = provider_by_name(provider)
+    if info is None or info.key_env_var is None:
+        raise HTTPException(status_code=404, detail=f"unknown provider {provider!r}")
+    remove_credential(info.key_env_var)
+    return {"provider": info.name, "env_var": info.key_env_var}
 
 
 class ProbeRequest(BaseModel):
@@ -350,15 +344,63 @@ def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
 
 @router.delete("/providers/{name}")
 def delete_provider(name: str, request: Request) -> dict[str, Any]:
-    """Take an endpoint out of ``providers.toml``."""
-    from makker.endpoints import remove_endpoint
-    from makker.models import discover_models
+    """Take an endpoint out of ``providers.toml``, and forget its key."""
+    from makker.credentials import remove_credential
+    from makker.endpoints import endpoints, remove_endpoint
+    from makker.models import discover_models, provider_key_vars
 
     _this_computer(request)
+    endpoint = endpoints().get(name)
     if not remove_endpoint(name):
         raise HTTPException(status_code=404, detail=f"no provider {name!r}")
+    # A built-in provider can read the same variable (an endpoint named "google").
+    if endpoint is not None and endpoint.key_env_var not in provider_key_vars():
+        remove_credential(endpoint.key_env_var)
     discover_models.cache_clear()
     return {"name": name}
+
+
+class OllamaAddress(BaseModel):
+    address: str | None
+
+
+async def _ollama() -> dict[str, Any]:
+    import os
+
+    from makker import ollama_client
+    from makker.user_config import load_user_config
+
+    running = await ollama_client.is_reachable()
+    return {
+        "address": ollama_client.host(),
+        "default": ollama_client.DEFAULT_HOST,
+        "saved": load_user_config().ollama_host,
+        "set_by": "OLLAMA_HOST" if os.environ.get("OLLAMA_HOST") else None,
+        "running": running,
+        "models": len(await ollama_client.installed_models()) if running else 0,
+    }
+
+
+@router.get("/ollama")
+async def get_ollama() -> dict[str, Any]:
+    """Where Ollama is looked for, whether it answers, and how many models it has."""
+    return await _ollama()
+
+
+@router.post("/ollama")
+async def change_ollama(req: OllamaAddress, request: Request) -> dict[str, Any]:
+    """Save where Ollama answers, or go back to this machine's own (``null``). Like a
+    provider's address, only from this computer: the client sends it a key too."""
+    from makker.ollama_client import full_address
+    from makker.user_config import update_user_config
+
+    _this_computer(request)
+    try:
+        address = full_address(req.address) if req.address else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    update_user_config(ollama_host=address)
+    return await _ollama()
 
 
 @router.get("/start")

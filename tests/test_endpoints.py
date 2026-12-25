@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessageChunk
 
 from makker import endpoints, models
 from makker.context_budget import ASSUMED_WINDOW, context_budget
+from makker.credentials import user_env_path
 from makker.endpoints import providers_path
 
 _FILE = """
@@ -309,6 +310,10 @@ def test_providers_are_changed_only_from_this_computer(
     assert (
         listed["lab"]["key_set"] and listed["gateway"]["models"][0]["id"] == "moonshotai/Kimi-K2.6"
     )
+    # Its key goes with it.
+    assert client.delete("/providers/lab", headers=_HERE).status_code == 200
+    assert "LAB_API_KEY" not in os.environ
+    assert "LAB_API_KEY" not in user_env_path().read_text(encoding="utf-8")
 
 
 def test_a_moved_endpoint_needs_its_key_again(configured: None) -> None:

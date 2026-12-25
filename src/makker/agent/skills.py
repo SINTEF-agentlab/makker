@@ -33,7 +33,7 @@ from pathlib import Path
 import yaml
 
 from makker.paths import SHARED_SKILLS_DIR, state_home, workspace_root
-from makker.user_config import load_user_config, write_user_config
+from makker.user_config import editing_user_config, load_user_config, write_user_config
 
 AGENTS_SKILLS = Path(".agents", "skills")
 SKILL_FILE = "SKILL.md"
@@ -402,8 +402,8 @@ def remove_skill(name: str, roots: Sequence[Path]) -> Path:
 
 def set_skill_enabled(name: str, enabled: bool) -> None:
     """Turn a skill on or off for every folder, in the user config."""
-    config = load_user_config()
-    off = [n for n in config.disabled_skills if n != name]
-    if not enabled:
-        off.append(name)
-    write_user_config(replace(config, disabled_skills=tuple(sorted(off))))
+    with editing_user_config() as config:
+        off = [n for n in config.disabled_skills if n != name]
+        if not enabled:
+            off.append(name)
+        write_user_config(replace(config, disabled_skills=tuple(sorted(off))))

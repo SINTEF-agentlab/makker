@@ -10,7 +10,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SIDEBAR_W_KEY, SidebarGrip } from "./components/SidebarGrip";
 import { Thread } from "./components/Thread";
 import type { ServerMessage } from "./protocol";
-import { renderWithStore } from "./test/util";
+import { renderWithStore, settingsListing } from "./test/util";
 
 function drive(store: { getState: () => { handle: (m: ServerMessage) => void } }, ...msgs: ServerMessage[]) {
   act(() => {
@@ -54,7 +54,7 @@ describe("model control", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "GPT-6 Luna" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "API keys…" }));
-    expect(store.getState().apiKeys).toEqual({ open: true, required: null });
+    expect(store.getState().settingsView).toEqual({ page: "models" });
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -327,7 +327,9 @@ describe("context ring and view", () => {
       moved: { results: 0, compactions: 0 },
       compact_percent: 85,
     });
-    const save = vi.spyOn(api, "saveContextSettings").mockResolvedValue({ compact_percent: 70 });
+    const save = vi.spyOn(api, "saveSettings").mockResolvedValue(
+      settingsListing({ compact_at: { value: 70, default: 85, set_by: null } }),
+    );
     const { store, controller } = renderWithStore(<Composer />);
     const send = vi.spyOn(controller.transport, "send").mockReturnValue(true);
     vi.spyOn(controller.transport, "isOpen").mockReturnValue(true);
@@ -344,7 +346,7 @@ describe("context ring and view", () => {
     document.body.addEventListener("click", () => choice.remove(), { once: true });
     fireEvent.click(choice);
 
-    expect(save).toHaveBeenCalledWith({ compact_percent: 70 });
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ compact_at: 70 }, undefined));
     expect(await screen.findByRole("button", { name: "70%" })).toBeInTheDocument();
     // The view stays open, and the session rebuilds on the same model to pick it up.
     expect(screen.getByRole("dialog", { name: "Context" })).toBeInTheDocument();
@@ -1001,7 +1003,7 @@ describe("chat list actions", () => {
 describe("version line", () => {
   it("names Makker quietly, and an available update", () => {
     const { store, container } = renderWithStore(<Sidebar collapsed={false} />);
-    expect(container.querySelector(".sidebar-foot")).toBeNull();
+    expect(container.querySelector(".sidebar-versions")).toBeNull();
     act(() =>
       store.setState({
         versions: { makker: "0.2.1", update: null },

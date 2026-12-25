@@ -330,7 +330,7 @@ def _check_ollama(report: _Report, model_id: str) -> None:
             WARN,
             "Ollama server",
             f"not reachable at {ollama_client.host()}",
-            "Start it with `ollama serve` (or install it from https://ollama.com).",
+            f"{ollama_client.how_to_start()}.",
         )
         return
     if is_ollama_cloud(model_id):
@@ -341,7 +341,8 @@ def _check_ollama(report: _Report, model_id: str) -> None:
             WARN,
             "Ollama model",
             f"{name} not pulled",
-            f"Pull it with `ollama pull {name}` (or select it in the TUI to pull in-app).",
+            f"Pull it with {ollama_client.how_to_pull(name)} "
+            "(or select it in the TUI to pull in-app).",
         )
         return
     # The agent is tool-driven, so a model the daemon reports as tool-less can't run.

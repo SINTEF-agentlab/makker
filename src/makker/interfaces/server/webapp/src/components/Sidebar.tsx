@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { useController, useSel } from "../context";
 import { timeAgo } from "../format";
 import { api, type HistoryEntry, type VersionInfo } from "../api";
-import { MoreIcon, PlugIcon, PluginIcon, PlusIcon, SkillsIcon } from "../icons";
+import { GearIcon, MoreIcon, PlugIcon, PluginIcon, PlusIcon, SkillsIcon } from "../icons";
 import { Dialog } from "./Dialog";
 import { MenuButton, MenuItem } from "./Menu";
 import { OpenFolder, ProjectRow, parentFolder } from "./Projects";
@@ -148,7 +148,7 @@ export function Sidebar({
           </button>
         ) : null}
       </div>
-      <VersionLine versions={versions} />
+      <Foot versions={versions} onLeave={onLeave} />
       {opening &&
         createPortal(
           <OpenFolder from={parentFolder(project ?? "")} onClose={() => setOpening(false)} />,
@@ -381,19 +381,33 @@ function RenameInput({
   );
 }
 
-/** A quiet line naming what the server runs, so an old install is easy to spot, and
- *  the way into an update when one is due. */
-function VersionLine({ versions }: { versions: VersionInfo | null }) {
+/** The settings, a quiet word on what the server runs, so an old install is easy to
+ *  spot, and the way into an update when one is due. */
+function Foot({ versions, onLeave }: { versions: VersionInfo | null; onLeave?: () => void }) {
   const controller = useController();
-  if (!versions?.makker) return null;
-  const action = versions.update
+  const action = versions?.update
     ? `Makker ${versions.update} available`
-    : versions.env_update
+    : versions?.env_update
       ? "Update environment"
       : null;
   return (
     <div className="sidebar-foot">
-      <div className="sidebar-versions">Makker {versions.makker}</div>
+      <div className="sidebar-foot-row">
+        <button
+          className="sidebar-new"
+          onClick={() => {
+            onLeave?.();
+            controller.openSettings();
+          }}
+        >
+          <GearIcon /> Settings
+        </button>
+        {versions?.makker ? (
+          <div className="sidebar-versions" title={`Makker ${versions.makker}`}>
+            Makker {versions.makker}
+          </div>
+        ) : null}
+      </div>
       {action && (
         <button className="sidebar-update" onClick={() => void controller.openUpdate()}>
           {action}

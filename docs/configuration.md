@@ -7,7 +7,8 @@ config, then `$MAKKER_MODEL`, then the built-in default.
 ## Workspace config
 
 `.makker/config.toml` in the workspace, written by `makker plugins`,
-`makker sysimage`, and the model menus when you choose a model for the folder:
+`makker sysimage`, the web UI's settings, and the model menus when you choose a
+model for the folder:
 
 ```toml
 model = "<provider:model>"         # optional, overrides the user default
@@ -68,15 +69,19 @@ already listed. The servers in a folder's `.mcp.json` wait for
 ## User config
 
 `<state home>/config.toml` (default `~/.local/share/makker/config.toml`)
-holds user-wide defaults: the model, the models pinned to the top of the
-model menu, where compaction runs, where the programs plugins need are, each
-model's [settings](models.md#settings), and the skills and MCP servers you
-turned off or allowed (`makker skills`, `makker mcp`):
+holds user-wide defaults, all of them optional. **Settings** in the
+[web UI](web-ui.md) changes most of them, and saves them here:
 
 ```toml
 model = "<provider:model>"
 pinned_models = ["<provider:model>"]
 compact_at = 85                    # percent of the window, 50 to 95
+approval_mode = "ask"              # of new sessions: "ask", "workspace" or "auto"
+julia_threads = 8                  # or "auto" for all logical cores
+job_cores = 8                      # cores the jobs of one session may use together
+max_live_sessions = 4              # how many chats the web server keeps open
+update_check = true                # look for a new release once a day
+ollama_host = "http://gpu-server:11434"  # where Ollama answers, if not on this machine
 
 [executables]
 flow = "/opt/opm/bin/flow"         # written by `makker plugins set flow <path>`
@@ -91,10 +96,15 @@ A program is looked for in the project's `[executables]`, then the user
 config's, then the variable the plugin names (`OPM_FLOW` for `flow`), then
 `PATH`. `makker plugins unset <program>` takes it out of the user config.
 
-Set the model from the TUI model selector with `Ctrl+A` (save for all
-workspaces), the settings from the model's settings in the web UI or
-`/effort` in the TUI, and `compact_at` at the foot of the web UI's context view
-(see [context](context.md#growth-and-its-limits)).
+A flag or an environment variable for the same thing wins over this file, except
+for the model, where `$MAKKER_MODEL` comes last. `approval_mode` is for the web
+and terminal UIs; `makker run`, where nobody can answer, goes by
+`--approval-mode` alone.
+
+The file also holds each model's [settings](models.md#settings) and what you
+turned off or allowed among the skills and MCP servers (`makker skills`,
+`makker mcp`). In the terminal UI, `Ctrl+A` in the model selector saves the model
+for all workspaces.
 
 ## API keys
 
@@ -118,7 +128,7 @@ keys are set and where each comes from, and `makker key <provider>` (e.g.
 `makker key openai`) prompts for a key and saves it; it needs no workspace or
 Julia. In the terminal UI, `/key` and `/key <provider>` do the same. In the
 web UI, a dialog asks for the key when the selected model has none, and
-**API keys…** in the model menu opens it any time.
+**Settings**, under **Models**, adds, replaces and removes keys at any time.
 
 Because the process environment and a project `.env` take precedence over the
 saved file, a key set there shadows the saved one. The status views say so,
@@ -129,14 +139,15 @@ so a stale shell variable can't silently override a key you just changed.
 | Variable | Meaning |
 |---|---|
 | `MAKKER_MODEL` | Default model when no flag or config sets one (useful in CI) |
-| `MAKKER_JULIA_THREADS` | Compute threads for the Julia REPL: an integer, or `auto` for all logical cores. Defaults to physical cores minus one; the `--threads` flag overrides it. Julia gets one interactive thread on top. With more than one thread, OpenBLAS is pinned to one thread in the session's REPLs and jobs (unless `OPENBLAS_NUM_THREADS` is set), so Julia's threads and BLAS's do not oversubscribe the machine; numpy built on OpenBLAS (the Linux and Windows wheels) then runs on one thread in the Python REPL too. Evaluations use the same default |
+| `MAKKER_JULIA_THREADS` | Compute threads for the Julia REPL: an integer, or `auto` for all logical cores. The `--threads` flag overrides it; without either, `julia_threads` in the user config counts, then the default, physical cores minus one. Julia gets one interactive thread on top. With more than one thread, OpenBLAS is pinned to one thread in the session's REPLs and jobs (unless `OPENBLAS_NUM_THREADS` is set), so Julia's threads and BLAS's do not oversubscribe the machine; numpy built on OpenBLAS (the Linux and Windows wheels) then runs on one thread in the Python REPL too. Evaluations use the same default |
 | `MAKKER_HYPRE_THREADS` | OpenMP threads for HYPRE's BoomerAMG, the pressure preconditioner JutulDarcy uses. Defaults to physical cores minus one, at most 8, since HYPRE gets slower with many threads |
+| `OLLAMA_HOST` | Where Ollama answers. Overrides `ollama_host` in the user config (default `http://localhost:11434`) |
 | `MAKKER_NO_XVFB` | Opt out of starting a virtual display on headless Linux (GLMakie, and so `plot_julia`, then cannot draw) |
 | `MAKKER_SYSIMAGE` | Start from the folder's [system image](sysimage.md) when the workspace config says nothing (`1`/`true` to enable). The `--sysimage` / `--no-sysimage` flags override it |
 | `MAKKER_JOBS` | Set to `0` to turn off [jobs](jobs.md) |
 | `MAKKER_EVAL_WAIT` | Seconds a REPL call waits before it answers that the code is still running (default 120) |
 | `MAKKER_SHELL_PYTHON` | Set to `allow` to let the shell run `python` and `pip` in a session that has a Python REPL before the project's Python environment is made |
-| `MAKKER_MAX_LIVE_SESSIONS` | How many sessions the web server keeps open at once; beyond that it closes the oldest, which can be resumed (default 4) |
+| `MAKKER_MAX_LIVE_SESSIONS` | How many sessions the web server keeps open at once; beyond that it closes the oldest, which can be resumed. Overrides `max_live_sessions` in the user config (default 4) |
 | `MAKKER_NO_OPEN` | Never open the web UI in a browser or artifacts in the OS default application (CI, tests) |
 | `MAKKER_NO_UPDATE_CHECK` | Skip the once-a-day release check at launch |
 | `MAKKER_REVIEW` | Developer tool: set to `1` to review each terminal UI or `makker run` session when it ends (see [session review](review.md)) |

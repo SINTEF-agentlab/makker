@@ -28,6 +28,7 @@
   .sidebar-list,
   .panel-body,
   .modal,
+  .settings-body,
   .model-menu,
   .ctx-view,
   .slash-menu {
@@ -132,6 +133,10 @@
   }
   .switch.on .knob {
     transform: translateX(16px);
+  }
+  .settings-nav button,
+  .setting select {
+    min-height: 40px;
   }
   /* A line is met above and below its text, where it stands as it did. */
   button.line {
@@ -363,6 +368,7 @@
     max-height: calc(var(--app-h) - 0.6rem);
   }
   .modal.skills-dialog,
+  .modal.settings-dialog,
   .more-models {
     height: calc(var(--app-h) - 0.6rem);
   }
@@ -409,10 +415,16 @@
 [data-low] .modal-backdrop {
   padding-block: 0;
 }
-[data-low] :is(.modal, .modal.skills-dialog, .more-models) {
+[data-low] :is(.modal, .modal.skills-dialog, .modal.settings-dialog, .more-models) {
   height: var(--app-h);
   max-height: none;
   padding-block: 0;
+}
+[data-low] .settings-dialog :is(.settings-page, .settings-body) {
+  padding-block: 0;
+}
+[data-low] .modal.settings-dialog {
+  display: block;
 }
 [data-low] .modal:has(input:focus, textarea:focus) *:not(:focus, :has(:focus)) {
   display: none;

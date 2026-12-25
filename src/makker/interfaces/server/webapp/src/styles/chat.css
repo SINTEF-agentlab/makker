@@ -174,12 +174,7 @@ button.line:hover .line-chevron {
   font-variant-numeric: tabular-nums;
 }
 .step-status.error {
-  color: #dc2626;
-}
-@media (prefers-color-scheme: dark) {
-  .step-status.error {
-    color: #f87171;
-  }
+  color: light-dark(#dc2626, #f87171);
 }
 /* An opened group: its steps as rows of one bordered list. */
 .steps {
@@ -373,20 +368,12 @@ button.line:hover .line-chevron {
   line-height: 1.5;
 }
 .tool-diff .del {
-  color: #b91c1c;
+  color: light-dark(#b91c1c, #fca5a5);
   background: #ef44441a;
 }
 .tool-diff .add {
-  color: #15803d;
+  color: light-dark(#15803d, #86efac);
   background: #16a34a1a;
-}
-@media (prefers-color-scheme: dark) {
-  .tool-diff .del {
-    color: #fca5a5;
-  }
-  .tool-diff .add {
-    color: #86efac;
-  }
 }
 
 /* ---- Canvas references in the thread ---- */
@@ -659,14 +646,9 @@ button.line:hover .line-chevron {
 }
 .error-card .err-msg {
   flex: 1;
-  color: #b91c1c;
+  color: light-dark(#b91c1c, #fca5a5);
   font-size: 0.88rem;
   word-break: break-word;
-}
-@media (prefers-color-scheme: dark) {
-  .error-card .err-msg {
-    color: #fca5a5;
-  }
 }
 
 /* A host-app interface update (ui message): a transparency note in the thread. */

@@ -26,6 +26,8 @@ const creds = (openaiSet: boolean): CredentialInfo[] => [
   },
 ];
 
+const openai = { provider: "openai", label: "OpenAI", env_var: "OPENAI_API_KEY" };
+
 describe("ApiKeys modal", () => {
   it("is hidden until opened", () => {
     const { container } = renderWithStore(<ApiKeys />);
@@ -36,11 +38,7 @@ describe("ApiKeys modal", () => {
     const { store } = renderWithStore(<ApiKeys />);
     act(() => {
       store.setState({ credentials: creds(false) });
-      store.getState().openApiKeys({
-        provider: "openai",
-        label: "OpenAI",
-        env_var: "OPENAI_API_KEY",
-      });
+      store.getState().openApiKeys(openai);
     });
     expect(screen.getByText(/OpenAI needs an API key/)).toBeInTheDocument();
     // A row per provider, with the env var shown.
@@ -66,7 +64,7 @@ describe("ApiKeys modal", () => {
     const { store } = renderWithStore(<ApiKeys />);
     act(() => {
       store.setState({ credentials: creds(true) });
-      store.getState().openApiKeys(null);
+      store.getState().openApiKeys(openai);
     });
     const dialog = screen.getByRole("dialog");
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -79,16 +77,5 @@ describe("ApiKeys modal", () => {
     expect(store.getState().apiKeys.open).toBe(false);
     expect(document.activeElement).toBe(opener);
     opener.remove();
-  });
-
-  it("manage mode closes on Done", () => {
-    const { store } = renderWithStore(<ApiKeys />);
-    act(() => {
-      store.setState({ credentials: creds(true) });
-      store.getState().openApiKeys(null);
-    });
-    expect(screen.getByText(/Add or replace a provider key/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(store.getState().apiKeys.open).toBe(false);
   });
 });

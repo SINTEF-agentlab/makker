@@ -173,6 +173,77 @@ export interface CredentialInfo {
   shadowed: boolean;
 }
 
+/** One setting (`GET /settings`): what is saved (null for nothing), what counts
+ *  without it, and the flag or variable that fixes it for this launch, if one does;
+ *  `value` is then what that says. */
+export interface Setting<T> {
+  value: T | null;
+  default: T;
+  set_by: string | null;
+}
+
+export interface UserSettings {
+  model: Setting<string>;
+  approval_mode: Setting<string>;
+  compact_at: Setting<number>;
+  /** A count, or "auto" for every core. */
+  julia_threads: Setting<number | string>;
+  job_cores: Setting<number>;
+  max_live_sessions: Setting<number>;
+  update_check: Setting<boolean>;
+}
+
+export interface ProjectSettings {
+  model: Setting<string>;
+  python: Setting<boolean>;
+  sysimage: Setting<boolean>;
+}
+
+/** Ollama (`GET /ollama`): where it is looked for, the address the user saved or a
+ *  variable fixes, and whether it answers there. */
+export interface OllamaInfo {
+  address: string;
+  default: string;
+  saved: string | null;
+  set_by: string | null;
+  running: boolean;
+  models: number;
+}
+
+/** A program that plugins use: where it is on this machine (null when it was not
+ *  found), and the path the user or the project's config names. */
+export interface ProgramInfo {
+  name: string;
+  used_by: string[];
+  path: string | null;
+  saved: string | null;
+  project: string | null;
+}
+
+export interface SettingsListing {
+  file: string;
+  cores: number;
+  user: UserSettings;
+  programs: ProgramInfo[];
+  /** The open project's own; null when none is open. */
+  project:
+    | (Omit<ProjectSettings, "sysimage"> & {
+        folder: string;
+        /** Its config file, where they are kept. */
+        file: string;
+        /** Null where the project has no image and says nothing of one. */
+        sysimage: Setting<boolean> | null;
+        /** The plugins that need the Python REPL. */
+        python_for: string[];
+        /** The model a new chat starts on, all told. */
+        start_model: string;
+      })
+    | null;
+}
+
+/** The settings to change, each to a value or back to its default (null). */
+export type Changes<S> = { [K in keyof S]?: S[K] extends Setting<infer T> ? T | null : never };
+
 /** An HTTP error that carries the server's parsed `detail`, so callers can act on a
  *  structured error (e.g. a `credential_required` create-session refusal). */
 export class ApiError extends Error {
@@ -397,8 +468,18 @@ export const api = {
 
   measureModel: (model: string) => postJSON<ModelSettings>("/models/measure", { model }),
 
-  saveContextSettings: (settings: { compact_percent: number }) =>
-    postJSON<{ compact_percent: number }>("/context/settings", settings),
+  settings: (workspace?: string) =>
+    sendJSON<SettingsListing>("GET", `/settings${inProject(workspace)}`),
+
+  saveSettings: (changes: Changes<UserSettings>, workspace?: string) =>
+    postJSON<SettingsListing>(`/settings${inProject(workspace)}`, changes),
+
+  saveProjectSettings: (changes: Changes<ProjectSettings>, workspace?: string) =>
+    postJSON<SettingsListing>(`/settings/project${inProject(workspace)}`, changes),
+
+  /** Say where a program is, or forget it (null). */
+  saveProgram: (name: string, path: string | null, workspace?: string) =>
+    postJSON<SettingsListing>(`/settings/programs${inProject(workspace)}`, { name, path }),
 
   credentials: async (): Promise<CredentialInfo[]> => {
     const data = await getJSON<{ path: string; providers: CredentialInfo[] }>(
@@ -416,6 +497,9 @@ export const api = {
       provider,
       value,
     }),
+
+  removeCredential: (provider: string) =>
+    sendJSON<{ provider: string }>("DELETE", `/credentials/${encodeURIComponent(provider)}`),
 
   providers: async (): Promise<EndpointInfo[]> => {
     const data = await getJSON<{ providers: EndpointInfo[] }>("/providers", { providers: [] });
@@ -435,6 +519,11 @@ export const api = {
 
   deleteProvider: (name: string) =>
     sendJSON<{ name: string }>("DELETE", `/providers/${encodeURIComponent(name)}`),
+
+  ollama: () => getJSON<OllamaInfo | null>("/ollama", null),
+
+  /** Say where Ollama answers, or go back to this machine's own (null). */
+  saveOllama: (address: string | null) => postJSON<OllamaInfo>("/ollama", { address }),
 
   history: async (limit = 40, workspace?: string): Promise<HistoryEntry[]> => {
     const data = await getJSON<{ sessions: HistoryEntry[] }>(

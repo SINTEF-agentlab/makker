@@ -307,10 +307,19 @@ button.works-with[aria-expanded="true"] {
 }
 .sidebar-foot {
   flex: none;
-  padding: 0.45rem 1rem 0.6rem;
+  padding: 0.35rem 1rem 0.4rem 0.5rem;
   border-top: 1px solid var(--border);
   font-size: 0.7rem;
   color: var(--muted);
+}
+.sidebar-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sidebar-foot .sidebar-new {
+  flex: 1 0 auto;
+  margin: 0;
 }
 .sidebar-versions,
 .sidebar-update {
@@ -321,8 +330,7 @@ button.works-with[aria-expanded="true"] {
 .sidebar-update {
   display: block;
   max-width: 100%;
-  margin-top: 0.15rem;
-  padding: 0;
+  padding: 0.15rem 0 0.2rem 0.6rem;
   border: 0;
   background: none;
   font: inherit;
@@ -1003,11 +1011,6 @@ body.canvas-resizing iframe {
   background: var(--accent-soft);
   color: var(--text);
 }
-.api-keys-sub {
-  margin: 0.3rem 0 0.9rem;
-  color: var(--muted);
-}
-
 .api-keys-rows {
   display: flex;
   flex-direction: column;
@@ -1043,7 +1046,7 @@ body.canvas-resizing iframe {
   color: var(--muted);
 }
 .api-keys-status.warn {
-  color: #b45309;
+  color: light-dark(#b45309, #f59e0b);
 }
 
 .api-keys-entry {
@@ -1073,33 +1076,12 @@ body.canvas-resizing iframe {
 
 .api-keys-error {
   margin: 0.8rem 0 0;
-  color: #b91c1c;
+  color: light-dark(#b91c1c, #f87171);
   font-size: 0.85rem;
 }
 
-/* --- Providers dialog ----------------------------------------------------- */
+/* --- The form that adds a provider ------------------------------------------ */
 
-.modal.providers-dialog {
-  width: 640px;
-}
-.providers-saved {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 0.9rem;
-}
-.providers-saved-row {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-}
-.providers-saved-row .api-keys-var {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .providers-form {
   display: grid;
   gap: 0.55rem;
@@ -1276,7 +1258,7 @@ body.canvas-resizing iframe {
 .skill-note.warn,
 .panel-detail.warn,
 .panel-sub .warn {
-  color: #b45309;
+  color: light-dark(#b45309, #f59e0b);
 }
 /* A row's icon button that shows when the row is pointed at: a list's delete,
    the overview's restart or download. */
@@ -1358,7 +1340,7 @@ body.canvas-resizing iframe {
 
 .skills-error {
   margin: 0.5rem 0 0;
-  color: #b91c1c;
+  color: light-dark(#b91c1c, #f87171);
   font-size: 0.82rem;
 }
 /* A file dragged over the dialog. */
@@ -1494,6 +1476,10 @@ body.canvas-resizing iframe {
   margin: 0 0 0.4rem;
   color: var(--muted);
 }
+.mcp-detail .api-keys-error {
+  margin: 0.4rem 0 0;
+  color: light-dark(#b91c1c, #f87171);
+}
 .mcp-detail .mcp-reason {
   font-family: var(--mono);
   font-size: 0.76rem;
@@ -1553,17 +1539,6 @@ body.canvas-resizing iframe {
   color: var(--muted);
 }
 
-@media (prefers-color-scheme: dark) {
-  .skill-note.warn,
-  .panel-detail.warn,
-  .panel-sub .warn {
-    color: #f59e0b;
-  }
-  .skills-error {
-    color: #f87171;
-  }
-}
-
 /* --- Context view ----------------------------------------------------------- */
 /* What fills the context, as one bar split into its parts. The eight parts take
    the categorical palette in its fixed (validated) order; free space is the bar's
@@ -1591,29 +1566,16 @@ body.canvas-resizing iframe {
 /* The parts' colours, for the view and for the overview's context. */
 .ctx-view,
 .session-panel {
-  --part-system: #2a78d6;
-  --part-tools: #eb6834;
-  --part-skills: #1baf7a;
-  --part-memory: #eda100;
-  --part-summary: #e87ba4;
-  --part-user: #008300;
-  --part-assistant: #6250d6;
-  --part-tool_results: #e34948;
+  --part-system: light-dark(#2a78d6, #3987e5);
+  --part-tools: light-dark(#eb6834, #d95926);
+  --part-skills: light-dark(#1baf7a, #199e70);
+  --part-memory: light-dark(#eda100, #c98500);
+  --part-summary: light-dark(#e87ba4, #d55181);
+  --part-user: light-dark(#008300, #0ca30c);
+  --part-assistant: light-dark(#6250d6, #9085e9);
+  --part-tool_results: light-dark(#e34948, #e66767);
   --part-all: var(--accent);
   --part-track: var(--surface-2);
-}
-@media (prefers-color-scheme: dark) {
-  .ctx-view,
-  .session-panel {
-    --part-system: #3987e5;
-    --part-tools: #d95926;
-    --part-skills: #199e70;
-    --part-memory: #c98500;
-    --part-summary: #d55181;
-    --part-user: #0ca30c;
-    --part-assistant: #9085e9;
-    --part-tool_results: #e66767;
-  }
 }
 
 .ctx-head {

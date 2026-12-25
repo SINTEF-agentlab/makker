@@ -37,26 +37,34 @@ HostFactory = Callable[..., Awaitable[SessionHost]]
 #
 # The cap exists because each live session holds its REPL processes, and a
 # Julia one with a reservoir workload is one to two gigabytes resident before
-# it simulates anything. Raise it with MAKKER_MAX_LIVE_SESSIONS when there is
-# memory to spare and you flip between more chats than this; the cost of being
-# wrong is only that a resume restarts the REPLs.
+# it simulates anything. Raise it (MAKKER_MAX_LIVE_SESSIONS, or the user config's
+# ``max_live_sessions``) when there is memory to spare and you flip between more
+# chats than this; the cost of being wrong is only that a resume restarts the REPLs.
 DEFAULT_MAX_LIVE = 4
+MAX_LIVE_ENV_VAR = "MAKKER_MAX_LIVE_SESSIONS"
+
+
+def max_live_from_env() -> int | None:
+    """The env override when it is a positive integer. A bad value is ignored
+    rather than fatal: the server starting with the default beats it refusing to
+    start over a typo in an optional tuning knob."""
+    try:
+        value = int(os.environ.get(MAX_LIVE_ENV_VAR, ""))
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 def _configured_max_live() -> int:
-    """``DEFAULT_MAX_LIVE``, or the env override when it is a positive integer.
+    """The cap as it is set now: a change in the settings counts from the next chat."""
+    from makker.user_config import load_user_config
 
-    A bad value is ignored rather than fatal: the server starting with the default
-    beats it refusing to start over a typo in an optional tuning knob.
-    """
-    raw = os.environ.get("MAKKER_MAX_LIVE_SESSIONS", "").strip()
-    if not raw:
-        return DEFAULT_MAX_LIVE
+    if (value := max_live_from_env()) is not None:
+        return value
     try:
-        value = int(raw)
-    except ValueError:
+        return load_user_config().max_live_sessions or DEFAULT_MAX_LIVE
+    except (OSError, ValueError):  # a config that cannot be read is said elsewhere
         return DEFAULT_MAX_LIVE
-    return value if value > 0 else DEFAULT_MAX_LIVE
 
 
 class SessionBusyError(RuntimeError):
@@ -159,12 +167,17 @@ class SessionManager:
         # the front is the least recently created/resumed and is evicted first.
         self._hosts: OrderedDict[str, SessionHost] = OrderedDict()
         self._lock = asyncio.Lock()
-        self._max_live = max(1, _configured_max_live() if max_live is None else max_live)
+        self._fixed_max_live = max_live
         # Sessions being stood up right now: not registered yet, but already
         # preparing the Julia environment and starting a kernel.
         self._starting = 0
         # Resumes in flight, by session id; see ``resume``.
         self._resuming: dict[str, asyncio.Future[SessionHost]] = {}
+
+    @property
+    def _max_live(self) -> int:
+        fixed = self._fixed_max_live
+        return _configured_max_live() if fixed is None else max(1, fixed)
 
     async def create(
         self,
@@ -238,7 +251,8 @@ class SessionManager:
             if stale is not None and stale is not host:
                 to_close.append(stale)
             self._hosts[host.session_id] = host  # newest → most-recently-used end
-            while len(self._hosts) > self._max_live:
+            most = self._max_live
+            while len(self._hosts) > most:
                 victim = next(
                     (
                         sid
@@ -286,6 +300,9 @@ class SessionManager:
 
     def list_ids(self) -> list[str]:
         return list(self._hosts)
+
+    def hosts(self) -> list[SessionHost]:
+        return list(self._hosts.values())
 
     def any_busy(self) -> bool:
         """Whether a session is starting, or any live one is running a turn or

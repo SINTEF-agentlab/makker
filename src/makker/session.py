@@ -29,6 +29,7 @@ from makker.trace.schema import (
 
 TITLE_FILENAME = "title"
 HOST_CONTEXT_FILENAME = "host_context.json"
+APPROVAL_FILENAME = "approval-mode"
 _SLUG_MAX_CHARS = 32
 _TITLE_MAX_CHARS = 80
 
@@ -92,6 +93,19 @@ def read_host_context(state_dir: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def resumed_approval(mode: str | None, state_dir: Path) -> str | None:
+    """The approval mode a session resumes in: ``mode``, a new one's, or the one
+    chosen in it before where that asks more."""
+    from makker.user_config import APPROVAL_MODES
+
+    try:
+        chosen = (state_dir / APPROVAL_FILENAME).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return mode
+    known = [m for m in (mode or "ask", chosen) if m in APPROVAL_MODES]
+    return min(known, key=APPROVAL_MODES.index) if len(known) == 2 else mode
 
 
 def recorded_model(state_dir: Path) -> str | None:

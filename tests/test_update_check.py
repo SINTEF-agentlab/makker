@@ -11,6 +11,7 @@ import pytest
 
 from makker import update_check as u
 from makker.update_check import InstallInfo
+from makker.user_config import update_user_config
 
 # ---------------------------------------------------------------------------
 # Version comparison.
@@ -194,8 +195,12 @@ def test_notify_skips_editable(monkeypatch, capsys) -> None:
     assert capsys.readouterr().err == ""
 
 
-def test_notify_disabled_by_env(monkeypatch, capsys) -> None:
-    monkeypatch.setenv(u.DISABLE_ENV_VAR, "1")
+@pytest.mark.parametrize("by_env", [True, False])
+def test_notify_disabled(monkeypatch, capsys, by_env: bool) -> None:
+    if by_env:
+        monkeypatch.setenv(u.DISABLE_ENV_VAR, "1")
+    else:
+        update_user_config(update_check=False)
     monkeypatch.setattr(u, "install_info", lambda: InstallInfo("registry"))
     u._write_cache("9.9.9")
     u.notify_at_launch()

@@ -16,7 +16,8 @@ import os
 
 # Operator/user override (the ``--threads`` CLI flag takes precedence over it).
 # A positive integer pins the count; ``auto`` uses every logical core. Unset
-# falls back to the conservative default (physical cores minus one). Julia always
+# falls back to the user config's ``julia_threads``, then to the conservative
+# default (physical cores minus one). Julia always
 # also gets one interactive thread on top (the kernel's eval/interrupt thread);
 # see kernel._thread_flag.
 THREADS_ENV_VAR = "MAKKER_JULIA_THREADS"
@@ -33,7 +34,8 @@ def resolve_compute_threads(cli_value: str | None = None) -> int:
     """How many Julia compute threads the kernel should launch with.
 
     Precedence: the ``--threads`` CLI flag (``cli_value``), then
-    ``MAKKER_JULIA_THREADS``, then the default. Each may be a positive
+    ``MAKKER_JULIA_THREADS``, then the user config's ``julia_threads``, then the
+    default. Each may be a positive
     integer (used as-is) or ``auto`` (every logical core). The default, when
     nothing is set, is physical cores minus one. Jutul's assembly and the
     preconditioner (through HYPRE) are threaded, so this is a real speed-up
@@ -42,11 +44,26 @@ def resolve_compute_threads(cli_value: str | None = None) -> int:
     number.
     """
 
-    for source in (cli_value, os.environ.get(THREADS_ENV_VAR)):
-        n = _parse_threads(source)
-        if n is not None:
-            return n
-    return _default_threads()
+    if fixed := fixed_threads(cli_value):
+        chosen: int | str | None = fixed[0]
+    else:
+        from makker.user_config import load_user_config
+
+        chosen = load_user_config().julia_threads
+    return default_threads() if chosen is None else _parse_threads(str(chosen))
+
+
+def fixed_threads(cli_value: str | None = None) -> tuple[int | str, str] | None:
+    """The count, or ``auto``, that a launch fixes, and the flag or variable that
+    says it. Text that is neither is no count, and is passed over."""
+    for source, by in (
+        (cli_value, "--threads"),
+        (os.environ.get(THREADS_ENV_VAR), THREADS_ENV_VAR),
+    ):
+        count = _parse_threads(source)
+        if source and count is not None:
+            return ("auto" if source.strip().lower() == "auto" else count), by
+    return None
 
 
 def _parse_threads(value: str | None) -> int | None:
@@ -65,7 +82,7 @@ def _parse_threads(value: str | None) -> int | None:
         return None
 
 
-def _default_threads() -> int:
+def default_threads() -> int:
     """Physical cores minus one (at least one)."""
 
     return max(1, _physical_cores() - 1)

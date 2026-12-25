@@ -1,0 +1,259 @@
+/* The Settings dialog: its pages' names at the left, or in a row on top of a narrow
+   window, and the page beside them. The size is the same for every page, so going
+   between them moves nothing. A page is made of cards, each a list of rows: what is
+   set at the left, its control at the right, every control ending on one line. */
+
+.modal.settings-dialog {
+  display: grid;
+  grid-template-columns: 11.5rem minmax(0, 1fr);
+  width: 820px;
+  height: min(calc(var(--app-h) * 0.82), 41rem);
+  padding: 0;
+  overflow: hidden;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 1.15rem 0.65rem;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+.settings-title {
+  padding: 0 0.6rem 0.35rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.settings-nav button + .settings-title {
+  padding-top: 1.1rem;
+}
+.settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.settings-nav button svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.settings-nav button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.settings-nav button:hover,
+.settings-nav button[aria-current] {
+  background: var(--surface-2);
+}
+.settings-nav button[aria-current] svg {
+  color: var(--accent);
+}
+.settings-dialog button:focus-visible,
+.setting select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 1.15rem 1.5rem 0;
+}
+.settings-page .modal-head {
+  min-height: 30px;
+  margin-bottom: 0.9rem;
+}
+.settings-page .modal-head h2 {
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+/* What is scrolled goes under the dialog's own edge, not under a line above it. */
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -1.5rem;
+  padding: 0 1.5rem 1.5rem;
+}
+.settings-page > .skills-error {
+  margin: 0;
+  padding: 0.6rem 0 0.8rem;
+}
+
+.settings-section + .settings-section {
+  margin-top: 1.5rem;
+}
+.settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.55rem;
+}
+.settings-section-head h3 {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.settings-section-head .ghost,
+.settings-body .skill-text-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 0.8rem;
+}
+.settings-section-head .ghost svg {
+  width: 13px;
+  height: 13px;
+}
+.settings-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.settings-card > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.setting,
+.settings-card .skill-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 3.7rem;
+  padding: 0.55rem 0.95rem;
+}
+.setting {
+  justify-content: space-between;
+}
+.setting-text {
+  min-width: 0;
+}
+.settings-card .skill-name {
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.setting-note,
+.settings-card .skill-desc {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+p.setting-note {
+  margin: 0 0 0.9rem;
+}
+.setting-note code {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+.setting select {
+  flex: none;
+  width: 13rem;
+  max-width: 50%;
+  padding: 0.35rem 1.8rem 0.35rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  /* The browser's own arrow touches the edge. This grey reads on light and dark. */
+  appearance: none;
+  background: var(--bg)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E")
+    no-repeat right 0.6rem center / 0.75rem;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+}
+.setting select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--accent));
+}
+.setting select:disabled {
+  opacity: 0.6;
+}
+/* A finger's is larger still (mobile.css). */
+@media not (pointer: coarse) {
+  .setting .switch {
+    width: 34px;
+    height: 20px;
+  }
+  .setting .switch .knob {
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+  }
+  .setting .switch.on .knob {
+    transform: translateX(14px);
+  }
+}
+
+/* The rows of a list (Listing.tsx), set as the settings above them are. A button in
+   sight says what a row is for, with and without a pointer. */
+.settings-card .skill-row {
+  gap: 0.5rem;
+  border-radius: 0;
+}
+.settings-card .skill-open {
+  padding: 0;
+}
+.settings-body .skill-text-btn:hover {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--border) 60%, var(--accent));
+}
+.settings-body .skill-text-btn.danger {
+  color: var(--danger);
+}
+.settings-card .skill-delete {
+  order: 1;
+  margin-right: -0.3rem;
+  opacity: 1;
+}
+.settings-card .mcp-server.open {
+  border-radius: 0;
+}
+.settings-card .mcp-detail {
+  padding: 0 0.95rem 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .modal.settings-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: calc(var(--app-h) - 1rem);
+  }
+  .settings-nav {
+    flex-direction: row;
+    padding: 0.5rem;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-nav button {
+    flex: none;
+  }
+  .settings-title,
+  .settings-nav button svg {
+    display: none;
+  }
+  .settings-page {
+    padding: 0.9rem 1rem 0;
+  }
+  .settings-body {
+    margin: 0 -1rem;
+    padding: 0 1rem 1rem;
+  }
+}

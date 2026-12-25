@@ -48,8 +48,9 @@ another folder is another program.
 
 Set it at launch (`--approval-mode`), with `/approval-mode` in the TUI and
 web UI, or cycle with `Shift+Tab` in the TUI. The web UI names the mode under
-the message box, beside the model, and a click there changes it. A session
-starts in the mode Makker was launched with. A folder never sets it, so a
+the message box, beside the model, and a click there changes it for that
+session. A session starts in the mode Makker was launched with, else in the one
+saved in the web UI's **Settings**. A folder never sets it, so a
 folder from someone else can't turn approval off.
 A change applies from the agent's next tool call, mid-turn included, and
 `/approval-mode` or the web UI's menu resumes a pending approval the new mode
@@ -61,8 +62,9 @@ the bench run with `auto`.
 
 A card left unanswered when Makker stops is shown again when the session is
 resumed, and is answered as it was shown, whatever mode Makker was started in
-this time: a call you reject does not run. The mode and "always allow" are not
-kept with a session; each launch starts from its `--approval-mode`.
+this time: a call you reject does not run. "Always allow" is not kept with a
+session. A resumed one starts in the mode a new one does, or in the one you chose
+in it if that asks more: a chat you set to `ask` does not come back in `auto`.
 
 ## What approval is not
 

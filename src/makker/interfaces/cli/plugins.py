@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 from pathlib import Path
 
 from makker.interfaces.cli._helpers import add_workspace_flags, typed_plugin
@@ -90,12 +89,10 @@ def run(args: argparse.Namespace) -> int:
         return 2
     config = load_workspace_config(workspace)
     if args.action == "unset":
-        from makker.user_config import load_user_config, write_user_config
+        from makker.user_config import load_user_config, set_program
 
-        user = load_user_config()
-        if args.target in user.executables:
-            rest = {k: v for k, v in user.executables.items() if k != args.target}
-            write_user_config(replace(user, executables=rest))
+        if args.target in load_user_config().executables:
+            set_program(args.target, None)
             print(f"Forgot the path of {args.target}.")
         else:
             print(f"No path is set for {args.target}.")
@@ -106,15 +103,14 @@ def run(args: argparse.Namespace) -> int:
         if not args.value:
             print("error: `makker plugins set <program> <path>` needs the path.")
             return 2
-        path = Path(args.value).expanduser().resolve()
-        if not path.is_file():
-            print(f"error: there is no file {path}.")
-            return 2
         # Where a program is belongs to the machine: every project finds it.
-        from makker.user_config import load_user_config, write_user_config
+        from makker.user_config import set_program
 
-        user = load_user_config()
-        write_user_config(replace(user, executables={**user.executables, args.target: str(path)}))
+        try:
+            path = set_program(args.target, args.value)
+        except ValueError as exc:
+            print(f"error: {exc}")
+            return 2
         print(f"{args.target}: {path}")
         if args.target in config.executables:
             print(f"This project's own setting wins here: {config.executables[args.target]}")

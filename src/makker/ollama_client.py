@@ -1,19 +1,21 @@
 """Local Ollama integration: reachability, installed models, and streaming pull.
 
 Thin async wrapper over the ``ollama`` package. The default host is
-``http://localhost:11434`` (override with ``$OLLAMA_HOST``). If the server is
+``http://localhost:11434`` (see ``host``). If the server is
 down, ``is_reachable`` is ``False`` and the checks return empty rather than
 raising.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import platform
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 DEFAULT_HOST = "http://localhost:11434"
 
@@ -22,6 +24,8 @@ DEFAULT_HOST = "http://localhost:11434"
 # so a slower model is better than one that cannot hold a task.
 MIN_NUM_CTX = 32_768
 
+# How long a server that is there takes to list its models, at most.
+_ANSWER_TIMEOUT_S = 3.0
 # A load can take minutes for a large model read from a cold disk.
 _LOAD_TIMEOUT_S = 300.0
 # Loads to spend narrowing the search after the first two (each takes seconds);
@@ -30,8 +34,51 @@ _MAX_PROBES = 6
 
 
 def host() -> str:
-    """Ollama server URL the client will talk to."""
-    return os.environ.get("OLLAMA_HOST") or DEFAULT_HOST
+    """The URL Ollama answers at: ``$OLLAMA_HOST``, else the user config's
+    ``ollama_host``, else this machine's own."""
+    from makker.user_config import load_user_config
+
+    named = os.environ.get("OLLAMA_HOST") or load_user_config().ollama_host or DEFAULT_HOST
+    try:
+        return full_address(named)
+    except ValueError:  # nothing answers there, which is said with the address
+        return named
+
+
+def full_address(address: str) -> str:
+    """``address`` as a URL, as the ``ollama`` package reads one: a bare host or
+    ``host:port`` is HTTP, on Ollama's port unless it names another. Raises
+    ``ValueError`` for one that is no address."""
+    url = address.strip()
+    if url.startswith(":"):
+        url = f"localhost{url}"
+    try:
+        if "://" not in url:
+            server, slash, path = url.partition("/")
+            port = "" if urlsplit(f"//{server}").port else ":11434"
+            url = f"http://{server}{port}{slash}{path}"
+        parts = urlsplit(url)
+        named = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
+    except ValueError:  # a port that is no number
+        named = False
+    if not named or " " in url:
+        raise ValueError(f"{address.strip()} is not the address of a server.")
+    return url.rstrip("/")
+
+
+def _is_here() -> bool:
+    """Whether Ollama is looked for on this machine, where its command works too."""
+    return urlsplit(host()).hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
+def how_to_start() -> str:
+    if _is_here():
+        return "Start it with `ollama serve` (or install it from https://ollama.com)"
+    return "Start it on that machine, or change its address in the settings"
+
+
+def how_to_pull(name: str) -> str:
+    return f"`ollama pull {name}`" + ("" if _is_here() else " on that machine")
 
 
 def model_name(model_id: str) -> str:
@@ -51,13 +98,21 @@ class PullProgress:
 def _client():
     from ollama import AsyncClient
 
-    return AsyncClient()
+    return AsyncClient(host())
+
+
+def _sync_client(timeout: float = 2.0):
+    from ollama import Client
+
+    return Client(host(), timeout=timeout)
 
 
 async def is_reachable() -> bool:
-    """True if the Ollama server answers (and the package is importable)."""
+    """True if the Ollama server answers (and the package is importable). One on
+    another machine that is off says nothing, so the wait is short."""
     try:
-        await _client().list()
+        async with asyncio.timeout(_ANSWER_TIMEOUT_S):
+            await _client().list()
         return True
     except Exception:
         return False
@@ -102,9 +157,7 @@ def thinks(name: str) -> bool:
     daemon can't answer).
     """
     with contextlib.suppress(Exception):
-        from ollama import Client
-
-        info = Client(timeout=2.0).show(name)
+        info = _sync_client().show(name)
         caps = getattr(info, "capabilities", None)
         if caps is None and isinstance(info, dict):
             caps = info.get("capabilities")
@@ -143,9 +196,7 @@ def context_window(name: str) -> int | None:
     runs at model-build time; best-effort (None when the daemon can't answer).
     """
     with contextlib.suppress(Exception):
-        from ollama import Client
-
-        info = Client(timeout=2.0).show(name)
+        info = _sync_client().show(name)
         modelinfo = getattr(info, "modelinfo", None)
         if modelinfo is None and isinstance(info, dict):
             modelinfo = info.get("modelinfo") or info.get("model_info")
@@ -275,9 +326,7 @@ def version() -> str | None:
 def _modelfile_num_ctx(name: str) -> int | None:
     """The ``num_ctx`` the model's Modelfile sets (e.g. a ``-64k`` variant), or None."""
     with contextlib.suppress(Exception):
-        from ollama import Client
-
-        parameters = getattr(Client(timeout=2.0).show(name), "parameters", None) or ""
+        parameters = getattr(_sync_client().show(name), "parameters", None) or ""
         for line in parameters.splitlines():
             fields = line.split()
             if len(fields) == 2 and fields[0] == "num_ctx":
@@ -288,9 +337,7 @@ def _modelfile_num_ctx(name: str) -> int | None:
 def _digest(name: str) -> str | None:
     """The installed model's digest, which changes when the model does."""
     with contextlib.suppress(Exception):
-        from ollama import Client
-
-        for model in Client(timeout=2.0).list().models:
+        for model in _sync_client().list().models:
             if _matches(model.model or "", name):
                 return model.digest
     return None
@@ -315,9 +362,9 @@ def _load(name: str, num_ctx: int) -> _Load | None:
     ``None`` when Ollama refuses the load (too large for this machine's memory);
     a connection failure or timeout raises.
     """
-    from ollama import Client, ResponseError
+    from ollama import ResponseError
 
-    client = Client(timeout=_LOAD_TIMEOUT_S)
+    client = _sync_client(_LOAD_TIMEOUT_S)
     try:
         # An empty prompt only loads the model.
         client.generate(name, prompt="", options={"num_ctx": num_ctx})

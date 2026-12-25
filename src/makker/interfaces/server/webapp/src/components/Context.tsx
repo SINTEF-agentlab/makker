@@ -231,7 +231,7 @@ function ReportBody({ report }: { report: ContextReport }) {
 }
 
 /** Where auto-compaction runs, in percent of the window. */
-const COMPACT_CHOICES = [50, 60, 70, 80, 85, 90];
+export const COMPACT_CHOICES = [50, 60, 70, 80, 85, 90];
 
 /** The compaction point, and its choices on a click. A choice is saved for every
  *  session and applies to this one at once. */

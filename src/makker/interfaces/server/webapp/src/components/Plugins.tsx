@@ -155,6 +155,11 @@ function PluginRow({
   changing: string | null;
   onChange: (on: boolean) => void;
 }) {
+  const controller = useController();
+  const setPath = (program: string) => {
+    controller.closePlugins();
+    controller.openSettings({ page: "compute", program });
+  };
   const slow = useSel((s) => s.pluginChangeSlow);
   const was = !useSel((s) => s.pluginChangeOn);
   const missing = lacks(plugin).length > 0;
@@ -183,6 +188,11 @@ function PluginRow({
             <li key={need.what}>
               <span>{need.what}</span>
               {need.ready || need.optional ? null : <span className="skill-note warn">Missing</span>}
+              {need.kind === "program" && !need.ready ? (
+                <button className="skill-text-btn" onClick={() => setPath(need.what)}>
+                  Set path
+                </button>
+              ) : null}
               {need.detail ? <span className="plugin-how">{inlineCode(need.detail)}</span> : null}
             </li>
           ))}

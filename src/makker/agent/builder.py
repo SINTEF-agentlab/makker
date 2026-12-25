@@ -250,7 +250,7 @@ def _ollama_settings(model_id: str) -> dict[str, Any]:
     from makker.models import local_context
 
     name = ollama_client.model_name(model_id)
-    settings: dict[str, Any] = {}
+    settings: dict[str, Any] = {"base_url": ollama_client.host()}
     # A hosted (``:cloud``) model runs at its maximum context unless told
     # otherwise; only a local one needs a size that fits this machine's memory.
     if not is_ollama_cloud(model_id):

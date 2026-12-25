@@ -33,6 +33,7 @@ from makker.interfaces.server.routes import (
     plugins,
     projects,
     sessions,
+    settings,
     skills,
     update,
 )
@@ -166,7 +167,12 @@ def create_app(
         # Embedded or under test: report updates, but never run one.
         updater = Updater(workspace_root(), local=False)
     app.state.updater = updater
-    app.state.defaults = ServerDefaults(model=default_model, approval_mode=default_approval_mode)
+    app.state.defaults = ServerDefaults(
+        model=default_model,
+        approval_mode=default_approval_mode,
+        threads=threads,
+        sysimage=sysimage,
+    )
     # Only those with the token, and only from this server's own pages, may drive
     # it; see interfaces/server/access.py. ``local_only`` (a server for this
     # computer only) also checks Host. Without a token (tests, an embedding host
@@ -187,7 +193,7 @@ def create_app(
 
     @app.exception_handler(WorkspaceConfigError)
     async def unreadable_config(_request: Request, exc: WorkspaceConfigError) -> JSONResponse:
-        """A project's config that cannot be read: the line a command prints."""
+        """A config that cannot be read: the line a command prints."""
         return JSONResponse(status_code=400, content={"detail": f"{exc}."})
 
     for group in (
@@ -198,6 +204,7 @@ def create_app(
         skills,
         plugins,
         projects,
+        settings,
         mcp_routes,
         jobs,
         live,

@@ -7,7 +7,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { useController, useSel } from "../context";
 import { currentPlan, groupSteps, isRunning, lastDone, openGroup, type Block, type Step } from "../steps";
-import type { ThreadItem } from "../store";
+import { chatStarted, type ThreadItem } from "../store";
 import { Approval } from "./Approval";
 import { ErrorBoundary } from "./ErrorBoundary";
 import {
@@ -134,7 +134,7 @@ export function Thread() {
   const blocks = useMemo(() => groupSteps(items), [items]);
   // A new chat keeps its welcome and examples until the first message; a note
   // (a model switch, a warning) shows beneath them instead of replacing them.
-  const started = items.some((item) => item.kind === "user");
+  const started = useSel(chatStarted);
   // While the turn runs, the steps still under way belong to the status line at
   // the bottom; a group shows them once they are done.
   const last = openGroup(blocks);

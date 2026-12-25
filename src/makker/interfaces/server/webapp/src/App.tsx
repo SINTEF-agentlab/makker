@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiKeys } from "./components/ApiKeys";
 import { MoreModels } from "./components/Models";
-import { Providers } from "./components/Providers";
 import { McpServers } from "./components/McpServers";
 import { PictureViewer } from "./components/Pictures";
 import { Plugins } from "./components/Plugins";
@@ -15,6 +14,7 @@ import { Canvas } from "./components/Canvas";
 import { Composer } from "./components/Composer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PanelToggle, SessionPanel } from "./components/SessionPanel";
+import { Settings } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarGrip } from "./components/SidebarGrip";
 import { Thread } from "./components/Thread";
@@ -180,13 +180,14 @@ export function App() {
           <Canvas />
         </ErrorBoundary>
         <PictureViewer />
-        <ApiKeys />
         <Skills />
         <Plugins />
         <McpServers />
-        <Providers />
+        <Settings />
         <MoreModels />
         <UpdateDialog />
+        {/* Last, so that it lies over the dialog whose change asks for a key. */}
+        <ApiKeys />
       </div>
     </SessionProvider>
   );

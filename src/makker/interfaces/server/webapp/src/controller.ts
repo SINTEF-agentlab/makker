@@ -12,12 +12,17 @@ import {
   type ModelMenu,
   type ModelSettings,
   type ModelSettingsPatch,
+  type Changes,
   type PluginsListing,
+  type ProjectSettings,
+  type Setting,
+  type SettingsListing,
   type SkillInfo,
   type SkillsListing,
   type McpListing,
   type SysimageChoice,
   type UpdateStatus,
+  type UserSettings,
 } from "./api";
 import { framePool } from "./canvas/framePool";
 import { stageSize } from "./canvas/stageSize";
@@ -26,7 +31,13 @@ import { capitalize } from "./format";
 import { hostApiUrl, hostContext } from "./hostContext";
 import { HISTORY_CHANGED, type ServerMessage } from "./protocol";
 import { readStored, writeStored } from "./storage";
-import { replyDecision, type CredentialPrompt, type SessionStore } from "./store";
+import {
+  chatStarted,
+  replyDecision,
+  type CredentialPrompt,
+  type SessionStore,
+  type SettingsView,
+} from "./store";
 import { Transport } from "./transport";
 
 /** Why a plugin change was refused; `ask` is what to ask the agent, when it can
@@ -59,6 +70,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "/mcp", desc: "add MCP servers, or turn them on and off" },
   { name: "/compact", desc: "summarize older turns to free context" },
   { name: "/add-dir", hint: "<path>", desc: "give the agent another folder" },
+  { name: "/settings", desc: "change Makker's settings" },
 ];
 
 /** The skills a message can call up with `/name`: those that load, are on, and
@@ -122,6 +134,8 @@ const OTHERS_POLL_MS = 4000;
 const UPDATED_KEY = "ja_updated";
 // The project used last, which a server started outside a project opens.
 const PROJECT_KEY = "makker.project";
+// "off" when a finished chat is not to be notified of.
+const NOTIFY_KEY = "makker.notify";
 // Whether the session panel is shown: "open" or "closed".
 const PANEL_KEY = "makker.panel";
 // What this tab had open (`TabPlace`), so a reload of it comes back to that chat.
@@ -165,6 +179,15 @@ function failureMessage(e: unknown, fallback: string): string {
   if (typeof said === "string" && said.trim()) return capitalize(said);
   if (e instanceof Error && e.message.trim()) return e.message;
   return fallback;
+}
+
+/** Settings with changes in them, as the page shows them until the server answers. */
+function changed<S extends object>(settings: S, changes: object): S {
+  const next = { ...settings } as Record<string, unknown>;
+  for (const [name, value] of Object.entries(changes)) {
+    next[name] = { ...(next[name] as Setting<unknown>), value };
+  }
+  return next as S;
 }
 
 /** Download what an address serves, under `name` or the name the server gives it. */
@@ -231,6 +254,14 @@ export class Controller {
   // What to do once a missing API key is saved: re-run the action the key blocked
   // (start the session, or apply the model switch). Cleared when the modal closes.
   private keyRetry: (() => void) | null = null;
+  // The model new chats in the open project start on; the open one can run another.
+  private startModel: string | null = null;
+  private settingsSeq = 0;
+  private settingsQueue: Promise<unknown> = Promise.resolve();
+  // As the server last listed them; the page can show a change ahead of its answer.
+  private settingsRead: SettingsListing | null = null;
+  // The compaction point changed during a turn, after which the agent is rebuilt.
+  private compactMoved = false;
   /** Memory measurements under way, by model (`measureModel`). */
   private measuring = new Map<string, Promise<void>>();
   // Popup windows waiting for their `popout_ready` answer, per plot record (a
@@ -405,7 +436,9 @@ export class Controller {
   private async readProject(): Promise<void> {
     const path = this.s.project;
     const start = await this.projectStart(path);
-    if (this.s.project === path) this.store.setState(start);
+    if (this.s.project !== path) return;
+    this.startModel = start.model;
+    this.store.setState(start);
   }
 
   /** The page moves to a project: what its sessions start with, its files. */
@@ -695,6 +728,8 @@ export class Controller {
       if (this.s.mcp) void this.refreshMcp();
     } else if (msg.type === "model" && msg.model) {
       // The model control shows the switch; no note, so a new chat keeps its examples.
+      // Another one than before is saved as the project's.
+      if (msg.model !== this.s.model) this.startModel = msg.model;
       this.s.setModel(msg.model);
     } else if (msg.type === "turn_end") {
       this.refreshHistory();
@@ -703,6 +738,7 @@ export class Controller {
       void this.refreshJobs();
       void this.refreshPlugins();
       if (!msg.cancelled) this.notifyDone("The agent finished your turn.");
+      if (this.compactMoved) this.applyCompaction();
     } else if (msg.type === "tool" && (msg.event === "finished" || msg.event === "error")) {
       void this.refreshJobs(); // the call may have started one
       // The agent changed its own plugins, and with them the servers they start.
@@ -884,7 +920,7 @@ export class Controller {
     this.s.startTurn(trimmed);
     this.s.pinBottom();
     this.pushPrompt({ text: typed, pastes });
-    this.requestNotifyPermission();
+    void this.requestNotifyPermission();
     this.deliver({ type: "prompt", text: trimmed });
     return true;
   }
@@ -961,6 +997,8 @@ export class Controller {
         return this.compact();
       case "/add-dir":
         return this.addDir(arg);
+      case "/settings":
+        return this.openSettings();
       default:
         return this.s.addSysNote(`Unknown command ${name}. Type /help for the list.`, "warn");
     }
@@ -1003,19 +1041,17 @@ export class Controller {
     this.sendCommand("set_model", current.model);
   }
 
-  /** Save where compaction runs, for every session, and apply it to this one,
-   *  which rebuilds its agent on the same model to pick it up. */
+  /** Save where compaction runs, for every session, from the context view. */
   async setCompactPercent(percent: number): Promise<void> {
-    let saved: { compact_percent: number };
-    try {
-      saved = await api.saveContextSettings({ compact_percent: percent });
-    } catch (e) {
-      this.s.addSysNote(failureMessage(e, "Could not save the setting."), "warn");
-      return;
-    }
-    const report = this.s.contextView.report;
-    if (report) this.s.setContextView({ report: { ...report, compact_percent: saved.compact_percent } });
-    if (this.s.model) this.sendCommand("set_model", this.s.model);
+    const problem = await this.saveSettings({ compact_at: percent });
+    if (problem) this.s.addSysNote(problem, "warn");
+  }
+
+  /** Apply the saved compaction point to this session, which rebuilds its agent on
+   *  the same model to pick it up: at once, or when the turn ends. */
+  private applyCompaction(): void {
+    this.compactMoved = this.s.busy;
+    if (!this.s.busy && this.s.model) this.sendCommand("set_model", this.s.model);
   }
 
   /** Measure the current local model's memory at each context size; one
@@ -1089,6 +1125,7 @@ export class Controller {
       this.s.addSysNote(failureMessage(e, "Could not choose the model."), "warn");
       return;
     }
+    this.startModel = id;
     this.s.setModel(id);
     await this.startSession();
   }
@@ -1107,36 +1144,134 @@ export class Controller {
   /** Leave a key prompt for the model menu, to run another model instead. */
   useAnotherModel(): void {
     this.closeKeys(false);
+    this.closeSettings(); // the prompt can lie over it, and the menu is under it
     this.openModelMenu();
   }
 
-  /** Open the keys modal in "manage" mode (change a key at any time). */
-  openKeys(): void {
-    this.closeModelMenu();
-    this.s.openApiKeys(null);
-  }
-
-  /** Save a provider's key. Returns an error message on failure, else null. */
-  async submitCredential(provider: string, value: string): Promise<string | null> {
+  /** Save a provider's key, or forget the saved one (null). Returns an error
+   *  message on failure, else null. */
+  async submitCredential(provider: string, value: string | null): Promise<string | null> {
     try {
-      await api.setCredential(provider, value);
+      await (value === null ? api.removeCredential(provider) : api.setCredential(provider, value));
     } catch (e) {
-      return e instanceof Error ? e.message : String(e);
+      return failureMessage(e, "Could not change the key.");
     }
     await this.refreshCredentials();
     void this.refreshAvailableModels();
     return null;
   }
 
-  // --- providers (OpenAI-compatible endpoints) --------------------------------
+  // --- settings ---------------------------------------------------------------
 
-  openProviders(): void {
+  openSettings(view: SettingsView = { page: "general" }): void {
     this.closeModelMenu();
-    this.store.setState({ providersOpen: true });
+    this.store.setState({ settingsView: view });
   }
 
-  closeProviders(): void {
-    this.store.setState({ providersOpen: false });
+  closeSettings(): void {
+    this.store.setState({ settingsView: null });
+  }
+
+  /** Read the settings, those of the open project among them. Resolves to why
+   *  they could not be read, else null. */
+  refreshSettings(): Promise<string | null> {
+    return this.changeSettings((workspace) => api.settings(workspace));
+  }
+
+  /** Save the user's own settings. Resolves to why they were not, else null. */
+  async saveSettings(changes: Changes<UserSettings>): Promise<string | null> {
+    const problem = await this.changeSettings(
+      (workspace) => api.saveSettings(changes, workspace),
+      (s) => ({ ...s, user: changed(s.user, changes) }),
+    );
+    if (problem || !("compact_at" in changes)) return problem;
+    const { compact_at } = this.settingsRead!.user; // the page can show a later change
+    const report = this.s.contextView.report;
+    if (report) {
+      const compact_percent = compact_at.value ?? compact_at.default;
+      this.s.setContextView({ report: { ...report, compact_percent } });
+    }
+    this.applyCompaction();
+    return null;
+  }
+
+  saveProjectSettings(changes: Changes<ProjectSettings>): Promise<string | null> {
+    return this.changeSettings(
+      (workspace) => api.saveProjectSettings(changes, workspace),
+      (s) => ({ ...s, project: s.project && changed(s.project, changes) }),
+    );
+  }
+
+  /** Say where a program is, or forget it (null). The server has the sessions
+   *  that use it look again, and tells the page when they have. */
+  saveProgram(name: string, path: string | null): Promise<string | null> {
+    return this.changeSettings((workspace) => api.saveProgram(name, path, workspace));
+  }
+
+  /** Run a request that answers with the settings, and show them: at once as
+   *  `expected` has them, and as they were if it is refused. */
+  private async changeSettings(
+    request: (workspace?: string) => Promise<SettingsListing>,
+    expected?: (settings: SettingsListing) => SettingsListing,
+  ): Promise<string | null> {
+    const workspace = this.workspace;
+    const seq = ++this.settingsSeq; // the page goes on showing a later change
+    const show = (settings: SettingsListing | null) =>
+      seq === this.settingsSeq && this.store.setState({ settings });
+    const shown = this.s.settings;
+    if (shown && expected) show(expected(shown));
+    // One at a time, so an answer has every change made before it.
+    const answer = this.settingsQueue.then(() => request(workspace));
+    this.settingsQueue = answer.catch(() => null);
+    try {
+      const settings = await answer;
+      const before = this.settingsRead;
+      this.settingsRead = settings;
+      show(settings);
+      if (before) this.followSettings(before, settings);
+      return null;
+    } catch (e) {
+      show(this.settingsRead);
+      return failureMessage(e, "Could not save the setting.");
+    }
+  }
+
+  /** What new chats start with has changed: a chat with no message yet takes it
+   *  up, and otherwise the next one starts with it. */
+  private followSettings(before: SettingsListing, now: SettingsListing): void {
+    const fresh = !chatStarted(this.s) && !this.s.busy;
+    const [was, project] = [before.project, now.project];
+    if (project && project.folder === was?.folder && project.start_model !== was.start_model) {
+      const model = project.start_model;
+      const ready = this.s.sessionId ? this.transport.isOpen() : !this.starting;
+      this.startModel = model;
+      if (fresh && ready) this.setModel(model);
+    }
+    const mode = (s: SettingsListing) => s.user.approval_mode.value ?? s.user.approval_mode.default;
+    if (fresh && mode(now) !== mode(before)) this.setApproval(mode(now));
+  }
+
+  /** Take an endpoint out, with its models. Resolves to why it was not, else null. */
+  async removeProvider(name: string): Promise<string | null> {
+    try {
+      await api.deleteProvider(name);
+    } catch (e) {
+      return failureMessage(e, "Could not remove the provider.");
+    }
+    await this.providersChanged();
+    return null;
+  }
+
+  /** Say where Ollama answers, or go back to this machine's own (null). Resolves
+   *  to why it was not saved, else null. */
+  async saveOllama(address: string | null): Promise<string | null> {
+    try {
+      await api.saveOllama(address);
+    } catch (e) {
+      return failureMessage(e, "Could not save the address.");
+    }
+    await this.providersChanged();
+    return null;
   }
 
   /** After an endpoint was added, changed or removed: its key and its models. */
@@ -1619,7 +1754,10 @@ export class Controller {
     if (stale()) return;
     void this.refreshHistory(); // liveness is decided by now
     this.transport.close();
-    if (project && there) this.store.setState({ project, needsFolder: false, ...there });
+    if (project && there) {
+      this.startModel = there.model;
+      this.store.setState({ project, needsFolder: false, ...there });
+    }
     this.s.setSession(body.session_id, "");
     this.store.setState({ meta: "" });
     this.rememberPlace();
@@ -1667,7 +1805,7 @@ export class Controller {
     // when the server shuts down.
     this.transport.close();
     this.s.reset();
-    this.store.setState({ sessionId: null });
+    this.store.setState({ sessionId: null, model: this.startModel ?? this.s.model });
     await this.startSession();
     // The session just left keeps its place in the list but not its old ordering
     // or its live marker, and its title may only have landed as it was left.
@@ -1813,14 +1951,27 @@ export class Controller {
 
   // --- notifications --------------------------------------------------------
 
-  private requestNotifyPermission(): void {
-    if (this.notifyAsked || !("Notification" in window) || Notification.permission !== "default") return;
+  /** Whether this browser is told of a finished chat: null where it cannot be, or
+   *  its settings refuse this page. */
+  notifies(): boolean | null {
+    if (!("Notification" in window) || Notification.permission === "denied") return null;
+    return readStored("local", NOTIFY_KEY) !== "off";
+  }
+
+  async setNotifies(on: boolean): Promise<void> {
+    writeStored("local", NOTIFY_KEY, on ? null : "off");
+    this.notifyAsked = false;
+    await this.requestNotifyPermission();
+  }
+
+  private async requestNotifyPermission(): Promise<void> {
+    if (this.notifyAsked || !this.notifies() || Notification.permission !== "default") return;
     this.notifyAsked = true;
-    Notification.requestPermission().catch(() => {});
+    await Notification.requestPermission().catch(() => {});
   }
 
   private notifyDone(body: string): void {
-    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    if (document.hidden && this.notifies() && Notification.permission === "granted") {
       try {
         new Notification("Makker", { body });
       } catch {

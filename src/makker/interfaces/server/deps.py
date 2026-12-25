@@ -23,10 +23,19 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class ServerDefaults:
     """What the launch fixed for every request: the model and approval mode a
-    request may override."""
+    request may override, and the flags the settings show as fixed."""
 
     model: str | None = None
     approval_mode: str | None = None
+    threads: str | None = None
+    sysimage: bool | None = None
+
+    def new_session_approval(self) -> str | None:
+        """The approval mode of a session that names none: the launch's
+        ``--approval-mode``, else the user's."""
+        from makker.user_config import load_user_config
+
+        return self.approval_mode or load_user_config().approval_mode
 
     def new_session_model(self, workspace: Path | None = None) -> str:
         """The model a new session in ``workspace`` (default: the server's folder)

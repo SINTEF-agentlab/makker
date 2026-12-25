@@ -1,15 +1,13 @@
-// The dialog that adds an OpenAI-compatible endpoint (an institution's model
-// gateway, a vLLM or LM Studio server, ...) to providers.toml: its name, address
-// and key, and the models to offer with their limits. "List models" asks the
-// server for its models with the key given; a model it does not list can be added
-// by name. Saved endpoints are listed above the form, to change or remove.
+// The form in Settings that adds an OpenAI-compatible endpoint (an institution's
+// model gateway, a vLLM or LM Studio server, ...) to providers.toml, or changes one:
+// its name, address and key, and the models to offer with their limits. "List
+// models" asks the server for its models with the key given; a model it does not
+// list can be added by name.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { api, type EndpointInfo, type EndpointModel } from "../api";
-import { useController, useSel } from "../context";
-import { CloseIcon, TrashIcon } from "../icons";
-import { Dialog } from "./Dialog";
+import { useController } from "../context";
 
 const NAME_RULE = /^[a-z][a-z0-9_-]*$/;
 const ADDRESS_RULE = /^https?:\/\/[^/\s]+/;
@@ -19,29 +17,19 @@ interface Row extends EndpointModel {
   typed?: boolean;
 }
 
-const EMPTY = { name: "", base_url: "", key: "" };
-
-export function Providers() {
-  const open = useSel((s) => s.providersOpen);
+/** `endpoint` is the saved one to change; none for a new one. */
+export function ProviderForm({ endpoint, onDone }: { endpoint?: EndpointInfo; onDone: () => void }) {
   const controller = useController();
-  const [saved, setSaved] = useState<EndpointInfo[]>([]);
-  const [form, setForm] = useState(EMPTY);
-  const [rows, setRows] = useState<Row[]>([]);
+  const [form, setForm] = useState({
+    name: endpoint?.name ?? "",
+    base_url: endpoint?.base_url ?? "",
+    key: "",
+  });
+  const [rows, setRows] = useState<Row[]>(
+    () => endpoint?.models.map((m) => ({ ...m, offer: true })) ?? [],
+  );
   const [busy, setBusy] = useState<"list" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const reload = async () => setSaved(await api.providers());
-
-  useEffect(() => {
-    if (open) void reload();
-    else {
-      setForm(EMPTY);
-      setRows([]);
-      setError(null);
-    }
-  }, [open]);
-
-  if (!open) return null;
 
   const run = async (what: "list" | "save", action: () => Promise<void>) => {
     setBusy(what);
@@ -72,71 +60,28 @@ export function Providers() {
         ...form,
         models: offered.map(({ offer: _o, typed: _t, ...model }) => model),
       });
-      setForm(EMPTY);
-      setRows([]);
-      await reload();
       await controller.providersChanged();
+      onDone();
     });
-
-  const remove = (name: string) =>
-    run("save", async () => {
-      await api.deleteProvider(name);
-      await reload();
-      await controller.providersChanged();
-    });
-
-  const edit = (endpoint: EndpointInfo) => {
-    setForm({ name: endpoint.name, base_url: endpoint.base_url, key: "" });
-    setRows(endpoint.models.map((m) => ({ ...m, offer: true })));
-    setError(null);
-  };
 
   const setRow = (i: number, patch: Partial<Row>) =>
     setRows((current) => current.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const tokens = (text: string) => (text.trim() ? Math.max(1, Math.round(Number(text))) : null);
 
-  const editing = saved.some((e) => e.name === form.name);
   const valid = NAME_RULE.test(form.name) && ADDRESS_RULE.test(form.base_url);
 
   return (
-    <Dialog className="providers-dialog" label="Add a provider" onClose={() => controller.closeProviders()}>
-      <div className="modal-head">
-        <h2>Add a provider</h2>
-        <button className="icon-btn" aria-label="Close" onClick={() => controller.closeProviders()}>
-          <CloseIcon />
-        </button>
-      </div>
-      <p className="api-keys-sub">
-        A server that speaks OpenAI&apos;s API, such as your institution&apos;s model gateway. Its
-        models then appear in the model menu.
-      </p>
-
-      {saved.length ? (
-        <div className="providers-saved">
-          {saved.map((e) => (
-            <div className="providers-saved-row" key={e.name}>
-              <button type="button" className="skill-text-btn" onClick={() => edit(e)}>
-                {e.label}
-              </button>
-              <code className="api-keys-var">{e.base_url}</code>
-              <button
-                className="icon-btn"
-                aria-label={`Remove ${e.label}`}
-                disabled={busy !== null}
-                onClick={() => void remove(e.name)}
-              >
-                <TrashIcon />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
+    <>
+      {endpoint ? null : (
+        <p className="setting-note">A server with an OpenAI-compatible API, such as vLLM</p>
+      )}
       <div className="providers-form">
         <label>
           Name
           <input
             value={form.name}
+            autoFocus
+            disabled={!!endpoint}
             placeholder="gateway"
             onChange={(e) => setForm({ ...form, name: e.target.value.trim().toLowerCase() })}
           />
@@ -155,7 +100,7 @@ export function Providers() {
             type="password"
             autoComplete="off"
             value={form.key}
-            placeholder={editing ? "Leave empty to keep the saved key" : "Paste the key"}
+            placeholder={endpoint?.key_set ? "Leave empty to keep the saved key" : "Paste the key"}
             onChange={(e) => setForm({ ...form, key: e.target.value })}
           />
         </label>
@@ -171,7 +116,7 @@ export function Providers() {
         </button>
         <button
           type="button"
-          className="skill-text-btn"
+          className="btn"
           onClick={() => setRows((current) => [...current, { id: "", offer: true, typed: true }])}
         >
           Add a model by name
@@ -244,10 +189,13 @@ export function Providers() {
       {error ? <p className="api-keys-error">{error}</p> : null}
 
       <div className="modal-foot">
+        <button className="btn" onClick={onDone}>
+          Cancel
+        </button>
         <button className="btn primary" disabled={!valid || busy !== null} onClick={() => void save()}>
           {busy === "save" ? "Saving…" : "Save"}
         </button>
       </div>
-    </Dialog>
+    </>
   );
 }

@@ -17,6 +17,7 @@ import type {
   McpListing,
   JobsListing,
   PluginsListing,
+  SettingsListing,
   UpdateStatus,
   VersionInfo,
 } from "./api";
@@ -185,8 +186,16 @@ export interface UpdateDialog {
   error: string | null;
 }
 
-/** State of the API-keys modal: open in "manage" mode (required null) or because a
- *  specific provider's key is needed before the session/model switch can proceed. */
+/** Where the Settings dialog is: its page, and on that page the program to show
+ *  open, or the provider's form ("" for a new one). */
+export interface SettingsView {
+  page: "general" | "models" | "compute" | "project";
+  program?: string;
+  provider?: string;
+}
+
+/** The API-keys modal, open while a provider's key is needed before the session or
+ *  the model switch can go on. */
 export interface ApiKeysModal {
   open: boolean;
   required: CredentialPrompt | null;
@@ -274,9 +283,13 @@ export interface SessionState {
   // the chat's pictures in order, and the one the viewer shows (its URL)
   pictures: Picture[];
   viewing: string | null;
-  // the dialog that adds an OpenAI-compatible endpoint
-  providersOpen: boolean;
+  // the Settings dialog, and the settings as last read
+  settingsView: SettingsView | null;
+  settings: SettingsListing | null;
 }
+
+/** Whether the open chat has a message: a new one keeps its welcome until then. */
+export const chatStarted = (s: SessionState): boolean => s.items.some((item) => item.kind === "user");
 
 export interface SessionActions {
   handle: (msg: ServerMessage) => void;
@@ -289,7 +302,7 @@ export interface SessionActions {
   setContextView: (patch: Partial<SessionState["contextView"]>) => void;
   setHistory: (history: HistoryEntry[]) => void;
   setCredentials: (credentials: CredentialInfo[]) => void;
-  openApiKeys: (required: CredentialPrompt | null) => void;
+  openApiKeys: (required: CredentialPrompt) => void;
   closeApiKeys: () => void;
   setUpdate: (patch: Partial<UpdateDialog>) => void;
   reset: () => void;
@@ -378,7 +391,8 @@ const initialState: SessionState = {
   panelOver: false,
   pictures: [],
   viewing: null,
-  providersOpen: false,
+  settingsView: null,
+  settings: null,
 };
 
 function viewIdOf(msg: { slot?: string | null; url: string }): string {
@@ -876,6 +890,8 @@ export function createSessionStore() {
           credentials: s.credentials,
           // an update outlives the session it was started from
           update: s.update,
+          settingsView: s.settingsView,
+          settings: s.settings,
           // skills belong to the folder, not the chat: keep them for the slash menu
           skills: s.skills,
           // a reconnect resets the thread mid-recovery; keep the bar until the socket

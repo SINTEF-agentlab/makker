@@ -399,9 +399,17 @@ class SessionHost:
     def set_approval_mode(self, mode: str) -> None:
         """Change the approval mode; it applies from the next tool call, no rebuild.
 
-        Raises ``ValueError`` for an unknown mode, leaving the current one.
+        Raises ``ValueError`` for an unknown mode, leaving the current one. Noted
+        with the session, which never resumes in one that asks less.
         """
-        self.approval.mode = parse_approval_mode(mode)
+        from makker.session import APPROVAL_FILENAME
+
+        chosen = parse_approval_mode(mode)
+        if chosen is self.approval.mode:
+            return
+        self.approval.mode = chosen
+        with contextlib.suppress(OSError):
+            (self.session.state_dir / APPROVAL_FILENAME).write_text(chosen.value, encoding="utf-8")
 
     @property
     def branding(self):
@@ -698,6 +706,11 @@ class SessionHost:
             [plugin for plugin in own if plugin.name not in had - left_out],
             [plugin for plugin in borrowed if plugin.name not in had],
         )
+
+    def recheck_plugins(self) -> None:
+        """Have the agent told anew what its plugins need, once no turn runs: the
+        user said where a program is."""
+        self._apply_later()
 
     def _apply_later(self) -> None:
         """Have the change applied once no turn runs (``_apply_when_idle``)."""
@@ -1439,6 +1452,7 @@ class SessionHost:
                     # Julia environment, which a reset may change.
                     env=env,
                     julia_project=lambda: (julia_repl and julia_repl.env_dir) or julia_project,
+                    cores=load_user_config().job_cores,
                     # A session whose tools another agent calls (`with_agent` off)
                     # has that agent's own waits: its REPL calls are no jobs.
                     eval_wait=float(os.environ.get("MAKKER_EVAL_WAIT", "120"))

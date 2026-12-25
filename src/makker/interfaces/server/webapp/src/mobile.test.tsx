@@ -101,6 +101,16 @@ describe("the panels over the chat", () => {
     expect(resume).toHaveBeenCalledWith("b", undefined);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("give way to the settings", () => {
+    const open = vi.spyOn(Controller.prototype, "openSettings").mockImplementation(() => {});
+    render(<App />);
+    const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(open).toHaveBeenCalled();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
 });
 
 describe("the narrow layout", () => {

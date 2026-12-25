@@ -85,8 +85,8 @@ def add_julia_flags(parser: argparse.ArgumentParser) -> None:
         metavar="N",
         help=(
             "Julia compute threads: an integer, or 'auto' for all logical cores. "
-            f"Precedence: --threads > ${THREADS_ENV_VAR} > default (physical cores "
-            "minus one). The kernel adds one interactive thread on top."
+            f"Precedence: --threads > ${THREADS_ENV_VAR} > the settings > default "
+            "(physical cores minus one). The kernel adds one interactive thread on top."
         ),
     )
     add_sysimage_flags(parser)
