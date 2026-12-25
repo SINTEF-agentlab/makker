@@ -618,6 +618,32 @@ async def _set_up_slowly(kernel: JuliaKernel) -> None:
     assert result.error is None, result.error
 
 
+@pytest.mark.integration
+@needs_julia
+async def test_code_that_catches_one_interrupt_and_goes_on_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first interrupt wakes the waiting case, which catches it; the next one
+    computes, and only the signal reaches it."""
+    from makker.kernel import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "_INTERRUPT_DRAIN_TIMEOUT", 2.0)
+    async with JuliaKernel(KernelConfig()) as k:
+        cases = """
+        kept = 5
+        try; sleep(60); catch; end
+        total = 0.0
+        while true; global total += sum(rand(1000)); end
+        """
+        task = asyncio.create_task(k.eval(cases))
+        await asyncio.sleep(0.5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("kept")).output == "5"
+
+
 # An eval that ignores interrupts, however they arrive.
 _SWALLOWS_INTERRUPTS = """
 while true

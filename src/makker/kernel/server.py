@@ -33,8 +33,8 @@
 # follows up with SIGINT (CTRL_BREAK on Windows) to the process group, which also
 # reaches the processes the eval started. Whichever comes first, the handler below
 # raises KeyboardInterrupt, only while an eval is running, so a late signal cannot
-# tear a result from its output or end the loop, and only once, so the second does
-# not cut short the cleanup the first began. Python takes an interrupt between
+# tear a result from its output or end the loop, and only once for each INT, so the
+# second does not cut short the cleanup the first began. Python takes an interrupt between
 # bytecodes: a long call inside C code is not stopped until it returns.
 
 import ast
@@ -365,6 +365,7 @@ def main():
                 elif parts[0] == b"INT":
                     with LOCK:
                         if STATE.current == eval_id:
+                            STATE.raised = False  # the parent asks again when one was caught
                             interrupt_main_thread()
                         else:
                             STATE.cancelled = eval_id  # not started yet, or finished

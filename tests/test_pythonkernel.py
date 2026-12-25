@@ -358,6 +358,25 @@ async def test_ending_a_kernel_ends_the_programs_its_code_started(tmp_path: Path
     assert beat.stat().st_mtime_ns == last, f"the child ran on after the {how}"
 
 
+async def test_code_that_catches_one_interrupt_and_goes_on_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from makker.kernel import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "_INTERRUPT_DRAIN_TIMEOUT", 1.0)
+    async with PythonKernel() as k:
+        cases = (
+            # Python 3.12 takes no interrupt in a loop right after an `except` block.
+            "import time\ntry:\n    time.sleep(60)\n"
+            "except KeyboardInterrupt:\n    pass\nkept = 5\nwhile True: pass"
+        )
+        task = asyncio.create_task(k.eval(cases))
+        await asyncio.sleep(0.4)
+        await _cancel(task)
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("kept")).value_repr == "5"
+
+
 async def test_an_eval_that_ignores_interrupts_forces_a_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

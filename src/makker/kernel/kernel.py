@@ -388,12 +388,33 @@ class Kernel:
         running there (see server.jl). An eval still going after
         ``_INTERRUPT_SIGNAL_DELAY`` is computing, which only the signal reaches,
         unless the server says it has interrupted it: then it is cleaning up.
-        If the signal can't be sent, the eval ignores both, or the process dies,
-        fall back to a restart (the only case where REPL state is lost): a
-        running solve we can't interrupt must not be left to keep going.
+        One that goes on all the same has caught the interrupt, as a loop does that
+        tries each case, and is interrupted once more. If the signal can't be sent,
+        the eval ignores that too, or the process dies, fall back to a restart (the
+        only case where REPL state is lost): a running solve we can't interrupt must
+        not be left to keep going.
         """
+        for _ in range(2):  # code that caught the first one and went on gets another
+            if not await self._interrupt_eval(pending):
+                await self._restart_after_cancel("a cancelled evaluation could not be interrupted")
+                return
+            await asyncio.wait({pending.future}, timeout=_INTERRUPT_DRAIN_TIMEOUT)
+            if pending.future.done():
+                break
+        if pending.future.done() and pending.future.exception() is None:
+            self._cancel_preserved_state = True
+        else:
+            await self._restart_after_cancel(
+                "a cancelled evaluation did not stop within "
+                f"{_INTERRUPT_DRAIN_TIMEOUT:g} s of being interrupted, twice"
+            )
+
+    async def _interrupt_eval(self, pending: PendingEval) -> bool:
+        """Interrupt a running eval, in the two steps above. ``False`` when neither
+        the server nor a signal could reach it."""
         conn = self._conn
         if not pending.future.done() and conn is not None:
+            pending.interrupted = asyncio.get_running_loop().create_future()
             with contextlib.suppress(Exception):
                 await conn.send_interrupt(pending)
             await asyncio.wait(
@@ -402,20 +423,9 @@ class Kernel:
                 return_when=asyncio.FIRST_COMPLETED,
             )
         # `or` short-circuits, so interrupt() is only attempted while the eval is
-        # still running; a False return (no soft interrupt available) means restart.
+        # still running and the server has not reached it.
         reached = pending.future.done() or pending.interrupted.done()
-        if not (reached or await self.interrupt()):
-            await self._restart_after_cancel("a cancelled evaluation could not be interrupted")
-            return
-        try:
-            async with asyncio.timeout(_INTERRUPT_DRAIN_TIMEOUT):
-                await pending.future
-            self._cancel_preserved_state = True
-        except Exception:
-            await self._restart_after_cancel(
-                "a cancelled evaluation did not stop within "
-                f"{_INTERRUPT_DRAIN_TIMEOUT:g} s of being interrupted"
-            )
+        return reached or await self.interrupt()
 
     async def _restart_after_cancel(self, reason: str) -> None:
         self._cancel_preserved_state = False
