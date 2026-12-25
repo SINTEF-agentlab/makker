@@ -17,7 +17,7 @@ Slash commands typed into the input box:
 - ``/memory [note | edit [note]]``: view workspace memory, or open it in $EDITOR.
 - ``/clear``: clear the visible log and restore the welcome card.
 - ``/approval-mode [ask|workspace|auto]``: cycle or set permission mode (Shift+Tab cycles).
-- ``/quit``: quit the app (same as Ctrl+D).
+- ``/quit``: quit the app (same as Ctrl+C twice).
 - ``/help``: list available commands.
 """
 
@@ -38,6 +38,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Markdown, Static
+from textual.worker import Worker, WorkerState
 
 from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import (
@@ -140,20 +141,21 @@ _VIEWABLE_SUFFIXES = frozenset(
 )
 
 
-def _resolve_editor() -> str | None:
+def _resolve_editor() -> list[str] | None:
     """The editor command for ``/memory edit``: ``$VISUAL``/``$EDITOR``, else
     a platform default, so the command works out of the box."""
     import os
+    import shlex
     import shutil
-    import sys
 
     for var in ("VISUAL", "EDITOR"):
-        value = os.environ.get(var)
-        if value:
-            return value
-    if sys.platform == "win32":
-        return "notepad"
-    return next((name for name in ("nano", "vim", "vi") if shutil.which(name)), None)
+        if value := os.environ.get(var):
+            if shutil.which(value):  # one program, whose path may have spaces
+                return [value]
+            # Not as a POSIX shell where a backslash separates folders.
+            return [part.strip("\"'") for part in shlex.split(value, posix=os.sep == "/")]
+    found = next((name for name in ("nano", "vim", "vi", "notepad") if shutil.which(name)), None)
+    return [found] if found else None
 
 
 @dataclass
@@ -272,6 +274,8 @@ class TUIApp(App[None]):
     }
     """
 
+    # Textual's own, Ctrl+P, is the prompt's key for the previous input.
+    COMMAND_PALETTE_BINDING = "ctrl+backslash"
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+c", "interrupt", "Interrupt / Copy / Quit", priority=True),
         Binding("ctrl+g", "cancel_turn", "Cancel", priority=True),
@@ -411,6 +415,20 @@ class TUIApp(App[None]):
             self.run_worker(self._note_mcp_failures(), name="mcp-notes")
         self._refresh_context_status()
 
+    def run_worker(self, work: Any, *args: Any, **kwargs: Any) -> Worker[Any]:
+        """A worker whose error is shown in the log. Textual's own would end the app,
+        and with it both REPLs."""
+        kwargs.setdefault("exit_on_error", False)
+        return super().run_worker(work, *args, **kwargs)
+
+    async def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.state is WorkerState.ERROR and event.worker.error is not None:
+            await self._render_error(event.worker.error)
+
+    async def _render_error(self, exc: BaseException) -> None:
+        await self._log.mount(MessageBlock("Error", "error", str(exc) or type(exc).__name__))
+        self._jump_to_latest()
+
     async def _note_mcp_failures(self) -> None:
         """A line for each MCP server that did not start; the session goes on without it."""
         for note in self._host.mcp_notes:
@@ -498,7 +516,6 @@ class TUIApp(App[None]):
 
     async def _memory_edit(self, memory_dir: Path, name: str) -> None:
         """Suspend the TUI and open a memory file in the user's editor."""
-        import shlex
         import subprocess
 
         from makker.agent.memory import MEMORY_INDEX_FILENAME, memory_note_path
@@ -511,8 +528,12 @@ class TUIApp(App[None]):
         if not editor:
             await self._note(f"no editor found. Set $EDITOR, or open the file directly: {target}")
             return
-        with self.suspend():
-            subprocess.run([*shlex.split(editor), str(target)], check=False)
+        try:
+            with self.suspend():
+                subprocess.run([*editor, str(target)], check=False)
+        except OSError as exc:
+            await self._note(f"could not start `{editor[0]}` ({exc}). The file is {target}")
+            return
         await self._note(f"edited `{target.name}`; the agent sees it from its next turn.")
 
     async def _command_compact(self, _arg: str) -> None:
@@ -850,8 +871,17 @@ class TUIApp(App[None]):
         """Carry out a command that no turn may run under: now, or once it has
         ended. In the queue either way, so a message sent meanwhile waits for it."""
         queue = self._session.queue
-        queue.add(text, run=run, brief=not self._under_way and not queue.items)
+        waits = self._under_way or bool(queue.items)
+        queue.add(text, run=partial(self._attempt, run), brief=not waits)
         await self._go_on()
+
+    async def _attempt(self, run: Command) -> bool:
+        """Carry out a command, showing an error of its in the log. Whether it was done."""
+        try:
+            return await run() is not False
+        except Exception as exc:
+            await self._render_error(exc)
+            return False
 
     async def _go_on(self) -> None:
         """Take up what waited for a turn to end: the commands, up to the next
@@ -966,21 +996,22 @@ class TUIApp(App[None]):
         if needs_rest(spec.name, arg):
             await self._at_rest(command, run)
         else:
-            await run()
+            await self._attempt(run)
 
     async def _command_transcript(self, arg: str) -> None:
         fmt = arg.lower()
-        if fmt in ("", "html"):
-            target = self._session.output_dir / "transcript.html"
-            with TraceLog(self._session.state_dir / "trace.sqlite") as log_db:
-                content = render_html(log_db.iter_events())
-        elif fmt in ("md", "markdown"):
-            target = self._session.output_dir / "transcript.md"
-            with TraceLog(self._session.state_dir / "trace.sqlite") as log_db:
-                content = render_markdown(log_db.iter_events())
-        else:
+        if fmt not in ("", "html", "md", "markdown"):
             await self._note("usage: /transcript [md]")
             return
+        out = self._session.output_dir
+        with TraceLog.open_readonly(self._session.state_dir / "trace.sqlite") as trace:
+            events = trace.iter_events()
+        if fmt in ("", "html"):
+            target = out / "transcript.html"
+            content = render_html(events, artifact_dirs=[out, out / "artifacts"])
+        else:
+            target = out / "transcript.md"
+            content = render_markdown(events)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         open_path(target)
@@ -1471,7 +1502,7 @@ class TUIApp(App[None]):
         self._reset_approval_state()
         await self._clear_approval_note()
         self._hand_back()
-        await self._log.mount(MessageBlock("Error", "error", str(exc)))
+        await self._render_error(exc)
         await self._note(
             "The turn stopped early. You can retry your last message or continue from here."
         )
@@ -1931,7 +1962,7 @@ class TUIApp(App[None]):
         position = self._history.position
         if position is not None:
             idx, total = position
-            return f"History {idx}/{total} · Ctrl+P/↑ prev · Ctrl+N/↓ next"
+            return f"History {idx}/{total} · Ctrl+P prev · Ctrl+N next"
         if self._pending_interrupts:
             value = self._prompt.value
             if looks_like_command(value):
@@ -1959,7 +1990,7 @@ class TUIApp(App[None]):
         # The current mode lives in the top status bar (always visible); the
         # footer only needs to say how to change it, not repeat its value.
         return (
-            f"Enter send · Shift+Enter newline · Ctrl+P/↑ history · Shift+Tab cycle mode{tool_hint}"
+            f"Enter send · Shift+Enter newline · Ctrl+P history · Shift+Tab cycle mode{tool_hint}"
         )
 
     def _command_guide(self, value: str) -> str:
@@ -1968,7 +1999,7 @@ class TUIApp(App[None]):
         exact = next((spec for spec in specs if spec.name == command), None)
 
         if separator and not rest and exact and exact.argument_hint:
-            return f"{exact.name} {exact.argument_hint} · Enter send · Up/Down history"
+            return f"{exact.name} {exact.argument_hint} · Enter send · Ctrl+P history"
 
         matches = matching_specs(command, specs)
         if len(matches) == 1 and exact is not None:
@@ -2044,7 +2075,7 @@ class TUIApp(App[None]):
                 continue
             tool_name = str(action.get("name") or "tool")
             for block in reversed(self._tool_blocks):
-                if id(block) in used or block.tool_name != tool_name or block.has_output:
+                if id(block) in used or block.tool_name != tool_name or not block.under_way:
                     continue
                 await block.set_pending_approval()
                 used.add(id(block))
@@ -2086,26 +2117,17 @@ class TUIApp(App[None]):
 
         await self._clear_approval_blocks()
 
-        # A subagent whose call was asked about goes on, whatever the answer.
-        asked = [
-            block
-            for block in self._tool_blocks
-            if not block.has_output and block.tool_name != schema.TASK_TOOL
-        ]
-        if decision_type == "approve":
-            for block in asked:
+        # Not a call an earlier turn left without output, which was cancelled there, nor
+        # a subagent whose call was asked about, which goes on whatever the answer.
+        for block in self._tool_blocks:
+            if block.status != "approval":
+                continue
+            if decision_type == "approve":
                 await block.set_running()
-            return
-
-        if decision_type == "reject":
-            for block in asked:
+            elif decision_type == "reject":
                 await block.set_rejected(reason)
-            return
-
-        if decision_type == "respond":
-            # The tool does not run; the user's message goes back as its
-            # result. Without this the cards stay "waiting for approval".
-            for block in asked:
+            elif decision_type == "respond":
+                # The tool does not run; the user's message goes back as its result.
                 await block.set_responded(reason)
 
 

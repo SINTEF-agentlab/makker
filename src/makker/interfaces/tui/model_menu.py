@@ -136,7 +136,10 @@ class ModelMenu(ModalScreen[ModelChoice | None]):
         """Refresh API-listed models without holding up the picker."""
         import asyncio
 
-        self._catalog = await asyncio.to_thread(discover_available_models)
+        try:
+            self._catalog = await asyncio.to_thread(discover_available_models)
+        except Exception:  # the models known without asking stay listed
+            return
         self._refresh_list()
 
     async def _discover_ollama(self) -> None:
