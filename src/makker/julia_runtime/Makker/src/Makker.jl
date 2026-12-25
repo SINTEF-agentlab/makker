@@ -55,6 +55,31 @@ function _warm_poster(Backend)
     return fig
 end
 
+"""
+    warm_figure(build)
+
+Draw the native figure `build` makes and save it, for a plugin's warm package:
+with GLMakie, as the terminal's picture is, then with CairoMakie, as the web
+poster is. Neither save is warm from the other.
+
+Both `activate!` calls around them are load-bearing, not tidiness. The first: the
+Cairo save leaves CairoMakie current, and the interactive plotters refuse to build
+under a non-interactive backend, so the next figure would throw. The last: a warm-up
+also runs in a live kernel from the smoke test, and must not leave a backend behind
+that the session's own plotting cannot use.
+"""
+function warm_figure(build)
+    GLMakie.activate!(visible = false)
+    fig = MakkerPlots._given_figure(build())
+    mktempdir() do dir
+        GLMakie.save(joinpath(dir, "native.png"), fig)
+        CairoMakie.activate!()
+        CairoMakie.save(joinpath(dir, "poster.png"), fig)
+    end
+    GLMakie.activate!(visible = false)
+    return nothing
+end
+
 # Compile the live web view path: a first view, then a second that takes the figure
 # over and rebuilds WGLMakie's render data. An offline page serializes at once, with no
 # browser round trip. Best-effort: a failure here only costs first-view compile time.

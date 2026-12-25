@@ -46,7 +46,6 @@ import asyncio
 import os
 import tempfile
 import time
-import uuid
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from itertools import chain
@@ -552,8 +551,7 @@ def makker_solver(plugins: Sequence[str] = DEFAULT_PLUGINS) -> Solver:
         fixture_files = state.metadata.get("fixture_files", {})
         needs_env = bool(state.metadata.get("needs_env", False))
         needs_display = bool(state.metadata.get("needs_display", False))
-        scratch = Path(tempfile.gettempdir()) / "makker-eval" / uuid.uuid4().hex[:8]
-        scratch.mkdir(parents=True)
+        scratch = Path(tempfile.mkdtemp(prefix="makker-eval-"))
 
         target = makker_model(str(get_model()))
         if target is None:

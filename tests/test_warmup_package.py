@@ -21,6 +21,7 @@ import re
 import tomllib
 
 from makker.agent import plot_julia_src
+from makker.julia.warmup import GL_CONTEXT_WARMUP
 from makker.plugins import environments
 from makker.workspace import SHARED_JULIA_PACKAGE_DIRNAME, shared_julia_package_path
 
@@ -127,6 +128,18 @@ def test_warm_packages_expose_the_workload_as_a_function() -> None:
             f"{name}: @compile_workload should call _warm() so the baked workload and "
             "the tested one cannot drift apart"
         )
+
+
+def test_warm_ups_write_to_folders_of_their_own() -> None:
+    # The temp folder is shared: a file another user of the machine left there under
+    # the same name cannot be written over, and the save that would warm it fails.
+    sources = [
+        shared_julia_package_path(),
+        *(environments.get(n).julia.env for n in environments.names()),
+    ]
+    texts = [f.read_text(encoding="utf-8") for s in sources for f in s.rglob("*.jl")]
+    for text in (GL_CONTEXT_WARMUP, *texts):
+        assert not re.search(r"(?<!mk)tempdir\(\)", text)
 
 
 def test_every_env_declares_both_runtime_packages() -> None:

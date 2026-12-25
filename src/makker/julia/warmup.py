@@ -160,11 +160,11 @@ GL_CONTEXT_WARMUP = """try
     using GLMakie  # already loaded by the warm packages; binds it into Main
     Makker.MakkerPlots.gl_screens() || error("no screen")
     GLMakie.activate!(visible = false)
-    let
+    mktempdir() do dir
         fig = Figure(size = (96, 96))
         ax = Axis3(fig[1, 1])
         surface!(ax, 1:4, 1:4, [Float64(i + j) for i in 1:4, j in 1:4])
-        save(joinpath(tempdir(), "makker_gl_warmup.png"), fig)
+        save(joinpath(dir, "warm.png"), fig)
     end
 catch
 end

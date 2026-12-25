@@ -59,27 +59,6 @@ function _warm_solve()
     return model, result
 end
 
-# Build and save a native figure. Keep the Cairo path warm too: its geometry
-# conversions differ from GLMakie's and are used for web posters.
-#
-# Both `activate!` calls are load-bearing, not tidiness. The first: the Cairo save
-# leaves CairoMakie current, and the interactive plotters refuse to build under a
-# non-interactive backend, so the next figure would throw. The last: `_warm()` also
-# runs in a live kernel from the smoke test, and must not leave a backend behind that
-# the session's own plotting cannot use.
-function _warm_figure(build)
-    dir = tempdir()
-    GLMakie.activate!(visible = false)
-    output = build()
-    # Native plotters may wrap their Makie figure in an output object.
-    fig = hasproperty(output, :fig) ? output.fig : output
-    GLMakie.save(joinpath(dir, "makker_native_warm.png"), fig)
-    CairoMakie.activate!()
-    CairoMakie.save(joinpath(dir, "makker_poster_warm.png"), fig)
-    GLMakie.activate!(visible = false)
-    return nothing
-end
-
 # Web plots are constructed with WGLMakie active. Warming a GL figure does not
 # compile this path: Jutul chooses different buffers and rendering attributes.
 function _warm_web_figure(build)
@@ -115,9 +94,9 @@ function _warm_plot(model, result)
     _warm_web_figure(() -> plot_reservoir(model))
     _warm_web_figure(() -> plot_reservoir(model, result.states[end]))
     _warm_web_figure(() -> plot_reservoir(model, result.states[end]; gui = false))
-    _warm_figure(() -> plot_reservoir(model))
-    _warm_figure(() -> plot_reservoir(model, result.states[end]))
-    _warm_figure() do
+    Makker.warm_figure(() -> plot_reservoir(model))
+    Makker.warm_figure(() -> plot_reservoir(model, result.states[end]))
+    Makker.warm_figure() do
         dom = reservoir_domain(CartesianMesh((2, 2, 1), (1.0, 1.0, 1.0)),
             permeability = 1e-13, porosity = 0.2)
         fig, ax, plt = plot_cell_data(physical_representation(dom), dom[:porosity])

@@ -25,29 +25,6 @@ function _warm_solve()
     return case, result
 end
 
-# One figure through the whole plot path, the way the plot tool drives it: build it
-# with GLMakie active and save it, the terminal's PNG capture, then save it again
-# through CairoMakie, the web poster's rasteriser. Neither rasterisation is warm
-# from the other, so both are baked.
-#
-# Both `activate!` calls are load-bearing, not tidiness. The first: the Cairo save
-# leaves CairoMakie current, and the interactive plotters refuse to build under a
-# non-interactive backend, so the next figure would throw. The last: `_warm()` also
-# runs in a live kernel from the smoke test, and must not leave a backend behind that
-# the session's own plotting cannot use.
-function _warm_figure(build)
-    dir = tempdir()
-    GLMakie.activate!(visible = false)
-    output = build()
-    # Native plotters may wrap their Makie figure in an output object.
-    fig = hasproperty(output, :fig) ? output.fig : output
-    GLMakie.save(joinpath(dir, "makker_native_warm.png"), fig)
-    CairoMakie.activate!()
-    CairoMakie.save(joinpath(dir, "makker_poster_warm.png"), fig)
-    GLMakie.activate!(visible = false)
-    return nothing
-end
-
 # The plotters behind julia_plot (shared with JutulDarcy). They need a GL context, so
 # they are baked separately from the solve; a context-less precompile (headless, no
 # xvfb) skips them but still bakes _warm_solve.
@@ -56,8 +33,8 @@ end
 # compilation the user waits through. For Fimbul that is `plot_reservoir` over the
 # whole state series, and `plot_cell_data` for the chrome-free static figure.
 function _warm_plot(case, result)
-    _warm_figure(() -> plot_reservoir(case.model, result.states))
-    _warm_figure(function ()
+    Makker.warm_figure(() -> plot_reservoir(case.model, result.states))
+    Makker.warm_figure(function ()
         dom = reservoir_domain(CartesianMesh((2, 2, 1), (1.0, 1.0, 1.0)),
             permeability = 1e-13, porosity = 0.2)
         fig, ax, plt = plot_cell_data(physical_representation(dom), dom[:porosity])
