@@ -136,6 +136,11 @@ and check on staged `.py` files. To verify the whole tree like CI:
   is running and unwraps the events. A reader of the trace sees only the
   agent's own work unless it unwraps them. Front ends get them through
   `agent/turns.py` (`TurnSubagentEvent`).
+- `src/makker/agent/subagent_repls.py`: the REPLs of the subagents at work, each
+  subagent's own, made in `session_host.py` at their first use and ended with its
+  `task` call. `session.julia` and `session.python` give whoever asks its own, so
+  a tool that runs in a subagent must read them from the session at each call, not
+  keep them. `julia/threads.py` says how many may have Julia at once.
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
   user's `~/.agents/skills`, the state home's `skills/` and the workspace's
   `.agents/skills`; last wins), parsing a `SKILL.md` as deepagents does, and

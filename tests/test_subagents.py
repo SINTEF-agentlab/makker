@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from makker.agent.approval import ApprovalPolicy, build_resume_payload
 from makker.agent.builder import build_agent
+from makker.agent.subagent_repls import SubagentRepls
 from makker.agent.subagents import MAIN_AGENT_ONLY
 from makker.agent.turns import TurnRunner, TurnSubagentEvent, TurnToolEvent
 from makker.interfaces.server.replay import replay_events
@@ -28,6 +30,7 @@ from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
 from makker.lab.fakes import FakeJulia
 from makker.plugins.base import Plugin
+from makker.python.session import PythonRepl
 from makker.session import Session
 from makker.trace import schema
 from makker.trace.subagents import by_task, with_subagents
@@ -440,3 +443,216 @@ def test_a_forked_subagent_is_refused(session) -> None:
     plugin = Plugin(name="aside", subagents=(lambda _s: spec,))
     with pytest.raises(ValueError, match="'aside' has mode 'fork'"):
         make_runner(session, two_at_once, plugins=[plugin])
+
+
+def _this_python(_workspace: Path) -> tuple[Path, None]:
+    return Path(sys.executable), None
+
+
+@pytest.fixture
+async def own(session, tmp_path):
+    """A session whose subagents have their own REPLs, real Python processes. The
+    REPLs made, by task."""
+    made: dict[str, PythonRepl] = {}
+
+    def make(_language: str, name: str) -> PythonRepl:
+        figures = tmp_path / "figures" / name
+        made[name] = PythonRepl(session.workspace, prepare=_this_python, figures_dir=figures)
+        return made[name]
+
+    session.python = PythonRepl(session.workspace, prepare=_this_python)
+    session.jobs = Jobs(session.workspace, session_id="s", eval_wait=20)
+    session.subagent_repls = SubagentRepls(make, jobs=session.jobs)
+    yield made
+    await session.jobs.aclose()
+    await session.subagent_repls.aclose()
+    await session.python.aclose()
+
+
+async def _ended(repl: PythonRepl) -> None:
+    async with asyncio.timeout(20):
+        while repl.kernel is not None:
+            await asyncio.sleep(0.02)
+
+
+def python(cid: str, code: str) -> AIMessage:
+    return calls(call(cid, "run_python", code=code))
+
+
+async def test_subagents_run_code_at_once_and_keep_their_variables_apart(session, own) -> None:
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked != "go":
+            if results:
+                return AIMessage(results[0])
+            # Each waits for the other to have begun, so both must run at once.
+            other = {"one": "two", "two": "one"}[asked]
+            return python(
+                "p",
+                f"import os, time\nx = '{asked}'\nopen(x, 'w').close()\n"
+                f"while not os.path.exists('{other}'): time.sleep(0.01)\nx",
+            )
+        return {
+            0: python("p1", "x = 'the agent'"),
+            1: calls(task("t1", "one"), task("t2", "two")),
+            3: python("p2", "x"),
+        }.get(len(results), AIMessage("done"))
+
+    runner, _ = make_runner(session, reply)
+    messages = (await runner.run_prompt("go")).messages
+    said = [m.text for m in messages if isinstance(m, ToolMessage)]
+    assert said[1:] == ["'one'", "'two'", "'the agent'"]
+    # Theirs end with them, the agent's goes on.
+    assert set(own) == {"t1", "t2"}
+    for repl in own.values():
+        await _ended(repl)
+    assert session.python.kernel is not None
+
+
+def asks_midway(asked: str, results: list[str]) -> AIMessage:
+    """A subagent that writes a file, which needs approval, between two calls."""
+    if asked != "Work":
+        return AIMessage("all right") if results else calls(task("t1", "Work"))
+    if not results:
+        return python("p1", "x = 6")
+    if len(results) == 1:
+        return calls(call("w", "write_file", file_path="out.txt", content="42"))
+    return python("p2", "x * 7") if len(results) == 2 else AIMessage(results[-1])
+
+
+async def test_a_subagent_has_its_variables_still_after_an_approval(session, own) -> None:
+    runner, _ = make_runner(session, asks_midway, approval_mode="ask")
+    paused = await runner.run_prompt("go")
+    result = await runner.resume(build_resume_payload(paused.interrupts, {"type": "approve"}))
+    assert [m.text for m in result.messages if isinstance(m, ToolMessage)] == ["42"]
+    await _ended(own["t1"])
+
+
+async def test_an_approval_never_given_ends_the_subagents_repl(session, own) -> None:
+    runner, _ = make_runner(session, asks_midway, approval_mode="ask")
+    assert (await runner.run_prompt("go")).interrupts
+    assert own["t1"].kernel is not None
+    await runner.drop_interrupts()
+    await runner.run_prompt("never mind")
+    await _ended(own["t1"])
+
+
+async def test_a_stop_ends_the_subagents_repl(session, own) -> None:
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            return calls(task("t1", "Work"))
+        return python("p", "open('begun', 'w').close()\nimport time\ntime.sleep(60)")
+
+    runner, _ = make_runner(session, reply)
+    turn = asyncio.create_task(runner.run_prompt("go"))
+    async with asyncio.timeout(20):
+        while not (session.workspace / "begun").exists():
+            await asyncio.sleep(0.02)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    await _ended(own["t1"])
+
+
+async def test_a_subagents_repl_stays_until_its_job_has_ended(session, own) -> None:
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            return AIMessage("ok") if results else calls(task("t1", "Work"))
+        code = "import os, time\nwhile not os.path.exists('go'): time.sleep(0.01)\n6 * 7"
+        return AIMessage("It still runs.") if results else python("p", code)
+
+    session.jobs.eval_wait = 1
+    runner, _ = make_runner(session, reply)
+    await runner.run_prompt("go")
+    assert "eval-1  running" in session.jobs.news_note()
+    # It is not in the way of what runs in the agent's own.
+    assert not [job for job in session.jobs.eval_jobs() if job.repl is session.python]
+    assert own["t1"].kernel is not None
+    (session.workspace / "go").touch()
+    assert await session.jobs.attend("eval-1", timeout=20) == "42"
+    await _ended(own["t1"])
+
+
+async def test_the_agent_can_stop_what_a_subagent_left_running(session, own) -> None:
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            steps = [calls(task("t1", "Work")), calls(call("s", "stop_job", job_id="eval-1"))]
+            return [*steps, AIMessage("ok")][len(results)]
+        return AIMessage("It runs.") if results else python("p", "import time\ntime.sleep(60)")
+
+    session.jobs.eval_wait = 1
+    runner, _ = make_runner(session, reply)
+    messages = (await runner.run_prompt("go")).messages
+    stopped = [m.text for m in messages if isinstance(m, ToolMessage)][-1]
+    assert "It ran in the session of a subagent that is done" in stopped
+    await _ended(own["t1"])
+
+
+async def test_each_subagents_figure_is_its_own(session, own) -> None:
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            return AIMessage("ok") if results else calls(task("t1", "one"), task("t2", "two"))
+        if results:
+            return AIMessage("Drawn")
+        # Neither call ends before both figures are there.
+        other = {"one": "two", "two": "one"}[asked]
+        return python(
+            "p",
+            "import os, time\nfrom PIL import Image\nfrom PIL.PngImagePlugin import PngInfo\n"
+            f"about = PngInfo()\nabout.add_text('Title', '{asked}')\n"
+            "to = os.path.join(os.environ['MAKKER_FIGURES'], 'f.png')\n"
+            f"Image.new('RGB', (4, 4)).save(to, pnginfo=about)\nopen('{asked}', 'w').close()\n"
+            f"while not os.path.exists('{other}'): time.sleep(0.01)",
+        )
+
+    runner, _ = make_runner(session, reply)
+    await runner.run_prompt("go")
+    shown = [e.payload for e in session.trace.events_of(schema.ARTIFACT)]
+    assert {(p["task"], p["caption"]) for p in shown} == {("t1", "one"), ("t2", "two")}
+
+
+async def test_one_julia_at_a_time_never_waits_for_a_subagent_that_asks_the_user(session) -> None:
+    """The user is asked once the others have ended or ask too, so one that kept
+    its turn meanwhile would wait for the others, and they for it."""
+    running: set[str] = set()
+    most: list[int] = []
+    asker_runs = asyncio.Event()
+
+    class TakesTurns(FakeJulia):
+        def __init__(self, name: str) -> None:
+            super().__init__()
+            self.name = name
+
+        async def eval(self, code: str, on_chunk: Any = None) -> EvalResult:
+            if self.name != "t1":  # the one that asks comes first
+                await asker_runs.wait()
+            await session.subagent_repls.julia_turn(self.name)
+            asker_runs.set()
+            running.add(self.name)
+            most.append(len(running))
+            await asyncio.sleep(0.05)
+            return EvalResult(output=f"ran {code}")
+
+        async def aclose(self) -> None:
+            running.discard(self.name)
+
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            both = calls(task("t1", "a"), task("t2", "b"), task("t3", "c"))
+            return AIMessage(" and ".join(results)) if results else both
+        if not results:
+            return calls(call("j", "run_julia", code=asked))
+        if len(results) == 1 and asked == "a":
+            return calls(call("w", "write_file", file_path="out.txt", content="42"))
+        return AIMessage(results[0])
+
+    session.subagent_repls = SubagentRepls(lambda _language, name: TakesTurns(name), at_once=1)
+    runner, _ = make_runner(session, reply, approval_mode="ask")
+    async with asyncio.timeout(20):
+        paused = await runner.run_prompt("go")
+        payload = build_resume_payload(paused.interrupts, {"type": "approve"})
+        result = await runner.resume(payload)
+    assert result.messages[-1].text == "ran a and ran b and ran c"
+    # Beside the one that waited for the user, one ran at a time.
+    assert max(most) == 2
+    await session.subagent_repls.aclose()
+    assert not running

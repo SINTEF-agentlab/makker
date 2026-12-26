@@ -186,6 +186,21 @@ function after_eval(@nospecialize(value))
     return
 end
 
+"""Open no window for a figure, for a session whose figures are pictures only. GLMakie
+makes itself the backend as it is loaded, now or later: CairoMakie takes over."""
+function no_windows()
+    function take_over(id)
+        id.name == "GLMakie" || return
+        loaded(id).activate!(; inline = true, visible = false)
+        backend = cairo(loaded(MAKIE))
+        backend === nothing || Base.invokelatest(backend.activate!)
+        return
+    end
+    push!(Base.package_callbacks, take_over)
+    foreach(take_over, collect(keys(Base.loaded_modules)))
+    return
+end
+
 if !isempty(FOLDER) && isdefined(Main, :AFTER_EVAL)
     pushdisplay(STILLS)
     push!(Main.AFTER_EVAL, after_eval)

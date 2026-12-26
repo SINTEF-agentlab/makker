@@ -34,8 +34,9 @@ class JuliaRepl(LazyKernel):
         start: Callable[[Path], Awaitable[Any]],
         prepare: Callable[[Path], Made] = project_env,
         building: Callable[[], str | None] = lambda: None,
+        figures_dir: Path | None = None,
     ) -> None:
-        super().__init__(workspace)
+        super().__init__(workspace, figures_dir=figures_dir)
         self._start = start  # a running kernel on the project it is given
         self._prepare = prepare
         self._building = building

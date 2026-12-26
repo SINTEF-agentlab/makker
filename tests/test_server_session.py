@@ -3734,7 +3734,7 @@ async def test_a_repl_that_runs_a_call_that_became_a_job_is_not_restarted(
 
     # The turn has ended; the call goes on as a job.
     with pytest.raises(StillRunning):
-        await jobs.run_eval("run_julia", simulation)
+        await jobs.run_eval("run_julia", simulation, repl=st._host.session.julia)
     try:
         await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
         await _soon(lambda: not st._queue.items)
@@ -3995,11 +3995,15 @@ async def test_a_failed_turn_hands_back_what_waited_for_it(tmp_path: Path) -> No
 
 
 async def test_a_stop_at_an_approval_ends_the_turn_it_holds_up(tmp_path: Path) -> None:
-    st, ws, _session = _plot_state(tmp_path)
+    st, ws, session = _plot_state(tmp_path)
     turns = _turns_that_wait(st)
+    ended: list[str] = []
+    session.subagent_repls = SimpleNamespace(end_all=lambda: ended.append("subagents"))
     st._pending = [SimpleNamespace(interrupt_id="i", value={})]
     await st.handle({"type": "cancel"})
     assert [m["type"] for m in ws.sent] == ["interrupt_resolved", "turn_end"]
+    # The subagent that asked will not go on, so its REPLs end too.
+    assert ended == ["subagents"]
     await st.handle({"type": "prompt", "text": "do this instead"})
     await _soon(lambda: _sent(ws, "turn_start") == ["do this instead"])
     turns.put_nowait(None)

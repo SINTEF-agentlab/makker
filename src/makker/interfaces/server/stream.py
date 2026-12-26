@@ -1208,6 +1208,8 @@ class _SessionStream:
             return
         with contextlib.suppress(Exception):
             await self._host.runner.drop_interrupts()
+        if (repls := self._host.session.subagent_repls) is not None:
+            repls.end_all()
         self._pending = []
         await self._send(protocol.interrupt_resolved_to_wire())
 

@@ -46,10 +46,12 @@ def assemble_session_prompt(
         _role(repls),
         _how_to_work(),
         _where_you_work(workspace, repls, jobs=jobs),
-        _julia(plugins, web=web, open_windows=open_windows) if julia else NO_JULIA,
+        _julia(plugins, web=web, open_windows=open_windows, subagent=subagent)
+        if julia
+        else NO_JULIA,
     ]
     if python:
-        sections.append(_python())
+        sections.append(_python(subagent=subagent))
     if subagent:
         sections.append(_as_a_subagent(repls))
     else:
@@ -155,19 +157,30 @@ def _julia_base_phrase() -> str:
     return ", ".join(named) + " and more"
 
 
-def _julia(plugins: Sequence[Plugin], *, web: bool, open_windows: bool) -> str:
+def _whose(language: str, *, subagent: bool) -> str:
+    return f"your own {language} session" if subagent else f"the project's one {language} session"
+
+
+def _julia(plugins: Sequence[Plugin], *, web: bool, open_windows: bool, subagent: bool) -> str:
     holds = (
         "The environment holds the plugins' packages and a base of common ones"
         if _brings_julia(plugins)
         else "The environment is the project's own, with a base of common packages"
     )
     run = (
-        "`run_julia` runs code in the project's one Julia session. Run all Julia there, "
+        f"`run_julia` runs code in {_whose('Julia', subagent=subagent)}. Run all Julia there, "
         "never as a `julia` process through `execute`, which has none of the session's "
         f"state and compiles everything again. {holds} ({_julia_base_phrase()}: `Pkg.status()` "
         "lists them); `Pkg.add` adds a package. A package's documentation, examples and "
         "source are on disk at `pkgdir(<Package>)`."
     )
+    if subagent:
+        figures = (
+            "A Makie figure the code displays or ends with is saved as a picture, which "
+            "comes back to you. Skills that name `plot_julia` mean the main agent's live "
+            "figures: draw the same figure with `run_julia`."
+        )
+        return f"## Julia\n\n{run}\n\n{figures}"
     if web:
         shown = (
             "shows it to the user in a side panel they can rotate, zoom and pan; the "
@@ -190,9 +203,9 @@ def _julia(plugins: Sequence[Plugin], *, web: bool, open_windows: bool) -> str:
     return f"## Julia\n\n{run}\n\n{plot}"
 
 
-def _python() -> str:
+def _python(*, subagent: bool) -> str:
     return (
-        "## Python\n\n`run_python` runs code in the project's one Python session. Its "
+        f"## Python\n\n`run_python` runs code in {_whose('Python', subagent=subagent)}. Its "
         f"environment is the project's own and starts with {_python_base()}; a "
         "`%pip install <name>` line adds a package. A matplotlib figure the code shows "
         "or leaves open is saved and comes back to you."
@@ -226,11 +239,10 @@ def _what_the_user_sees(web: bool, *, windows: bool) -> str:
 
 
 def _as_a_subagent(repls: Sequence[str]) -> str:
-    shared = f"the project folder and {_sessions(repls)}" if repls else "the project folder"
-    names = (
-        " Their code runs between your calls, and a variable or function of theirs replaces "
-        "yours of the same name without a word. So put a word for your task in every name "
-        "you define there: `data_north` and `fit_north`, not `data` and `fit`."
+    own = (
+        f" In {_sessions(repls)} you work alone: nothing is defined there at the start, and "
+        "all of it is gone once you report. So save to a file what the main agent is to go on "
+        "with, and wait for a run that takes long before you report."
         if repls
         else ""
     )
@@ -241,8 +253,8 @@ def _as_a_subagent(repls: Sequence[str]) -> str:
         "last message reaches the main agent, so report there what it asked for: the "
         "results with their units, the paths of files you wrote, and what failed or was "
         "not checked."
-        f"\n\nYou share {shared} with the main agent and with subagents that may be at "
-        f"work now. Use what is there, and leave alone what you did not make.{names}"
+        "\n\nYou share the project folder with the main agent and with subagents that may be "
+        f"at work now. Use what is there, and leave alone what you did not make.{own}"
     )
 
 

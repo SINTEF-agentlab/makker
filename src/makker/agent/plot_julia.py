@@ -42,7 +42,6 @@ from makker.paths import workspace_root
 from makker.session import Session
 from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, artifact_payload
-from makker.trace.subagents import current_task
 
 _SLOT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
@@ -248,7 +247,6 @@ def _finalize(
             mime="image/png",
             caption=caption or slot or rel_path.rsplit("/", 1)[-1],
             tool_call_id=tool_call_id,
-            task=current_task(),
             format="png",
             kind=kind,
             size_px=size,
@@ -307,7 +305,6 @@ def _finalize_web(
             mime=mime,
             caption=caption or slot or rec_path.rsplit("/", 1)[-1],
             tool_call_id=tool_call_id,
-            task=current_task(),
             format=fmt,
             kind="plot",
             size_px=size_px,

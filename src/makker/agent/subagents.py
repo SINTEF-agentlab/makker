@@ -16,10 +16,18 @@ from typing import Any
 
 GENERAL_PURPOSE = "general-purpose"
 
-# The agent's alone: what changes the session under everyone working in it, and
-# what is saved of the user, whom a subagent never hears from.
+# The agent's alone: what changes the session under everyone working in it, the
+# live figures, which are open in the session's own Julia, and what is saved of
+# the user, whom a subagent never hears from.
 MAIN_AGENT_ONLY = frozenset(
-    {"add_plugin", "remove_plugin", "reset_julia", "reset_python", "remember"}
+    {
+        "add_plugin",
+        "remove_plugin",
+        "plot_julia",
+        "recapture_julia_plot",
+        "close_julia_plots",
+        "remember",
+    }
 )
 
 # In place of deepagents' text, which asks for a subagent on any larger task.
@@ -34,12 +42,15 @@ TASK_DESCRIPTION = (
     "what to do, the paths, names, units and decisions it depends on, and exactly what to "
     "report back. Its first line names the task in a few words, which the user sees while "
     "the subagent works, and the instructions follow from the second line on. The subagent "
-    "works in the same folder and the same sessions as you, so it can use the files and "
-    "variables that are there. The user does not see its report: tell them what it found."
+    "works in the same folder as you, but its Julia and Python sessions are its own: it has "
+    "none of your variables, you get none of its, and several can run code at once. Pass "
+    "data on in files. The user does not see its report: tell them what it found."
     "\n\nSubagents:\n{available_agents}"
 )
 
-_GENERAL_PURPOSE_DESCRIPTION = "Has your tools and skills, for any task."
+_GENERAL_PURPOSE_DESCRIPTION = (
+    "Has your tools and skills, for any task. Its figures are still pictures."
+)
 
 
 def session_subagents(

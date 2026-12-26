@@ -180,14 +180,16 @@ def duration(seconds: int) -> str:
     return f"{minutes} min {secs} s" if minutes else f"{secs} s"
 
 
-def interrupted(name: str, tool: str, seconds: int, kept: bool, output: str) -> str:
-    """What the agent is told of a REPL call it stopped, from a job or over MCP."""
-    text = f"Interrupted {name} ({tool}) after {duration(seconds)}. " + (
-        "Variables and loaded packages are intact."
-        if kept
-        else "Its REPL had to be restarted to stop it, so its variables and loaded "
-        "packages are gone."
-    )
+def interrupted(name: str, tool: str, seconds: int, kept: bool | None, output: str) -> str:
+    """What the agent is told of a REPL call it stopped, from a job or over MCP.
+    ``kept`` says whether the REPL kept its state: None where it ends with the call."""
+    state = {
+        True: "Variables and loaded packages are intact.",
+        False: "Its REPL had to be restarted to stop it, so its variables and loaded "
+        "packages are gone.",
+        None: "It ran in the session of a subagent that is done, which ends now.",
+    }
+    text = f"Interrupted {name} ({tool}) after {duration(seconds)}. {state[kept]}"
     return text + (f"\n\nOutput before the interrupt:\n{output}" if output else "")
 
 
@@ -256,6 +258,7 @@ class EvalJob(LiveOutput):
     id: str
     title: str  # the tool that made the call
     task: asyncio.Task[Reply]
+    repl: Any = None  # the one it runs on
     started: float = field(default_factory=time.time)
     # Whether a wait for it ran out: from then on it is a job the agent was told of.
     outlasted_wait: bool = False
@@ -624,8 +627,9 @@ class Jobs:
         evaluate: Callable[[Callable[[str], None]], Awaitable[Reply]],
         *,
         on_output: Callable[[str], None] | None = None,
+        repl: Any = None,
     ) -> Reply:
-        """Run a REPL call, holding the caller for at most ``eval_wait`` seconds.
+        """Run a call on ``repl``, holding the caller for at most ``eval_wait`` seconds.
 
         ``evaluate`` is given a sink for live output and returns the call's reply
         (or raises its error). Past the wait the call goes on as a job and this
@@ -641,7 +645,7 @@ class Jobs:
             await asyncio.sleep(0)
             return await evaluate(self._evals[job_id].write)
 
-        self._evals[job_id] = EvalJob(job_id, title, asyncio.ensure_future(run()))
+        self._evals[job_id] = EvalJob(job_id, title, asyncio.ensure_future(run()), repl)
         return await self.attend(job_id, on_output=on_output)
 
     async def attend(

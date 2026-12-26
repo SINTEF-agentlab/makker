@@ -30,11 +30,23 @@ that waits. Left to wait, the message reaches the agent once the subagents have
 ended. For work that should go on beside the chat there are [jobs](jobs.md).
 
 A subagent has the agent's model, tools, skills and
-[MCP servers](mcp-servers.md), and works in the same folder and the same REPLs.
-Code from two subagents runs in turn in a REPL, not at once. Variables are shared
-too, so each is told to use names of its own. A subagent does not
-have the tools that change the session for everyone in it (adding or removing a
-plugin, restarting a REPL), `remember`, the plan, or subagents of its own.
+[MCP servers](mcp-servers.md), and works in the same folder. Its Julia and Python
+REPLs are its own (`agent/subagent_repls.py`), so several run code at the same
+time, and none sees or changes another's variables, or the agent's. Data goes
+between them in files, and the agent has the report. A REPL starts the first time
+its subagent runs code in it, on the project's environment with the packages the
+session's REPL has, and closes when the subagent has reported or is stopped. It
+stays while the subagent waits for an approval, and until a long call in it that
+became a [job](jobs.md) has ended.
+
+A Julia process takes one to two gigabytes. A subagent's runs on up to four
+threads, and as many run at once as there are times four cores and four gigabytes
+of memory, always at least one. A subagent that comes later waits for its turn.
+Python has no such limit.
+
+A subagent does not have the tools that change the session for everyone in it
+(adding or removing a plugin), live figures (`plot_julia`; a figure `run_julia`
+shows comes back as a picture), `remember`, the plan, or subagents of its own.
 
 [Approval](approval.md) is the same as for the agent: a call that needs it pauses
 the turn, and the card names the subagent that asks. Decline it, and the

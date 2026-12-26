@@ -45,6 +45,7 @@ from makker.agent.recovery import InvalidToolCallRecoveryMiddleware
 from makker.agent.replies import Replies
 from makker.agent.skills import skill_sources
 from makker.agent.skills_middleware import MakkerSkillsMiddleware
+from makker.agent.subagent_repls import EndsSubagentRepls
 from makker.agent.subagents import TASK_DESCRIPTION, session_subagents
 from makker.agent.tool_events import ToolEvents
 from makker.agent.tools import session_tools
@@ -787,6 +788,7 @@ def build_agent(
                 # after the recorder's (after_model composes in reverse): the
                 # model call is traced before a recovery jump re-enters the model.
                 InvalidToolCallRecoveryMiddleware(),
+                EndsSubagentRepls(session.subagent_repls) if session.subagent_repls else None,
                 # Around the recorder: a tool that raises has its error result by then.
                 ToolEvents(),
                 # The skills index joins the prompt after this middleware runs; the
