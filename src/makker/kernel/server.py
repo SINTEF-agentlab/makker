@@ -35,7 +35,8 @@
 # raises KeyboardInterrupt, only while an eval is running, so a late signal cannot
 # tear a result from its output or end the loop, and only once for each INT, so the
 # second does not cut short the cleanup the first began. Python takes an interrupt between
-# bytecodes: a long call inside C code is not stopped until it returns.
+# bytecodes: a long call inside C code is not stopped until it returns. CTRL_BREAK does
+# not wake a wait (`time.sleep`), which an INT does.
 
 import ast
 import builtins

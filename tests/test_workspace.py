@@ -208,14 +208,15 @@ def test_workspace_folder_keeps_itself_out_of_git(tmp_path: Path) -> None:
 
 
 def test_workspace_config_lists_plugins_and_reads_the_older_key(tmp_path: Path) -> None:
+    flow = str(tmp_path / "opm" / "bin" / "flow")
     path = write_config(
         tmp_path,
         plugins=("jutuldarcy", "opm", "~/plugins/viewer"),
-        executables={"flow": "/opt/opm/bin/flow"},
+        executables={"flow": flow},
     )
     loaded = load_workspace_config(tmp_path)
     assert loaded.plugins == ("jutuldarcy", "opm", "~/plugins/viewer")
-    assert loaded.executables == {"flow": "/opt/opm/bin/flow"}
+    assert loaded.executables == {"flow": flow}
     # A relative path is the project folder's.
     write_config(tmp_path, executables={"flow": "build/flow"})
     assert load_workspace_config(tmp_path).executables == {"flow": str(tmp_path / "build/flow")}

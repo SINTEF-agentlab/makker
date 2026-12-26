@@ -260,8 +260,9 @@ async def test_a_cancelled_eval_finishes_its_cleanup() -> None:
 async def test_an_interrupt_reaches_a_hook_that_takes_long(last: str) -> None:
     """A figure that is slow to draw, also after the code itself was stopped."""
     async with PythonKernel() as k:
-        await k.eval("import time\nslow = False")
-        await k.eval("__after_eval__.append(lambda value: slow and time.sleep(60))")
+        # It computes, as drawing does: a signal ends no wait on Windows.
+        await k.eval("import time\nslow = False\ndef draw(value):\n    while slow: pass")
+        await k.eval("__after_eval__.append(draw)")
         task = asyncio.create_task(k.eval(f"slow = True\n{last}"))
         await asyncio.sleep(0.4)
         assert await _cancel(task) < 5
