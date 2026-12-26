@@ -10,10 +10,17 @@ from langchain_core.messages import AIMessage, HumanMessage
 from textual.widgets import Footer
 
 from _tui import submit_prompt, wait_until_ready
-from makker.agent.turns import TurnReasoningDelta, TurnTextDelta, TurnToolEvent
+from makker.agent.turns import (
+    TurnReasoningDelta,
+    TurnRunner,
+    TurnSubagentEvent,
+    TurnTextDelta,
+    TurnToolEvent,
+)
 from makker.interfaces.tui import TUIApp
 from makker.interfaces.tui.approval_menu import ApprovalMenu
 from makker.interfaces.tui.prompt import PromptTextArea
+from makker.interfaces.tui.steps import ArtifactLine
 from makker.interfaces.tui.widgets import (
     ApprovalBlock,
     MessageBlock,
@@ -24,6 +31,7 @@ from makker.interfaces.tui.widgets import (
 from makker.lab.fakes import (
     ScriptedAgent,
     interrupt_agent,
+    make_event,
     message_part,
     streaming_agent,
     tool_call_parts,
@@ -31,6 +39,7 @@ from makker.lab.fakes import (
     values_part,
 )
 from makker.session import Session
+from makker.trace import schema
 from makker.trace.schema import NO_REPLY_NOTE
 
 _TRICKY_TOOL_NAME = "run_julia"
@@ -1749,6 +1758,77 @@ async def test_parallel_calls_to_one_tool_get_a_card_each(session: Session) -> N
         blocks = list(app.query(ToolBlock))
         assert [block.tool_call_id for block in blocks] == ["call_a", "call_b"]
         assert [block.status for block in blocks] == ["running", "success"]
+
+
+async def test_a_subagents_calls_are_lines_of_its_step(session: Session) -> None:
+    """They have no steps of their own, and declining one leaves the subagent at
+    work: it hears of it and goes on."""
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await app._render_message(
+            TurnToolEvent("started", "task", "t1", {"description": "Read the wells"})
+        )
+        calls = [("read_file", {"file_path": "wells.csv"}), ("run_python", {"code": "mean(x)"})]
+        for name, args in calls:
+            call = make_event(1, "tool_call", {"id": name, "name": name, "args": args})
+            await app._render_message(TurnSubagentEvent("t1", call))
+        await pilot.pause(0.3)
+        [block] = app.query(ToolBlock)
+        assert block.output.splitlines() == ["Read  wells.csv", "Python  mean(x)"]
+
+        await app._preview_pending_decision({"type": "reject", "message": "Not that."})
+        assert block.status == "running"
+        await app._render_message(TurnToolEvent("finished", "task", "t1", content="Two wells."))
+        assert (block.status, block.output) == ("success", "Two wells.")
+
+
+async def test_a_reopened_chat_shows_the_subagent_that_waits(session: Session) -> None:
+    """Its step is there with its task, so what it does once answered is seen."""
+    agent = interrupt_agent()
+    await TurnRunner(agent, thread_id=session.session_id).run_prompt("run it")
+    task = {"description": "Save the wells", "subagent_type": "general-purpose"}
+    session.trace.append(schema.TOOL_CALL, {"id": "t1", "name": "task", "args": task})
+    session.resumed = True
+
+    app = TUIApp(agent=agent, session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        await pilot.pause()
+        [block] = app.query(ToolBlock)
+        assert (block.what, block.status) == ("Save the wells", "running")
+        call = make_event(1, "tool_call", {"id": "w", "name": "read_file", "args": {"path": "a"}})
+        await app._render_message(TurnSubagentEvent("t1", call))
+        await pilot.pause(0.3)
+        assert block.output.splitlines() == ["Read  a"]
+
+
+async def test_stopping_says_so_when_a_subagent_was_running_julia(session: Session) -> None:
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test():
+        await wait_until_ready(app)
+        await app._render_message(TurnToolEvent("started", "task", "t1", {"description": "Run"}))
+        assert not app._has_running_julia_tool()
+
+        def did(kind: str, payload: dict) -> None:
+            event = schema.subagent_payload(task="t1", kind=kind, payload=payload)
+            session.trace.append(schema.SUBAGENT, event)
+
+        did(schema.TOOL_CALL, {"id": "j", "name": "run_julia", "args": {"code": "x"}})
+        assert app._has_running_julia_tool()
+        did(schema.TOOL_RESULT, {"tool_call_id": "j", "name": "run_julia", "content": "1"})
+        assert not app._has_running_julia_tool()
+
+
+async def test_an_artifact_gets_one_line_when_two_calls_end_together(session: Session) -> None:
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test():
+        await wait_until_ready(app)
+        for name in ("a", "b", "c"):
+            artifact = schema.artifact_payload(path=f"{name}.png", mime="image/png", caption=name)
+            session.trace.append(schema.ARTIFACT, artifact)
+        await asyncio.gather(app._show_new_artifacts(), app._show_new_artifacts())
+        assert len(app.query(ArtifactLine)) == 3
 
 
 async def test_starting_a_turn_leaves_other_workers_running(session: Session) -> None:

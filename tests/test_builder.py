@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import pytest
+from deepagents.profiles.harness.harness_profiles import _harness_profile_for_model
 
 from makker.agent.builder import _fit_to_budget, register_provider_profiles
+from makker.agent.subagents import TASK_DESCRIPTION
 from makker.models import DEFAULT_MODEL, MODEL_ENV_VAR, resolve_model
 from makker.models import model_profile as bundled_model_profile
+
+
+def _has_our_profile(model: object) -> bool:
+    """Whether the harness profile Makker registers is the one ``model`` gets."""
+    overrides = _harness_profile_for_model(model, None).tool_description_overrides
+    return overrides.get("task") == TASK_DESCRIPTION
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +100,6 @@ def test_resolve_model_workspace_beats_user_and_env(monkeypatch: pytest.MonkeyPa
 
 
 def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deepagents.profiles.harness.harness_profiles import _harness_profile_for_model
     from langchain_core.language_models import BaseChatModel
 
     from makker import ollama_client
@@ -112,7 +119,7 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
     for spec in ("google_genai:plain-test-model", "openai:plain-test-model"):
         built = _resolve_model_for_agent(spec)
         assert isinstance(built, BaseChatModel), spec
-        assert _harness_profile_for_model(built, None).general_purpose_subagent.enabled is False
+        assert _has_our_profile(built), spec
     # A version-tagged Ollama id (>1 colon) becomes a built instance whose context
     # is the size measured for this machine, and; crucially; our
     # harness profile now resolves for it (it does NOT for such a spec as a string).
@@ -124,10 +131,9 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
     # Thinking-capable local models get think mode requested explicitly, so
     # the thinking is separated instead of silently swallowing the turn.
     assert getattr(model, "reasoning", None) is True
-    profile = _harness_profile_for_model(model, None)
     # Parallel tool calls are not suppressed per provider; no prompt suffix.
-    assert not profile.system_prompt_suffix
-    assert profile.general_purpose_subagent.enabled is False
+    assert not _harness_profile_for_model(model, None).system_prompt_suffix
+    assert _has_our_profile(model)
 
     # A local model without the thinking capability keeps think mode unset.
     monkeypatch.setattr(ollama_client, "thinks", lambda name: False)
@@ -138,7 +144,6 @@ def test_resolve_model_for_agent_handles_ollama_and_cloud(monkeypatch: pytest.Mo
 def test_resolve_model_for_agent_enables_openai_reasoning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deepagents.profiles.harness.harness_profiles import _harness_profile_for_model
     from langchain_core.language_models import BaseChatModel
 
     from makker.agent.builder import _resolve_model_for_agent
@@ -150,8 +155,7 @@ def test_resolve_model_for_agent_enables_openai_reasoning(
     assert isinstance(model, BaseChatModel)
     assert getattr(model, "reasoning", None) == {"effort": "medium", "summary": "auto"}
     assert getattr(model, "use_responses_api", None) is True
-    profile = _harness_profile_for_model(model, None)
-    assert profile.general_purpose_subagent.enabled is False
+    assert _has_our_profile(model)
     # New reasoning models work before the provider's static profile catches up.
     for spec in (
         DEFAULT_MODEL,
@@ -271,7 +275,6 @@ def test_resolve_model_for_agent_bounds_cloud_requests(
 
 
 def test_resolve_model_for_agent_builds_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deepagents.profiles.harness.harness_profiles import _harness_profile_for_model
 
     from makker import models
     from makker.agent import builder
@@ -294,7 +297,7 @@ def test_resolve_model_for_agent_builds_openrouter(monkeypatch: pytest.MonkeyPat
     assert model.request_timeout == 300_000  # milliseconds in the OpenRouter SDK
     assert model.client.sdk_configuration.timeout_ms == 300_000
     assert model.openrouter_provider == {"ignore": ["azure"]}
-    assert _harness_profile_for_model(model, None).general_purpose_subagent.enabled is False
+    assert _has_our_profile(model)
 
     def probe(value: str) -> str:
         """Return the given value."""
@@ -393,8 +396,6 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         "grep",
         "execute",
         "write_todos",
-        # Only because the scripted model matches no harness profile, so the
-        # stock general-purpose subagent survives; see the test below.
         "task",
     }
     # Everything that mutates the filesystem or spawns a process asks first
@@ -409,30 +410,9 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
     assert [name for name in sorted(names) if tool_label(name) == name] == []
 
 
-def test_agent_drops_delegation_without_a_subagent(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A model our profile applies to is offered no ``task`` tool.
-
-    The delegation tool exists only while some subagent does, and our profile
-    turns the stock general-purpose one off. A model with no registered profile
-    keeps it, so the surface a real session sees has to be pinned against a
-    profiled model rather than a scripted one.
-    """
-    from makker.agent.builder import _resolve_model_for_agent, build_agent
-    from makker.lab.fakes import FakeJulia
-    from makker.session import Session
-
-    register_provider_profiles()
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
-    agent, _ = build_agent(session, model=_resolve_model_for_agent("openai:reasoning-test-model"))
-    assert "task" not in set(agent.nodes["tools"].bound.tools_by_name)
-
-
 async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_path) -> None:
-    """What a model with our profile gets on its first call: no ``task``, the
-    todo list's one text, ``execute`` on the user's machine, and a size that
+    """What a model with our profile gets on its first call: our text for ``task``,
+    the todo list's one text, ``execute`` on the user's machine, and a size that
     only grows on purpose (raise the budget when it does)."""
     import json
     from pathlib import Path
@@ -471,11 +451,12 @@ async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_pa
 
     system = seen["messages"][0].text
     specs = {t.name: convert_to_openai_tool(t)["function"] for t in seen["tools"]}
-    assert "task" not in specs
+    assert specs["task"]["description"].startswith(TASK_DESCRIPTION.partition("\n")[0])
+    assert "- general-purpose: " in specs["task"]["description"]
     assert specs["write_todos"]["description"] == WRITE_TODOS_DESCRIPTION
     assert "write_todos" not in system  # said once, in the tool
     assert "on the user's machine" in specs["execute"]["description"]
     # Characters / 4, the paths of this machine taken out.
     system = system.replace(str(workspace), "").replace(str(tmp_path), "")
     assert len(system) // 4 < 1_600
-    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_200
+    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_400

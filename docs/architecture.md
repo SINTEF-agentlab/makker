@@ -63,6 +63,8 @@ your own folders ([skills](skills.md)). Rules that must always hold go in the pr
 - `record_attempt` keeps one step of a parameter study (why, the numbers, a
   plot), and `write_report` makes a report from them.
 - `remember` adds a note to the folder's memory.
+- `task` hands a task to a [subagent](subagents.md), which has the same tools,
+  REPLs of its own, and answers with a report.
 - An MCP server's tools come in as they are ([MCP servers](mcp-servers.md)).
 
 The file tools (`ls`, `read_file`, `write_file`, `edit_file`, `delete`, `glob`,

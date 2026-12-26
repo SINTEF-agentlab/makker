@@ -841,6 +841,10 @@ body.canvas-resizing iframe {
 .canvas-file .markdown {
   max-width: var(--maxw);
 }
+.canvas-file .thread {
+  margin: 0;
+  padding: 0;
+}
 .canvas-file .tool-code {
   max-height: none;
   overflow: visible;
@@ -2212,6 +2216,13 @@ a.panel-row-main {
 }
 .panel-meter.high span {
   background: var(--danger);
+}
+/* What a subagent does now: one line, which changes under way. */
+.panel-now {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A job opens on its command and the end of its output. */
 .panel-job.open {

@@ -59,7 +59,9 @@ export function argPreview(args: Args | null | undefined): string {
     const v = args[key];
     if (!v) continue;
     const line = String(v).split("\n").find((l) => l.trim()) ?? "";
-    return key === "file_path" || key === "path" ? shortPath(line) : line.trim();
+    if (key === "file_path" || key === "path") return shortPath(line);
+    // A task may be written as a list: its first line without the mark.
+    return key === "description" ? line.trim().replace(/^[-*#]+\s+/, "") : line.trim();
   }
   const first = Object.values(args)[0];
   if (first == null || typeof first === "object") return "";

@@ -21,6 +21,7 @@ from makker.jobs.manager import (
     tail,
 )
 from makker.jobs.runner import line_break_refusal
+from makker.trace.subagents import current_task
 
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
@@ -51,29 +52,32 @@ async def bounded(
     jobs = getattr(session, "jobs", None)
     if jobs is None or jobs.eval_wait is None:
         return await call(writer)
+    repl = session.python if tool == "run_python" else session.julia
     try:
-        return await jobs.run_eval(tool, call, on_output=writer)
+        return await jobs.run_eval(tool, call, on_output=writer, repl=repl)
     except StillRunning as still:
+        _note_subagents(jobs, still.job.id)
         return still_running(still.job)
 
 
-# The tools whose calls run in Julia and can become jobs.
-JULIA_CALLS = ("run_julia", "plot_julia")
+def _note_subagents(jobs: Jobs, job_id: str) -> None:
+    if current_task() is not None:
+        jobs.from_subagents.append(job_id)
 
 
 def julia_jobs(session, *, within_wait: bool = False) -> list[EvalJob]:
-    """The Julia calls that became jobs and are still running.
+    """The calls into the caller's Julia that became jobs and are still running.
 
     Not a call still within its wait, such as one made beside this one in the
     same turn: a call behind it waits its turn, as two `run_julia` calls do.
     ``within_wait`` counts those too, for what must not wait behind any.
     """
-    jobs = getattr(session, "jobs", None)
+    jobs, julia = getattr(session, "jobs", None), session.julia
     running = jobs.eval_jobs() if jobs is not None else []
     return [
         job
         for job in running
-        if job.title in JULIA_CALLS and (within_wait or job.outlasted_wait) and not job.task.done()
+        if job.repl is julia and (within_wait or job.outlasted_wait) and not job.task.done()
     ]
 
 
@@ -138,6 +142,7 @@ def make_job_tools(session) -> list[BaseTool]:
         if refusal := line_break_refusal(command):
             return f"ERROR: {refusal}"
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
+        _note_subagents(jobs, job.id)
         return f"Started {describe(job, workspace)}"
 
     @error_reply_tool
@@ -196,8 +201,10 @@ def make_job_tools(session) -> list[BaseTool]:
                     f"ERROR: {job_id} has not stopped. Its session is being restarted to "
                     "stop it, which clears the session's state."
                 )
-            repl = session.python.kernel if job.title == "run_python" else session.julia
-            kept = getattr(repl, "cancel_preserved_state", True)
+            kept = None
+            if job.repl in (session.julia, session.python):
+                kernel = getattr(job.repl, "kernel", job.repl)
+                kept = getattr(kernel, "cancel_preserved_state", True)
             return interrupted(job_id, job.title, seconds, kept, output)
         job = jobs.get(job_id)
         if job is None:

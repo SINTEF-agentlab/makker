@@ -10,6 +10,8 @@ only ever holds the calls the policy could not allow.
 from __future__ import annotations
 
 import contextlib
+import functools
+import hashlib
 import json
 from collections.abc import Iterable
 from copy import deepcopy
@@ -21,6 +23,9 @@ from langchain.agents.middleware import InterruptOnConfig
 
 from makker.mcp_servers import safe_server_name, server_of, split_tool_name
 from makker.paths import resolve_in_workspace, write_json
+from makker.preview import task_title
+from makker.trace.messages import content_to_str
+from makker.trace.subagents import current_task
 
 # Tools that require human approval. Action name → human-readable description
 # shown in the approval card. All entries use approve/reject only.
@@ -105,6 +110,13 @@ def _actions(value: Any) -> list[dict[str, Any]]:
     return [action for action in actions if isinstance(action, dict)]
 
 
+def _call_key(call: dict[str, Any]) -> str:
+    """What tells one tool call from every other of the turn. Its id alone does not:
+    some models number their calls, so two subagents can both make a ``write_file:0``."""
+    parts = [current_task(), call.get("id"), call.get("name"), call.get("args")]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
 class ApprovalPolicy:
     """Decides, for each gated tool call, whether a person must approve it.
 
@@ -178,20 +190,20 @@ class ApprovalPolicy:
     def gate(self, request: Any) -> bool:
         """The ``when`` check on every gated tool: interrupt for this call?
 
-        The answer is frozen per tool call. Resuming a paused turn runs the check
+        The answer is frozen per tool call (``_call_key``). Resuming a paused turn runs the check
         again for the same model message, and the calls it picks must match the
         decisions sent, or deepagents raises; worse, a call it now lets through
         would run whatever the decision was. The resume may come after a restart,
         under another mode, so the answers are stored with the session.
         """
         call = request.tool_call
-        call_id = call.get("id")
-        if not call_id:
+        if not call.get("id"):
             return self.needs_approval(call["name"], call.get("args"))
-        if call_id not in self._frozen:
-            self._frozen[call_id] = self.needs_approval(call["name"], call.get("args"))
+        key = _call_key(call)
+        if key not in self._frozen:
+            self._frozen[key] = self.needs_approval(call["name"], call.get("args"))
             self._store_frozen()
-        return self._frozen[call_id]
+        return self._frozen[key]
 
     def settled(self) -> None:
         """Forget the frozen answers once a turn ends with nothing pending."""
@@ -209,7 +221,7 @@ class ApprovalPolicy:
             return {}
         if not isinstance(saved, dict):
             return {}
-        return {call_id: asks for call_id, asks in saved.items() if isinstance(asks, bool)}
+        return {key: asks for key, asks in saved.items() if isinstance(asks, bool)}
 
     def _store_frozen(self) -> None:
         """Write the answers through, whole or not at all (best-effort)."""
@@ -252,6 +264,14 @@ class ApprovalPolicy:
         return frozenset()
 
 
+def _describe(what: str, call: Any, state: Any, runtime: Any) -> str:
+    """What a card says of a call: what the tool does, and which subagent asks."""
+    if current_task() is None:
+        return what
+    task = task_title(content_to_str(state["messages"][0].content))
+    return f'{what} Asked by the subagent "{task}".' if task else f"{what} Asked by a subagent."
+
+
 def interrupt_on_config(
     policy: ApprovalPolicy | None = None, *, tools: Iterable[str] = ()
 ) -> dict[str, InterruptOnConfig]:
@@ -268,7 +288,10 @@ def interrupt_on_config(
             gated[name] = f"Call {parts[1]} on the {parts[0]} MCP server."
     config: dict[str, InterruptOnConfig] = {}
     for name, description in gated.items():
-        config[name] = {"allowed_decisions": ["approve", "reject"], "description": description}
+        config[name] = {
+            "allowed_decisions": ["approve", "reject"],
+            "description": functools.partial(_describe, description),
+        }
         if policy is not None:
             config[name]["when"] = policy.gate
     return config

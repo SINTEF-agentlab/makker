@@ -124,6 +124,60 @@ function useWriting(items: ThreadItem[], liveId: string | null): { writing: bool
   return { writing: text !== null && !resting, at };
 }
 
+/** The blocks of a conversation. `open` is the group still being added to: its
+ *  steps under way are on the status line (or on the approval card, while one
+ *  waits there), and a thought alone is not a line yet (the steps that follow
+ *  it would replace it with their summary). */
+export function Blocks({ blocks, open }: { blocks: Block[]; open?: Block }) {
+  return blocks.map((block) => {
+    if (block.kind === "item") {
+      return (
+        <ErrorBoundary key={block.item.id} what="item">
+          <ThreadItemView item={block.item} />
+        </ErrorBoundary>
+      );
+    }
+    const adding = block === open;
+    const steps = adding ? block.steps.filter((step) => !isRunning(step)) : block.steps;
+    return steps.some((step) => !adding || step.kind === "tool") ? (
+      <ErrorBoundary key={block.id} what="item">
+        <StepGroup steps={steps} />
+      </ErrorBoundary>
+    ) : null;
+  });
+}
+
+/** Keeps a scroller at its bottom as `content` or its own height changes, unless the
+ *  user has scrolled up to read. `stick` says whether it follows, at first `follow`.
+ *  Without `on` it is left alone. */
+export function useFollow(content: unknown[], { follow = true, on = true } = {}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(follow);
+  const onScroll = () => {
+    const el = scroller.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
+  // Something opened by a click makes the text longer without a scroll: whether its end
+  // is still in view is seen anew, or the next change would take the reader there.
+  const onClick = () => requestAnimationFrame(onScroll);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && on && stick.current) el.scrollTop = el.scrollHeight;
+  }, [...content, on]);
+  // Its height changes as the message box below grows, a keyboard comes up, a phone is
+  // turned.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !on) return;
+    const watch = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [on]);
+  return { stick, scrolls: { ref: scroller, onScroll, onClick } };
+}
+
 export function Thread() {
   const items = useSel((s) => s.items);
   const busy = useSel((s) => s.busy);
@@ -148,64 +202,21 @@ export function Thread() {
   const marks = [turnStartedAt, done, at].filter((t): t is number => t != null);
   const since = busy && marks.length ? Math.max(...marks) : null;
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-
-  const onScroll = () => {
-    const el = scroller.current;
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-  };
-  // Something opened by a click makes the chat longer without a scroll: whether its end
-  // is still in view is seen anew, or the next change would take the reader there.
-  const onClick = () => requestAnimationFrame(onScroll);
-  // After any content change, keep the view pinned to the bottom if it already was.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && started && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, busy, pending, started]);
+  // A new chat's welcome is read from its top.
+  const { stick, scrolls } = useFollow([items, busy, pending], { on: started });
   // Force the view to the bottom when the user sends a message, even if they had
   // scrolled up, so their prompt and the incoming reply are visible.
   useLayoutEffect(() => {
-    const el = scroller.current;
+    const el = scrolls.ref.current;
     stick.current = true;
     if (el && started) el.scrollTop = el.scrollHeight;
   }, [bottomPin]);
-  // The same as its height changes: the message box below grows, a keyboard comes up,
-  // a phone is turned.
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || !started) return; // a new chat's welcome is read from its top
-    const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-    });
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [started]);
 
   return (
-    <main className="conversation" ref={scroller} onScroll={onScroll} onClick={onClick}>
+    <main className="conversation" {...scrolls}>
       <div className="thread">
         {started ? null : <Welcome />}
-        {blocks.map((block) => {
-          if (block.kind === "item") {
-            return (
-              <ErrorBoundary key={block.item.id} what="item">
-                <ThreadItemView item={block.item} />
-              </ErrorBoundary>
-            );
-          }
-          // The turn's newest group is still being added to: its steps under
-          // way are on the status line (or on the approval card, while one
-          // waits there), and a thought alone is not a line yet (the steps
-          // that follow it would replace it with their summary).
-          const open = (busy || pending !== null) && block === last;
-          const steps = open ? block.steps.filter((step) => !isRunning(step)) : block.steps;
-          return steps.some((step) => !open || step.kind === "tool") ? (
-            <ErrorBoundary key={block.id} what="item">
-              <StepGroup steps={steps} />
-            </ErrorBoundary>
-          ) : null;
-        })}
+        <Blocks blocks={blocks} open={busy || pending !== null ? last : undefined} />
         {busy ? (
           <ErrorBoundary what="item">
             {/* Under the steps it continues; not under a reply still arriving. */}

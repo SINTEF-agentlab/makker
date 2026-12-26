@@ -1417,6 +1417,24 @@ async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) ->
     assert sorted(m["payload"]["p"] for m in ws.sent[2:]) == [3, 4]
 
 
+async def test_side_outputs_are_sent_once_when_two_calls_end_together(tmp_path: Path) -> None:
+    from makker.trace import schema
+
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    sent: list[str] = []
+
+    class SlowWS(_FakeWS):
+        async def send_json(self, message: dict) -> None:
+            await asyncio.sleep(0)  # a send lets others run
+            sent.append(message["action"])
+
+    st = _stream(SlowWS(), SessionHost(session=session, agent=None))
+    for action in ("a", "b", "c"):
+        session.trace.append(schema.UI_COMMAND, {"action": action, "payload": {}})
+    await asyncio.gather(st._flush_side_outputs(), st._flush_side_outputs())
+    assert sent == ["a", "b", "c"]
+
+
 def test_artifact_wire_events_png_and_html() -> None:
     payloads = [
         {"path": "artifacts/plot.png", "mime": "image/png", "caption": "fig"},
@@ -3494,6 +3512,49 @@ async def test_a_socket_attaching_mid_turn_sees_all_of_it(tmp_path: Path) -> Non
     assert third_ws.sent[0]["busy"] is False and third_ws.sent[0]["turn"] == []
 
 
+async def test_a_socket_attaching_mid_turn_sees_what_its_subagents_do(tmp_path: Path) -> None:
+    from makker.agent.turns import TurnSubagentEvent, TurnToolEvent
+    from makker.lab.fakes import make_event
+
+    st, first_ws, session = _plot_state(tmp_path)
+    halfway = asyncio.Event()
+    go_on = asyncio.Event()
+    result = {"tool_call_id": "j", "name": "plot_julia", "content": "Figure shown"}
+
+    async def turn(_start: Any, *, on_message: Any) -> Any:
+        await on_message(TurnToolEvent("started", "task", "t1", {"description": "Plot it"}))
+        call = {"id": "j", "name": "plot_julia", "args": {}}
+        await on_message(TurnSubagentEvent("t1", make_event(1, "tool_call", call)))
+        halfway.set()
+        await go_on.wait()
+        session.trace.append(
+            "artifact", {"path": "artifacts/new.png", "caption": "New", "tool_call_id": "j"}
+        )
+        await on_message(TurnSubagentEvent("t1", make_event(2, "tool_result", result)))
+        await on_message(TurnToolEvent("finished", "task", "t1", content="Plotted"))
+        return SimpleNamespace(interrupts=[], messages=[])
+
+    st._host.drive_turn = turn  # type: ignore[assignment]
+    st._host.maybe_title = lambda _cb: None  # type: ignore[assignment]
+    await st._start_prompt("plot it")
+    await halfway.wait()
+    st.detach(first_ws)
+    ws = _FakeWS()
+    await st.attach(ws)
+    snapshot = ws.sent[0]
+    [step] = [m for m in snapshot["turn"] if m["type"] == "subagent"]
+    assert (step["task"], step["message"]["event"]) == ("t1", "requested")
+    # Its clock carries on from when it began.
+    assert snapshot["started_at"] <= step["message"]["at"] <= snapshot["now"]
+
+    go_on.set()
+    await st._turn
+    # What it made is shown as soon as its call has ended, not when the subagent has.
+    after = [m["type"] for m in ws.sent[1:]]
+    made = next(i for i, kind in enumerate(after) if kind in ("viz", "artifact"))
+    assert after.index("subagent") < made < after.index("tool")
+
+
 # --- renaming, stopping and deleting sessions -------------------------------
 
 
@@ -3673,7 +3734,7 @@ async def test_a_repl_that_runs_a_call_that_became_a_job_is_not_restarted(
 
     # The turn has ended; the call goes on as a job.
     with pytest.raises(StillRunning):
-        await jobs.run_eval("run_julia", simulation)
+        await jobs.run_eval("run_julia", simulation, repl=st._host.session.julia)
     try:
         await st._handle_command({"type": "command", "command": "restart_repl", "arg": "julia"})
         await _soon(lambda: not st._queue.items)
@@ -3934,11 +3995,15 @@ async def test_a_failed_turn_hands_back_what_waited_for_it(tmp_path: Path) -> No
 
 
 async def test_a_stop_at_an_approval_ends_the_turn_it_holds_up(tmp_path: Path) -> None:
-    st, ws, _session = _plot_state(tmp_path)
+    st, ws, session = _plot_state(tmp_path)
     turns = _turns_that_wait(st)
+    ended: list[str] = []
+    session.subagent_repls = SimpleNamespace(end_all=lambda: ended.append("subagents"))
     st._pending = [SimpleNamespace(interrupt_id="i", value={})]
     await st.handle({"type": "cancel"})
     assert [m["type"] for m in ws.sent] == ["interrupt_resolved", "turn_end"]
+    # The subagent that asked will not go on, so its REPLs end too.
+    assert ended == ["subagents"]
     await st.handle({"type": "prompt", "text": "do this instead"})
     await _soon(lambda: _sent(ws, "turn_start") == ["do this instead"])
     turns.put_nowait(None)

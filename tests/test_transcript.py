@@ -101,3 +101,26 @@ def test_a_change_of_plugins_is_marked_and_the_header_names_the_list_at_the_end(
     assert "Session <code>abc</code> · opm ·" in html
     assert "Plugins: added opm by the user; now opm" in html
     assert "Raw payload" not in html
+
+
+def test_a_subagents_steps_are_quoted_under_the_call_it_works_for() -> None:
+    from makker.trace.schema import subagent_payload
+
+    def did(second: int, task: str, code: str):
+        call = {"id": code, "name": "run_julia", "args": {"code": code}}
+        did = subagent_payload(task=task, kind="tool_call", payload=call)
+        return make_event(second, "subagent", did)
+
+    text = render_markdown(
+        [
+            make_event(1, "tool_call", {"id": "t1", "name": "task", "args": {"description": "A"}}),
+            make_event(1, "tool_call", {"id": "t2", "name": "task", "args": {"description": "B"}}),
+            did(2, "t2", "b"),
+            did(3, "t1", "a"),
+            make_event(4, "tool_result", {"tool_call_id": "t1", "name": "task", "content": "ok"}),
+        ]
+    )
+    first, second = text.split("### Tool call · `task`")[1:]
+    assert "> - `code` = 'a'" in first and "'b'" not in first
+    assert "> - `code` = 'b'" in second
+    assert "### Event" not in text

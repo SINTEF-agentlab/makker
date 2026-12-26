@@ -349,9 +349,12 @@ export class Controller {
       listed(readStored("local", PROJECT_KEY)) ??
       (listing.needs_folder ? projects[0] : undefined);
     const needsFolder = Boolean(listing.needs_folder) && !open;
+    // The overview as it was left: off until it is turned on, and aside where
+    // the chat has no room beside it.
+    const panel = readStored("local", PANEL_KEY) === "open";
+    this.panelAside = panel && !this.panelFits;
     this.store.setState({
-      // The overview as it was left: off until it is turned on.
-      panelOpen: readStored("local", PANEL_KEY) === "open",
+      panelOpen: panel && this.panelFits,
       projects,
       project: open?.path ?? null,
       needsFolder,
@@ -737,7 +740,9 @@ export class Controller {
     this.returnSink?.(draftOf(text, this.promptHistory.flatMap(({ pastes }) => pastes)));
   }
 
-  private effects(msg: ServerMessage): void {
+  private effects(sent: ServerMessage): void {
+    // A subagent's call starts a job or a REPL as the agent's own does.
+    const msg = sent.type === "subagent" ? sent.message : sent;
     if (msg.type === "snapshot") {
       // The session's own model, which a reattach keeps whatever this page last chose.
       if (msg.model && msg.model !== this.s.model) this.s.setModel(msg.model);

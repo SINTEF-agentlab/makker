@@ -238,14 +238,19 @@ class _SkillWatch:
 
     def see(self, event: Any) -> bool:
         """Note ``event``; whether the turn can stop now."""
-        from makker.agent.turns import TurnTextEnd, TurnToolEvent
+        from makker.agent.turns import TurnSubagentEvent, TurnTextEnd, TurnToolEvent
+        from makker.trace.schema import TOOL_CALL
 
+        name = None
         if isinstance(event, TurnToolEvent) and event.event == "requested":
             name = skill_read(event.tool_name, event.args)
-            if name and name not in self.read:
-                self.read.append(name)
+        elif isinstance(event, TurnSubagentEvent) and event.event.kind == TOOL_CALL:
+            call = event.event.payload
+            name = skill_read(str(call.get("name")), call.get("args"))
         elif isinstance(event, TurnTextEnd):
             self.calls += 1
+        if name and name not in self.read:
+            self.read.append(name)
         if self._skill is None:
             return False
         return self._skill in self.read or self.calls >= self._limit

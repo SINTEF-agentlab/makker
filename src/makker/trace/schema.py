@@ -27,6 +27,11 @@ MODEL = "model"
 
 TOOL_CALL = "tool_call"
 TOOL_RESULT = "tool_result"
+# Something a subagent said or did: one of the message, usage and tool kinds
+# above, wrapped with the ``task`` call it works for (see ``trace.subagents``).
+SUBAGENT = "subagent"
+# The tool that hands a task to a subagent.
+TASK_TOOL = "task"
 HITL_REQUEST = "hitl_request"
 HITL_RESPONSE = "hitl_response"
 CONTEXT_COMPACTION = "context_compaction"
@@ -74,6 +79,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         MODEL,
         TOOL_CALL,
         TOOL_RESULT,
+        SUBAGENT,
         HITL_REQUEST,
         HITL_RESPONSE,
         CONTEXT_COMPACTION,
@@ -242,12 +248,19 @@ def tool_result_payload(
     return {"tool_call_id": tool_call_id, "name": name, "content": content, "status": status}
 
 
+def subagent_payload(*, task: str | None, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Payload for a ``SUBAGENT`` event: an event as the agent's own would be
+    recorded, and the id of the ``task`` call the subagent works for."""
+    return {"task": task, "kind": kind, "payload": payload}
+
+
 def artifact_payload(
     *,
     path: str,
     mime: str,
     caption: str,
     tool_call_id: str | None = None,
+    task: str | None = None,
     format: str | None = None,
     kind: str | None = None,
     size_px: Sequence[int] | None = None,
@@ -261,7 +274,9 @@ def artifact_payload(
 ) -> dict[str, Any]:
     """Payload for an ``ARTIFACT`` event: one field set for every writer.
 
-    ``path`` is relative to the session output dir. ``kind`` routes the
+    ``path`` is relative to the session output dir. ``task`` is the ``task``
+    call of the subagent whose call made it, None for the agent's own: a call's
+    id is not always its own across them. ``kind`` routes the
     browser viz ("plot", "report"), while anything else ("snapshot", for
     what the agent shows) shows inline; ``poster`` and ``live_url`` carry the
     interactive plot's thumbnail and live view when they exist. Kind "step"
@@ -274,6 +289,7 @@ def artifact_payload(
         "mime": mime,
         "caption": caption,
         "tool_call_id": tool_call_id,
+        "task": task,
         "format": format,
         "kind": kind,
         "size_px": list(size_px) if size_px is not None else None,

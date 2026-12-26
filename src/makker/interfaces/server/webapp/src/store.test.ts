@@ -170,6 +170,20 @@ describe("canvas views", () => {
     expect(state().canvasOpen).toBe(false);
     expect(state().activeView).toBeNull();
   });
+
+  it("an overview over the page makes way for what is opened, not for what arrives", () => {
+    const plot = { type: "viz", url: "/a", kind: "plot", slot: "fig" } as const;
+    store.setState({ panelOpen: true, panelOver: true });
+    state().handle(plot);
+    expect(state().panelOpen).toBe(true);
+    state().openView("slot:fig");
+    expect(state()).toMatchObject({ panelOpen: false, panelOver: false, canvasOpen: true });
+
+    // Beside the chat it covers nothing, and stays.
+    store.setState({ panelOpen: true, panelOver: false });
+    state().openView("slot:fig");
+    expect(state().panelOpen).toBe(true);
+  });
 });
 
 describe("artifacts", () => {

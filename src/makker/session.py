@@ -331,6 +331,23 @@ def _ensure_makker_gitignore(output_dir: Path) -> None:
     gitignore.write_text("*\n", encoding="utf-8")
 
 
+class _Repl:
+    """One of a session's REPLs, as whoever asks has it: a subagent has its own
+    of each one the session has (``Session.subagent_repls``)."""
+
+    def __set_name__(self, _owner: type, name: str) -> None:
+        self._language = name
+
+    def __get__(self, session: Session | None, _owner: type | None = None) -> Any:
+        if session is None:  # the dataclass asks for a default: there is none
+            raise AttributeError(self._language)
+        repl, others = session.__dict__.get(self._language), session.subagent_repls
+        return repl if repl is None or others is None else others.mine(self._language, repl)
+
+    def __set__(self, session: Session, repl: Any) -> None:
+        session.__dict__[self._language] = repl
+
+
 @dataclass
 class Session:
     """A live Makker session. Construct via ``Session.create``.
@@ -342,12 +359,13 @@ class Session:
     """
 
     # The Julia REPL, or ``None`` in a session without one.
-    julia: JuliaSession | None
+    julia: JuliaSession | None = _Repl()
     # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
     # has one; it starts on its first call. Set after construction.
-    python: Any | None = field(default=None, kw_only=True)
-    # Where the Julia REPL saves what its code displays (``julia_runtime/figures.jl``).
-    julia_figures: Path | None = field(default=None, kw_only=True)
+    python = _Repl()
+    # The subagents' own (``makker.agent.subagent_repls.SubagentRepls``). Without
+    # them a subagent works in the session's.
+    subagent_repls: Any | None = field(default=None, kw_only=True)
     # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
     jobs: Any | None = field(default=None, kw_only=True)
     # What the user sent while a turn runs, until the agent gets it.

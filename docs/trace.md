@@ -42,9 +42,10 @@ than restating the strings, and the table below is the payload contract.
 | `turn_no_reply` | `TurnRunner` | none (the turn ended on a model reply with no text and no tool call) |
 | `tool_call` | recorder middleware | `id`, `name`, `args` |
 | `tool_result` | recorder middleware | `tool_call_id`, `name`, `content`, `status` |
+| `subagent` | subagent recorder middleware | `task` (the `id` of the `task` call the subagent works for), and the `kind` and `payload` of what it did: a `message_reasoning`, `message_assistant`, `model_usage`, `tool_call` or `tool_result`, as in this table |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |
-| `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload |
-| `artifact` | `plot_julia` / `recapture_julia_plot` / `write_report` / `show` / a figure in `run_python` or `run_julia` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `format`, `kind` (`plot`, `report` and `page` are pinned in the side panel; `step` stays beside its call; `snapshot` shows in the conversation; `linked` is the copy of a picture a reply links; see [pictures and views](pictures.md)), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a shown or linked picture was copied from) |
+| `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload; its type is `stopped` when the turn was stopped instead |
+| `artifact` | `plot_julia` / `recapture_julia_plot` / `write_report` / `show` / a figure in `run_python` or `run_julia` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `task` (for a subagent's call, the `id` of the `task` call it works for), `format`, `kind` (`plot`, `report` and `page` are pinned in the side panel; `step` stays beside its call; `snapshot` shows in the conversation; `linked` is the copy of a picture a reply links; see [pictures and views](pictures.md)), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a shown or linked picture was copied from) |
 | `attempt` | `record_attempt` | `id`, `parent_id`, `rationale`, `parameters_changed`, `metrics`, `candidate_path`, `plot_artifact_path`, `notes` |
 | `upload` | web server | `path` of a file the user uploaded into the workspace |
 | `ui` | a plugin's user-interface tool | `action` and `payload`, forwarded to the front end as a `ui` message |
@@ -60,6 +61,11 @@ The recorder is an agent middleware (`trace/recorder.py`), so it observes
 the same stream the model produces: every model turn and every tool
 round-trip, including tool errors (a raised tool exception is recorded as
 an error result, not lost).
+
+A subagent's events are wrapped in `subagent` events, so that a reader of the
+agent's own calls, replies and token use never takes a subagent's for them.
+`trace/subagents.py` unwraps them: `with_subagents` for all that was done in a
+session in order, `by_task` for each subagent's own events.
 
 Two kinds carry the domain structure that makes the trace more than a
 chat log. `artifact` ties every figure to the exact code that produced it.

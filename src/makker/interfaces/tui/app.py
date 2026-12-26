@@ -54,6 +54,7 @@ from makker.agent.turns import (
     TurnNote,
     TurnReasoningDelta,
     TurnRunResult,
+    TurnSubagentEvent,
     TurnTextDelta,
     TurnTextEnd,
     TurnToolEvent,
@@ -109,11 +110,13 @@ from makker.interfaces.tui.widgets import (
 from makker.open_file import open_path, reveal_path
 from makker.paths import workspace_root
 from makker.plugins.base import collect_skill_dirs
+from makker.preview import shorten_single_line, step_what
 from makker.recent_models import record_recent_model
 from makker.session import Session
 from makker.session_host import HostBusy, SessionHost
 from makker.tool_labels import tool_label
 from makker.trace import TraceLog, schema
+from makker.trace.subagents import subagent_tools_under_way, tasks_under_way
 from makker.transcript import render_html, render_markdown
 
 if TYPE_CHECKING:
@@ -334,6 +337,7 @@ class TUIApp(App[None]):
         # The newest trace event whose artifact is on screen: what a tool makes
         # (a figure, a report) after it gets a line of its own.
         self._artifact_mark = session.trace.max_id()
+        self._artifact_lock = asyncio.Lock()
         self._active_approval_blocks: list[ApprovalBlock] = []
         # The transient "approval is pending" log line, cleared on decision so
         # it never lingers as a stale instruction after the turn moves on.
@@ -425,6 +429,10 @@ class TUIApp(App[None]):
             return
         if not pending or self._busy or self._pending_interrupts:
             return
+        # The subagents the turn goes on with have their steps, as when it was left.
+        for task, args in tasks_under_way(self._session.trace).items():
+            call = {"name": schema.TASK_TOOL, "args": args, "id": task}
+            await self._mount_tool_call(call, started=True)
         self._pending_interrupts = list(pending)
         await self._render_interrupts(self._pending_interrupts)
         self._set_status("approval required")
@@ -1415,12 +1423,10 @@ class TUIApp(App[None]):
 
     def _has_running_julia_tool(self) -> bool:
         # A call the model is still writing has not reached Julia.
-        return any(
-            block.status == "running"
-            and block.started
-            and block.tool_name in {"run_julia", "plot_julia"}
-            for block in self._tool_blocks
-        )
+        running = {b.tool_name for b in self._tool_blocks if b.status == "running" and b.started}
+        if schema.TASK_TOOL in running:
+            running |= subagent_tools_under_way(self._session.trace)
+        return not running.isdisjoint({"run_julia", "plot_julia"})
 
     async def _mark_running_tools_cancelled(self) -> None:
         for block in self._tool_blocks:
@@ -1544,6 +1550,10 @@ class TUIApp(App[None]):
             await self._mount_user_message(msg.text)
             return
 
+        if isinstance(msg, TurnSubagentEvent):
+            await self._render_subagent_event(msg)
+            return
+
         if isinstance(msg, TurnCompaction | TurnNote):
             await self._flush_stream()
             await self._note(msg.text)
@@ -1600,24 +1610,36 @@ class TUIApp(App[None]):
         await self._show_new_artifacts()
         self._set_status("thinking…")
 
+    async def _render_subagent_event(self, msg: TurnSubagentEvent) -> None:
+        """Each call a subagent makes is a line its own step prints."""
+        payload = msg.event.payload
+        if msg.event.kind == schema.TOOL_CALL:
+            block = self._matching_tool_block(tool_call_id=msg.task, tool_name=schema.TASK_TOOL)
+            if block is not None:
+                what = shorten_single_line(step_what(payload.get("args")), 200)
+                await block.append_output(f"{tool_label(str(payload.get('name')))}  {what}\n")
+        elif msg.event.kind == schema.TOOL_RESULT:
+            await self._show_new_artifacts()
+
     async def _show_new_artifacts(self) -> None:
         """Give each figure, image or report a tool has just made a line of its
         own in the log, as the web UI gives it a card."""
-        for event in self._session.trace.events_after(
-            self._artifact_mark, kinds=(schema.ARTIFACT,)
-        ):
-            self._artifact_mark = event.id
-            payload = event.payload
-            if not payload.get("path"):
-                continue
-            await self._log.mount(
-                ArtifactLine(
-                    self._session.output_dir / str(payload["path"]),
-                    kind=payload.get("kind"),
-                    mime=payload.get("mime"),
-                    caption=str(payload.get("caption") or ""),
+        async with self._artifact_lock:  # two calls can end at the same time
+            for event in self._session.trace.events_after(
+                self._artifact_mark, kinds=(schema.ARTIFACT,)
+            ):
+                self._artifact_mark = event.id
+                payload = event.payload
+                if not payload.get("path"):
+                    continue
+                await self._log.mount(
+                    ArtifactLine(
+                        self._session.output_dir / str(payload["path"]),
+                        kind=payload.get("kind"),
+                        mime=payload.get("mime"),
+                        caption=str(payload.get("caption") or ""),
+                    )
                 )
-            )
 
     async def _flush_stream(self) -> None:
         await self._stream.flush(reasoning_expanded=self._tools_expanded)
@@ -2064,24 +2086,27 @@ class TUIApp(App[None]):
 
         await self._clear_approval_blocks()
 
+        # A subagent whose call was asked about goes on, whatever the answer.
+        asked = [
+            block
+            for block in self._tool_blocks
+            if not block.has_output and block.tool_name != schema.TASK_TOOL
+        ]
         if decision_type == "approve":
-            for block in self._tool_blocks:
-                if not block.has_output:
-                    await block.set_running()
+            for block in asked:
+                await block.set_running()
             return
 
         if decision_type == "reject":
-            for block in self._tool_blocks:
-                if not block.has_output:
-                    await block.set_rejected(reason)
+            for block in asked:
+                await block.set_rejected(reason)
             return
 
         if decision_type == "respond":
             # The tool does not run; the user's message goes back as its
             # result. Without this the cards stay "waiting for approval".
-            for block in self._tool_blocks:
-                if not block.has_output:
-                    await block.set_responded(reason)
+            for block in asked:
+                await block.set_responded(reason)
 
 
 _SKILLS_FRESH_FOR = 3.0  # seconds

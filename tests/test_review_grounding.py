@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from makker.review.grounding import ungrounded_writes
 from makker.trace import Event
-from makker.trace.schema import MESSAGE_USER, TOOL_CALL, TOOL_RESULT
+from makker.trace.schema import (
+    MESSAGE_ASSISTANT,
+    MESSAGE_USER,
+    SUBAGENT,
+    TOOL_CALL,
+    TOOL_RESULT,
+    subagent_payload,
+)
 
 
 def _events(*steps: tuple[str, dict]) -> list[Event]:
@@ -54,3 +61,32 @@ def test_a_value_no_output_showed_is_flagged() -> None:
     finding = write.finding()
     assert finding.title == "Numbers written to report.md that no output showed"
     assert "0.512345" in finding.evidence and finding.severity == "high"
+
+
+def test_what_a_subagent_was_shown_and_wrote_counts() -> None:
+    def by_subagent(step: tuple[str, dict]) -> tuple[str, dict]:
+        return SUBAGENT, subagent_payload(task="t1", kind=step[0], payload=step[1])
+
+    events = _events(
+        by_subagent(_output("result = 0.7341927364518272")),
+        by_subagent(_write("report.md", "Result 0.734193, and then 0.512345.")),
+        _write("summary.md", "It found 0.734193."),
+    )
+    [write] = ungrounded_writes(events)
+    assert (write.path, write.numbers) == ("report.md", ("0.512345",))
+
+
+def test_a_subagents_report_shows_nothing_by_itself() -> None:
+    """It is text a model wrote. That of a subagent whose work is not on record (a
+    compiled one) is all there is to go by, and counts."""
+    task = (TOOL_CALL, {"id": "t1", "name": "task", "args": {"description": "Find it"}})
+    said = "The mean porosity is 0.2183746."
+    report = (TOOL_RESULT, {"tool_call_id": "t1", "name": "task", "content": said})
+    write = _write("results.md", "porosity 0.2183746")
+    reply = (
+        SUBAGENT,
+        subagent_payload(task="t1", kind=MESSAGE_ASSISTANT, payload={"content": said}),
+    )
+    [flagged] = ungrounded_writes(_events(task, reply, report, write))
+    assert flagged.numbers == ("0.2183746",)
+    assert ungrounded_writes(_events(task, report, write)) == []

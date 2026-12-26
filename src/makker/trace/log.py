@@ -77,15 +77,16 @@ class TraceLog:
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         return self
 
-    def append(self, kind: str, payload: dict[str, Any], *, at: datetime | None = None) -> None:
+    def append(self, kind: str, payload: dict[str, Any], *, at: datetime | None = None) -> Event:
         """Record an event, as happening now unless ``at`` says when it happened."""
         if self._readonly:
             raise RuntimeError(f"trace {self.path} is open read-only")
         ts = (at or datetime.now(UTC)).isoformat()
-        self._conn.execute(
+        row = self._conn.execute(
             "INSERT INTO events (timestamp, kind, payload_json) VALUES (?, ?, ?)",
             (ts, kind, json.dumps(payload, default=str)),
         )
+        return Event(id=int(row.lastrowid or 0), timestamp=ts, kind=kind, payload=payload)
 
     def iter_events(self) -> list[Event]:
         rows = self._conn.execute(

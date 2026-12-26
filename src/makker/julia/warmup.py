@@ -276,3 +276,6 @@ HYPRE_THREADS_SETUP = """try
 catch
 end
 """
+
+# For a subagent's Julia, whose figures are pictures only (``julia_runtime/figures.jl``).
+NO_WINDOWS = "MakkerFigures.no_windows()"
