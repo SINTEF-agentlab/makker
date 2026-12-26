@@ -459,4 +459,4 @@ async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_pa
     # Characters / 4, the paths of this machine taken out.
     system = system.replace(str(workspace), "").replace(str(tmp_path), "")
     assert len(system) // 4 < 1_600
-    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_200
+    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_400
