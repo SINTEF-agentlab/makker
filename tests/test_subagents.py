@@ -31,7 +31,7 @@ from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
 from makker.lab.fakes import FakeJulia
 from makker.plugins.base import Plugin
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
 from makker.trace import schema
 from makker.trace.subagents import by_task, with_subagents

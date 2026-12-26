@@ -15,7 +15,7 @@ from makker.agent.pictures import saved_note
 from makker.agent.tools import make_reset_python_tool, make_run_python_tool, session_tools
 from makker.lab.fakes import FakeJulia
 from makker.python.env import ensure_python_env, env_python, python_env_dir
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
 from makker.workspace import load_workspace_config
 

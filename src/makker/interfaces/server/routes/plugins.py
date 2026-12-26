@@ -99,7 +99,7 @@ def _repls(host: Any) -> list[dict[str, Any]]:
     """The session's REPLs, each with the environment it is on: ``None`` for
     the project's, else the name or folder of the one the agent chose."""
     from makker.julia.repl import JuliaRepl
-    from makker.python.session import PythonRepl
+    from makker.python.repl import PythonRepl
 
     found = []
     for name, repl in (("Julia", host.session.julia), ("Python", host.session.python)):

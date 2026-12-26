@@ -1288,7 +1288,7 @@ class SessionHost:
                 # Nothing starts here: the REPL makes its environment and its
                 # process on the first call, so a session that never runs Python
                 # pays nothing.
-                from makker.python.session import PythonRepl
+                from makker.python.repl import PythonRepl
 
                 return PythonRepl(
                     ws,

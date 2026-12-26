@@ -360,7 +360,7 @@ class Session:
 
     # The Julia REPL, or ``None`` in a session without one.
     julia: JuliaSession | None = _Repl()
-    # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
+    # The Python REPL (``makker.python.repl.PythonRepl``) when the workspace
     # has one; it starts on its first call. Set after construction.
     python = _Repl()
     # The subagents' own (``makker.agent.subagent_repls.SubagentRepls``). Without

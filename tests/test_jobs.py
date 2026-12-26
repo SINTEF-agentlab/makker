@@ -20,7 +20,7 @@ from makker.agent.tools import make_run_python_tool, session_tools
 from makker.jobs import runner
 from makker.jobs.manager import Jobs, StillRunning, read_jobs, request_stop, tail
 from makker.lab.fakes import FakeJulia
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
 
 PY = f'"{sys.executable}"'

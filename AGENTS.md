@@ -195,7 +195,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   SIGINT interrupt, and `lazy.py`, one started on its first call (what both
   REPLs are). Splittable into a standalone package.
 - `src/makker/python/`: the Python REPL beside the Julia one: the project's
-  `.makker/python-env` (`env.py`) and the session on it (`session.py`).
+  `.makker/python-env` (`env.py`) and the REPL on it (`repl.py`).
   `src/makker/python_runtime/` is on that session's import path, not Makker's:
   `makker_figures.py`, the matplotlib backend that hands a session's figures
   over (it runs in the project's Python, so standard library and matplotlib

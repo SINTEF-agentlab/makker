@@ -146,7 +146,7 @@ def test_a_plugin_is_listed_first_with_what_it_brings_after_it(tmp_path: Path) -
 
 def test_the_listing_says_which_environment_each_repl_is_on(tmp_path: Path) -> None:
     from makker.julia.repl import JuliaRepl
-    from makker.python.session import PythonRepl
+    from makker.python.repl import PythonRepl
 
     async def host_factory(**kwargs) -> SessionHost:
         julia = JuliaRepl(tmp_path, start=lambda env: None)
