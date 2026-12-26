@@ -138,6 +138,7 @@ other agents work as they are.
 
 - [Installation and usage](usage.md)
 - [Plugins](plugins.md)
+- [Subagents](subagents.md)
 - [Jobs](jobs.md)
 - [Models](models.md)
 - [Use from another agent](mcp.md)

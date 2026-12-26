@@ -140,6 +140,12 @@ describe("snippet", () => {
     expect(snippet("\n**Plan** the `run_julia` call\nmore")).toBe("Plan the run_julia call");
     expect(snippet("word ".repeat(40))).toMatch(/^(word ){17}word…$/);
   });
+
+  it("skips lines without words and keeps signs that are not marks", () => {
+    expect(snippet("---\n```julia\n## **Wells** in *SPE1*")).toBe("Wells in SPE1");
+    expect(snippet("Cells with Sw > 0.3 on a 2*3*4 grid")).toBe("Cells with Sw > 0.3 on a 2*3*4 grid");
+    expect(snippet("---")).toBe("");
+  });
 });
 
 describe("liveActivity", () => {

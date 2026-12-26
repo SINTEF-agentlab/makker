@@ -15,8 +15,11 @@ class LazyKernel:
     interface is the kernel's (``eval``, ``reset``, ``restart``), and ``use``
     starts it again on another choice (``chosen``)."""
 
-    def __init__(self, workspace: Path) -> None:
+    def __init__(self, workspace: Path, *, figures_dir: Path | None = None) -> None:
         self._workspace = workspace
+        # Where the figures its code shows land, for ``take_figures``. Without
+        # one, they are shown to nobody.
+        self.figures_dir = figures_dir
         self._kernel: Any = None
         self._starting = asyncio.Lock()
         self.chosen: Any = None  # what to run on; None: the project's
@@ -54,6 +57,15 @@ class LazyKernel:
 
     async def reset(self) -> EvalResult:
         return await (await self._started()).reset()
+
+    def take_figures(self) -> list[Path]:
+        """The figures its code made since the last call, oldest first.
+
+        Files the caller now owns: a figure is handed over once.
+        """
+        if self.figures_dir is None or not self.figures_dir.is_dir():
+            return []
+        return sorted(self.figures_dir.glob("*.png"))
 
     async def aclose(self) -> None:
         async with self._starting:

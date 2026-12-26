@@ -191,7 +191,7 @@ export function Canvas() {
               <RegenerateIcon />
             </button>
           ) : null}
-          {active && !isImageView(active) && !(active.kind === "plot" && active.live) ? (
+          {active && active.kind !== "subagent" && !isImageView(active) && !(active.kind === "plot" && active.live) ? (
             <button
               className="icon-btn"
               title={active.kind === "file" || active.kind === "files" ? "Read again" : "Back to this view"}
@@ -200,7 +200,7 @@ export function Canvas() {
               <BackIcon />
             </button>
           ) : null}
-          {active?.kind !== "files" ? (
+          {active?.kind !== "files" && active?.kind !== "subagent" ? (
             <button
               className="icon-btn"
               title="Open in its own window"

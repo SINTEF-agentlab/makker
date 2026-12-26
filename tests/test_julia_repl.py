@@ -553,8 +553,9 @@ async def test_the_figures_a_run_julia_call_saved_reach_the_user_and_the_model(
             (figures / "0.txt").write_text("Pressure drop", encoding="utf-8")
         return EvalResult(output="drawn" if int(code) else "", error="no" if code == "0" else None)
 
-    session = Session.create(julia=FakeJulia(eval_handler=draw), state_root=tmp_path / "state")
-    session.julia_figures = figures
+    julia = FakeJulia(eval_handler=draw)
+    julia.take_figures = lambda: sorted(figures.glob("*.png"))
+    session = Session.create(julia=julia, state_root=tmp_path / "state")
     run = make_run_julia_tool(session)
 
     async def call(code: str):
@@ -1341,6 +1342,44 @@ async def _general_session(
     )
 
 
+async def test_a_subagents_julia_is_one_of_its_own(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from makker.agent import subagent_repls
+    from makker.julia.warmup import NO_WINDOWS
+
+    configs: list[Any] = []
+    kernel = FakeJulia()
+    host = await _general_session(monkeypatch, tmp_path, kernel, configs=configs)
+    session = host.session
+    try:
+        agents = session.julia
+        await agents.eval("1 + 1")
+        assert NO_WINDOWS not in kernel.calls
+        with monkeypatch.context() as patch:
+            patch.setattr(subagent_repls, "current_task", lambda: "t1")
+            own = session.julia
+            assert own is session.julia and own is not agents
+            await own.eval("2 + 2")
+        assert session.julia is agents
+        # The same environment and folder, less of the machine, and its own places
+        # for what it leaves. No figure of its opens a window.
+        first, its = configs
+        assert (its.julia_project, its.cwd) == (first.julia_project, first.cwd)
+        assert int(its.threads) == min(int(first.threads), 4)
+        assert its.stderr_file != first.stderr_file
+        assert its.env["MAKKER_FIGURES"] != first.env["MAKKER_FIGURES"]
+        assert int(its.env["MAKKER_HYPRE_THREADS"]) <= int(its.threads)
+        assert kernel.calls[-2:] == [NO_WINDOWS, "2 + 2"]
+        # And again when it is started again.
+        await own.kernel.restart()
+        await asyncio.gather(*kernel.setups)
+        assert kernel.calls.count(NO_WINDOWS) == 2
+    finally:
+        await host.aclose()
+    assert own.kernel is None
+
+
 async def test_a_julia_that_starts_again_keeps_the_sessions_virtual_display(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1698,7 +1737,7 @@ async def test_a_simulator_is_not_added_behind_julia_code_that_still_runs(
         # can run for hours, and the adding would wait behind it all that time.
         jobs.eval_wait = 30
         prepping = asyncio.ensure_future(
-            jobs.run_eval("run_julia", lambda write: julia.eval("prep()"))
+            jobs.run_eval("run_julia", lambda write: julia.eval("prep()"), repl=julia)
         )
         await asyncio.sleep(0.05)
         reply = await asyncio.wait_for(_call(add, name="jutuldarcy"), 5)
@@ -1707,7 +1746,7 @@ async def test_a_simulator_is_not_added_behind_julia_code_that_still_runs(
         await prepping
         jobs.eval_wait = 0.05
         with pytest.raises(StillRunning):  # a long call, moved to the background
-            await jobs.run_eval("run_julia", lambda write: julia.eval("solve()"))
+            await jobs.run_eval("run_julia", lambda write: julia.eval("solve()"), repl=julia)
 
         # Asking Julia what it has loaded would wait for that call to end.
         reply = await asyncio.wait_for(_call(add, name="jutuldarcy"), 5)

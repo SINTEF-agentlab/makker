@@ -18,6 +18,7 @@ from textual.widgets import Markdown, Static
 from makker.agent.tool_output import is_interrupt_payload, normalize_tool_output
 from makker.approval_preview import ApprovalCard
 from makker.interfaces.tui.tool_display import (
+    _quote_block,
     display_path,
     display_tool_body,
     julia_code_section,
@@ -35,6 +36,7 @@ from makker.preview import (
     step_what,
 )
 from makker.tool_labels import tool_label
+from makker.trace.schema import TASK_TOOL
 from makker.transcript.math import math_plugin
 
 if TYPE_CHECKING:
@@ -698,8 +700,10 @@ class ToolBlock(StepRow):
 
     @property
     def ran(self) -> bool:
-        """Whether the call ran: one declined, stopped or answered did not."""
-        return self._status in ("success", "error")
+        """Whether the call ran: one declined, stopped or answered did not. A
+        subagent that was stopped had begun its work."""
+        stopped = self._tool_name == TASK_TOOL and self._status == "cancelled"
+        return stopped or self._status in ("success", "error")
 
     def set_args(self, args: dict[str, Any] | None) -> None:
         if args:
@@ -866,6 +870,11 @@ def _step_detail(
         parts.append(f"{display_path(path)}\n\n{_fenced(str(args['content']), language)}")
         if is_error and output:
             parts.append(_fenced(output))
+    elif tool_name == TASK_TOOL:
+        # Prose both ways: the task as it was given, then the subagent's report.
+        # The first line is the task's title, and keeps a line of its own.
+        task = str(args.get("description") or "").replace("\n", "\n\n", 1)
+        parts += [_quote_block(task), output]
     elif output:
         parts.append(display_tool_body(tool_name, args, output=output, expanded=verbose))
     else:

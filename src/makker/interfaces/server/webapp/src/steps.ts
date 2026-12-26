@@ -3,7 +3,7 @@
 // line once it is done, with the steps one click away. Pure functions, unit-tested.
 
 import { decoded } from "./format";
-import type { ThreadItem } from "./store";
+import type { Picture, SessionState, ThreadItem } from "./store";
 import { argPreview } from "./toolPolicy";
 
 export type ToolStep = Extract<ThreadItem, { kind: "tool" }>;
@@ -71,15 +71,51 @@ export function groupSteps(items: ThreadItem[]): Block[] {
 }
 
 /** The group a running turn still adds to: the last one, even with notes after
- *  it (a compaction, a warning), since a note does not end the steps under way. */
+ *  it (a compaction, a warning), since a note does not end the steps under way.
+ *  Nor does what a subagent shows, which comes while its own step still runs. */
 export function openGroup(blocks: Block[]): Extract<Block, { kind: "group" }> | undefined {
+  let shown = false;
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];
-    if (block.kind === "group") return block;
-    if (block.item.kind !== "sys-note") return undefined;
+    if (block.kind === "group") return !shown || block.steps.some(isRunning) ? block : undefined;
+    if (block.item.kind === "user") return undefined;
+    if (block.item.kind !== "sys-note") shown = true;
   }
   return undefined;
 }
+
+/** The calls that gave a subagent its task, in the order they were made. */
+export const subagentTasks = (items: ThreadItem[]): ToolStep[] =>
+  items.filter((item): item is ToolStep => item.kind === "tool" && item.name === "task");
+
+/** A subagent's name: the first line of its task, which says what it is. */
+export const taskTitle = (step: ToolStep): string =>
+  snippet(String(step.args?.description ?? "")) || "Subagent";
+
+/** Its whole task, as Markdown: the title keeps a line of its own. */
+export const taskText = (step: ToolStep): string =>
+  String(step.args?.description ?? "").replace("\n", "\n\n");
+
+/** What a subagent is doing now, in a line. */
+export function subagentNow(items: ThreadItem[] | undefined): { label: string; what: string } {
+  return liveActivity((items ?? []).filter(isStep));
+}
+
+/** The thread's items with each subagent's calls after the call it works for:
+ *  all that was done in the chat, whoever did it. */
+export function withSubagents(items: ThreadItem[], subagents: SessionState["subagents"]): ThreadItem[] {
+  return items.flatMap((item) => {
+    const did = item.kind === "tool" ? subagents[item.toolCallId] : undefined;
+    return did ? [item, ...did.filter((step) => step.kind === "tool")] : [item];
+  });
+}
+
+/** Whether a step is the call that made a picture, or that of the subagent that did. */
+export const madePicture = (step: ThreadItem, picture: Picture): boolean =>
+  step.kind === "tool" &&
+  (step.toolCallId === picture.toolCallId
+    ? (step.task ?? null) === (picture.task ?? null)
+    : !step.task && !!picture.task && step.toolCallId === picture.task);
 
 // What a tool did, for one call and for several. A tool not listed here reads
 // "Used <label>", so a tool a plugin adds needs no entry.
@@ -101,7 +137,7 @@ const DID: Record<string, [one: string, many: string]> = {
   write_file: ["Wrote a file", "Wrote {n} files"],
   edit_file: ["Edited a file", "Made {n} edits"],
   delete: ["Deleted a file", "Deleted {n} files"],
-  task: ["Delegated a task", "Delegated {n} tasks"],
+  task: ["Ran a subagent", "Ran {n} subagents"],
   record_attempt: ["Recorded an attempt", "Recorded {n} attempts"],
   write_report: ["Wrote a report", "Wrote {n} reports"],
   reset_julia: ["Restarted Julia", "Restarted Julia {n} times"],
@@ -127,7 +163,8 @@ export function mcpServer(name: string | null | undefined): string | null {
 export function groupSummary(steps: Step[]): string {
   const counts = new Map<string, { n: number; label: string }>();
   for (const step of steps) {
-    if (step.kind !== "tool" || step.status === "rejected" || step.status === "stopped") continue;
+    if (step.kind !== "tool" || step.status === "rejected") continue;
+    if (step.status === "stopped" && step.name !== "task") continue; // a subagent had begun its work
     const server = mcpServer(step.name);
     const key = server ? `mcp:${server}` : (step.name ?? "tool");
     const seen = counts.get(key);
@@ -153,11 +190,21 @@ export function groupDuration(steps: Step[]): number | null {
   return start != null && end > start ? end - start : null;
 }
 
-/** The first line of some text, without markdown marks, cut at a word. An
- *  underscore stays: it is far more often part of a name than emphasis. */
+// The marks of a heading, a quote or a list, which a space follows (so not the
+// minus of a number), and those of emphasis around words. As `task_title` in
+// preview.py.
+const LINE_MARK = /^(?:(?:#{1,6}|>|[-*+])\s+)+/;
+const EMPHASIS = /(^|\W)(\*{1,3})(\S(?:[^*]*[^\s*])?)\2(?=\W|$)/g;
+
+/** The first line of some text that has words, without markdown marks, cut at a
+ *  word. An underscore stays: it is far more often part of a name than emphasis. */
 export function snippet(text: string, max = 90): string {
-  const first = text.split("\n").map((l) => l.trim()).find((l) => l) || "";
-  const clean = first.replace(/[*#`>]/g, "").trim();
+  const clean =
+    text
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("```"))
+      .map((l) => l.trim().replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replaceAll("`", ""))
+      .find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "";
   return clean.length > max ? clean.slice(0, max).replace(/\s+\S*$/, "") + "…" : clean;
 }
 

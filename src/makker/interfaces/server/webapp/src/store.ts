@@ -33,11 +33,12 @@ import type {
 } from "./protocol";
 import { HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
 import { isNarrow } from "./screen";
+import { taskTitle } from "./steps";
 import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
@@ -46,6 +47,7 @@ export const KIND_LABEL: Record<string, string> = {
   image: "Image",
   file: "File",
   files: "Files",
+  subagent: "Subagent",
 };
 
 /** How a live figure sits in the panel. "scale": rendered at its own design
@@ -85,6 +87,8 @@ export interface View {
   closed?: boolean;
   /** The file a page was copied from, in full: a link to it opens this view. */
   file?: string | null;
+  /** The `task` call whose subagent the view follows. */
+  task?: string;
 }
 
 /** A picture of the chat: an image a tool call made, or a plot's still. The
@@ -93,6 +97,8 @@ export interface Picture {
   url: string;
   title: string;
   toolCallId: string | null;
+  /** The `task` call of the subagent whose call it was, if a subagent's. */
+  task?: string | null;
   /** The canvas view it is the still of, for a plot. */
   viewId?: string;
 }
@@ -110,6 +116,9 @@ export type ThreadItem =
       kind: "tool";
       id: string;
       toolCallId: string;
+      /** The `task` call of the subagent that made this one, if a subagent did.
+       *  Two subagents can both have a call with the same id. */
+      task?: string;
       name: string | null;
       label?: string;
       args?: Record<string, unknown> | null;
@@ -133,6 +142,58 @@ export type ThreadItem =
   | { kind: "help"; id: string };
 
 type ToolItem = Extract<ThreadItem, { kind: "tool" }>;
+type ToolMessage = Extract<ServerMessage, { type: "tool" }>;
+
+/** The items after a tool event: a call not seen before is added, and a known
+ *  one brought up to date. `task` is the subagent's whose call it is. */
+function withTool(items: ThreadItem[], msg: ToolMessage, nextId: () => string, task?: string): ThreadItem[] {
+  const cid = msg.tool_call_id;
+  if (!cid) return items;
+  const at = msg.at ?? Date.now();
+  const known = items.find((it): it is ToolItem => it.kind === "tool" && it.toolCallId === cid);
+  const all: ThreadItem[] = known
+    ? items
+    : [
+        ...items,
+        {
+          kind: "tool",
+          id: nextId(),
+          toolCallId: cid,
+          ...(task ? { task } : {}),
+          name: msg.name,
+          label: msg.label,
+          args: msg.args ?? null,
+          status: "running",
+          output: "",
+          startedAt: at,
+        },
+      ];
+  const update = (patch: Partial<ToolItem>) =>
+    all.map((it) => (it.kind === "tool" && it.toolCallId === cid ? { ...it, ...patch } : it));
+
+  if (msg.event === "delta") return msg.content != null ? update({ output: msg.content }) : all;
+  if (msg.event === "stopped") return update({ status: "stopped" });
+  if (msg.event === "finished" || msg.event === "error") {
+    const failed = msg.event === "error";
+    const patch: Partial<ToolItem> = { status: failed ? "error" : "done", endedAt: at };
+    if (msg.content) patch.output = msg.content;
+    if (!failed) patch.note = toolNote(msg.name, known?.args ?? msg.args, msg.content ?? "");
+    return update(patch);
+  }
+  if (!known) return all;
+  // The step was first seen while the model was still writing the call:
+  // its arguments arrive when it is whole, and its clock starts when it runs.
+  const patch: Partial<ToolItem> = msg.event === "started" ? { startedAt: at } : {};
+  if (msg.args) patch.args = msg.args;
+  return update(patch);
+}
+
+/** The items once nothing of them runs any more: a call that never heard its
+ *  end gets `status`. */
+const settled = (items: ThreadItem[], status: ToolStatus): ThreadItem[] =>
+  items.some((it) => it.kind === "tool" && it.status === "running")
+    ? items.map((it) => (it.kind === "tool" && it.status === "running" ? { ...it, status } : it))
+    : items;
 
 export interface PendingInterrupt {
   ids: string[];
@@ -236,6 +297,8 @@ export interface SessionState {
   reconnecting: boolean;
   // thread
   items: ThreadItem[];
+  /** What each subagent said and did, by the id of the `task` call it works for. */
+  subagents: Record<string, ThreadItem[]>;
   liveAssistantId: string | null;
   liveReasoningId: string | null;
   // bumped to force the conversation to scroll to the bottom (e.g. on a sent message)
@@ -326,12 +389,15 @@ export interface SessionActions {
   addSysNote: (text: string, level?: "warn", ask?: string) => void;
   addHelp: () => void;
   // canvas
-  openView: (id: string) => void;
+  /** Front a view in the side panel. `arrived` where it came by itself, not by a click. */
+  openView: (id: string, arrived?: boolean) => void;
   openImage: (url: string, title: string) => void;
   /** Open a file a reply names in the side panel: a picture, or a file's text. */
   openFile: (url: string, title: string) => void;
   /** Open the project folder's file tree in the side panel. */
   openFiles: () => void;
+  /** Open what a subagent does in the side panel, by the id of its `task` call. */
+  openSubagent: (task: string) => void;
   /** Show a picture in the viewer, or close it with null. */
   view: (url: string | null) => void;
   /** Move a picture from the viewer to the side panel: a plot's own view while
@@ -369,6 +435,7 @@ const initialState: SessionState = {
   stoppingSince: null,
   reconnecting: false,
   items: [],
+  subagents: {},
   liveAssistantId: null,
   liveReasoningId: null,
   views: {},
@@ -503,59 +570,38 @@ export function createSessionStore() {
       });
     };
 
-    const onTool = (msg: Extract<ServerMessage, { type: "tool" }>) => {
-      const cid = msg.tool_call_id;
-      if (!cid) return;
-      const at = msg.at ?? Date.now();
+    const onTool = (msg: ToolMessage) => {
+      if (!msg.tool_call_id) return;
+      const ended = ["finished", "error", "stopped"].includes(msg.event) ? msg.tool_call_id : null;
       // While the model is still writing the call, what it thinks or says before
       // the call may still be arriving: that stays open, where it started. Any
       // later event means the message is whole, and closes it.
       const writing = msg.event === "composing";
       set((s) => {
-        let items = writing ? s.items : finalizeReasoning(s.items, s.liveReasoningId);
-        const known = items.find((it) => it.kind === "tool" && it.toolCallId === cid);
-        if (!known) {
-          items = [
-            ...items,
-            {
-              kind: "tool",
-              id: nextId(),
-              toolCallId: cid,
-              name: msg.name,
-              label: msg.label,
-              args: msg.args ?? null,
-              status: "running",
-              output: "",
-              startedAt: at,
-            },
-          ];
-        }
-        const update = (patch: Partial<ToolItem>) =>
-          items.map((it) =>
-            it.kind === "tool" && it.toolCallId === cid ? { ...it, ...patch } : it,
-          );
-
-        if (msg.event === "delta") {
-          if (msg.content != null) items = update({ output: msg.content });
-        } else if (msg.event === "finished" || msg.event === "error") {
-          const failed = msg.event === "error";
-          const args = (known?.kind === "tool" ? known.args : null) ?? msg.args;
-          const patch: Partial<ToolItem> = { status: failed ? "error" : "done", endedAt: at };
-          if (msg.content) patch.output = msg.content;
-          if (!failed) patch.note = toolNote(msg.name, args, msg.content ?? "");
-          items = update(patch);
-        } else if (known) {
-          // The step was first seen while the model was still writing the call:
-          // its arguments arrive when it is whole, and its clock starts when it runs.
-          const patch: Partial<ToolItem> = msg.event === "started" ? { startedAt: at } : {};
-          if (msg.args) patch.args = msg.args;
-          items = update(patch);
-        }
-        return writing
-          ? { working: false, items }
-          : { working: false, liveAssistantId: null, liveReasoningId: null, items };
+        if (writing) return { working: false, items: withTool(s.items, msg, nextId) };
+        const did = ended ? s.subagents[ended] : undefined;
+        return {
+          working: false,
+          liveAssistantId: null,
+          liveReasoningId: null,
+          items: withTool(finalizeReasoning(s.items, s.liveReasoningId), msg, nextId),
+          // A subagent that has ended runs nothing any more.
+          ...(ended && did ? { subagents: { ...s.subagents, [ended]: settled(did, "stopped") } } : {}),
+        };
       });
     };
+
+    const onSubagent = ({ task, message }: Extract<ServerMessage, { type: "subagent" }>) =>
+      set((s) => {
+        const did = s.subagents[task] ?? [];
+        const items: ThreadItem[] =
+          message.type === "tool"
+            ? withTool(did, message, nextId, task)
+            : message.type === "reasoning"
+              ? [...did, { kind: "reasoning", id: nextId(), text: message.text, live: false }]
+              : [...did, { kind: "assistant", id: nextId(), text: message.text }];
+        return { subagents: { ...s.subagents, [task]: items } };
+      });
 
     const upsertView = (view: View, replace: boolean) =>
       set((s) => {
@@ -582,7 +628,7 @@ export function createSessionStore() {
       const kind: ViewKind = msg.kind || "plot";
       const title = msg.title || (KIND_LABEL[kind] ?? "View");
       if (msg.poster && msg.tool_call_id) {
-        addPicture({ url: msg.poster, title, toolCallId: msg.tool_call_id, viewId: id });
+        addPicture({ url: msg.poster, title, toolCallId: msg.tool_call_id, task: msg.task, viewId: id });
       }
       const live = !!msg.live;
       let nonce = 0;
@@ -630,7 +676,7 @@ export function createSessionStore() {
       // On a phone the panel would cover the chat, and what is being typed there:
       // the view waits behind its card and the Views button.
       if (isNarrow() && !get().canvasOpen) set({ activeView: id });
-      else get().openView(id);
+      else get().openView(id, true);
     };
 
     const onArtifact = (msg: Extract<ServerMessage, { type: "artifact" }>) => {
@@ -638,7 +684,7 @@ export function createSessionStore() {
       if (image && msg.kind === "step" && msg.tool_call_id) {
         // A picture a call made on the way: small on its step. The agent shows
         // large what it chooses, in its reply or with `show`.
-        addPicture({ url: msg.url, title: msg.caption || "Image", toolCallId: msg.tool_call_id });
+        addPicture({ url: msg.url, title: msg.caption || "Image", toolCallId: msg.tool_call_id, task: msg.task });
         return;
       }
       finalizeAssistant();
@@ -648,7 +694,7 @@ export function createSessionStore() {
         const title = msg.caption || "Image";
         const card = { kind: "artifact-image", id: nextId(), url: msg.url, title, source: msg.source } as const;
         set((s) => ({ items: [...s.items, card] }));
-        addPicture({ url: msg.url, title, toolCallId: msg.tool_call_id ?? null });
+        addPicture({ url: msg.url, title, toolCallId: msg.tool_call_id ?? null, task: msg.task });
       } else if (msg.mime && msg.mime.startsWith("video/")) {
         const title = msg.caption || "Film";
         set((s) => ({
@@ -688,6 +734,7 @@ export function createSessionStore() {
     };
 
     const onTurnEnd = (cancelled: boolean) => {
+      const end = cancelled ? "stopped" : "done";
       set((s) => ({
         busy: false,
         working: false,
@@ -696,10 +743,9 @@ export function createSessionStore() {
         liveAssistantId: null,
         // close the live reasoning once the turn is done, and settle a tool
         // step that never heard its end (the record replays those as done)
-        items: finalizeReasoning(s.items, s.liveReasoningId).map((it) =>
-          it.kind === "tool" && it.status === "running"
-            ? { ...it, status: cancelled ? ("stopped" as const) : ("done" as const) }
-            : it,
+        items: settled(finalizeReasoning(s.items, s.liveReasoningId), end),
+        subagents: Object.fromEntries(
+          Object.entries(s.subagents).map(([task, did]) => [task, settled(did, end)]),
         ),
         liveReasoningId: null,
       }));
@@ -800,8 +846,12 @@ export function createSessionStore() {
       // clock and its steps' durations carry on from where they were.
       const skew = msg.now != null ? Date.now() - msg.now : 0;
       if (msg.started_at != null) set({ turnStartedAt: msg.started_at + skew });
+      const moved = (m: ToolMessage) => (m.at != null ? { ...m, at: m.at + skew } : m);
       for (const m of msg.turn) {
-        get().handle(m.type === "tool" && m.at != null ? { ...m, at: m.at + skew } : m);
+        if (m.type === "tool") get().handle(moved(m));
+        else if (m.type === "subagent" && m.message.type === "tool") {
+          get().handle({ ...m, message: moved(m.message) });
+        } else get().handle(m);
       }
     };
 
@@ -823,6 +873,8 @@ export function createSessionStore() {
             return onReasoning(msg.text);
           case "tool":
             return onTool(msg);
+          case "subagent":
+            return onSubagent(msg);
           case "viz":
             return onViz(msg);
           case "artifact":
@@ -881,6 +933,9 @@ export function createSessionStore() {
               break;
             case "tool":
               onTool(m);
+              break;
+            case "subagent":
+              onSubagent(m);
               break;
             case "viz":
               onViz(m, true);
@@ -1010,7 +1065,7 @@ export function createSessionStore() {
 
       addHelp: () => set((s) => ({ items: [...s.items, { kind: "help", id: nextId() }] })),
 
-      openView: (id) =>
+      openView: (id, arrived) =>
         set((s) => {
           const v = s.views[id];
           if (!v) return {};
@@ -1018,7 +1073,9 @@ export function createSessionStore() {
           // re-pins it (downgraded already if it was live; regenerate revives it).
           const views = v.closed ? { ...s.views, [id]: { ...v, closed: false } } : s.views;
           const viewOrder = s.viewOrder.includes(id) ? s.viewOrder : [...s.viewOrder, id];
-          return { views, viewOrder, activeView: id, canvasOpen: true };
+          // An overview that lies over the page would cover what was opened from it.
+          const aside = s.panelOver && !arrived ? { panelOpen: false, panelOver: false } : {};
+          return { views, viewOrder, activeView: id, canvasOpen: true, ...aside };
         }),
 
       openImage: (url, title) => {
@@ -1043,6 +1100,14 @@ export function createSessionStore() {
         const url = withBase(`/sessions/${sid}/files`);
         upsertView({ id: "files", url, title: "Files", kind: "files", nonce: 0 }, false);
         get().openView("files");
+      },
+
+      openSubagent: (task) => {
+        const step = get().items.find((it): it is ToolItem => it.kind === "tool" && it.toolCallId === task);
+        if (!step) return;
+        const id = `subagent:${task}`;
+        upsertView({ id, url: "", title: taskTitle(step), kind: "subagent", nonce: 0, task }, false);
+        get().openView(id);
       },
 
       view: (viewing) => set({ viewing }),

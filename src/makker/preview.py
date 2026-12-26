@@ -71,6 +71,25 @@ def shorten_single_line(text: str, limit: int) -> str:
     return shorten(" ".join(text.split()), limit)
 
 
+# The marks of a heading, a quote or a list, which a space follows (so not the
+# minus of a number), and those of emphasis around words. As in the web UI's
+# ``snippet`` (steps.ts).
+_LINE_MARK = re.compile(r"^(?:(?:#{1,6}|>|[-*+])\s+)+")
+_EMPHASIS = re.compile(r"(^|\W)(\*{1,3})(\S(?:[^*]*[^\s*])?)\2(?=\W|$)")
+
+
+def task_title(description: str) -> str:
+    """A subagent's name: the first line with words of the task it was given,
+    without Markdown's marks; empty when there is none."""
+    for line in description.splitlines():
+        if line.strip().startswith("```"):
+            continue
+        plain = _EMPHASIS.sub(r"\1\3", _LINE_MARK.sub("", line.strip())).replace("`", "")
+        if re.search(r"\w", plain):
+            return shorten(plain, 80)
+    return ""
+
+
 # Under this, a duration is not worth showing: a number that flashes up is noise.
 WORTH_TIMING = 2.0
 
@@ -112,6 +131,10 @@ def step_what(args: dict[str, Any] | None) -> str:
     for key in _WHAT_KEYS:
         value = args.get(key)
         if not value:
+            continue
+        if key == "description":
+            if title := task_title(str(value)):
+                return title
             continue
         line = next((ln.strip() for ln in str(value).splitlines() if ln.strip()), "")
         return short_path(line) if key in ("file_path", "path") else line

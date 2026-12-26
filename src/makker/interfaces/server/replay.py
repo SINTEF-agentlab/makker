@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,7 @@ from makker.agent.summarization import COMPACTION_NOTE
 from makker.interfaces.server import protocol
 from makker.interfaces.server.urls import public_url
 from makker.trace import schema
+from makker.trace.subagents import task_of, unwrapped
 
 
 def _artifact_url(session_id: str, rel: str, *, base_path: str = "") -> str:
@@ -93,20 +93,13 @@ def artifact_wire_events(
                     height=size_px[1],
                     authored=payload.get("authored_px"),
                     tool_call_id=payload.get("tool_call_id"),
+                    task=payload.get("task"),
                     file=payload.get("linked_from"),
                 )
             )
         else:
             events.append(protocol.artifact_to_wire(payload, url=url))
     return events
-
-
-def _epoch_ms(timestamp: str) -> float | None:
-    """A trace timestamp as epoch milliseconds, or None when it does not parse."""
-    try:
-        return datetime.fromisoformat(timestamp).timestamp() * 1000
-    except (TypeError, ValueError):
-        return None
 
 
 def replay_events(
@@ -133,47 +126,34 @@ def replay_events(
     items: list[dict[str, Any]] = []
     # Tool calls whose result was recorded. Some never record one (e.g. a
     # write_todos that ends a turn); without a terminal event their replayed
-    # card would spin forever, so we synthesize a finished event for them.
-    result_ids = {e.payload.get("tool_call_id") for e in events if e.kind == schema.TOOL_RESULT}
-    replayed_kinds = {
-        schema.MESSAGE_USER: "user",
-        schema.MESSAGE_ASSISTANT: "assistant",
-        schema.MESSAGE_REASONING: "reasoning",
+    # card would spin forever, so we synthesize one for them.
+    ended = {
+        (task_of(ev), unwrapped(ev).payload.get("tool_call_id"))
+        for ev in events
+        if unwrapped(ev).kind == schema.TOOL_RESULT
     }
+    waiting_since = _waiting_since(events)
     for ev in events:
         if ev.kind == schema.MESSAGE_USER and ev.payload.get("note"):
             continue  # said to the agent for the user, not by them
-        if ev.kind in replayed_kinds:
-            text = str(ev.payload.get("content", "")).strip()
-            if text:
-                items.append(protocol.replay_message(replayed_kinds[ev.kind], text))
-        elif ev.kind == schema.TOOL_CALL:
-            name = ev.payload.get("name")
-            cid = ev.payload.get("id")
-            at = _epoch_ms(ev.timestamp)
-            items.append(
-                protocol.replay_tool_event(
-                    event="requested",
-                    name=name,
-                    tool_call_id=cid,
-                    args=ev.payload.get("args"),
-                    at=at,
-                )
-            )
-            if cid not in result_ids:
-                items.append(
-                    protocol.replay_tool_event(event="finished", name=name, tool_call_id=cid, at=at)
-                )
-        elif ev.kind == schema.TOOL_RESULT:
-            finished = "error" if schema.result_failed(ev.payload) else "finished"
-            items.append(
-                protocol.replay_tool_event(
-                    event=finished,
-                    name=ev.payload.get("name"),
-                    tool_call_id=ev.payload.get("tool_call_id"),
-                    content=ev.payload.get("content"),
-                    at=_epoch_ms(ev.timestamp),
-                )
+        task = task_of(ev)
+        did = unwrapped(ev)
+        if (wire := protocol.recorded_to_wire(did)) is not None:
+            wires = [wire]
+            name, cid = did.payload.get("name"), did.payload.get("id")
+            if did.kind == schema.TOOL_CALL and (task, cid) not in ended:
+                # A subagent ends with a report unless its turn was stopped, or
+                # waits for an approval, after which it goes on.
+                delegated = task is not None or name == schema.TASK_TOOL
+                if not (delegated and waiting_since is not None and ev.id > waiting_since):
+                    end = "stopped" if delegated else "finished"
+                    wires.append(
+                        protocol.replay_tool_event(
+                            event=end, name=name, tool_call_id=cid, at=wire.get("at")
+                        )
+                    )
+            items.extend(
+                wires if task is None else (protocol.subagent_to_wire(task, w) for w in wires)
             )
         elif ev.kind == schema.CONTEXT_COMPACTION:
             items.append(protocol.compaction_to_wire(COMPACTION_NOTE, ev.payload))
@@ -196,6 +176,20 @@ def replay_events(
                 )
             )
     return items
+
+
+def _waiting_since(events: list[Any]) -> int | None:
+    """The id of the event that began a turn now paused on an approval, or None
+    when no approval is waiting for its answer."""
+    prompt = asked = answered = 0
+    for ev in events:
+        if ev.kind == schema.MESSAGE_USER:
+            prompt = ev.id
+        elif ev.kind == schema.HITL_REQUEST:
+            asked = ev.id
+        elif ev.kind == schema.HITL_RESPONSE:
+            answered = ev.id
+    return prompt if asked > max(prompt, answered) else None
 
 
 # What counts as working on a session, for ordering the history list.

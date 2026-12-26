@@ -16,6 +16,7 @@ from typing import Any
 from makker.preview import WORTH_TIMING, format_seconds, step_what
 from makker.tool_labels import activity_summary, tool_label
 from makker.trace import Event, schema
+from makker.trace.subagents import by_task
 from makker.transcript.embed import image_data_uri
 from makker.transcript.events import ArtifactPayload, model_line, offload_line
 from makker.transcript.highlight import (
@@ -533,6 +534,8 @@ def _fmt_arg_value(key: str, value: Any, *, code_language: str = "julia") -> str
         return _fmt_todos(value)
     if key == "code" and isinstance(value, str):
         return highlight_code(value, code_language)
+    if key == "description" and isinstance(value, str):
+        return _render_prose(value)
     if isinstance(value, str):
         if "\n" in value or len(value) > 120:
             language = infer_tool_code_language(value)
@@ -802,14 +805,19 @@ def _index_tool_results(events: list[Event]) -> dict[str, Event]:
     return indexed
 
 
-def _index_artifacts_by_tool_call(events: list[Event]) -> dict[str, ArtifactPayload]:
-    indexed: dict[str, ArtifactPayload] = {}
+# A subagent's ``task`` call, None for the agent, and the id of a call of theirs:
+# two subagents can both have a call with the same id.
+_CallKey = tuple[str | None, str]
+
+
+def _index_artifacts_by_tool_call(events: list[Event]) -> dict[_CallKey, ArtifactPayload]:
+    indexed: dict[_CallKey, ArtifactPayload] = {}
     for ev in events:
         if ev.kind != schema.ARTIFACT:
             continue
         artifact = ArtifactPayload.from_payload(ev.payload)
         if artifact.tool_call_id is not None:
-            indexed[artifact.tool_call_id] = artifact
+            indexed[artifact.task, artifact.tool_call_id] = artifact
     return indexed
 
 
@@ -858,12 +866,29 @@ def _inline_artifact_preview(
     )
 
 
-def _render_body(
-    events: Iterable[Event], artifact_dirs: Sequence[Path] = ()
-) -> tuple[str, dict[str, int]]:
-    event_list = list(events)
+@dataclass(frozen=True)
+class _Timeline:
+    """A run of events, rendered, with what the page's header says of them."""
+
+    html: str
+    counts: dict[str, int]  # cards by event kind
+    session_id: str | None = None
+    title: str | None = None
+    works_with: str | None = None
+    started: str | None = None
+
+
+def _render_timeline(
+    event_list: list[Event],
+    artifact_dirs: Sequence[Path],
+    artifacts_by_call: dict[_CallKey, ArtifactPayload],
+    subagents: dict[str, list[Event]],
+    task: str | None = None,
+) -> _Timeline:
+    """``event_list`` as cards and steps. The steps of a subagent, one per
+    ``task`` call in ``subagents``, go inside that call; ``task`` is that call
+    when the events are a subagent's."""
     tool_results = _index_tool_results(event_list)
-    artifacts_by_call = _index_artifacts_by_tool_call(event_list)
     hitl_responses = _index_hitl_responses(event_list)
     consumed_results: set[str] = set()
     consumed_responses: set[str] = set()
@@ -880,7 +905,7 @@ def _render_body(
         payload = ev.payload
         ts = ev.timestamp
         kind = ev.kind
-        if kind in _INTERNAL_KINDS:
+        if kind in _INTERNAL_KINDS or kind == schema.SUBAGENT:
             continue
         kind_counts[kind] = kind_counts.get(kind, 0) + 1
 
@@ -999,12 +1024,24 @@ def _render_body(
             seconds = end - start if start is not None and end is not None else None
 
             detail = _fmt_args(payload.get("args"), tool_name=name)
+            content = str(result_payload.get("content", "")) if result_payload else ""
+            # Its last reply is the call's result, shown as that.
+            did = [
+                event
+                for event in subagents.get(str(tool_call_id), [])
+                if event.kind != schema.MESSAGE_ASSISTANT
+                or str(event.payload.get("content", "")).strip() != content.strip()
+            ]
+            if did:
+                steps = _render_timeline(
+                    did, artifact_dirs, artifacts_by_call, {}, task=str(tool_call_id)
+                )
+                detail += f'<h4>Steps</h4><div class="steps-body">{steps.html}</div>'
             if result_payload is not None:
-                content = str(result_payload.get("content", ""))
                 detail += f"<h4>Result</h4>{_tool_result_block(content, tool_name=name)}"
             if tool_call_id is not None and name == "plot_julia":
                 preview = _inline_artifact_preview(
-                    artifacts_by_call.get(str(tool_call_id)), artifact_dirs
+                    artifacts_by_call.get((task, str(tool_call_id))), artifact_dirs
                 )
                 if preview:
                     detail += preview
@@ -1023,7 +1060,7 @@ def _render_body(
                     ts=ts,
                     tool=str(name),
                     peek=peek,
-                    ran=result is not None,
+                    ran=result is not None or bool(did),
                     failed=failed,
                     start=start,
                     seconds=seconds,
@@ -1125,41 +1162,51 @@ def _render_body(
         if part:
             timeline.append(part)
 
+    # A tool result folded into its call, or an approval response folded into its
+    # request, shows no card of its own, so it must not inflate the tally.
+    for folded, consumed in (
+        (schema.TOOL_RESULT, consumed_results),
+        (schema.HITL_RESPONSE, consumed_responses),
+    ):
+        if folded in kind_counts:
+            kind_counts[folded] -= len(consumed)
+    return _Timeline("".join(timeline), kind_counts, session_id, session_title, works_with, started)
+
+
+def _render_body(events: Iterable[Event], artifact_dirs: Sequence[Path] = ()) -> str:
+    event_list = list(events)
+    shown = _render_timeline(
+        event_list, artifact_dirs, _index_artifacts_by_tool_call(event_list), by_task(event_list)
+    )
+
     # One compact meta line; the date rides on `started` and the session-end
     # marker at the foot carries the end time, so neither needs its own row.
     header_meta = ""
-    if session_title:
-        header_meta += f'<p class="title-sub">{_esc(session_title)}</p>'
+    if shown.title:
+        header_meta += f'<p class="title-sub">{_esc(shown.title)}</p>'
     meta_bits: list[str] = []
-    if session_id:
-        meta_bits.append(f"Session <code>{_esc(session_id)}</code>")
-    if works_with:
-        meta_bits.append(_esc(works_with))
-    if started:
-        meta_bits.append(f'<time datetime="{_esc_attr(started)}">{_esc(started)}</time>')
+    if shown.session_id:
+        meta_bits.append(f"Session <code>{_esc(shown.session_id)}</code>")
+    if shown.works_with:
+        meta_bits.append(_esc(shown.works_with))
+    if shown.started:
+        meta_bits.append(
+            f'<time datetime="{_esc_attr(shown.started)}">{_esc(shown.started)}</time>'
+        )
     if meta_bits:
         header_meta += f'<p class="meta">{" · ".join(meta_bits)}</p>'
 
     # Filter chips carry their own count, so there's no separate badges row
-    # repeating the same kinds. The count is per rendered card: a tool result
-    # folded into its call, or an approval response folded into its request,
-    # shows no card of its own, so it must not inflate the tally.
-    rendered_counts = dict(kind_counts)
-    rendered_counts[schema.TOOL_RESULT] = rendered_counts.get(schema.TOOL_RESULT, 0) - len(
-        consumed_results
-    )
-    rendered_counts[schema.HITL_RESPONSE] = rendered_counts.get(schema.HITL_RESPONSE, 0) - len(
-        consumed_responses
-    )
+    # repeating the same kinds.
     group_counts: dict[str, int] = {}
-    for kind, count in rendered_counts.items():
+    for kind, count in shown.counts.items():
         if kind in _SESSION_MARKER_KINDS:
             continue
         label = _FILTER_LABELS.get(_FILTER_GROUPS.get(kind, kind), _FILTER_GROUPS.get(kind, kind))
         group_counts[label] = group_counts.get(label, 0) + count
 
     filter_groups = sorted(
-        {_FILTER_GROUPS.get(k, k) for k in kind_counts if k not in _SESSION_MARKER_KINDS}
+        {_FILTER_GROUPS.get(k, k) for k in shown.counts if k not in _SESSION_MARKER_KINDS}
     )
     filter_controls = "".join(
         f'<label><input type="checkbox" class="kind-filter" '
@@ -1169,7 +1216,7 @@ def _render_body(
         for label in (_FILTER_LABELS.get(group, group),)
     )
 
-    header = (
+    return (
         f"<header>"
         f"<h1>Makker transcript</h1>"
         f"{header_meta}"
@@ -1179,12 +1226,11 @@ def _render_body(
         f'<button type="button" id="collapse-all">Collapse all</button>'
         f'<button type="button" id="expand-all">Expand all</button>'
         f"</div>"
-        f'<div class="timeline">{"".join(timeline)}</div>'
+        f'<div class="timeline">{shown.html}</div>'
         f'<p class="share-note">To share this transcript, distribute the session folder '
         f"(<code>transcript.html</code> plus any <code>artifacts/</code>) or run "
         f"<code>makker transcript --bundle</code> to create a zip.</p>"
     )
-    return header, kind_counts
 
 
 def render_html(events: Iterable[Event], *, artifact_dirs: Sequence[Path] = ()) -> str:
@@ -1195,7 +1241,7 @@ def render_html(events: Iterable[Event], *, artifact_dirs: Sequence[Path] = ()) 
     keep their recorded relative path (which resolves beside the file, e.g. in a
     ``--bundle`` zip).
     """
-    body, _ = _render_body(events, artifact_dirs)
+    body = _render_body(events, artifact_dirs)
     return (
         "<!doctype html>\n"
         '<html lang="en">\n'

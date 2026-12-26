@@ -43,7 +43,9 @@ kinds of part:
   with the same status, that the trace holds. The live output of `run_julia` and
   `run_python` reaches the front end this way while a long call runs. A reply that
   breaks off is ended here too (`agent/replies.py`), so that a new attempt is shown
-  apart from it.
+  apart from it. What a [subagent](subagents.md) does comes here as its recorder
+  (`SubagentRecorder`) writes it to the trace, between the start and the end of the
+  `task` call it works for, and reaches the front ends as `TurnSubagentEvent`s.
 - `values`: the conversation after each step. The model's finished reply, with the
   calls it asks for, is read from here, and so is an approval that paused the
   graph: the result then carries the pending requests instead of a final answer.
@@ -66,8 +68,8 @@ compaction counts the reasoning whichever provider wrote it.
 It also reads the text of each tool call as the model writes it. LangChain makes
 arguments of any text it can close off, so a call that was cut short would run
 with half of its code. Such a call is marked invalid and does not run, and the
-agent is asked to write it again (`agent/recovery.py`). A subagent that a plugin
-adds has the same middleware, so half a call does not run there either.
+agent is asked to write it again (`agent/recovery.py`). Subagents have the same
+middleware, so half a call does not run there either.
 
 Each request has the results of a reply in the order of its calls. Gemini is not told
 which call a result is for, and a stopped or partly rejected step would otherwise

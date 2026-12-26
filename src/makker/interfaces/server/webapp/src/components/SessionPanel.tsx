@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { api, type JobInfo, type PluginInfo, type SkillInfo } from "../api";
 import { useController, useSel } from "../context";
-import { formatTokens } from "../format";
+import { formatElapsed, formatTokens } from "../format";
 import {
   DownloadIcon,
   FolderIcon,
@@ -20,11 +20,14 @@ import {
   SessionIcon,
   SkillsIcon,
 } from "../icons";
+import { madePicture, subagentNow, subagentTasks, taskTitle, withSubagents, type ToolStep } from "../steps";
 import type { Picture, SessionActions, ThreadItem, ViewKind } from "../store";
 import { PICTURE, fileAddress, isFile } from "../markdown";
 import type { ContextReport } from "../protocol";
 import { status } from "./McpServers";
 import { lacks } from "./Plugins";
+import { useSubagentState } from "./Subagent";
+import { useElapsed } from "./messages";
 import { Bar, breakAfterSlashes, describe, fraction, level, pct } from "./Context";
 
 const GOING = new Set(["running", "queued"]);
@@ -37,21 +40,30 @@ const STATES: Record<string, string> = {
   timed_out: "Timed out",
   lost: "Lost",
 };
-// The jobs that ended are a record: the newest few, until asked for the rest.
+// The jobs and subagents that ended are a record: the newest few, until asked
+// for the rest.
 const ENDED_SHOWN = 3;
 // The outputs, newest first: a few, until asked for the rest.
 const OUTPUTS_SHOWN = 5;
 const BUSY = "Available when the turn has finished";
 
+const counted = (n: number, what: string) => (n ? `${n} ${what}${n === 1 ? "" : "s"}` : "");
+
 /** The panel's button, at the right end of the top row: whether the panel
- *  shows, lit while it does. Hidden, it counts the jobs that are going. */
+ *  shows, lit while it does. Hidden, it counts the jobs and subagents that are
+ *  going. */
 export function PanelToggle() {
   const open = useSel((s) => s.panelOpen);
-  const going = useSel(
+  const jobs = useSel(
     (s) => s.jobs?.jobs.filter((job) => GOING.has(job.state)).length ?? 0,
   );
+  const subagents = useSel((s) =>
+    s.busy || s.pending ? subagentTasks(s.items).filter((step) => step.status === "running").length : 0,
+  );
+  const going = jobs + subagents;
   const controller = useController();
-  const what = going && !open ? ` (${going} ${going === 1 ? "job" : "jobs"} going)` : "";
+  const parts = [counted(jobs, "job"), counted(subagents, "subagent")].filter(Boolean);
+  const what = going && !open ? ` (${parts.join(" and ")} going)` : "";
   return (
     <button
       className={`icon-btn panel-toggle${open ? " on" : ""}`}
@@ -82,6 +94,7 @@ export function SessionPanel() {
         {sessionId ? (
           <>
             <ContextPart />
+            <SubagentsPart />
             <JobsPart />
             <OutputsPart />
             <SkillsPart />
@@ -277,7 +290,7 @@ function ReplRows() {
   const repls = useSel((s) => s.plugins?.repls);
   const warming = useSel((s) => s.warming);
   const busy = useSel((s) => s.busy);
-  const inUse = useSel((s) => replsInUse(s.items));
+  const inUse = useSel((s) => replsInUse(withSubagents(s.items, s.subagents)));
   const jobs = useSel((s) => s.jobs?.jobs);
   const controller = useController();
   // Not once the turn has ended, or the connection with it: nothing starts then.
@@ -468,6 +481,58 @@ function LegendLine({
   );
 }
 
+/** The chat's subagents: those at work, with what each does now, then the
+ *  newest that ended. A row opens the subagent in the side panel. */
+function SubagentsPart() {
+  const items = useSel((s) => s.items);
+  const [all, setAll] = useState(false);
+  const tasks = useMemo(() => subagentTasks(items), [items]);
+  if (!tasks.length) return null;
+  const going = tasks.filter((step) => step.status === "running");
+  const ended = tasks.filter((step) => step.status !== "running").reverse();
+  const shown = [...going, ...(all ? ended : ended.slice(0, ENDED_SHOWN))];
+  return (
+    <Part title="Subagents">
+      {shown.map((step) => (
+        <SubagentRow key={step.id} step={step} />
+      ))}
+      <More hidden={tasks.length - shown.length} onClick={() => setAll(true)} />
+    </Part>
+  );
+}
+
+const ENDED: Record<string, string> = { done: "Done", error: "Failed" };
+
+function SubagentRow({ step }: { step: ToolStep }) {
+  const state = useSubagentState(step);
+  const now = subagentNow(useSel((s) => s.subagents[step.toolCallId]));
+  const openSubagent = useSel((s) => s.openSubagent);
+  const going = useElapsed(step.startedAt, state === "running");
+  const took = step.startedAt != null && step.endedAt != null ? step.endedAt - step.startedAt : null;
+  const ms = state === "running" ? going : took;
+  const word =
+    state === "running" ? "Running" : state === "waiting" ? "Needs approval" : (ENDED[step.status] ?? "Stopped");
+  const warn = state === "waiting" || step.status === "error";
+  const title = taskTitle(step);
+  return (
+    <div className={`panel-job${state === "running" ? " going" : ""}`}>
+      <Row
+        icon={<span className={`panel-dot ${state === "running" ? "starting" : warn ? "warn" : "off"}`} />}
+        name={title}
+        sub={
+          state === "running" ? (
+            <span className="panel-now">{[now.label, now.what].filter(Boolean).join(": ")}</span>
+          ) : undefined
+        }
+        detail={ms != null ? `${word} · ${formatElapsed(ms)}` : word}
+        warn={warn}
+        title={`${title}\n\nShow what it does in the side panel`}
+        onClick={() => openSubagent(step.toolCallId)}
+      />
+    </div>
+  );
+}
+
 function JobsPart() {
   const listing = useSel((s) => s.jobs);
   const controller = useController();
@@ -649,7 +714,7 @@ function outputsOf(
       add({ key: item.url, title: item.caption, kind: "file", open });
     } else if (item.kind === "tool") {
       for (const picture of pictures) {
-        if (picture.toolCallId !== item.toolCallId || picture.viewId) continue;
+        if (!madePicture(item, picture) || picture.viewId) continue;
         const open = () => actions.openPicture(picture);
         add({ key: urlKey(picture.url), title: picture.title, kind: "image", open });
       }
@@ -662,7 +727,9 @@ type OutputActions = Pick<SessionActions, "openView" | "openImage" | "openFile" 
 
 /** The transcript first, then what the chat made, newest first. */
 function OutputsPart() {
-  const items = useSel((s) => s.items);
+  const thread = useSel((s) => s.items);
+  const subagents = useSel((s) => s.subagents);
+  const items = useMemo(() => withSubagents(thread, subagents), [thread, subagents]);
   const pictures = useSel((s) => s.pictures);
   const openView = useSel((s) => s.openView);
   const openImage = useSel((s) => s.openImage);
@@ -741,7 +808,9 @@ function skillsUsed(items: ThreadItem[], skills: SkillInfo[], project: string | 
 
 function SkillsPart() {
   const listing = useSel((s) => s.skills);
-  const items = useSel((s) => s.items);
+  const thread = useSel((s) => s.items);
+  const subagents = useSel((s) => s.subagents);
+  const items = useMemo(() => withSubagents(thread, subagents), [thread, subagents]);
   const project = useSel((s) => s.project);
   const sessionId = useSel((s) => s.sessionId);
   const openFile = useSel((s) => s.openFile);

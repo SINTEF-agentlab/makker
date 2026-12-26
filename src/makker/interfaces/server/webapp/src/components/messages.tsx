@@ -16,8 +16,11 @@ import {
   failedCount,
   groupDuration,
   groupSummary,
+  isRunning,
   liveActivity,
   snippet,
+  subagentNow,
+  taskText,
   type Step,
   type Todo,
   type ToolStep,
@@ -122,13 +125,18 @@ export function UserBubble({ text }: { text: string }) {
   );
 }
 
-export const AssistantMessage = memo(function AssistantMessage({ id, text }: { id: string; text: string }) {
-  const live = useSel((s) => s.liveAssistantId === id);
+/** What an agent wrote, with the session's files its links and pictures name. */
+export function Prose({ text, live, className }: { text: string; live?: boolean; className?: string }) {
   const sessionId = useSel((s) => s.sessionId);
   const openFile = useSel((s) => s.openFile);
+  return <Markdown text={text} className={className} live={live} sessionId={sessionId} onOpenFile={openFile} />;
+}
+
+export const AssistantMessage = memo(function AssistantMessage({ id, text }: { id: string; text: string }) {
+  const live = useSel((s) => s.liveAssistantId === id);
   return (
     <div className="msg assistant">
-      <Markdown text={text} live={live} sessionId={sessionId} onOpenFile={openFile} />
+      <Prose text={text} live={live} />
     </div>
   );
 });
@@ -225,7 +233,7 @@ const CONFIRMS = new Set(["write_file", "edit_file", "record_attempt"]);
  * plotting stack) otherwise shows a spinner and nothing else, which reads as a
  * hang. The clock is the difference between "stuck" and "still going".
  */
-function useElapsed(since: number | null | undefined, active: boolean): number | null {
+export function useElapsed(since: number | null | undefined, active: boolean): number | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active || since == null) return;
@@ -269,7 +277,22 @@ function Line({
   );
 }
 
+/** A subagent's task and its report; what it did in between is in the side panel. */
+function TaskDetail({ step }: { step: ToolStep }) {
+  const openSubagent = useSel((s) => s.openSubagent);
+  return (
+    <div className="step-detail">
+      <Prose className="markdown subagent-task" text={taskText(step)} />
+      {step.output ? <Prose text={step.output} /> : null}
+      <button className="btn" onClick={() => openSubagent(step.toolCallId)}>
+        Show its steps
+      </button>
+    </div>
+  );
+}
+
 function StepDetail({ step }: { step: ToolStep }) {
+  if (step.name === "task") return <TaskDetail step={step} />;
   return (
     <div className="step-detail">
       <ToolBody name={step.name} args={step.args ?? null} />
@@ -367,6 +390,17 @@ function Clock({ ms }: { ms: number | null }) {
   return ms != null && ms >= WORTH_TIMING ? <span className="step-note elapsed">{formatElapsed(ms)}</span> : null;
 }
 
+/** What a running subagent is doing, under its line. */
+function SubagentNow({ task }: { task: string }) {
+  const { label, what } = subagentNow(useSel((s) => s.subagents[task]));
+  return (
+    <div className="line subagent-now">
+      <span className="step-label">{label}</span>
+      {what ? <span className="step-what">{what}</span> : null}
+    </div>
+  );
+}
+
 /** The running step on the status line, timed as its row will be once it ends.
  *  Opened, it shows what a finished step's row does; closed, the newest lines of
  *  what it prints once it has run a while, so a simulation's progress shows and
@@ -385,6 +419,8 @@ function RunningStep({ step, since }: { step: ToolStep; since: number | null }) 
       </Line>
       {open ? (
         <StepDetail step={step} />
+      ) : step.name === "task" ? (
+        <SubagentNow task={step.toolCallId} />
       ) : step.output && ran != null && ran >= WORTH_TIMING ? (
         <div className="live-tail">
           <TerminalOutput raw={step.output} />
@@ -413,9 +449,13 @@ export const Status = memo(
     const { label, what, step } = stopping
       ? { label: "Stopping", what: "", step: undefined }
       : liveActivity(steps);
+    // Subagents work side by side, each on something of its own: a line for each.
+    const running = steps.filter((s): s is ToolStep => s.kind === "tool" && isRunning(s));
     return (
       <div className="status">
-        {step ? (
+        {!stopping && running.some((s) => s.name === "task") ? (
+          running.map((s) => <RunningStep key={s.id} step={s} since={since} />)
+        ) : step ? (
           <RunningStep key={step.id} step={step} since={since} />
         ) : (
           <div className="line status-line">

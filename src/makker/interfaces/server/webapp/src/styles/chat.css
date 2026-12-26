@@ -223,6 +223,18 @@ button.line:hover .line-chevron {
   max-height: 8.2em;
   font-size: 0.74rem;
 }
+/* What a running subagent does, under its own line: past the spinner. */
+.subagent-now {
+  padding-left: 1.3rem;
+  font-size: 0.8rem;
+}
+/* The task a subagent was given, set off from what it says itself. */
+.subagent-task {
+  padding-left: 0.85rem;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  overflow-wrap: anywhere; /* it names folders by their whole path */
+}
 /* The plan while the agent works through it. */
 .plan {
   border: 1px solid var(--border);

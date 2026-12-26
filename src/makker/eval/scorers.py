@@ -38,6 +38,7 @@ from makker.eval.solver import (
     STORE_WORKSPACE,
 )
 from makker.trace import Event, schema
+from makker.trace.subagents import task_of, unwrapped, with_subagents
 
 # A matched snippet is truncated before it goes into a Score's human-readable
 # explanation, so one long match or command cannot bloat the log; the
@@ -66,7 +67,13 @@ def _answer_values(state: TaskState, keys: tuple[str, ...]) -> list[float] | str
 
 
 def _trace_events(state: TaskState) -> list[Event]:
-    """Every event in this sample's session trace, or ``[]`` when there is none.
+    """Everything done in this sample's session, by the agent and its subagents
+    alike, or ``[]`` when there is no trace."""
+    return with_subagents(_recorded_events(state))
+
+
+def _recorded_events(state: TaskState) -> list[Event]:
+    """The events of this sample's session trace as recorded.
 
     One read-only open per scorer call: scorers grade the same events the
     transcript renders, and never mutate the session they are grading.
@@ -477,34 +484,37 @@ def no_repeated_identical_calls() -> Scorer:
     ``include("analysis.jl")`` after an ``edit_file`` on that script is the
     correct workflow, so a state-changing call between failure and retry
     clears the repeat; passive reads (read_file, ls, grep, write_todos) do
-    not.
+    not. The agent and each subagent are taken on their own: two that make the
+    same failing call have each tried once.
     """
 
     async def score(state: TaskState, target: Target) -> Score:
         repeats: list[str] = []
-        events = _trace_events(state)  # a list, so the two passes below are safe
-        failed: set[str] = set()
+        events = [(task_of(e), unwrapped(e)) for e in _recorded_events(state)]
+        failed: set[tuple[str | None, str]] = set()
         results = {
-            e.payload.get("tool_call_id"): e.payload for e in events if e.kind == schema.TOOL_RESULT
+            (task, e.payload.get("tool_call_id")): e.payload
+            for task, e in events
+            if e.kind == schema.TOOL_RESULT
         }
-        for event in events:
+        for task, event in events:
             if event.kind != schema.TOOL_CALL:
                 continue
             name = event.payload.get("name")
             signature = f"{name}:{event.payload.get('args')}"
-            if signature in failed:
+            if (task, signature) in failed:
                 repeats.append(signature[:_EXPLAIN_COMMAND])
                 continue
             if name in _STATE_CHANGING_TOOLS:
                 # The world may have changed; prior failures are no
                 # longer evidence of a stuck loop.
                 failed.clear()
-            result = results.get(event.payload.get("id"))
+            result = results.get((task, event.payload.get("id")))
             if result is not None and (
                 result.get("status") == "error"
                 or str(result.get("content", "")).startswith("ERROR")
             ):
-                failed.add(signature)
+                failed.add((task, signature))
         return Score(
             value=CORRECT if not repeats else INCORRECT,
             explanation=(
@@ -789,16 +799,7 @@ _PROBE = re.compile(
 
 def _trace_tool_call_payloads(state: TaskState) -> list[dict]:
     """Every recorded ``tool_call`` payload in this sample's session trace."""
-    from makker.trace import TraceLog
-
-    path = state.store.get(STORE_TRACE_DB)
-    if not path or not Path(path).exists():
-        return []
-    log = TraceLog(Path(path))
-    try:
-        return [event.payload for event in log.iter_events() if event.kind == schema.TOOL_CALL]
-    finally:
-        log.close()
+    return [event.payload for event in _trace_events(state) if event.kind == schema.TOOL_CALL]
 
 
 @scorer(metrics=[mean(), stderr()])
@@ -961,7 +962,7 @@ def _files_left(state: TaskState) -> str:
 def _grading_prompt(state: TaskState, assertions: list[str]) -> str:
     from makker.transcript import render_markdown
 
-    transcript = render_markdown(_trace_events(state)).strip() or "(no trace)"
+    transcript = render_markdown(_recorded_events(state)).strip() or "(no trace)"
     if len(transcript) > _GRADER_TRANSCRIPT:
         head = _GRADER_TRANSCRIPT // 4
         transcript = (

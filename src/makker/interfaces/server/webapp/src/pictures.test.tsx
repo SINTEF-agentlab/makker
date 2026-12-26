@@ -56,6 +56,31 @@ const names = () =>
   screen.getAllByRole("button", { name: /^View / }).map((b) => b.getAttribute("aria-label"));
 
 describe("a call's pictures on its line", () => {
+  it("are those of its own subagent, when two have calls with the same id", () => {
+    const steps = [{ ...call("read:0", "run_python"), task: "t1" }];
+    const { store } = renderWithStore(
+      <>
+        <StepGroup steps={steps} />
+        <StepGroup steps={[call("t2", "task")]} />
+      </>,
+    );
+    act(() => {
+      for (const task of ["t1", "t2"]) {
+        store.getState().handle({
+          type: "artifact",
+          url: `/${task}.png`,
+          mime: "image/png",
+          kind: "step",
+          caption: task,
+          tool_call_id: "read:0",
+          task,
+        });
+      }
+    });
+    // The second line is the chat's own, for the subagent that drew the other.
+    expect(names()).toEqual(["View t1", "View t2"]);
+  });
+
   it("are small at the end of the steps' line, and of each step's own once opened", () => {
     const { store } = chat(2);
     expect(store.getState().pictures.map((p) => p.url)).toEqual([

@@ -108,6 +108,22 @@ def _physical_cores() -> int:
     return max(1, logical // 2)
 
 
+# What a subagent's Julia gets of the machine. The session's own takes nearly all
+# the cores, and several of those at once would only slow each other down.
+SUBAGENT_THREADS = 4
+_SUBAGENT_MEMORY = 4 * 1024**3
+
+
+def subagents_at_once() -> int:
+    """How many subagents may have Julia running at once, beside the session's own."""
+    from makker.julia.precompile import _total_memory_bytes
+
+    fits = _physical_cores() // SUBAGENT_THREADS
+    if memory := _total_memory_bytes():
+        fits = min(fits, memory // _SUBAGENT_MEMORY - 1)
+    return max(1, fits)
+
+
 def resolve_hypre_threads() -> int:
     """OpenMP threads for HYPRE's BoomerAMG preconditioner.
 

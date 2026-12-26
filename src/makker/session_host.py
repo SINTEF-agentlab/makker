@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import importlib
 import inspect
+import itertools
 import os
 import shutil
 import sys
@@ -42,7 +43,12 @@ from makker.julia.env_setup import (
     why_unsatisfiable,
 )
 from makker.julia.requirements import JuliaRequirementError
-from makker.julia.warmup import HYPRE_THREADS_SETUP, WarmPackage
+from makker.julia.warmup import (
+    HYPRE_THREADS_SETUP,
+    NO_WINDOWS,
+    WEB_BACKEND_SETUP,
+    WarmPackage,
+)
 from makker.mcp_servers import (
     FAILED,
     ServerStatus,
@@ -166,9 +172,11 @@ def _label(plugins: Sequence[Plugin]) -> str:
     return ", ".join(dict.fromkeys(plugin.label for plugin in plugins if plugin.title))
 
 
-def _warm_packages(session: Session, env: Path, plugins: Sequence[Plugin]) -> list[str]:
-    """Make the first warm-up package of ``plugins`` that the Julia environment
-    ``env`` has the session's own (``Session.warm``); the others, to load after it."""
+def _warm_packages(
+    known: WarmPackage, env: Path, plugins: Sequence[Plugin]
+) -> tuple[WarmPackage, list[str]]:
+    """The first warm-up package of ``plugins`` that the Julia environment ``env``
+    has, ``known`` where it is that one, and the others, to load after it."""
     warm = [
         plugin
         for plugin in plugins
@@ -177,17 +185,16 @@ def _warm_packages(session: Session, env: Path, plugins: Sequence[Plugin]) -> li
         and project_has_package(env, plugin.julia.warm_package)
     ]
     if not warm:
-        session.warm = WarmPackage("")
-        return []
+        return WarmPackage(""), []
     first = warm[0]
-    if session.warm.name != first.julia.warm_package:
-        session.warm = WarmPackage(
+    if known.name != first.julia.warm_package:
+        known = WarmPackage(
             first.julia.warm_package,
             first.julia.package,
             available=not warm_failure_is_current(env),
             on_unavailable=partial(note_warm_load_failure, env),
         )
-    return list(dict.fromkeys(p.julia.warm_package for p in warm[1:]))
+    return known, list(dict.fromkeys(p.julia.warm_package for p in warm[1:]))
 
 
 async def _load_warm_packages(
@@ -195,7 +202,7 @@ async def _load_warm_packages(
 ) -> None:
     """Load the warm-up packages of ``plugins`` into a running ``julia``, so
     what they compiled ahead is there for the first solve and the first plot."""
-    others = _warm_packages(session, env, plugins)
+    session.warm, others = _warm_packages(session.warm, env, plugins)
     if not session.warm.name and not others:
         return
     with contextlib.suppress(Exception):  # an optimisation: the session works without
@@ -970,7 +977,7 @@ class SessionHost:
             return f"{name or language} is not running in this session."
         jobs = self.session.jobs
         for job in jobs.eval_jobs() if jobs is not None else ():
-            if job.title == f"run_{language.lower()}" and not job.task.done():
+            if job.repl is repl and not job.task.done():
                 raise HostBusy(
                     f"{name} is still running {job.id} ({duration(job.seconds())} so far), "
                     "which a restart would end: ask the agent to stop it, or wait for it"
@@ -1246,6 +1253,7 @@ class SessionHost:
         from makker import sysimage as sysimage_mod
         from makker.agent.builder import build_agent
         from makker.agent.builder import resolve_package_sources as resolve_sources
+        from makker.agent.subagent_repls import SubagentRepls
         from makker.credentials import missing_credential, withheld_env_vars
         from makker.julia.precompile import julia_defaults
         from makker.julia.repl import JuliaRepl
@@ -1253,9 +1261,11 @@ class SessionHost:
         from makker.julia.session import FIGURES_JL
         from makker.julia.threads import (
             HYPRE_THREADS_ENV_VAR,
+            SUBAGENT_THREADS,
             blas_thread_env,
             resolve_compute_threads,
             resolve_hypre_threads,
+            subagents_at_once,
         )
         from makker.julia.warmup import YieldsToWork, past_loading
         from makker.kernel import JuliaKernel, KernelConfig
@@ -1365,7 +1375,6 @@ class SessionHost:
         sysimage_enabled = sysimage_mod.resolve_enabled(
             sysimage, workspace_enabled=workspace_config.sysimage
         )
-        julia_figures = sdir / "julia-figures"
 
         stack = AsyncExitStack()
         session: Session | None = None
@@ -1397,32 +1406,44 @@ class SessionHost:
                         said = f"{switched} {said}"
                     return said + CALL_WAITS
 
-                async def start_julia(env_dir: Path) -> Any:
+                display = asyncio.Lock()
+
+                async def start_kernel(
+                    repl: JuliaRepl,
+                    env_dir: Path,
+                    log: Path,
+                    threads: int,
+                    set_up: Callable[[Any, Path], Awaitable[Any]],
+                    **own_env: str,
+                ) -> Any:
+                    """Julia on ``env_dir`` for ``repl``, as ``set_up`` gives it."""
                     # On a headless box GLMakie needs a virtual display just to
                     # load. Best-effort: without it the session still runs and
                     # plotting errors at first use. One for the session: a Julia
-                    # that starts again is given the display the first one got.
-                    if virtual_display and "DISPLAY" not in env:
-                        await asyncio.to_thread(_add_headless_display, stack, env)
+                    # that starts later is given the display the first one got.
+                    async with display:
+                        if virtual_display and "DISPLAY" not in env:
+                            await asyncio.to_thread(_add_headless_display, stack, env)
                     image = await asyncio.to_thread(
                         sysimage_mod.decide, ws, env_dir, enabled=sysimage_enabled
                     )
                     if image.blocks:
                         said = sysimage_mod.not_used(image)
-                        julia_repl.env_note = " ".join(filter(None, [julia_repl.env_note, said]))
+                        repl.env_note = " ".join(filter(None, [repl.env_note, said]))
                     config = KernelConfig(
                         julia_project=env_dir,
                         sysimage=image.path,
-                        stderr_file=sdir / "julia-startup.log",
+                        stderr_file=log,
                         cwd=ws,
                         env={
                             **julia_defaults(),
                             **env,
-                            "MAKKER_FIGURES": str(julia_figures),
-                            **_behind(env_dir, julia_repl.made),
+                            **own_env,
+                            "MAKKER_FIGURES": str(repl.figures_dir),
+                            **_behind(env_dir, repl.made),
                         },
                         env_remove=withheld_env_vars(),
-                        threads=str(compute_threads),
+                        threads=str(threads),
                         load=(FIGURES_JL,),
                     )
                     started = await JuliaKernel(config).__aenter__()
@@ -1434,6 +1455,10 @@ class SessionHost:
                             await started.__aexit__(None, None, None)
                         raise
 
+                async def start_julia(env_dir: Path) -> Any:
+                    log = sdir / "julia-startup.log"
+                    return await start_kernel(julia_repl, env_dir, log, compute_threads, set_up)
+
                 async def set_up(started: Any, env_dir: Path) -> Any:
                     # The session's tools go through the wrapper, the warm-up gets
                     # the kernel itself. That is what tells the two apart: an eval
@@ -1442,7 +1467,7 @@ class SessionHost:
                     # acts early never waits behind it.
                     yielding = YieldsToWork(started)
                     wanted = julia_plugins(names_now())
-                    others = _warm_packages(session, env_dir, wanted)
+                    session.warm, others = _warm_packages(session.warm, env_dir, wanted)
                     # Julia is not on ``env_dir`` until it is set up: the REPL's own
                     # folder is still the one before, or none.
                     reached = _reached(wanted, julia_repl, julia_env, env_dir)
@@ -1457,22 +1482,31 @@ class SessionHost:
                             await past_loading(host._warmup_task, loading)
                     return yielding
 
-                julia_repl = JuliaRepl(ws, start=start_julia, prepare=make_env, building=building)
+                julia_repl = JuliaRepl(
+                    ws,
+                    start=start_julia,
+                    prepare=make_env,
+                    building=building,
+                    figures_dir=sdir / "julia-figures",
+                )
                 stack.push_async_callback(julia_repl.aclose)
 
-            def make_python() -> Any:
+            def python_in(folder: Path) -> Any:
                 # Nothing starts here: the REPL makes its environment and its
                 # process on the first call, so a session that never runs Python
                 # pays nothing.
                 from makker.python.session import PythonRepl
 
-                repl = PythonRepl(
+                return PythonRepl(
                     ws,
                     env=env,
                     env_remove=withheld_env_vars(),
-                    stderr_file=sdir / "python-startup.log",
-                    figures_dir=sdir / "python-figures",
+                    stderr_file=folder / "python-startup.log",
+                    figures_dir=folder / "python-figures",
                 )
+
+            def make_python() -> Any:
+                repl = python_in(sdir)
                 stack.push_async_callback(repl.aclose)
                 return repl
 
@@ -1495,6 +1529,61 @@ class SessionHost:
                     if with_agent
                     else None,
                 )
+
+            def julia_in(folder: Path, task: str) -> Any:
+                """A subagent's Julia: the packages the session's has, on fewer
+                cores, with still pictures only."""
+                threads = min(compute_threads, SUBAGENT_THREADS)
+                hypre = str(min(resolve_hypre_threads(), threads))
+
+                async def start(env_dir: Path) -> Any:
+                    await subagent_repls.julia_turn(task)
+                    log = folder / "julia-startup.log"
+                    own = {HYPRE_THREADS_ENV_VAR: hypre}
+                    return await start_kernel(repl, env_dir, log, threads, set_up, **own)
+
+                async def set_up(started: Any, env_dir: Path) -> Any:
+                    async def load(_restart: object = None) -> None:
+                        wanted = julia_plugins(names_now())
+                        warm, others = _warm_packages(WarmPackage(""), env_dir, wanted)
+                        steps = [NO_WINDOWS]
+                        with contextlib.suppress(Exception):  # it works without
+                            if warm.name or others:
+                                await warm.load(started, others)
+                                # As in the browser: plotters that ask for a backend
+                                # one can interact with run, and none opens a window.
+                                steps += [HYPRE_THREADS_SETUP, WEB_BACKEND_SETUP]
+                            for step in steps:
+                                await started.eval(step)
+
+                    await load()
+                    started.on_restart(load)
+                    return started
+
+                def waiting() -> str | None:
+                    if subagent_repls.waits(task):
+                        return "Julia starts here when that of another subagent has ended."
+                    return building()
+
+                repl = JuliaRepl(
+                    ws,
+                    start=start,
+                    prepare=make_env,
+                    building=waiting,
+                    figures_dir=folder / "julia-figures",
+                )
+                return repl
+
+            numbers = itertools.count(1)
+
+            def own_repl(language: str, task: str) -> Any:
+                folder = sdir / "subagents" / str(next(numbers))
+                folder.mkdir(parents=True, exist_ok=True)
+                return julia_in(folder, task) if language == "julia" else python_in(folder)
+
+            subagent_repls = SubagentRepls(own_repl, jobs=jobs, at_once=subagents_at_once())
+            stack.push_async_callback(subagent_repls.aclose)
+            if jobs is not None:
                 # Pushed last, so closed first: its evals end before their REPLs do.
                 stack.push_async_callback(jobs.aclose)
             opened = Session.resume if resume else Session.create
@@ -1512,8 +1601,9 @@ class SessionHost:
             session.user_skills = user_skills
             session.label = _label(all_plugins)
             session.python = python_repl
-            session.julia_figures = julia_figures if julia_repl is not None else None
             session.jobs = jobs
+            if with_agent:
+                session.subagent_repls = subagent_repls
             if jobs is not None:
                 if with_agent:
                     from makker.agent.queued import message_for_this_agent

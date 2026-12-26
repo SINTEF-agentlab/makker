@@ -30,13 +30,10 @@ class PythonRepl(LazyKernel):
         figures_dir: Path | None = None,
         prepare: Callable[[Path], tuple[Path, str | None]] = ensure_python_env,
     ) -> None:
-        super().__init__(workspace)
+        super().__init__(workspace, figures_dir=figures_dir)
         self._env = dict(env or {})
         self._env_remove = env_remove
         self._stderr_file = stderr_file
-        # Where the session's matplotlib figures land, for `take_figures`.
-        # Without one, figures are drawn and shown to nobody.
-        self._figures_dir = figures_dir
         self._prepare = prepare
         self.interpreter: Path | None = None  # the one it runs, once it does
         # The environment being made, until a call has taken what it returned.
@@ -55,13 +52,13 @@ class PythonRepl(LazyKernel):
                     python, note = await self._prepared()
                 env = {"MPLBACKEND": "Agg", **self._env}
                 load: tuple[Path, ...] = ()
-                if self._figures_dir is not None:
+                if self.figures_dir is not None:
                     load = (RUNTIME_DIR / "makker_session.py",)
-                    self._figures_dir.mkdir(parents=True, exist_ok=True)
+                    self.figures_dir.mkdir(parents=True, exist_ok=True)
                     path = env.get("PYTHONPATH") or os.environ.get("PYTHONPATH")
                     env |= {
                         "MPLBACKEND": "module://makker_figures",
-                        "MAKKER_FIGURES": str(self._figures_dir),
+                        "MAKKER_FIGURES": str(self.figures_dir),
                         "PYTHONPATH": os.pathsep.join(filter(None, [str(RUNTIME_DIR), path])),
                     }
                 if (Path(python).parent.parent / "pyvenv.cfg").is_file():
@@ -110,15 +107,6 @@ class PythonRepl(LazyKernel):
         finally:
             if making.done():
                 self._preparing = None
-
-    def take_figures(self) -> list[Path]:
-        """The figures the session made since the last call, oldest first.
-
-        Files the caller now owns: a figure is handed over once.
-        """
-        if self._figures_dir is None or not self._figures_dir.is_dir():
-            return []
-        return sorted(self._figures_dir.glob("*.png"))
 
     async def restart(self, reason: str = "it was restarted") -> None:
         await (await self._started()).restart(reason)

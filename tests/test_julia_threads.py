@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from unittest import mock
 
+import pytest
+
 from makker.julia.threads import (
     HYPRE_THREADS_ENV_VAR,
     THREADS_ENV_VAR,
@@ -12,6 +14,7 @@ from makker.julia.threads import (
     fixed_threads,
     resolve_compute_threads,
     resolve_hypre_threads,
+    subagents_at_once,
 )
 
 
@@ -131,3 +134,14 @@ def test_hypre_floor_of_one():
 def test_hypre_env_override():
     with mock.patch.dict(os.environ, {HYPRE_THREADS_ENV_VAR: "3"}), _physical(32):
         assert resolve_hypre_threads() == 3
+
+
+@pytest.mark.parametrize(
+    ("cores", "gigabytes", "julias"),
+    [(18, 64, 4), (8, 32, 2), (8, 8, 1), (4, 16, 1), (2, 4, 1), (64, 32, 7), (16, None, 4)],
+)
+def test_as_many_subagents_run_julia_as_the_machine_has_room_for(cores, gigabytes, julias):
+    memory = None if gigabytes is None else gigabytes * 1024**3
+    known = mock.patch("makker.julia.precompile._total_memory_bytes", return_value=memory)
+    with _physical(cores), known:
+        assert subagents_at_once() == julias

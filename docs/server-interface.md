@@ -188,11 +188,12 @@ Messages from the server to the front end:
 | `warm` | The warm-up a `snapshot` reported has ended |
 | `text` | A piece of the assistant's reply |
 | `reasoning` | A piece of the assistant's reasoning |
-| `tool` | A step in a tool call: composing (the model has begun writing it), requested (with its arguments), started, its output so far (`delta`), finished, or failed (`error`). One replayed, or kept for a page that attaches mid-turn, carries `at`, when it happened (epoch ms) |
+| `tool` | A step in a tool call: composing (the model has begun writing it), requested (with its arguments), started, its output so far (`delta`), finished, or failed (`error`). A replayed one can be `stopped`: its turn ended before it did. One replayed, or kept for a page that attaches mid-turn, carries `at`, when it happened (epoch ms) |
+| `subagent` | What a [subagent](subagents.md) said or did, live and replayed: `task`, the `tool_call_id` of the `task` call it works for, and `message`, the `assistant`, `reasoning` or `tool` message it is in a replayed conversation. The `task` call's own `tool` messages say when the subagent started and ended, and carry its task and report |
 | `interrupt` | A request for approval: the actions, the decisions allowed, and per action a markdown `body` with the same detail the terminal shows (the command, a content preview, or the on-disk diff) |
 | `interrupt_resolved` | The pending approval was resolved without a decision from this client (a change of mode now allows it): drop its card, the turn is running again |
-| `artifact` | A file the session produced, given as a URL, with the `tool_call_id` of the call that made it. `kind` `step` is a picture that stays beside that call; `source` is the file a shown picture is a copy of |
-| `viz` | A view to pin in the side panel: a plot, a report or a page, given as a URL, with a `poster` (its still picture) and the `tool_call_id` of its call |
+| `artifact` | A file the session produced, given as a URL, with the `tool_call_id` of the call that made it and, for a subagent's call, the `task` it works for. `kind` `step` is a picture that stays beside that call; `source` is the file a shown picture is a copy of |
+| `viz` | A view to pin in the side panel: a plot, a report or a page, given as a URL, with a `poster` (its still picture), and the `tool_call_id` and `task` of its call |
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |

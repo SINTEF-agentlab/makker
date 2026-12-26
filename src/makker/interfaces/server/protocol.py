@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from makker.agent.turns import (
     TurnCompaction,
     TurnNote,
     TurnReasoningDelta,
+    TurnSubagentEvent,
     TurnTextDelta,
     TurnTextEnd,
     TurnToolEvent,
@@ -35,6 +37,7 @@ from makker.agent.turns import (
 )
 from makker.message_queue import Queued
 from makker.tool_labels import tool_label
+from makker.trace import Event, schema
 
 __all__ = [
     "PROTOCOL_VERSION",
@@ -50,10 +53,12 @@ __all__ = [
     "notice_to_wire",
     "popout_ready_to_wire",
     "queue_to_wire",
+    "recorded_to_wire",
     "replay_message",
     "replay_tool_event",
     "returned_to_wire",
     "snapshot_to_wire",
+    "subagent_to_wire",
     "to_wire",
     "turn_cancelled_to_wire",
     "turn_end_to_wire",
@@ -91,9 +96,9 @@ def to_wire(event: Any) -> dict[str, Any] | None:
     """Serialize one streamed ``TurnRunner`` event, or ``None`` if it carries nothing.
 
     Handles the event types the runner emits to ``on_message``: assistant text
-    chunks, reasoning deltas, tool-call lifecycle events, compactions, notes and the user's
-    messages that joined the turn. Anything else
-    (and an empty text/reasoning delta) returns ``None`` so the caller can skip it.
+    chunks, reasoning deltas, tool-call lifecycle events, what subagents do, compactions,
+    notes and the user's messages that joined the turn. Anything else (and an empty
+    text/reasoning delta) returns ``None`` so the caller can skip it.
     """
 
     if isinstance(event, TurnTextDelta):
@@ -117,6 +122,13 @@ def to_wire(event: Any) -> dict[str, Any] | None:
             "args": event.args,
             "content": event.content,
         }
+
+    if isinstance(event, TurnSubagentEvent):
+        message = recorded_to_wire(event.event)
+        if message is None:
+            return None
+        message.pop("at", None)  # a live event is timed by the page as it arrives
+        return subagent_to_wire(event.task, message)
 
     if isinstance(event, TurnCompaction):
         return compaction_to_wire(event.text, event.payload)
@@ -264,6 +276,7 @@ def artifact_to_wire(payload: dict[str, Any], *, url: str) -> dict[str, Any]:
         "slot": payload.get("slot"),
         "format": payload.get("format"),
         "tool_call_id": payload.get("tool_call_id"),
+        **({"task": payload["task"]} if payload.get("task") else {}),
     }
 
 
@@ -280,6 +293,7 @@ def viz_to_wire(
     height: int | None = None,
     authored: list[int] | None = None,
     tool_call_id: str | None = None,
+    task: str | None = None,
     file: str | None = None,
 ) -> dict[str, Any]:
     """Serialize an interactive view to pin in the front end's canvas.
@@ -297,7 +311,8 @@ def viz_to_wire(
     figure's own pixel size, so a client can present it at its designed shape;
     ``authored`` is the size its code made it at, before it was fitted to a panel.
     ``tool_call_id`` is the call that made it, as on an ``artifact``: a front end
-    shows a call's pictures on that call's step. ``file`` is the file a page
+    shows a call's pictures on that call's step. ``task`` is the ``task`` call of
+    the subagent whose call it was. ``file`` is the file a page
     was copied from, so a reply that links that file opens the view.
     """
 
@@ -314,6 +329,7 @@ def viz_to_wire(
         "height": height,
         "tool_call_id": tool_call_id,
         **({"authored": authored} if authored else {}),
+        **({"task": task} if task else {}),
         **({"file": file} if file else {}),
     }
 
@@ -400,6 +416,56 @@ def replay_tool_event(
     if at is not None:
         wire["at"] = at
     return wire
+
+
+def _epoch_ms(timestamp: str) -> float | None:
+    """A trace timestamp as epoch milliseconds, or None when it does not parse."""
+    try:
+        return datetime.fromisoformat(timestamp).timestamp() * 1000
+    except (TypeError, ValueError):
+        return None
+
+
+_SAID = {
+    schema.MESSAGE_USER: "user",
+    schema.MESSAGE_ASSISTANT: "assistant",
+    schema.MESSAGE_REASONING: "reasoning",
+}
+
+
+def recorded_to_wire(event: Event) -> dict[str, Any] | None:
+    """Something said, a call or its result, from the trace; ``None`` for the rest."""
+
+    payload = event.payload
+    if event.kind in _SAID:
+        text = str(payload.get("content", "")).strip()
+        return replay_message(_SAID[event.kind], text) if text else None
+    if event.kind == schema.TOOL_CALL:
+        return replay_tool_event(
+            event="requested",
+            name=payload.get("name"),
+            tool_call_id=payload.get("id"),
+            args=payload.get("args"),
+            at=_epoch_ms(event.timestamp),
+        )
+    if event.kind == schema.TOOL_RESULT:
+        return replay_tool_event(
+            event="error" if schema.result_failed(payload) else "finished",
+            name=payload.get("name"),
+            tool_call_id=payload.get("tool_call_id"),
+            content=payload.get("content"),
+            at=_epoch_ms(event.timestamp),
+        )
+    return None
+
+
+def subagent_to_wire(task: str, message: dict[str, Any]) -> dict[str, Any]:
+    """What a subagent said or did, live and on replay: ``message`` is the replay
+    message it would be in the conversation, ``task`` the id of the ``task`` call
+    the subagent works for. The call's own ``tool`` events say when it began and
+    ended, and carry the task and the report."""
+
+    return {"type": "subagent", "task": task, "message": message}
 
 
 def snapshot_to_wire(

@@ -77,6 +77,31 @@ describe("a project's sessions", () => {
   });
 });
 
+describe("an overview left on", () => {
+  it("stands aside at load where the chat has no room beside it", async () => {
+    localStorage.setItem("makker.panel", "open");
+    vi.spyOn(api, "start").mockResolvedValue({});
+    vi.spyOn(api, "models").mockResolvedValue({ default: null, providers: [], models: [] });
+    vi.spyOn(api, "credentials").mockResolvedValue([]);
+    vi.spyOn(api, "liveModels").mockResolvedValue({ models: [] });
+    vi.spyOn(api, "createSession").mockRejectedValue(new ApiError(409, "stop"));
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    vi.spyOn(controller, "refreshHistory").mockResolvedValue();
+
+    try {
+      controller.fitPanel(false);
+      await controller.init();
+      expect(store.getState().panelOpen).toBe(false);
+      controller.fitPanel(true);
+      expect(store.getState().panelOpen).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      localStorage.clear();
+    }
+  });
+});
+
 describe("session startup failures", () => {
   it("shows the server refusal and leaves the composer idle", async () => {
     const create = vi
@@ -404,6 +429,11 @@ describe("session lifecycle", () => {
     // A package a plugin needs may be installed in the shell.
     socket.receive({ type: "tool", event: "finished", name: "execute" });
     expect(refresh).toHaveBeenCalledTimes(4);
+    // And a subagent may do any of it.
+    socket.receive({
+      type: "subagent", task: "t1", message: { type: "tool", event: "finished", name: "run_python" },
+    });
+    expect(refresh).toHaveBeenCalledTimes(5);
   });
 
   it("reads the plugins, skills and servers again when a change that waited is applied", async () => {

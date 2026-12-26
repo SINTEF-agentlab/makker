@@ -33,6 +33,7 @@ from makker.interfaces.tui.widgets import (
 from makker.message_queue import Queued
 from makker.preview import WORTH_TIMING, format_seconds, shorten_single_line
 from makker.tool_labels import activity_summary
+from makker.trace.schema import TASK_TOOL
 
 
 class ConversationLog(VerticalScroll):
@@ -179,6 +180,10 @@ _SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _TAIL_LINES = 5
 
 
+def _lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
+
+
 def current_activity(
     rows: list[ToolBlock],
     thought: ReasoningBlock | None,
@@ -190,12 +195,17 @@ def current_activity(
     still streaming, else just that the agent is working."""
     if cancelling:
         return Activity("Cancelling", since=since)
+    subagents = [row for row in rows if row.status == "running" and row.tool_name == TASK_TOOL]
+    if len(subagents) > 1:
+        # Side by side, each on something of its own: a line for each.
+        now = [(row.what or row.label, *_lines(row.output)[-1:]) for row in subagents]
+        tail = "\n".join(": ".join(parts) for parts in now)
+        return Activity(f"{len(subagents)} subagents", since=since, tail=tail)
     running = next((row for row in reversed(rows) if row.status == "running"), None)
     if running is not None:
         tail = ""
         if running.output and time.monotonic() - running.started_at >= WORTH_TIMING:
-            lines = [ln for ln in running.output.splitlines() if ln.strip()]
-            tail = "\n".join(lines[-_TAIL_LINES:])
+            tail = "\n".join(_lines(running.output)[-_TAIL_LINES:])
         return Activity(running.label, running.what, since, tail)
     if thought is not None and thought.under_way and thought.content_text.strip():
         return Activity("Thinking", thought.newest_line, since, thinking=True)

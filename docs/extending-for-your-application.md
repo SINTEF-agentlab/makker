@@ -65,7 +65,7 @@ which can contribute tools, skill directories, subagents, and `hints` for the
 system prompt, optionally scoped to a surface (`tui`, `web`, `cli`, `mcp`). It has the
 same fields as a folder's `plugin.toml` (`title`, `description`, `hints`,
 `example_prompts`, Julia packages as `julia=JuliaPackages(...)`), and what
-only Python can give.
+only Python can give. [Subagents](subagents.md#adding-your-own) has an example of one.
 
 Publish a `Plugin` (or a function returning one) under the
 `makker.plugins` entry-point group:

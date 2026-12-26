@@ -62,6 +62,7 @@ nav:
       - Installation and usage: usage.md
       - Plugins: plugins.md
       - Skills: skills.md
+      - Subagents: subagents.md
       - Jobs: jobs.md
       - Add MCP servers: mcp-servers.md
       - Use from another agent: mcp.md

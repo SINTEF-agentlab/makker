@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { useSel } from "../context";
 import { ChevronLeft, ChevronRight, CloseIcon } from "../icons";
-import type { Step } from "../steps";
+import { madePicture, type Step } from "../steps";
 import { Dialog } from "./Dialog";
 
 const SHOWN = 4; // thumbnails on one line; the rest are a count
@@ -16,8 +16,7 @@ export function Thumbs({ steps }: { steps: Step[] }) {
   const pictures = useSel((s) => s.pictures);
   const view = useSel((s) => s.view);
   const [peek, setPeek] = useState<{ url: string; box: DOMRect } | null>(null);
-  const calls = new Set(steps.map((step) => (step.kind === "tool" ? step.toolCallId : null)));
-  const mine = pictures.filter((p) => calls.has(p.toolCallId));
+  const mine = pictures.filter((p) => steps.some((step) => madePicture(step, p)));
   if (!mine.length) return null;
   const more = mine.length - SHOWN;
   return (

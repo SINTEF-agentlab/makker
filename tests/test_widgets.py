@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from textual.app import App
 
 from makker.interfaces.tui.steps import (
@@ -18,7 +19,7 @@ from makker.interfaces.tui.steps import (
 )
 from makker.interfaces.tui.tool_display import step_note
 from makker.interfaces.tui.widgets import MessageBlock, ReasoningBlock, ToolBlock
-from makker.preview import step_what
+from makker.preview import step_what, task_title
 from makker.tool_labels import activity_summary
 
 
@@ -30,6 +31,7 @@ def test_a_step_says_what_it_acted_on_and_how_it_went() -> None:
     assert step_what({"pattern": "setup_well", "path": "/a/b/c"}) == "setup_well"
     assert step_what({"file_path": "/Users/me/pkg/examples/wells.jl"}) == "…/examples/wells.jl"
     assert step_what({"nested": {"a": 1}}) == ""
+    assert step_what({"description": "---", "code": "x = 1"}) == "x = 1"
 
     assert step_note("read_file", {}, "@@ lines 1-74 of 74 @@\na") == "74 lines"
     assert step_note("read_file", {}, "@@ lines 101-200 of 222 | next offset 200 @@\na") == (
@@ -207,6 +209,23 @@ async def test_the_status_line_says_what_is_under_way() -> None:
     assert current_activity([], None, since=None, cancelling=True).label == "Cancelling"
 
 
+async def test_subagents_side_by_side_have_a_line_each() -> None:
+    first = ToolBlock("task", {"description": "Read the wells\nAll of them."})
+    second = ToolBlock("task", {"description": "- Read the rates\n- All of them."})
+    await first.append_output("Files  *.csv\nRead  wells.csv\n")
+    activity = current_activity([first, second], None, since=None)
+    assert activity.label == "2 subagents"
+    assert activity.tail == "Read the wells: Read  wells.csv\nRead the rates"
+
+    # One alone is a step like any other. It opens on its task and its report.
+    await second.set_result("Rates are **up**.")
+    assert current_activity([first, second], None, since=None).what == "Read the wells"
+    # Stopped, it still had begun its work, which a stopped call of another tool had not.
+    await first.set_cancelled("turn cancelled")
+    assert first.ran
+    assert second.detail() == "> - Read the rates\n>\n> - All of them.\n\nRates are **up**."
+
+
 async def test_the_plan_shows_while_something_is_left_on_it() -> None:
     class _Host(App[None]):
         def compose(self):
@@ -228,3 +247,18 @@ async def test_the_plan_shows_while_something_is_left_on_it() -> None:
         assert not plan.has_class("active")
         plan.set_plan(None)
         assert not plan.has_class("active")
+
+
+@pytest.mark.parametrize(
+    ("task", "title"),
+    [
+        ("---\n\n```julia\nRead the wells", "Read the wells"),
+        ("## **Wells** in *SPE1*", "Wells in SPE1"),
+        ("- Run `case.jl`\n- all of it", "Run case.jl"),
+        ("-5 C case", "-5 C case"),
+        ("Cells with Sw > 0.3 on a 2*3*4 grid", "Cells with Sw > 0.3 on a 2*3*4 grid"),
+        ("---\n***", ""),
+    ],
+)
+def test_a_subagent_is_named_by_its_tasks_first_words(task: str, title: str) -> None:
+    assert task_title(task) == title

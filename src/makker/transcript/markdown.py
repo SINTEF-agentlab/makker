@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from makker.trace import Event, schema
+from makker.trace.subagents import by_task
 from makker.transcript.events import ArtifactPayload, model_line, offload_line
 
 
@@ -48,6 +49,8 @@ def _count(payload: dict[str, Any], key: str) -> Any:
 
 
 def render_markdown(events: Iterable[Event]) -> str:
+    events = list(events)
+    subagents = by_task(events)
     lines: list[str] = []
     session_id: str | None = None
     # Where the header names the plugins: what the session works with as it ends.
@@ -116,6 +119,12 @@ def render_markdown(events: Iterable[Event]) -> str:
                 _fmt_args(payload.get("args")),
                 "",
             ]
+            did = subagents.get(str(payload.get("id")))
+            if did:
+                lines += [f"> {line}".rstrip() for line in render_markdown(did).splitlines()]
+                lines.append("")
+        elif kind == schema.SUBAGENT:
+            continue  # under its `task` call
         elif kind == schema.TOOL_RESULT:
             name = payload.get("name", "?")
             content = str(payload.get("content", ""))

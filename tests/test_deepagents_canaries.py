@@ -126,3 +126,14 @@ async def test_the_stream_has_the_parts_turns_reads_and_the_fakes_copy(tmp_path)
         "The graph streams something else than agent/turns.py reads. Update its "
         "_TurnReader, then the parts lab/fakes.py makes."
     )
+
+
+def test_a_subagents_run_still_names_its_task_call() -> None:
+    import inspect
+
+    from deepagents.middleware import subagents
+
+    assert "lc_subagent_tool_call_id" in inspect.getsource(subagents), (
+        "deepagents no longer puts the `task` call's id in a subagent's run config; what "
+        "subagents do is recorded as the agent's own. Update trace/subagents.py::current_task."
+    )

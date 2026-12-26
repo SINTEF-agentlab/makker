@@ -54,11 +54,23 @@ export function ImageIcon() {
   );
 }
 
+/** A line of work that branches off, with an end of its own. */
+export function SubagentIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="17" r="2" />
+      <path d="M6 7v13M6 9c0 5 4 8 10 8" />
+    </svg>
+  );
+}
+
 export function KindIcon({ kind }: { kind: ViewKind }) {
   if (kind === "report" || kind === "page") return <ReportIcon />;
   if (kind === "image") return <ImageIcon />;
   if (kind === "file") return <FileIcon />;
   if (kind === "files") return <FolderIcon />;
+  if (kind === "subagent") return <SubagentIcon />;
   return <PlotIcon />;
 }
 

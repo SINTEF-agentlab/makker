@@ -32,6 +32,7 @@ from makker.paths import resolve_agent_path, resolve_in_workspace, workspace_roo
 from makker.session import Session
 from makker.surfaces import renders_in_browser
 from makker.trace.schema import ARTIFACT, ATTEMPT, artifact_payload
+from makker.trace.subagents import current_task
 
 # Where the tool call in progress sends its live output. Set around each call by
 # whoever runs it: the agent's ``ToolEvents``, or the MCP server, which runs the
@@ -229,11 +230,7 @@ async def _repl_reply(
         text = f"ERROR: {result.error}"
         if result.output.strip():
             text = f"{result.output}\n{text}"
-    if julia:
-        folder = getattr(session, "julia_figures", None)
-        files = sorted(folder.glob("*.png")) if folder is not None and folder.is_dir() else []
-    else:
-        files = repl.take_figures()
+    files = repl.take_figures() if hasattr(repl, "take_figures") else []
     notes = _keep_figures(session, files, tool_call_id, figures)
     text = "\n".join([*([text] if text else []), *notes])
     # No model-facing truncation here: an oversized result is offloaded
@@ -335,7 +332,7 @@ def make_reset_julia_tool(session: Session):
             return switched if switched.startswith("ERROR") else switched + note
         if failed := await _fresh(session.julia, "Julia"):
             return failed
-        session.forget_live_plots()
+        _forget_live_plots(session)
         return (
             "Julia restarted with a fresh session, set up as when this session "
             "started. Your variables, results and `using` imports were cleared: "
@@ -343,6 +340,11 @@ def make_reset_julia_tool(session: Session):
         )
 
     return reset_julia
+
+
+def _forget_live_plots(session: Session) -> None:
+    if current_task() is None:  # a subagent's Julia serves none
+        session.forget_live_plots()
 
 
 async def _switch_julia(session: Session, environment: str) -> str:
@@ -354,7 +356,7 @@ async def _switch_julia(session: Session, environment: str) -> str:
         where = await julia.use(chosen)
     except Exception as exc:
         return f"ERROR: Julia was not started on {environment}: {exc}"
-    session.forget_live_plots()
+    _forget_live_plots(session)
     return (
         f"Julia started again on the environment in {where}, with a fresh session. "
         "Your variables, results and `using` imports were cleared."

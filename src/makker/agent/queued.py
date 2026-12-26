@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.messages import HumanMessage
-from langchain_core.runnables.config import ensure_config
 
 from makker.agent.skills import pinned_skill_names
 from makker.trace.schema import MESSAGE_USER
+from makker.trace.subagents import current_task
 
 if TYPE_CHECKING:
     from makker.message_queue import MessageQueue
@@ -42,7 +42,7 @@ async def message_for_this_agent(queue: MessageQueue) -> None:
     it once the subagent has ended. Ending the subagent's waits would not bring
     that nearer, only have it ask again and again.
     """
-    if ensure_config().get("metadata", {}).get("lc_agent_name"):
+    if current_task() is not None:
         await asyncio.Event().wait()
     await queue.message_for_next_step()
 

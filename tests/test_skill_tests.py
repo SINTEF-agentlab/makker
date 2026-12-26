@@ -269,8 +269,9 @@ def test_an_arm_sets_the_skills_for_its_runs_only(monkeypatch: pytest.MonkeyPatc
 
 
 def test_the_watch_sees_skill_reads_and_says_when_a_trigger_test_can_stop() -> None:
-    from makker.agent.turns import TurnTextEnd, TurnToolEvent
+    from makker.agent.turns import TurnSubagentEvent, TurnTextEnd, TurnToolEvent
     from makker.eval.solver import _SkillWatch, skill_read
+    from makker.lab.fakes import make_event
 
     def read(path: str) -> TurnToolEvent:
         return TurnToolEvent(event="requested", tool_name="read_file", args={"file_path": path})
@@ -282,6 +283,12 @@ def test_the_watch_sees_skill_reads_and_says_when_a_trigger_test_can_stop() -> N
     watch = _SkillWatch()
     assert not watch.see(read("/s/ensembles/SKILL.md"))
     assert watch.read == ["ensembles"]
+
+    # One a subagent reads counts too.
+    args = {"file_path": "/s/plotting-basics/SKILL.md"}
+    inner = make_event(1, "tool_call", {"id": "c", "name": "read_file", "args": args})
+    assert not watch.see(TurnSubagentEvent("t1", inner))
+    assert watch.read == ["ensembles", "plotting-basics"]
 
     trigger = _SkillWatch({"skill": "fit-rates", "calls": 2})
     assert not trigger.see(read("/s/ensembles/SKILL.md"))

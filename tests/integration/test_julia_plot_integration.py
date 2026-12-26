@@ -42,6 +42,7 @@ from makker.agent.plot_julia import make_plot_julia_tool
 from makker.display import has_display, managed_display, xvfb_available
 from makker.julia.env_setup import manifest_has_package
 from makker.julia.session import FIGURES_JL
+from makker.julia.warmup import NO_WINDOWS
 from makker.kernel import JuliaKernel, KernelConfig
 from makker.plugins import environments
 from makker.session import Session
@@ -357,6 +358,25 @@ async def test_a_viewer_a_call_ends_with_is_one_still(plot_display, stills: Path
         assert screens.stdout == "0", screens
         shown = await julia.eval("again = plot_reservoir(model); display(again); again")
         assert not shown.error and saved() == 2, shown
+
+
+@pytest.mark.skipif(
+    not _julia_available() or not _gl_ready(JUTULDARCY_ENV),
+    reason="Julia and a Makie-instantiated jutuldarcy env are required",
+)
+async def test_a_subagents_julia_opens_no_window(plot_display, stills: Path) -> None:
+    """GLMakie makes itself the backend as it is loaded, and would show a figure in a
+    window. A 3D one it has begun to draw cannot be saved as a picture either."""
+    code = (
+        "using GLMakie; fig = Figure(); surface!(Axis3(fig[1, 1]), 1:4, 1:4, rand(4, 4))\n"
+        "display(fig); print(Makie.current_backend(), length(GLMakie.ALL_SCREENS))"
+    )
+    async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
+        ready = await julia.eval(NO_WINDOWS)
+        assert not ready.error, ready
+        shown = await julia.eval(code)
+        assert not shown.error and shown.stdout == "CairoMakie0", shown
+        assert len(list(stills.glob("*.png"))) == 1
 
 
 @pytest.mark.skipif(

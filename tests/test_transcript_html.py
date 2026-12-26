@@ -496,3 +496,40 @@ def test_a_stretch_of_steps_hides_only_when_every_kind_in_it_is_filtered_out() -
     assert "kinds.every((kind) => hidden.has(kind))" in html
     thoughts = [events[0], make_event(4, "message_reasoning", {"content": "Then this."})]
     assert 'class="event tool-event steps" data-filter="reasoning"' in render_html(thoughts)
+
+
+def test_a_subagents_steps_are_inside_the_call_it_works_for() -> None:
+    from makker.trace.schema import subagent_payload
+
+    def did(second: int, kind: str, payload: dict):
+        return make_event(
+            second, "subagent", subagent_payload(task="t1", kind=kind, payload=payload)
+        )
+
+    task = {"description": "Plot a line\nIn **red**.", "subagent_type": "general-purpose"}
+    plot = {"id": "p1", "name": "plot_julia", "args": {"code": "lines(1:3)"}}
+    picture = {"path": "a.png", "mime": "image/png", "caption": "A line", "tool_call_id": "p1"}
+    # Another subagent's, whose call has the same id.
+    others = {**picture, "caption": "Not its own", "task": "t2"}
+    shown = {"tool_call_id": "p1", "name": "plot_julia", "content": "Shown"}
+    report = {"tool_call_id": "t1", "name": "task", "content": "The line is red."}
+    html = render_html(
+        [
+            make_event(1, "tool_call", {"id": "t1", "name": "task", "args": task}),
+            did(2, "tool_call", plot),
+            make_event(3, "artifact", {**picture, "task": "t1"}),
+            make_event(3, "artifact", others),
+            did(4, "tool_result", shown),
+            did(5, "model_usage", {"input_tokens": 1}),
+            did(6, "message_assistant", {"content": "The line is red."}),
+            make_event(7, "tool_result", report),
+        ]
+    ).split("<body>")[1]
+    call, rest = html.split("<h4>Steps</h4>")
+    assert "In <strong>red</strong>." in call
+    steps, report_html = rest.rsplit("<h4>Result</h4>", 1)
+    assert "Shown" in steps and 'alt="A line"' in steps and "Not its own" not in steps
+    # Its last reply is the report: shown once, as the call's result.
+    assert "The line is red." not in steps and "The line is red." in report_html
+    # The chips count what the agent did itself.
+    assert 'Tools <span class="count">1</span>' in html

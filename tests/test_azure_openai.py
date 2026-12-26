@@ -83,6 +83,7 @@ def test_built_deployment_reasons_over_the_responses_api(azure_env: None) -> Non
         _resolve_model_for_agent,
         register_provider_profiles,
     )
+    from makker.agent.subagents import TASK_DESCRIPTION
 
     register_provider_profiles()
     base, profile = _reasoning_base()
@@ -95,7 +96,8 @@ def test_built_deployment_reasons_over_the_responses_api(azure_env: None) -> Non
     assert model.request_timeout == _provider_timeout("azure_openai")
     assert model.profile["max_input_tokens"] == profile["max_input_tokens"]
     # The instance reports provider "azure"; our harness profile still resolves.
-    assert _harness_profile_for_model(model, None).general_purpose_subagent.enabled is False
+    overrides = _harness_profile_for_model(model, None).tool_description_overrides
+    assert overrides.get("task") == TASK_DESCRIPTION
 
 
 def test_unprofiled_deployment_is_built_plain_with_the_timeout(azure_env: None) -> None:

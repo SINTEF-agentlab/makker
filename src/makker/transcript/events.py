@@ -24,6 +24,7 @@ class ArtifactPayload:
     dpi: int | None
     source_code: str | None
     tool_call_id: str | None
+    task: str | None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ArtifactPayload:
@@ -43,6 +44,7 @@ class ArtifactPayload:
             dpi=_int_or_none(payload.get("dpi")),
             source_code=_text_or_none(payload.get("source_code")),
             tool_call_id=_str_or_none(payload.get("tool_call_id")),
+            task=_str_or_none(payload.get("task")),
         )
 
     @property

@@ -58,8 +58,8 @@ export type ServerMessage =
   | {
       type: "tool";
       /** `composing`: the model has begun writing the call; its arguments come
-       *  with `requested`. */
-      event: "composing" | "requested" | "started" | "delta" | "finished" | "error";
+       *  with `requested`. `stopped`, on replay only: its turn was stopped. */
+      event: "composing" | "requested" | "started" | "delta" | "finished" | "error" | "stopped";
       name: string | null;
       label?: string;
       tool_call_id: string | null;
@@ -69,6 +69,17 @@ export type ServerMessage =
       replace?: boolean;
       /** When a replayed event happened (epoch ms); a live one is timed as it arrives. */
       at?: number;
+    }
+  /** What a subagent said or did, live and on replay: `task` is the
+   *  `tool_call_id` of the `task` call it works for, whose own `tool` events say
+   *  when it began and ended and carry its report. */
+  | {
+      type: "subagent";
+      task: string;
+      message:
+        | { type: "assistant"; text: string }
+        | { type: "reasoning"; text: string }
+        | Extract<ServerMessage, { type: "tool" }>;
     }
   | {
       type: "interrupt";
@@ -106,6 +117,8 @@ export type ServerMessage =
       format?: string | null;
       /** The tool call that made it: that call's step shows a picture small. */
       tool_call_id?: string | null;
+      /** The `task` call of the subagent whose call it was, if a subagent's. */
+      task?: string | null;
     }
   | {
       type: "viz";
@@ -127,6 +140,7 @@ export type ServerMessage =
       /** The size its code made it at, before it was fitted to a panel. */
       authored?: [number, number] | null;
       tool_call_id?: string | null;
+      task?: string | null;
       /** The file a page was copied from: a reply that links it opens the view. */
       file?: string | null;
     }
@@ -230,7 +244,7 @@ export type ReplayMessage =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "reasoning"; text: string }
-  | Extract<ServerMessage, { type: "tool" | "viz" | "artifact" | "compaction" | "note" }>;
+  | Extract<ServerMessage, { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" }>;
 
 /** Parse a raw WebSocket text frame, or return null if it is not a typed message. */
 export function parseServerMessage(data: string): ServerMessage | null {
@@ -242,13 +256,14 @@ export function parseServerMessage(data: string): ServerMessage | null {
   }
 }
 
-/** Side outputs (a plot/report, a context tick, a host-app ui action) can arrive
+/** Side outputs (a subagent's step, a plot/report, a context tick, a host-app ui action) can arrive
  *  mid-turn while the agent keeps working, so they must NOT clear the "thinking"
  *  indicator — only the agent's own content (or the turn ending) does. A `notice`
  *  is deliberately excluded: it signals a command finished (e.g. /compact), so its
  *  handler legitimately ends the working/busy state rather than passing through. */
 export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "context",
+  "subagent",
   "viz",
   "artifact",
   "ui",
