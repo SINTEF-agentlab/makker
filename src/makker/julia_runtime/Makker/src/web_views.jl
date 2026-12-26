@@ -7,7 +7,8 @@ page's old session about 30 s later, so a reloaded plot froze. The web UI keeps 
 frame per live figure, so a new view closes the earlier ones now and drops the cached
 render data, then renders from the figure's current values. For phones it also adds
 touch (`touch.js`), which Makie has none of (MakieOrg/Makie.jl#1429), and textures
-their graphics can read (`float_textures.js`).
+their graphics can read (`float_textures.js`). A hidden view lets go of its graphics
+memory (`rest.js`).
 """
 module MakkerWebViews
 
@@ -24,6 +25,7 @@ function page_script(name)
 end
 const TOUCH = page_script("touch.js")
 const FLOAT_TEXTURES = page_script("float_textures.js")
+const REST = page_script("rest.js")
 
 # The WGLMakie internals used here are unchanged from 0.13.13 through 0.13.17.
 supported() = v"0.13.13" <= Base.pkgversion(WGLMakie) < v"0.14"
@@ -64,6 +66,7 @@ function view(session::Bonito.Session, fig::Makie.Figure; screen_config...)
     # once when it is served, so a reload keeps the user's zoom.
     config = Makie.merge_screen_config(WGLMakie.ScreenConfig, Dict{Symbol, Any}(screen_config))
     SESSIONS[scene] = session
+    Bonito.evaljs(session, js"$(scene).then($(REST))")
     return WGLMakie.render_with_init(WGLMakie.Screen(scene, config), session, scene, fig)
 end
 

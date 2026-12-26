@@ -440,6 +440,11 @@ A click reaches a live figure that picks on it because `repair_picking!`
 `WGLMakie`'s `pick` once per session. A replacement that no longer applies is
 printed as a warning, and `tests/integration/web_plots.jl` fails.
 
+The web UI keeps the page of a figure whose tab is hidden. `rest.js` takes the canvas's
+size and the drawing (`screen.canvas`, `renderer.render`, `picking_target`) from it until
+it is shown again, or `toDataURL` asks for its picture, and draws it then with
+`WGL.render_scene`. Without that each hidden figure holds hundreds of MB of graphics memory.
+
 A film recorded while WGLMakie is active is drawn by CairoMakie:
 `julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each
 type in `Makie.FigureLike` that `invoke` Makie's own method for the whole
