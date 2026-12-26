@@ -157,7 +157,9 @@ async def test_nor_does_a_subagent_run_one(tmp_path: Path, monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("before", PROVIDERS)
-async def test_a_chat_goes_on_with_another_provider(tmp_path: Path, before: str) -> None:
+async def test_a_chat_goes_on_with_another_provider(
+    tmp_path: Path, before: str, caplog: pytest.LogCaptureFixture
+) -> None:
     for after in PROVIDERS:
         saver = InMemorySaver()
         with stand_in(before) as (model, _), _chat(tmp_path, model, saver) as chat:
@@ -176,6 +178,7 @@ async def test_a_chat_goes_on_with_another_provider(tmp_path: Path, before: str)
             assert SIGNATURE not in sent
         if after == "anthropic" != before:  # so is one that is not signed
             assert '"thinking", "thinking"' not in sent
+    assert "reasoning" not in caplog.text  # what is left out is not the user's to read of
 
 
 # Usage as langchain-google-genai streams a Gemini reply: per-chunk deltas, the
