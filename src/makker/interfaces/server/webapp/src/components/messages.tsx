@@ -42,7 +42,7 @@ export function CodeBlock({ text, language }: { text: string; language?: Languag
   );
 }
 
-function TerminalOutput({ raw }: { raw: string }) {
+export function TerminalOutput({ raw }: { raw: string }) {
   const ref = useRef<HTMLPreElement>(null);
   // Tail to the newest line like a terminal. `stick` stays true until the user
   // scrolls up to read, so a chunk larger than the box still follows the bottom
@@ -224,7 +224,7 @@ export function useElapsed(since: number | null | undefined, active: boolean): n
 // Under this a duration is not worth showing: a number that flashes up is noise.
 const WORTH_TIMING = 2000;
 
-const STATUS_WORD: Partial<Record<ToolStep["status"], string>> = {
+export const STATUS_WORD: Partial<Record<ToolStep["status"], string>> = {
   error: "Failed",
   stopped: "Stopped",
   rejected: "Declined",
@@ -360,7 +360,7 @@ export const StepGroup = memo(
 );
 
 /** How long the line's activity has run, once that is worth saying. */
-function Clock({ ms }: { ms: number | null }) {
+export function Clock({ ms }: { ms: number | null }) {
   return ms != null && ms >= WORTH_TIMING ? <span className="step-note elapsed">{formatElapsed(ms)}</span> : null;
 }
 

@@ -11,7 +11,7 @@ export type Step = ToolStep | Extract<ThreadItem, { kind: "reasoning" }>;
 
 export type Block =
   | { kind: "group"; id: string; steps: Step[] }
-  | { kind: "item"; item: Exclude<ThreadItem, Step> };
+  | { kind: "item"; item: Exclude<ThreadItem, Step | { kind: "repl-start" }> };
 
 const isStep = (item: ThreadItem): item is Step => item.kind === "tool" || item.kind === "reasoning";
 const isPlan = (item: ThreadItem): boolean => item.kind === "tool" && item.name === "write_todos";
@@ -61,7 +61,7 @@ export function groupSteps(items: ThreadItem[]): Block[] {
   const blocks: Block[] = [];
   const folded = linkedCards(items);
   for (const item of items) {
-    if (isPlan(item) || folded.has(item.id)) continue;
+    if (item.kind === "repl-start" || isPlan(item) || folded.has(item.id)) continue;
     const last = blocks[blocks.length - 1];
     if (!isStep(item)) blocks.push({ kind: "item", item });
     else if (last?.kind === "group") last.steps.push(item);

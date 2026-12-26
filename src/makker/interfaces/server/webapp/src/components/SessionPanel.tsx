@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { api, type JobInfo, type PluginInfo, type SkillInfo } from "../api";
+import type { JobInfo, PluginInfo, SkillInfo } from "../api";
 import { useController, useSel } from "../context";
 import { formatElapsed, formatTokens } from "../format";
 import {
@@ -20,6 +20,7 @@ import {
   SessionIcon,
   SkillsIcon,
 } from "../icons";
+import { REPL_OF } from "../repl";
 import { madePicture, subagentNow, subagentTasks, taskTitle, withSubagents, type ToolStep } from "../steps";
 import type { Picture, SessionActions, ThreadItem, ViewKind } from "../store";
 import { PICTURE, fileAddress, isFile } from "../markdown";
@@ -28,9 +29,9 @@ import { status } from "./McpServers";
 import { lacks } from "./Plugins";
 import { useSubagentState } from "./Subagent";
 import { useElapsed } from "./messages";
+import { isGoing, useJobOutput } from "./useJobOutput";
 import { Bar, breakAfterSlashes, describe, fraction, level, pct } from "./Context";
 
-const GOING = new Set(["running", "queued"]);
 const STATES: Record<string, string> = {
   queued: "Queued",
   running: "Running",
@@ -55,7 +56,7 @@ const counted = (n: number, what: string) => (n ? `${n} ${what}${n === 1 ? "" : 
 export function PanelToggle() {
   const open = useSel((s) => s.panelOpen);
   const jobs = useSel(
-    (s) => s.jobs?.jobs.filter((job) => GOING.has(job.state)).length ?? 0,
+    (s) => s.jobs?.jobs.filter((job) => isGoing(job)).length ?? 0,
   );
   const subagents = useSel((s) =>
     s.busy || s.pending ? subagentTasks(s.items).filter((step) => step.status === "running").length : 0,
@@ -259,16 +260,7 @@ function PluginsRow() {
   );
 }
 
-// The REPL each call that runs in one runs in, by tool.
-const REPL_OF = new Map([
-  ["run_julia", "Julia"],
-  ["plot_julia", "Julia"],
-  ["recapture_julia_plot", "Julia"],
-  ["recapture_plot", "Julia"],
-  ["run_python", "Python"],
-]);
-
-/** The REPLs a call of this turn is running in now: "Julia,Python". */
+/** The REPLs a call of the agent's is running in now, this turn: "Julia,Python". */
 function replsInUse(items: ThreadItem[]): string {
   const names = new Set<string>();
   for (let i = items.length - 1; i >= 0; i--) {
@@ -283,22 +275,24 @@ function replsInUse(items: ThreadItem[]): string {
 // How often the REPLs are read again while a call starts one.
 const STARTING_POLL_MS = 3000;
 
-/** Each REPL and its state, with a restart while it runs. The environment shows
- *  only when the agent chose one other than the project's. A REPL that a call
- *  is starting reads "Starting", and is read again until it runs. */
+/** Each REPL and its state, with a restart while it runs. A click shows what ran
+ *  there in the side panel. The environment shows only when the agent chose one
+ *  other than the project's. A REPL that a call is starting reads "Starting", and
+ *  is read again until it runs. */
 function ReplRows() {
   const repls = useSel((s) => s.plugins?.repls);
   const warming = useSel((s) => s.warming);
   const busy = useSel((s) => s.busy);
-  const inUse = useSel((s) => replsInUse(withSubagents(s.items, s.subagents)));
+  const inUse = useSel((s) => replsInUse(s.items));
   const jobs = useSel((s) => s.jobs?.jobs);
+  const openRepl = useSel((s) => s.openRepl);
   const controller = useController();
   // Not once the turn has ended, or the connection with it: nothing starts then.
   const called = (name: string) => busy && inUse.split(",").includes(name);
   const waiting = !!repls?.some((repl) => !repl.running && called(repl.name));
   // A call of the REPL that went on as a job, which a restart would end.
   const runs = (name: string) =>
-    jobs?.find((job) => job.kind === "eval" && job.state === "running" && REPL_OF.get(job.title) === name);
+    jobs?.find((job) => job.repl === name && job.state === "running");
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => void controller.setup.refreshPlugins(), STARTING_POLL_MS);
@@ -318,6 +312,8 @@ function ReplRows() {
             name={repl.name}
             sub={repl.environment ? breakAfterSlashes(homeless(repl.environment)) : undefined}
             detail={starting ? "Starting" : repl.running ? "Running" : "Not started"}
+            title={`Show what ran in ${repl.name}`}
+            onClick={() => openRepl(repl.name)}
             action={
               repl.running && !starting ? (
                 <button
@@ -540,8 +536,8 @@ function JobsPart() {
   const [all, setAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!listing?.enabled || !listing.jobs.length) return null;
-  const going = listing.jobs.filter((job) => GOING.has(job.state));
-  const ended = listing.jobs.filter((job) => !GOING.has(job.state));
+  const going = listing.jobs.filter((job) => isGoing(job));
+  const ended = listing.jobs.filter((job) => !isGoing(job));
   const shown = [...going, ...(all ? ended : ended.slice(0, ENDED_SHOWN))];
   return (
     <Part title="Jobs" aside={going.length ? `${going.length} going` : undefined}>
@@ -571,7 +567,7 @@ function JobRow({
   onOpen: () => void;
   onStop: () => void;
 }) {
-  const going = GOING.has(job.state);
+  const going = isGoing(job);
   const state = STATES[job.state] ?? job.state;
   const warn = ["failed", "timed_out", "lost"].includes(job.state);
   return (
@@ -606,24 +602,10 @@ function JobRow({
   );
 }
 
-/** The end of a job's output: read when the row opens, and at each new reading
- *  of the list while the job runs (each reading brings a new `job`). */
+/** The end of a job's output, read when the row opens and as the job runs. */
 function JobOutput({ job, going }: { job: JobInfo; going: boolean }) {
-  const sessionId = useSel((s) => s.sessionId);
-  const [output, setOutput] = useState<string | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    if (sessionId)
-      void api.job(sessionId, job.id).then((read) => {
-        if (current && read) setOutput(read.output);
-      });
-    return () => {
-      current = false;
-    };
-  }, [sessionId, job.id, job.state, going && job]);
-
-  if (output === null) return null;
+  const output = useJobOutput(job)?.output;
+  if (output === undefined) return null;
   if (!output) return <p className="panel-note">{going ? "No output yet." : "No output."}</p>;
   // The span is what keeps the newest lines in view (see `.job-log`).
   return (

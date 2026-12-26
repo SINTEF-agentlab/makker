@@ -91,7 +91,7 @@ class JuliaRepl(LazyKernel):
                 made = self.made = await asyncio.shield(self._preparing)
                 self.env_note = made.note
                 where = self._where(made)
-                self._kernel = await self._start(where)
+                self._runs(await self._start(where))
                 self.env_dir = where  # once Julia runs on it: jobs follow
             return self._kernel
 

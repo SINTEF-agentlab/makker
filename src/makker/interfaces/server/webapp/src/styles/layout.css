@@ -855,6 +855,42 @@ body.canvas-resizing iframe {
   line-height: 1.5;
   tab-size: 4;
 }
+/* What ran in a REPL: each call's line, its code and what it printed. The output
+   is read here at length, so only a long one scrolls by itself. */
+.thread.repl {
+  max-width: none;
+  gap: 1.4rem;
+}
+.repl-call {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.repl-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.repl-head:empty {
+  display: none;
+}
+.repl .tool-code {
+  overflow-x: auto;
+}
+.repl .tool-output {
+  max-height: 60vh;
+}
+.repl-start {
+  margin: 0;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 .canvas-file .file-mode {
   float: right;
   margin: 0 0 0.4rem 0.8rem;

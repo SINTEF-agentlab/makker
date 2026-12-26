@@ -63,6 +63,8 @@ export function Canvas() {
     });
 
   const active = activeView ? views[activeView] : null;
+  // Drawn from the chat by this page: no address of its own to read again or pop out.
+  const drawnHere = active?.kind === "subagent" || active?.kind === "repl";
   const showLoading = !!active && !active.expired && !loaded.has(loadKey(active.id, tokenOf(active.id)));
 
   // A plot being drawn again, which can take minutes. A phone shows only the panel,
@@ -191,7 +193,7 @@ export function Canvas() {
               <RegenerateIcon />
             </button>
           ) : null}
-          {active && active.kind !== "subagent" && !isImageView(active) && !(active.kind === "plot" && active.live) ? (
+          {active && !drawnHere && !isImageView(active) && !(active.kind === "plot" && active.live) ? (
             <button
               className="icon-btn"
               title={active.kind === "file" || active.kind === "files" ? "Read again" : "Back to this view"}
@@ -200,7 +202,7 @@ export function Canvas() {
               <BackIcon />
             </button>
           ) : null}
-          {active?.kind !== "files" && active?.kind !== "subagent" ? (
+          {active?.kind !== "files" && !drawnHere ? (
             <button
               className="icon-btn"
               title="Open in its own window"

@@ -38,7 +38,7 @@ import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | "repl" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
@@ -48,6 +48,7 @@ export const KIND_LABEL: Record<string, string> = {
   file: "File",
   files: "Files",
   subagent: "Subagent",
+  repl: "REPL",
 };
 
 /** How a live figure sits in the panel. "scale": rendered at its own design
@@ -87,8 +88,10 @@ export interface View {
   closed?: boolean;
   /** The file a page was copied from, in full: a link to it opens this view. */
   file?: string | null;
-  /** The `task` call whose subagent the view follows. */
+  /** The `task` call whose subagent the view follows, or whose REPL it shows. */
   task?: string;
+  /** The REPL it shows, by name. */
+  repl?: string;
 }
 
 /** A picture of the chat: an image a tool call made, or a plot's still. The
@@ -136,6 +139,8 @@ export type ThreadItem =
   | { kind: "artifact-video"; id: string; url: string; title: string }
   | { kind: "artifact-file"; id: string; url: string; caption: string }
   | { kind: "sys-note"; id: string; text: string; level?: "warn"; ask?: string }
+  // Not shown in the thread: where a REPL (or with no name every one) began anew.
+  | { kind: "repl-start"; id: string; name: string | null; at: number }
   | { kind: "ui-note"; id: string; action: string; payload: Record<string, unknown> }
   // `retry` is the prompt of the turn that failed, when it can be sent again.
   | { kind: "error"; id: string; message: string; retry: string | null }
@@ -398,6 +403,9 @@ export interface SessionActions {
   openFiles: () => void;
   /** Open what a subagent does in the side panel, by the id of its `task` call. */
   openSubagent: (task: string) => void;
+  /** Open what ran in a REPL in the side panel: "Julia" or "Python", the agent's or
+   *  that of the subagent that works for the call `task`. */
+  openRepl: (name: string, task?: string) => void;
   /** Show a picture in the viewer, or close it with null. */
   view: (url: string | null) => void;
   /** Move a picture from the viewer to the side panel: a plot's own view while
@@ -591,15 +599,24 @@ export function createSessionStore() {
       });
     };
 
+    const replStart = ({ name, at }: Extract<ServerMessage, { type: "repl_start" }>): ThreadItem => ({
+      kind: "repl-start",
+      id: nextId(),
+      name,
+      at: at ?? Date.now(),
+    });
+
     const onSubagent = ({ task, message }: Extract<ServerMessage, { type: "subagent" }>) =>
       set((s) => {
         const did = s.subagents[task] ?? [];
         const items: ThreadItem[] =
           message.type === "tool"
             ? withTool(did, message, nextId, task)
-            : message.type === "reasoning"
-              ? [...did, { kind: "reasoning", id: nextId(), text: message.text, live: false }]
-              : [...did, { kind: "assistant", id: nextId(), text: message.text }];
+            : message.type === "repl_start"
+              ? [...did, replStart(message)]
+              : message.type === "reasoning"
+                ? [...did, { kind: "reasoning", id: nextId(), text: message.text, live: false }]
+                : [...did, { kind: "assistant", id: nextId(), text: message.text }];
         return { subagents: { ...s.subagents, [task]: items } };
       });
 
@@ -808,6 +825,9 @@ export function createSessionStore() {
       }));
     };
 
+    const onReplStart = (msg: Extract<ServerMessage, { type: "repl_start" }>) =>
+      set((s) => ({ items: [...s.items, replStart(msg)] }));
+
     const onNotice = (text: string) => {
       // A command the page waited for (/compact, a REPL's restart) has finished.
       set((s) => ({
@@ -841,10 +861,10 @@ export function createSessionStore() {
       // clock and its steps' durations carry on from where they were.
       const skew = msg.now != null ? Date.now() - msg.now : 0;
       if (msg.started_at != null) set({ turnStartedAt: msg.started_at + skew });
-      const moved = (m: ToolMessage) => (m.at != null ? { ...m, at: m.at + skew } : m);
+      const moved = <M extends { at?: number }>(m: M): M => (m.at != null ? { ...m, at: m.at + skew } : m);
       for (const m of msg.turn) {
-        if (m.type === "tool") get().handle(moved(m));
-        else if (m.type === "subagent" && m.message.type === "tool") {
+        if (m.type === "tool" || m.type === "repl_start") get().handle(moved(m));
+        else if (m.type === "subagent" && (m.message.type === "tool" || m.message.type === "repl_start")) {
           get().handle({ ...m, message: moved(m.message) });
         } else get().handle(m);
       }
@@ -904,6 +924,8 @@ export function createSessionStore() {
           case "compaction":
           case "note":
             return onNote(msg.text);
+          case "repl_start":
+            return onReplStart(msg);
           case "error":
             return aside ? addError(msg.message, null) : onError(msg.message, msg.command);
         }
@@ -943,6 +965,9 @@ export function createSessionStore() {
             case "compaction":
             case "note":
               onNote(m.text);
+              break;
+            case "repl_start":
+              onReplStart(m);
               break;
           }
         }
@@ -1104,6 +1129,14 @@ export function createSessionStore() {
         if (!step) return;
         const id = `subagent:${task}`;
         upsertView({ id, url: "", title: taskTitle(step), kind: "subagent", nonce: 0, task }, false);
+        get().openView(id);
+      },
+
+      openRepl: (name, task) => {
+        const step = task && get().items.find((it): it is ToolItem => it.kind === "tool" && it.toolCallId === task);
+        const id = `repl:${name}${step ? `:${task}` : ""}`;
+        const title = step ? `${name}: ${taskTitle(step)}` : name;
+        upsertView({ id, url: "", title, kind: "repl", nonce: 0, repl: name, task: step ? task : undefined }, false);
         get().openView(id);
       },
 

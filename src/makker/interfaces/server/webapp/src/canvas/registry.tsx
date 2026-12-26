@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { ReplPanel } from "../components/Repl";
 import { SubagentPanel } from "../components/Subagent";
 import { CodeBlock } from "../components/messages";
 import { useSel } from "../context";
@@ -526,5 +527,6 @@ export function panelFor(view: View): Panel {
   if (view.kind === "files") return FilesPanel;
   if (view.kind === "page") return PagePanel;
   if (view.kind === "subagent") return SubagentPanel;
+  if (view.kind === "repl") return ReplPanel;
   return registry[view.kind] ?? IframePanel;
 }

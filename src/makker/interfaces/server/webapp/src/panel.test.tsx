@@ -386,7 +386,7 @@ describe("the overview", () => {
   it("restarts no REPL while a call of it runs on as a job", () => {
     const { store } = panel();
     const job = (id: string, title: string, state: string): JobInfo =>
-      ({ id, kind: "eval", title, command: null, state, elapsed: "", cores: 1 }) as JobInfo;
+      ({ id, kind: "eval", title, command: null, state, elapsed: "", cores: 1, repl: "Julia" }) as JobInfo;
     act(() => store.setState({ jobs: { enabled: true, jobs: [job("eval-1", "run_julia", "running")] } }));
     const button = within(part("Environment")).getByRole("button", { name: "Restart Julia" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);

@@ -1423,6 +1423,56 @@ async def test_a_subagents_julia_is_one_of_its_own(
     assert own.kernel is None
 
 
+async def test_a_session_records_where_its_julia_started_again_and_tells_the_page(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import makker.kernel as kernel_mod
+    from makker.agent import subagent_repls
+    from makker.interfaces.server.stream import _stream_of
+    from makker.trace import schema
+
+    host = await _general_session(monkeypatch, tmp_path, FakeJulia())
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> bool:
+        sent.append(message)
+        return True
+
+    stream = _stream_of(host)
+    stream._send = send
+    session = host.session
+    julia, trace = session.julia, session.trace
+    try:
+        await julia.eval("x = 1")
+        assert trace.events_of(schema.REPL_RESTART) == []  # its first start is none
+        # With no turn under way: the user's restart, and one that Makker makes.
+        await host.restart_repl("julia")
+        await julia.restart("a plugin was added to its environment")
+        await asyncio.sleep(0.01)
+        restarts = trace.events_of(schema.REPL_RESTART)
+        assert [event.payload for event in restarts] == [{"name": "Julia"}] * 2
+        assert sent == [{"type": "repl_start", "name": "Julia"}] * 2
+        # A page that is loaded again finds them in the record.
+        replayed = [m for m in stream._snapshot()["messages"] if m["type"] == "repl_start"]
+        assert [m["name"] for m in replayed] == ["Julia", "Julia"]
+
+        # A subagent's own Julia that starts again is its, not the agent's.
+        with monkeypatch.context() as patch:
+            patch.setattr(subagent_repls, "current_task", lambda: "t1")
+            own = session.julia
+        monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: FakeJulia())
+        await own.eval("x = 1")
+        await own.restart("the subagent asked")
+        await asyncio.sleep(0.01)
+        assert len(trace.events_of(schema.REPL_RESTART)) == 2
+        its = {"type": "repl_start", "name": "Julia"}
+        assert sent[2:] == [{"type": "subagent", "task": "t1", "message": its}]
+        (again,) = [m for m in stream._snapshot()["messages"] if m["type"] == "subagent"]
+        assert again["task"] == "t1" and again["message"]["type"] == "repl_start"
+    finally:
+        await host.aclose()
+
+
 async def test_a_julia_that_starts_again_keeps_the_sessions_virtual_display(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

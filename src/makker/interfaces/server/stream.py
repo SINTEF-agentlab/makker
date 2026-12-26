@@ -88,13 +88,14 @@ def _stream_of(host: SessionHost) -> _SessionStream:
     if host.turn_stream is None:
         host.turn_stream = _SessionStream(host)
         host.on_plugins_applied = host.turn_stream.plugins_applied
+        host.on_repl_restarted = host.turn_stream.repl_restarted
     return host.turn_stream
 
 
 # What a turn sends that the conversation shows, kept for a socket that attaches
 # before the turn ends. The rest answers the socket that asked, or ends the turn.
 _TURN_CONTENT = frozenset(
-    {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user"}
+    {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user", "repl_start"}
 )
 
 # What a command answers that a snapshot does not show anyway.
@@ -842,6 +843,14 @@ class _SessionStream:
         turn's end, or once a stopped turn has ended."""
         await self._send(protocol.plugins_changed_to_wire())
 
+    def repl_restarted(self, name: str, task: str | None) -> None:
+        """A REPL was started again, by whoever and whenever: in a turn or after it.
+        ``task`` is the call its subagent works for, if it is a subagent's."""
+        wire = protocol.repl_start_to_wire(name)
+        self._queue_task(
+            self._send(wire if task is None else protocol.subagent_to_wire(task, wire))
+        )
+
     def _snapshot(self) -> dict[str, Any]:
         """The session as a newly attached socket should show it.
 
@@ -913,11 +922,11 @@ class _SessionStream:
                     log[i] = dict(message)
                     return
         entry = dict(message)
-        if kind == "tool":
+        if kind in ("tool", "repl_start"):
             # A live step is timed by the page as it arrives; one the page reads
             # later has to say when it happened.
             entry.setdefault("at", time.time() * 1000)
-        elif kind == "subagent" and message["message"].get("type") == "tool":
+        elif kind == "subagent" and message["message"].get("type") in ("tool", "repl_start"):
             entry["message"] = {"at": time.time() * 1000, **message["message"]}
         log.append(entry)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -14,11 +15,20 @@ import pytest
 from fastapi import HTTPException
 from langchain_core.tools import ToolException
 
-from makker.agent.job_tools import make_job_tools
+from makker.agent.job_tools import make_job_tools, still_running
 from makker.agent.pictures import saved_note
 from makker.agent.tools import make_run_python_tool, session_tools
+from makker.interfaces.server.routes.jobs import _entry
 from makker.jobs import runner
-from makker.jobs.manager import Jobs, StillRunning, read_jobs, request_stop, tail
+from makker.jobs.manager import (
+    EvalJob,
+    Jobs,
+    StillRunning,
+    interrupted,
+    read_jobs,
+    request_stop,
+    tail,
+)
 from makker.lab.fakes import FakeJulia
 from makker.python.repl import PythonRepl
 from makker.session import Session
@@ -686,6 +696,7 @@ async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path
         assert reply.startswith("Still running after") and "eval-2: run_python" in reply
         assert "Output so far:\nstarted" in reply and "wait_job" in reply
         assert "eval-2  running" in await _call(tools["list_jobs"])
+        assert _entry(session, session.jobs.list()[-1])["repl"] == "Python"
         assert await _call(tools["wait_job"], job_id="eval-2", seconds=20) == "started\n10"
 
         reply = await _call(run, code="import time\ntime.sleep(60)")
@@ -696,6 +707,27 @@ async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path
     finally:
         await session.jobs.aclose()
         await session.python.aclose()
+
+
+def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
+    """Its REPL view knows a call that became a job, and how it ended, by what the
+    job tools say (`webapp/src/repl.ts`)."""
+    webapp = Path(__file__).parents[1] / "src/makker/interfaces/server/webapp"
+    source = (webapp / "src/repl.ts").read_text(encoding="utf-8")
+    pattern = dict(re.findall(r"^const ([A-Z_]+) =\s*/(.*)/g?;$", source, re.MULTILINE))
+
+    job = EvalJob("eval-3", "run_julia", task=None)
+    assert re.fullmatch(pattern["STILL_RUNNING"], still_running(job)).groups() == ("eval-3", None)
+    job.write("step 1\n\nstep 2\n")
+    found = re.fullmatch(pattern["STILL_RUNNING"], still_running(job))
+    assert found.groups() == ("eval-3", "step 1\n\nstep 2")
+
+    kept = interrupted("eval-3", "run_julia", 5, True, "step 1")
+    assert re.search(pattern["AT_STOP"], kept)[1] == "step 1"
+
+    session = SimpleNamespace(surface="web", output_dir=webapp, workspace=webapp)
+    noted = f"42\n{saved_note(session, 'a.png', 'figure')}\n\n[harness] The environment is new."
+    assert re.sub(pattern["FOR_THE_AGENT"], "", noted) == "42"
 
 
 async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
@@ -980,7 +1012,7 @@ async def test_the_jobs_routes_list_show_and_stop(jobs: Jobs) -> None:
     output, and a stop for a command that runs or waits."""
     from makker.interfaces.server.routes import jobs as routes
 
-    host = SimpleNamespace(session=SimpleNamespace(jobs=jobs))
+    host = SimpleNamespace(session=SimpleNamespace(jobs=jobs, julia=None, python=None))
     manager = SimpleNamespace(get=lambda sid: host if sid == "s1" else None)
     first = jobs.start(_py("print('first out')"), title="first")
     await _ended(jobs, first.id)

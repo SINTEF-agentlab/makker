@@ -5,6 +5,8 @@ import { useEffect, useMemo } from "react";
 
 import type { PanelProps } from "../canvas/registry";
 import { useSel } from "../context";
+import { ReplIcon } from "../icons";
+import { replsUsed } from "../repl";
 import { groupSteps, isRunning, lastDone, openGroup, taskText, type ToolStep } from "../steps";
 import type { ThreadItem } from "../store";
 import { Blocks, useFollow } from "./Thread";
@@ -28,6 +30,8 @@ export function SubagentPanel({ view, active, onLoaded }: PanelProps) {
   const items = useSel((s) => s.subagents[view.task ?? ""] ?? NOTHING);
   const state = useSubagentState(step);
   const blocks = useMemo(() => groupSteps(items), [items]);
+  const repls = useMemo(() => replsUsed(items), [items]);
+  const openRepl = useSel((s) => s.openRepl);
   const { scrolls } = useFollow([items, state, active], { follow: state !== "ended" });
   useEffect(onLoaded, []);
   if (!step) return null;
@@ -39,6 +43,20 @@ export function SubagentPanel({ view, active, onLoaded }: PanelProps) {
     <div className="canvas-file" hidden={!active} {...scrolls}>
       <div className="thread">
         <Prose className="markdown subagent-task" text={taskText(step)} />
+        {repls.length ? (
+          <div className="subagent-repls">
+            {repls.map((name) => (
+              <button
+                key={name}
+                className="btn"
+                title={`Show what ran in this subagent's ${name}`}
+                onClick={() => openRepl(name, view.task)}
+              >
+                <ReplIcon /> {name}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <Blocks blocks={blocks} open={open} />
         {report ? <Prose text={report} /> : null}
         {state === "running" ? (

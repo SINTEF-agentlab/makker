@@ -119,6 +119,26 @@ print("drawn")
 """
 
 
+async def test_the_repl_tells_each_time_its_variables_are_gone(tmp_path: Path) -> None:
+    prepare, _ = _this_python()
+    repl = PythonRepl(tmp_path, prepare=prepare)
+    told: list[str] = []
+    repl.on_fresh = lambda: told.append("fresh")
+    try:
+        await repl.eval("x = 1")
+        assert told == []  # its first start is no restart
+        await repl.reset()
+        await repl.restart()
+        assert len(told) == 2
+        await repl.use(Path(sys.executable))
+        assert len(told) == 3
+        await repl.reset()  # the process `use` started tells too
+        assert len(told) == 4
+    finally:
+        await repl.aclose()
+    assert len(told) == 4
+
+
 async def test_reset_python_starts_it_with_another_interpreter(tmp_path: Path) -> None:
     prepare, calls = _this_python()
     repl = PythonRepl(tmp_path, prepare=prepare)

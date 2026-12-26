@@ -2958,10 +2958,10 @@ def test_messages_endpoint_replays_conversation(tmp_path: Path) -> None:
     assert compaction["text"] == "Context compacted." and compaction["summarized"] == 16
 
 
-def test_messages_endpoint_finishes_resultless_tool_calls(tmp_path: Path) -> None:
-    # Some tool calls never record a result (e.g. a write_todos that ends a turn).
-    # Replay must still emit a terminal event so the card resolves instead of
-    # spinning forever on resume.
+def test_messages_endpoint_ends_resultless_tool_calls(tmp_path: Path) -> None:
+    # A call that was stopped with its turn records no result, nor did an update of the
+    # plan always. Replay must still emit a terminal event so the card resolves instead
+    # of spinning forever on resume, and says of the stopped one what the page did live.
     from makker.trace import TraceLog
 
     manager = _manager(echo_agent, tmp_path)
@@ -2970,10 +2970,11 @@ def test_messages_endpoint_finishes_resultless_tool_calls(tmp_path: Path) -> Non
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
         with TraceLog(state_dir / "trace.sqlite") as log:
             log.append("tool_call", {"id": "t1", "name": "write_todos", "args": {"todos": []}})
-            # deliberately no tool_result for t1
+            log.append("tool_call", {"id": "t2", "name": "run_julia", "args": {"code": "f()"}})
+            # deliberately no tool_result for either
         msgs = client.get(f"/sessions/{sid}/messages").json()["messages"]
-    t1 = [m for m in msgs if m["type"] == "tool" and m["tool_call_id"] == "t1"]
-    assert [m["event"] for m in t1] == ["requested", "finished"]
+    ends = {m["tool_call_id"]: m["event"] for m in msgs if m["type"] == "tool"}
+    assert ends == {"t1": "finished", "t2": "stopped"}
 
 
 def test_first_turn_generates_llm_title(tmp_path: Path, monkeypatch: Any) -> None:

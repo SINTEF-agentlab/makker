@@ -81,6 +81,8 @@ def render_markdown(events: Iterable[Event]) -> str:
             lines += ["---", f"_Session ended: `{ts}`_", ""]
         elif kind == schema.SESSION_RESUME:
             lines += ["---", f"_Session resumed: `{ts}`_", ""]
+        elif kind == schema.REPL_RESTART:
+            lines += [f"_{payload.get('name')} started again · `{ts}`_", ""]
         elif kind == schema.SESSION_TITLE:
             title = str(payload.get("title") or "").strip()
             if title:

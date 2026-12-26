@@ -420,6 +420,7 @@ _SESSION_MARKER_KINDS = frozenset(
         schema.SESSION_START,
         schema.SESSION_END,
         schema.SESSION_RESUME,
+        schema.REPL_RESTART,
         schema.SESSION_TITLE,
         schema.CONTEXT_COMPACTION,
         schema.CONTEXT_OFFLOAD,
@@ -925,6 +926,13 @@ def _render_timeline(
         if kind == schema.SESSION_RESUME:
             parts.append(
                 f'<div class="session-marker">Session resumed · '
+                f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
+            )
+            continue
+
+        if kind == schema.REPL_RESTART:
+            parts.append(
+                f'<div class="session-marker">{_esc(payload.get("name"))} started again · '
                 f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
             )
             continue

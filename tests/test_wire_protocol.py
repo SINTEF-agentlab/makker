@@ -84,6 +84,23 @@ def test_note_wire_and_replay() -> None:
     assert replay_events([make_event(1, schema.TURN_NO_REPLY, {})], "s1") == [live]
 
 
+def test_where_a_repl_began_anew_is_replayed_as_it_was_sent_live() -> None:
+    from makker.interfaces.server.replay import replay_events
+    from makker.lab.fakes import make_event
+    from makker.trace import schema
+
+    live = protocol.repl_start_to_wire("Julia")
+    assert live == {"type": "repl_start", "name": "Julia"}
+    events = [
+        make_event(1, schema.REPL_RESTART, {"name": "Julia"}),
+        # A session opened again from disk: both REPLs begin anew.
+        make_event(2, schema.SESSION_RESUME, {"session_id": "s1", "plugins": []}),
+    ]
+    one, every = replay_events(events, "s1")
+    assert one.pop("at") > 0 and every.pop("at") > 0
+    assert one == live and every == {"type": "repl_start", "name": None}
+
+
 def test_a_note_said_for_the_user_is_not_replayed_as_theirs() -> None:
     from makker.interfaces.server.replay import replay_events
     from makker.lab.fakes import make_event

@@ -46,6 +46,7 @@ __all__ = [
     "popout_ready_to_wire",
     "queue_to_wire",
     "recorded_to_wire",
+    "repl_start_to_wire",
     "replay_message",
     "replay_tool_event",
     "returned_to_wire",
@@ -463,7 +464,8 @@ _SAID = {
 
 
 def recorded_to_wire(event: Event) -> dict[str, Any] | None:
-    """Something said, a call or its result, from the trace; ``None`` for the rest."""
+    """Something said, a call or its result, or a REPL's new start, from the trace;
+    ``None`` for the rest."""
 
     payload = event.payload
     if event.kind in _SAID:
@@ -485,7 +487,16 @@ def recorded_to_wire(event: Event) -> dict[str, Any] | None:
             content=payload.get("content"),
             at=_epoch_ms(event.timestamp),
         )
+    if event.kind in (schema.REPL_RESTART, schema.SESSION_RESUME):
+        return repl_start_to_wire(payload.get("name"), _epoch_ms(event.timestamp))
     return None
+
+
+def repl_start_to_wire(name: str | None, at: float | None = None) -> dict[str, Any]:
+    """The REPL called ``name`` began anew here, live and on replay; ``None`` for every
+    one, as in a session opened again from disk. A replayed one says when."""
+
+    return {"type": "repl_start", "name": name} | ({} if at is None else {"at": at})
 
 
 def subagent_to_wire(task: str, message: dict[str, Any]) -> dict[str, Any]:

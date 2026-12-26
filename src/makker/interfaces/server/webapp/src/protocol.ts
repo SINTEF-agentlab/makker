@@ -79,7 +79,7 @@ export type ServerMessage =
       message:
         | { type: "assistant"; text: string }
         | { type: "reasoning"; text: string }
-        | Extract<ServerMessage, { type: "tool" }>;
+        | Extract<ServerMessage, { type: "tool" | "repl_start" }>;
     }
   | {
       type: "interrupt";
@@ -153,6 +153,10 @@ export type ServerMessage =
   /** A line about the turn (it ended with no reply), live and on replay. Unlike
    *  `notice` it is not a command's result. */
   | { type: "note"; text: string }
+  /** A REPL began anew here, live and on replay: the variables of the calls before it
+   *  are gone. No name: every one, in a session opened again from disk. `at` as a
+   *  tool's. */
+  | { type: "repl_start"; name: string | null; at?: number }
   /** The conversation was compacted, automatically or by `/compact`. `text` is the
    *  note to show; the rest are the trace event's fields. Unlike `notice` it can
    *  arrive mid-turn and does not end the busy state. */
@@ -247,7 +251,7 @@ export type ReplayMessage =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "reasoning"; text: string }
-  | Extract<ServerMessage, { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" }>;
+  | Extract<ServerMessage, { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" | "repl_start" }>;
 
 /** Parse a raw WebSocket text frame, or return null if it is not a typed message. */
 export function parseServerMessage(data: string): ServerMessage | null {
@@ -278,6 +282,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "user",
   "model",
   "credential_required",
+  "repl_start",
 ]);
 
 /** Whether a message answers a command the page did not wait for: it adds a line

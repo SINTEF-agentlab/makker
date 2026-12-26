@@ -50,6 +50,8 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
   what `remark-math` reads (prices and code stay text), and renders it with KaTeX.
 - `src/steps.ts` — how the thread condenses the agent's work: the steps between
   two messages as one group, its summary, and what the status line says.
+- `src/repl.ts` — what ran in a REPL, from the chat's calls, the agent's or one subagent's:
+  a long call joined to its result, and where the REPL started again.
 - `src/ansi.ts`, `src/julia.ts`, `src/toolPolicy.ts` — terminal-output rendering,
   Julia highlighting, and how one tool call reads on its line (all pure, all tested).
 - `src/screen.ts`, `src/styles/mobile.css` — phones and tablets: whether the screen

@@ -83,7 +83,7 @@ class PythonRepl(LazyKernel):
                     )
                 )
                 await kernel.__aenter__()
-                self._kernel = kernel
+                self._runs(kernel)
                 self.interpreter = Path(python)
                 self.env_note = note
             return self._kernel
