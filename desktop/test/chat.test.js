@@ -88,7 +88,7 @@ async function call(tool, args, meanwhile = async () => {}) {
   await meanwhile();
   await until(`${tool} gives no result`, () => results.length > had, 5 * MINUTE);
   await page.getByText("It is done.").nth(had).waitFor();
-  await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached" });
+  await page.locator(".send[aria-label=Stop]").waitFor({ state: "detached" });
   return results.at(-1);
 }
 
