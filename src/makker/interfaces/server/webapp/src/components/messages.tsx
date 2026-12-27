@@ -2,7 +2,7 @@
 // store's render model; the streaming ones (assistant, steps) are memoized so only
 // what changed re-renders during a turn.
 
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useState } from "react";
 
 import { terminalSegments } from "../ansi";
 import { useController, useSel } from "../context";
@@ -11,6 +11,7 @@ import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { languageOf, type Language } from "../highlight";
 import { Code, Markdown } from "../markdown";
+import { gettingReady, setupStep } from "../repl";
 import { SLASH_COMMANDS, callableSkills, skillCalls } from "../slash";
 import {
   failedCount,
@@ -29,6 +30,7 @@ import { argPreview, asObject, summarizeArgs } from "../toolPolicy";
 import { KIND_LABEL, type ViewKind } from "../store";
 import { CopyablePre } from "./CopyablePre";
 import { Thumbs } from "./Pictures";
+import { useFollow } from "./useFollow";
 
 // --- shared building blocks -------------------------------------------------
 
@@ -43,22 +45,10 @@ export function CodeBlock({ text, language }: { text: string; language?: Languag
 }
 
 export function TerminalOutput({ raw }: { raw: string }) {
-  const ref = useRef<HTMLPreElement>(null);
-  // Tail to the newest line like a terminal. `stick` stays true until the user
-  // scrolls up to read, so a chunk larger than the box still follows the bottom
-  // (inferring it from the current position alone breaks: the box opens scrolled to
-  // the top, so the first overflow already reads as "scrolled up" and never tails).
-  const stick = useRef(true);
-  const onScroll = () => {
-    const box = ref.current;
-    if (box) stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-  };
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (box && stick.current) box.scrollTop = box.scrollHeight;
-  }, [raw]);
+  // It opens at its newest line and follows it, like a terminal.
+  const { scrolls } = useFollow<HTMLPreElement>([raw], { near: 24 });
   return (
-    <pre ref={ref} className="tool-output" onScroll={onScroll}>
+    <pre className="tool-output" {...scrolls}>
       {terminalSegments(raw).map((seg, i) => (
         <span key={i} style={{ color: seg.color, fontWeight: seg.bold ? 600 : undefined }}>
           {seg.text}
@@ -222,7 +212,7 @@ export function useElapsed(since: number | null | undefined, active: boolean): n
 // --- steps: the agent's tool calls and reasoning, one line each ---------------
 
 // Under this a duration is not worth showing: a number that flashes up is noise.
-const WORTH_TIMING = 2000;
+export const WORTH_TIMING = 2000;
 
 export const STATUS_WORD: Partial<Record<ToolStep["status"], string>> = {
   error: "Failed",
@@ -230,7 +220,7 @@ export const STATUS_WORD: Partial<Record<ToolStep["status"], string>> = {
   rejected: "Declined",
 };
 
-function Line({
+export function Line({
   open,
   onToggle,
   className,
@@ -364,9 +354,17 @@ export function Clock({ ms }: { ms: number | null }) {
   return ms != null && ms >= WORTH_TIMING ? <span className="step-note elapsed">{formatElapsed(ms)}</span> : null;
 }
 
+/** What a subagent is doing now, in a line: a call that waits for its REPL to get
+ *  ready says what that is at. */
+export function useSubagentNow(task: string): { label: string; what: string } {
+  const did = useSel((s) => s.subagents[task]);
+  const setup = useSel((s) => gettingReady(s.setups, task));
+  return setup ? { label: setupStep(setup), what: "" } : subagentNow(did);
+}
+
 /** What a running subagent is doing, under its line. */
 function SubagentNow({ task }: { task: string }) {
-  const { label, what } = subagentNow(useSel((s) => s.subagents[task]));
+  const { label, what } = useSubagentNow(task);
   return (
     <div className="line subagent-now">
       <span className="step-label">{label}</span>

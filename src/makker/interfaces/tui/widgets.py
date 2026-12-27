@@ -543,7 +543,7 @@ class StatusBar(Static):
         self._approval_mode_label = "default"
         self._context_label: str | None = None
         self._context_alert = "ok"
-        self._warming = False
+        self._setup = ""
 
     def set_state(
         self,
@@ -568,20 +568,26 @@ class StatusBar(Static):
         self._context_alert = alert
         self.refresh()
 
-    def set_warming(self, warming: bool) -> None:
-        """Show or clear the Julia warm-up chip.
+    def set_setup(self, step: str) -> None:
+        """Say what a REPL is at that gets ready; "" once none does.
 
         It lives here, not in the bottom activity line, so running a turn or
-        a pending approval never replaces it while the kernel still compiles.
+        a pending approval never replaces it while packages still compile.
         """
-        self._warming = warming
-        self.refresh()
+        if step != self._setup:
+            self._setup = step
+            self.refresh()
 
     def render(self) -> Text:
         text = Text()
         text.append("Makker", style="bold")
         text.append(" · ", style="dim")
         text.append(self._label, style="bold cyan")
+
+        # Early in the line, or a narrow terminal cuts off its count.
+        if self._setup:
+            text.append(" · ", style="dim")
+            text.append(self._setup, style="yellow")
 
         if self._model_label:
             text.append(" · ", style="dim")
@@ -599,16 +605,12 @@ class StatusBar(Static):
             text.append(" · ", style="dim")
             text.append(self._context_label, style=style)
 
-        if self._warming:
-            text.append(" · ", style="dim")
-            text.append("warming Julia", style="yellow")
-
         if self._pending_count:
             label = "approval" if self._pending_count == 1 else "approvals"
             text.append(" · ", style="dim")
             text.append(f"{self._pending_count} {label}", style="yellow")
 
-        # Live state (turn status, warm-up, Ctrl+G cancel) lives in the bottom
+        # Live state (turn status, Ctrl+G cancel) lives in the bottom
         # bar next to the input; see ``_activity_label`` / the prompt guide.
         if self._tools_expanded:
             text.append(" · ", style="dim")
@@ -827,12 +829,7 @@ def _status_style(message: str) -> str:
     lowered = message.lower()
     if "approval" in lowered:
         return "bold yellow"
-    if (
-        "thinking" in lowered
-        or "running" in lowered
-        or "resuming" in lowered
-        or "warming" in lowered
-    ):
+    if "thinking" in lowered or "running" in lowered or "resuming" in lowered:
         return "yellow"
     if "error" in lowered or "failed" in lowered:
         return "red"

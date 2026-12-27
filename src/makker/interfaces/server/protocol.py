@@ -28,6 +28,7 @@ from typing import Any
 
 from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
 from makker.message_queue import Queued
+from makker.progress import Setup
 from makker.tool_labels import tool_label
 from makker.trace import Event, schema
 
@@ -46,6 +47,7 @@ __all__ = [
     "popout_ready_to_wire",
     "queue_to_wire",
     "recorded_to_wire",
+    "repl_setup_to_wire",
     "repl_start_to_wire",
     "replay_message",
     "replay_tool_event",
@@ -58,7 +60,6 @@ __all__ = [
     "turn_start_to_wire",
     "ui_command",
     "viz_to_wire",
-    "warm_to_wire",
     "wire_json",
 ]
 
@@ -66,7 +67,8 @@ __all__ = [
 # read it from ``GET /models`` and can refuse or adapt instead of mis-parsing.
 # 2: every connection opens with a ``snapshot``; a model switch is confirmed (``model``).
 # 3: ``context`` (the context meter, also in the snapshot) replaces ``usage``.
-PROTOCOL_VERSION = 3
+# 4: ``repl_setup`` (in the snapshot as ``setups``) replaces ``warm``.
+PROTOCOL_VERSION = 4
 
 
 def wire_json(message: Any) -> str:
@@ -517,8 +519,7 @@ def snapshot_to_wire(
     approval_mode: str | None = None,
     context: dict[str, Any] | None = None,
     started_at: float | None = None,
-    warming: bool = False,
-    building: bool = False,
+    setups: Sequence[dict[str, Any]] = (),
     queue: Sequence[Queued] = (),
     missed: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
@@ -533,11 +534,10 @@ def snapshot_to_wire(
     ``context`` its context meter (see ``context_to_wire``). ``started_at`` is
     when the running turn began and ``now`` when this was sent (epoch ms, the
     server's clock, as is a turn message's ``at``), so the front end can time
-    the turn from its own clock. ``warming`` says Julia is still warming up; a
-    ``warm`` message follows once it is done. ``building`` says the warm-up
-    starts with Julia's packages being compiled, which takes minutes. ``queue`` is
-    what waits for the agent (see ``queue_to_wire``). ``missed`` holds the messages
-    that said how a command from the queue went while no front end was connected.
+    the turn from its own clock. ``setups`` holds each time a REPL got
+    ready, and those that do now (see ``repl_setup_to_wire``). ``queue`` is what waits
+    for the agent (see ``queue_to_wire``). ``missed`` holds the messages that said how
+    a command from the queue went while no front end was connected.
     """
 
     wire: dict[str, Any] = {
@@ -548,11 +548,9 @@ def snapshot_to_wire(
         "model": model,
         "approval_mode": approval_mode,
         "context": context,
-        "warming": warming,
+        "setups": list(setups),
         "queue": queue_to_wire(queue)["items"],
     }
-    if building:
-        wire["building"] = True
     if missed:
         wire["missed"] = list(missed)
     if busy and started_at is not None:
@@ -561,10 +559,30 @@ def snapshot_to_wire(
     return wire
 
 
-def warm_to_wire() -> dict[str, Any]:
-    """The Julia warm-up a snapshot reported has finished."""
+def repl_setup_to_wire(
+    name: str, task: str | None, setup: Setup, log: Sequence[str]
+) -> dict[str, Any]:
+    """How far the REPL called ``name`` has come in getting ready, or how that went.
 
-    return {"type": "warm"}
+    ``task`` is the call its subagent works for, if it is a subagent's. ``at`` is when
+    it began (epoch ms) and tells it from the REPL's other times, and ``ran`` how long
+    it has taken (ms). ``status`` is ``running``, then as a call's. ``done`` of
+    ``total`` is what the step has come through, 0 of 0 where nothing is counted, and
+    ``log`` the lines since the last message of it."""
+
+    ran = time.time() - setup.began if setup.took is None else setup.took
+    return {
+        "type": "repl_setup",
+        "name": name,
+        "task": task,
+        "at": round(setup.began * 1000),
+        "ran": max(0, round(ran * 1000)),
+        "status": setup.status,
+        "step": setup.step,
+        "done": setup.done,
+        "total": setup.total,
+        "log": "".join(f"{line}\n" for line in log),
+    }
 
 
 def plugins_changed_to_wire() -> dict[str, Any]:

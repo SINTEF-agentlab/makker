@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 
 import type { PluginInfo } from "../api";
 import { useController, useSel } from "../context";
+import { counted, gettingReady } from "../repl";
 import type { Refusal } from "../setup";
 import { Empty, Group, ListDialog, ListHead, Row } from "./Listing";
 import { AskAgent } from "./messages";
@@ -162,10 +163,12 @@ function PluginRow({
   };
   const slow = useSel((s) => s.pluginChangeSlow);
   const was = !useSel((s) => s.pluginChangeOn);
+  // How many of its packages are compiled.
+  const count = useSel((s) => counted(gettingReady(s.setups, undefined, "Julia")));
   const missing = lacks(plugin).length > 0;
   const note =
     changing === plugin.name
-      ? { text: changeNote(was, slow), title: changeTip(was, slow) }
+      ? { text: [changeNote(was, slow), count].filter(Boolean).join(" "), title: changeTip(was, slow) }
       : plugin.note
         ? { text: plugin.note }
         : missing

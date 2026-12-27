@@ -9,8 +9,9 @@ import { ReplIcon } from "../icons";
 import { replsUsed } from "../repl";
 import { groupSteps, isRunning, lastDone, openGroup, taskText, type ToolStep } from "../steps";
 import type { ThreadItem } from "../store";
-import { Blocks, useFollow } from "./Thread";
+import { Blocks } from "./Thread";
 import { Prose, Status } from "./messages";
+import { useFollow } from "./useFollow";
 
 const NOTHING: ThreadItem[] = [];
 

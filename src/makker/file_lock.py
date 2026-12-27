@@ -9,8 +9,13 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from makker import progress
+
 # The locks each thread holds, so that taking one again goes on at once.
 _held = threading.local()
+
+# What a REPL that gets ready is at while it waits for one.
+_WAITING = "Waiting for another session"
 
 
 @contextmanager
@@ -33,11 +38,16 @@ def file_lock(path: Path):
                 except OSError as exc:
                     if exc.errno != errno.EACCES:
                         raise
+                    progress.step(_WAITING)
                     time.sleep(0.2)
         else:
             import fcntl
 
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                progress.step(_WAITING)
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         held.add(path.resolve())
         try:
             yield

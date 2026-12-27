@@ -126,8 +126,8 @@ def render_markdown(events: Iterable[Event]) -> str:
             if did:
                 lines += [f"> {line}".rstrip() for line in render_markdown(did).splitlines()]
                 lines.append("")
-        elif kind == schema.SUBAGENT:
-            continue  # under its `task` call
+        elif kind in (schema.SUBAGENT, schema.REPL_SETUP):
+            continue  # the one is under its `task` call, the other not of the conversation
         elif kind == schema.TOOL_RESULT:
             name = payload.get("name", "?")
             content = str(payload.get("content", ""))

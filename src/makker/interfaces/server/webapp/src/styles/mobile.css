@@ -269,25 +269,8 @@
   .brand {
     margin-right: 0;
   }
-  /* What Julia is doing takes the place of the plugins' names, on one line. */
-  .topbar:has(.warming) :is(.brand-rule, .works-with) {
-    display: none;
-  }
-  .topbar .actions {
-    min-width: 0;
-  }
   .views-btn {
     flex: none;
-  }
-  .warming {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .warming::before {
-    display: inline-block;
-    margin-right: 0.35rem;
   }
   .thread {
     padding-inline: 0.9rem;

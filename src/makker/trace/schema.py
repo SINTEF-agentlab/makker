@@ -19,6 +19,8 @@ SESSION_END = "session_end"
 # A REPL was started again while the session went on, whoever or whatever did it:
 # the variables of the calls before it are gone, as they are after a resume.
 REPL_RESTART = "repl_restart"
+# A REPL got ready, or failed to: how long it took, its steps and what they printed.
+REPL_SETUP = "repl_setup"
 
 MESSAGE_USER = "message_user"
 MESSAGE_ASSISTANT = "message_assistant"
@@ -79,6 +81,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         SESSION_TITLE,
         SESSION_END,
         REPL_RESTART,
+        REPL_SETUP,
         MESSAGE_USER,
         MESSAGE_ASSISTANT,
         MESSAGE_REASONING,

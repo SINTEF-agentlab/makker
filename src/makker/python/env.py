@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from makker import progress
 from makker.workspace import WORKSPACE_DIRNAME, ensure_workspace_dir
 
 PYTHON_ENV_DIRNAME = "python-env"
@@ -55,14 +56,21 @@ def find_uv() -> str | None:
 
 
 def _uv(uv: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run uv, each line it prints told to the REPL this is for."""
+    session, said = progress.current(), []
+    with subprocess.Popen(
         [uv, *args],
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         encoding="utf-8",
         errors="replace",
         stdin=subprocess.DEVNULL,
-    )
+    ) as proc:
+        for line in proc.stdout:
+            said.append(line)
+            if session is not None:
+                session.say(line)
+    return subprocess.CompletedProcess(args, proc.returncode, "".join(said), "")
 
 
 def ensure_python_env(
@@ -100,6 +108,7 @@ def _make(uv: str, env_dir: Path, packages: tuple[str, ...]) -> str:
     # A folder without its interpreter (copied from another machine, its Python
     # removed since) is no environment, and uv makes none over it.
     shutil.rmtree(env_dir, ignore_errors=True)
+    progress.step("Making the Python environment")
     done = _uv(uv, "venv", "--seed", "--python", DEFAULT_PYTHON_VERSION, str(env_dir))
     if done.returncode != 0 or not python.exists():
         # uv may have left an interpreter without pip (its seed failed offline):
@@ -113,6 +122,7 @@ def _make(uv: str, env_dir: Path, packages: tuple[str, ...]) -> str:
     if not packages:
         return note + "."
     names = ", ".join(packages)
+    progress.step("Installing Python packages")
     done = _uv(uv, "pip", "install", "--python", str(python), *packages)
     if done.returncode == 0:
         return f"{note}, with {names}."

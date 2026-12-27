@@ -2427,7 +2427,7 @@ def test_every_connection_opens_with_the_session_as_it_stands(tmp_path: Path) ->
         "model": None,
         "approval_mode": "ask",
         "context": None,
-        "warming": False,
+        "setups": [],
         "queue": [],
     }
     assert again["type"] == "snapshot" and again["busy"] is False
@@ -3696,31 +3696,48 @@ async def test_a_stop_while_the_approval_is_sent_ends_the_turn(tmp_path: Path) -
     await asyncio.wait({st._turn}, timeout=5)
 
 
-async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -> None:
-    # The page shows "warming up Julia" from the snapshot. An idle session sends
-    # nothing else, so without `warm` the hint stayed until the next turn.
-    st, _ws, _session = _plot_state(tmp_path)
-    loop = asyncio.get_running_loop()
-    first = loop.create_future()
-    st._host.warmup_task = first
+async def test_a_page_follows_a_repl_getting_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.interfaces.server import stream as stream_module
+    from makker.interfaces.server.stream import _stream_of
+    from makker.kernel.lazy import LazyKernel
+
+    monkeypatch.setattr(stream_module, "SETUP_INTERVAL_S", 0.01)
+    st, _ws, session = _plot_state(tmp_path)
+    host, repl = st._host, LazyKernel(tmp_path)
+    host._follow("Python", repl)
+    stream = _stream_of(host)  # the stream the session's first connection makes
     ws = _FakeWS()
-    await st.attach(ws)
-    assert ws.sent[0]["type"] == "snapshot" and ws.sent[0]["warming"] is True
 
-    # A Julia restart cancels the warm-up and starts another: wait for that one.
-    second = loop.create_future()
-    st._host.warmup_task = second
-    first.cancel()
-    for _ in range(3):
+    def told() -> list[dict[str, Any]]:
+        return [message for message in ws.sent if message["type"] == "repl_setup"]
+
+    with repl.progress.follow():
+        repl.progress.step("Installing", total=2)
         await asyncio.sleep(0)
-    assert [m["type"] for m in ws.sent] == ["snapshot"]
-    second.set_result(None)
-    await st._warm_watch
-    assert ws.sent[-1] == {"type": "warm"}
+        # A page that comes in the middle of it gets all of it, then what is new.
+        await stream.attach(ws)
+        (first,) = ws.sent[0]["setups"]
+        assert (first["name"], first["task"], first["status"]) == ("Python", None, "running")
+        assert (first["done"], first["total"], first["log"]) == (0, 2, "Installing\n")
+        repl.progress.say("one", through=True)
+        repl.progress.say("two")
+        await _soon(told)
+        (more,) = told()
+        assert (more["done"], more["log"], more["at"]) == (1, "one\ntwo\n", first["at"])
+        repl.progress.say("three")
+    await _soon(lambda: told()[-1]["status"] == "done")
+    assert "".join(message["log"] for message in told()) == "one\ntwo\nthree\n"
+    assert host.setups == {} and stream._setup_said == {}
 
+    # It is in the record: one entry, for a page that is loaded again.
     later = _FakeWS()
-    await st.attach(later)
-    assert later.sent[0]["warming"] is False
+    await stream.attach(later)
+    (again,) = later.sent[0]["setups"]
+    assert (again["at"], again["status"]) == (first["at"], "done")
+    assert again["log"] == "Installing\none\ntwo\nthree\n"
+    assert session.trace.events_of("repl_setup")[0].payload["name"] == "Python"
 
 
 async def test_a_page_hears_when_a_plugin_change_that_waited_is_applied(tmp_path: Path) -> None:

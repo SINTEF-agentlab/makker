@@ -16,6 +16,7 @@ from typing import Any
 
 from makker.interfaces.server import protocol
 from makker.interfaces.server.urls import public_url
+from makker.progress import Setup
 from makker.session import last_write
 from makker.trace import schema
 from makker.trace.subagents import task_of, unwrapped
@@ -177,6 +178,18 @@ def replay_events(
                 )
             )
     return items
+
+
+def recorded_setups(events: list[Any]) -> list[dict[str, Any]]:
+    """Each time a REPL of the session got ready, as the live messages say it."""
+    wires = []
+    for ev in events:
+        did = unwrapped(ev)
+        if did.kind == schema.REPL_SETUP:
+            setup = Setup.recorded(did.payload)
+            name = str(did.payload.get("name"))
+            wires.append(protocol.repl_setup_to_wire(name, task_of(ev), setup, setup.log))
+    return wires
 
 
 def _waiting_since(events: list[Any]) -> int | None:

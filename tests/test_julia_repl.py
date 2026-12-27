@@ -1433,9 +1433,10 @@ async def test_a_session_records_where_its_julia_started_again_and_tells_the_pag
 
     host = await _general_session(monkeypatch, tmp_path, FakeJulia())
     sent: list[dict[str, Any]] = []
+    setups: list[dict[str, Any]] = []
 
     async def send(message: dict[str, Any]) -> bool:
-        sent.append(message)
+        (setups if message["type"] == "repl_setup" else sent).append(message)
         return True
 
     stream = _stream_of(host)
@@ -1469,6 +1470,14 @@ async def test_a_session_records_where_its_julia_started_again_and_tells_the_pag
         assert sent[2:] == [{"type": "subagent", "task": "t1", "message": its}]
         (again,) = [m for m in stream._snapshot()["messages"] if m["type"] == "subagent"]
         assert again["task"] == "t1" and again["message"]["type"] == "repl_start"
+
+        # How each got ready is told and recorded too, with whose it is.
+        ended = [setup for setup in setups if setup["status"] == "done"]
+        assert {setup["task"] for setup in ended} == {None, "t1"}
+        recorded = stream._snapshot()["setups"]
+        assert recorded[0]["name"] == "Julia"
+        assert recorded[0]["log"].startswith("Starting Julia\nLoading Julia packages\n")
+        assert [(s["at"], s["task"]) for s in recorded] == [(s["at"], s["task"]) for s in ended]
     finally:
         await host.aclose()
 
@@ -1776,6 +1785,44 @@ async def test_a_simulator_joins_a_running_julia_that_has_nothing_of_it_loaded(
         await host.aclose()
 
 
+async def test_julia_starts_apart_from_a_plugin_that_is_being_prepared(
+    pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import threading
+
+    from makker import progress
+    from makker.julia.progress import LOADING
+
+    begun, proceed = threading.Event(), threading.Event()
+    stage = prepared.stage
+
+    def slow(*args: Any) -> Any:
+        progress.step("Compiling")
+        begun.set()
+        assert proceed.wait(10)
+        return stage(*args)
+
+    monkeypatch.setattr(prepared, "stage", slow)
+    host = await _general_session(monkeypatch, tmp_path, FakeJulia())
+    ended = []
+    host.on_repl_setup = lambda _name, _task, setup, over: ended.append(setup) if over else None
+    try:
+        adding = asyncio.ensure_future(host.change_plugins(add="jutuldarcy"))
+        assert await asyncio.to_thread(begun.wait, 10)
+        await host.session.julia.eval("1 + 1")
+        await asyncio.sleep(0.01)
+        # Each is one of its own: the plugin's is still at what it was.
+        assert [setup.at() for setup in host.setups] == ["Compiling"]
+        assert [setup.log[0] for setup in ended] == ["Starting Julia"]
+        proceed.set()
+        await asyncio.wait_for(adding, 10)
+        await asyncio.sleep(0.01)
+        assert host.setups == {} and ended[-1].log == ["Compiling", LOADING]
+    finally:
+        proceed.set()
+        await host.aclose()
+
+
 async def test_a_simulator_is_not_added_over_what_another_session_added_meanwhile(
     pkg: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1866,11 +1913,14 @@ async def test_a_simulator_whose_adding_is_stopped_leaves_no_folder_beside_the_e
 ) -> None:
     import threading
 
+    from makker import progress
+
     host = await _general_session(monkeypatch, tmp_path, FakeJulia())
     begun, proceed = threading.Event(), threading.Event()
     stage, made = prepared.stage, []
 
     def slow(workspace: Path, plugin: Any) -> Path | None:
+        progress.step("Compiling")
         begun.set()
         assert proceed.wait(10)
         made.append(stage(workspace, plugin))
@@ -1883,7 +1933,9 @@ async def test_a_simulator_whose_adding_is_stopped_leaves_no_folder_beside_the_e
         adding.cancel()  # the user stops the turn while the packages are compiled
         with pytest.raises(asyncio.CancelledError):
             await adding
-        # The build is on a thread, which goes on to its end with nobody waiting.
+        # The build is on a thread, which goes on to its end with nobody waiting, and
+        # is shown until then.
+        assert [setup.at() for setup in host.setups] == ["Compiling"]
         proceed.set()
         for _ in range(250):
             if made and not made[0].exists():
@@ -1892,6 +1944,7 @@ async def test_a_simulator_whose_adding_is_stopped_leaves_no_folder_beside_the_e
         env = workspace_julia_env(tmp_path / "ws")
         assert made and made[0] is not None and not made[0].exists()
         assert [p.name for p in env.parent.iterdir() if p.is_dir()] == [env.name]
+        assert host.setups == {}
         assert host.plugin_entries == () and "JutulDarcy" not in _deps(env)
     finally:
         proceed.set()

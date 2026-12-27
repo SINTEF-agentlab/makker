@@ -1,25 +1,27 @@
-// A REPL in the side panel, the agent's or a subagent's own: the code that ran there and
-// what it printed, in order, as it runs. To read, not to type in.
+// A REPL in the side panel, the agent's or a subagent's own: how it got ready, then the
+// code that ran there and what it printed, in order, as it runs. To read, not to type in.
 
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import type { PanelProps } from "../canvas/registry";
 import { useSel } from "../context";
-import { doneBy, replHistory, type ReplCall } from "../repl";
+import { doneBy, replHistory, setupStep, setupsOf, type ReplCall } from "../repl";
+import type { ReplSetup } from "../store";
 import { Thumbs } from "./Pictures";
-import { useFollow } from "./Thread";
-import { Clock, CodeBlock, STATUS_WORD, TerminalOutput, useElapsed } from "./messages";
+import { Clock, CodeBlock, Line, STATUS_WORD, TerminalOutput, WORTH_TIMING, useElapsed } from "./messages";
+import { useFollow } from "./useFollow";
 import { useJobOutput } from "./useJobOutput";
 
 export function ReplPanel({ view, active, onLoaded }: PanelProps) {
   const { repl: name = "", task } = view;
   const items = useSel((s) => s.items);
   const subagents = useSel((s) => s.subagents);
+  const setups = useSel((s) => s.setups);
   const jobs = useSel((s) => s.jobs?.jobs);
   const busy = useSel((s) => s.busy);
   const history = useMemo(
-    () => replHistory(doneBy({ items, subagents }, task), name),
-    [items, subagents, task, name],
+    () => replHistory(doneBy({ items, subagents }, task), name, setupsOf(setups, name, task)),
+    [items, subagents, setups, task, name],
   );
   // A REPL runs one call at a time: of those that became jobs, the one whose output
   // still grows, else one that ended and was not collected yet.
@@ -41,12 +43,13 @@ export function ReplPanel({ view, active, onLoaded }: PanelProps) {
   return (
     <div className="canvas-file" hidden={!active} {...scrolls}>
       <div className="thread repl">
-        {history.length ? null : <p className="panel-note">Nothing has run in {name} yet.</p>}
         {history.map((entry) =>
           entry.kind === "repl-start" ? (
             <p className="repl-start" key={entry.id}>
               New {name} session: the variables above are gone
             </p>
+          ) : entry.kind === "setup" ? (
+            <Setup key={entry.setup.at} setup={entry.setup} />
           ) : (
             <Call
               key={entry.step.id}
@@ -58,10 +61,39 @@ export function ReplPanel({ view, active, onLoaded }: PanelProps) {
             />
           ),
         )}
+        {history.some((entry) => entry.kind === "call") ? null : (
+          <p className="panel-note">Nothing has run in {name} yet.</p>
+        )}
       </div>
     </div>
   );
 }
+
+/** One time it got ready: open while it does, then a line that opens. One too short to
+ *  notice is left out, unless it failed. */
+const Setup = memo(function Setup({ setup }: { setup: ReplSetup }) {
+  const { status, startedAt, endedAt, log } = setup;
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const running = status === "running";
+  const going = useElapsed(startedAt, running);
+  const ms = endedAt != null ? endedAt - startedAt : going;
+  const word = status === "running" ? undefined : STATUS_WORD[status];
+  if (!word && (ms ?? 0) < WORTH_TIMING) return null;
+  const open = toggled ?? status !== "done";
+  return (
+    <section className="repl-call">
+      <Line className="step-line" open={open} onToggle={() => setToggled(!open)}>
+        {running ? <span className="spinner" /> : null}
+        <span className="step-label">
+          {running ? setupStep(setup) : word ? "Getting ready" : "Got ready"}
+        </span>
+        {word ? <span className={`step-status ${status}`}>{word}</span> : null}
+        <Clock ms={ms} />
+      </Line>
+      {open && log ? <TerminalOutput raw={log} /> : null}
+    </section>
+  );
+});
 
 type CallProps = Omit<ReplCall, "kind" | "job"> & { python: boolean };
 

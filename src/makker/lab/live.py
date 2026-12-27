@@ -104,7 +104,6 @@ async def _live_render(
             backend=host.backend,
             model_label=model,
             approval_mode="auto",
-            warmup_task=host.warmup_task,
             host=host,
         )
         async with app.run_test(size=size) as pilot:

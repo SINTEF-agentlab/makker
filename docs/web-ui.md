@@ -143,14 +143,16 @@ there, it lies over the chat, and makes way for what you open from it. The
 panel shows:
 
 - **Environment**: the project (a click opens its folder's tree), the plugins
-  that are on, Julia and Python with whether each runs (as it starts, during a
-  turn), and the MCP servers. A plugin that still needs something names it (a
+  that are on, Julia and Python with whether each runs, and the MCP servers.
+  While Julia or Python gets ready, its row says what it is at and for how long, or
+  how many packages are compiled; the top bar says it too. A plugin that still needs something names it (a
   program by name, packages counted), and a server that did not connect says
   so; a click opens the plugins or MCP servers dialog, the plugins dialog with
   that plugin open at what it needs and how to get it. What the agent installs
   counts as soon as its call ends. A click on Julia or Python opens in the canvas
   what ran there, in order: the code of each call and what it printed, as it
-  runs, with a line where the REPL was started again. A subagent's own REPLs
+  runs, with a line where the REPL was started again, and how it got ready, with
+  what was printed meanwhile. A subagent's own REPLs
   open the same way, from the subagent's view. The restart button beside a running REPL
   starts it afresh between turns (the agent is told at its next turn that its
   variables are gone), and is refused while the REPL runs a call that went on

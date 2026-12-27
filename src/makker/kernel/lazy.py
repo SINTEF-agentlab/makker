@@ -7,6 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from makker.progress import Progress
+
 from .result import EvalResult, OnChunk
 
 
@@ -30,6 +32,7 @@ class LazyKernel:
         # Told each time what the REPL held is gone while the session goes on,
         # whoever or whatever started it again. Set before the first call.
         self.on_fresh: Callable[[], None] | None = None
+        self.progress = Progress()  # what the making and the start are at
 
     @property
     def kernel(self) -> Any:

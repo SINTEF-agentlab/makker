@@ -2,7 +2,7 @@
 // which has its own. Read from the chat's own calls. Pure functions, unit-tested.
 
 import type { ToolStep } from "./steps";
-import type { SessionState, ThreadItem } from "./store";
+import type { ReplSetup, SessionState, ThreadItem } from "./store";
 
 /** The REPL each call that runs in one runs in, by tool. */
 export const REPL_OF = new Map([
@@ -23,8 +23,31 @@ export interface ReplCall {
   job?: string;
 }
 
-/** What ran, and where the REPL began anew: the variables before that are gone. */
-export type ReplEntry = ReplCall | Extract<ThreadItem, { kind: "repl-start" }>;
+type ReplStart = Extract<ThreadItem, { kind: "repl-start" }>;
+
+/** What ran, where the REPL began anew (the variables before that are gone), and each
+ *  time it got ready. */
+export type ReplEntry = ReplCall | ReplStart | { kind: "setup"; setup: ReplSetup };
+
+/** The times the agent's REPL called `name` got ready, or that of the subagent that
+ *  works for the call `task`. */
+export const setupsOf = (setups: ReplSetup[], name: string, task?: string): ReplSetup[] =>
+  setups.filter((setup) => setup.name === name && setup.task === (task ?? null));
+
+/** What gets ready now of the agent's REPLs, or of the subagent's that works for the call
+ *  `task`: the newest for the one called `name`, or for any. */
+export const gettingReady = (setups: ReplSetup[], task?: string, name?: string): ReplSetup | undefined =>
+  setups
+    .filter((s) => s.status === "running" && s.task === (task ?? null) && (!name || s.name === name))
+    .at(-1);
+
+/** How far a step has come: "132 of 341", or nothing where nothing is counted. */
+export const counted = (setup?: ReplSetup): string =>
+  setup?.total ? `${setup.done} of ${setup.total}` : "";
+
+/** What a REPL is at that gets ready: "Compiling Julia packages, 132 of 341". */
+export const setupStep = (setup: ReplSetup): string =>
+  [setup.step, counted(setup)].filter(Boolean).join(", ");
 
 // What `agent/job_tools.py` says of a call that became a job, and of one it stopped.
 const STILL_RUNNING =
@@ -64,10 +87,11 @@ export const replsUsed = (items: ThreadItem[]): string[] => [
   ...new Set(items.flatMap((item) => (item.kind === "tool" && REPL_OF.get(item.name ?? "")) || [])),
 ];
 
-/** What ran in the REPL called `name`, oldest first, with where it began anew. A
- *  long call that became a job is one entry, with the result a later call collected. */
-export function replHistory(items: ThreadItem[], name: string): ReplEntry[] {
-  const history: ReplEntry[] = [];
+/** What ran in the REPL called `name`, oldest first, with where it began anew and the
+ *  times it got ready. A long call that became a job is one entry, with the result a
+ *  later call collected. */
+export function replHistory(items: ThreadItem[], name: string, setups: ReplSetup[] = []): ReplEntry[] {
+  const history: (ReplCall | ReplStart)[] = [];
   const waiting = new Map<string, ReplCall>(); // the calls that became jobs, by job
 
   const end = (job: string, how: Partial<ReplCall>) => {
@@ -114,5 +138,31 @@ export function replHistory(items: ThreadItem[], name: string): ReplEntry[] {
     if (!job) continue;
     waiting.set(job[0], Object.assign(call, { job: job[0], output: job[1], status: "running", endedAt: undefined }));
   }
-  return history;
+  return setups.reduce<ReplEntry[]>(withSetup, history).filter(worthShowing);
+}
+
+// A start with nothing to compile takes less.
+const ROUTINE_MS = 60_000;
+
+/** Not a start that went as they do when nothing ran before the next one: a chat that is
+ *  opened again and again has many. */
+function worthShowing(entry: ReplEntry, i: number, history: ReplEntry[]): boolean {
+  if (entry.kind !== "setup" || history[i + 1]?.kind !== "setup") return true;
+  const { status, startedAt, endedAt = Infinity } = entry.setup;
+  return status !== "done" || endedAt - startedAt > ROUTINE_MS;
+}
+
+/** `history` with a time the REPL got ready after all that was over by then: before the
+ *  call that waited for it, which had begun already. */
+function withSetup(history: ReplEntry[], setup: ReplSetup): ReplEntry[] {
+  let after = history.length;
+  while (after && overAt(history[after - 1]) > setup.startedAt) after--;
+  return [...history.slice(0, after), { kind: "setup", setup }, ...history.slice(after)];
+}
+
+function overAt(entry: ReplEntry): number {
+  if (entry.kind === "setup") return entry.setup.startedAt;
+  // It got ready right after this, which the page can have heard of a moment late.
+  if (entry.kind === "repl-start") return entry.at - 1000;
+  return entry.endedAt ?? (entry.status === "running" ? Infinity : (entry.step.startedAt ?? 0));
 }

@@ -16,6 +16,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from makker import progress
+from makker.julia.progress import LOADING, WARMING
+from makker.progress import Progress
+
 
 class YieldsToWork:
     """A Julia session that drops the background warm-up as soon as real work arrives.
@@ -143,6 +147,7 @@ class WarmPackage:
         """Load the session's Julia world, without the warm package if it will not load."""
 
         async with self._loading:
+            progress.step(LOADING)
             result = await julia.eval(self.load_statement(plugin_packages))
             if result.error and self.name and self.available:
                 self.available = False
@@ -186,6 +191,7 @@ def start_warmup(
     abandonable: asyncio.Event | None = None,
     *,
     native_plotting: bool = True,
+    reports: Progress | None = None,
 ) -> asyncio.Task[Any] | None:
     """Background warm-up shared by every front end: load the session's Julia world
     (the plugins' packages), pin HYPRE's threads, then prepare its plot backend.
@@ -211,16 +217,19 @@ def start_warmup(
     abandonable.
 
     ``warm_package`` is the session's :class:`WarmPackage`, or just its name.
+    ``reports`` is the REPL's progress, which is told of the loading.
     """
     warm = warm_package if isinstance(warm_package, WarmPackage) else WarmPackage(warm_package)
 
     async def _run() -> None:
-        # Shielded: cancelling here is what kills the kernel, so a cancel that lands
-        # mid-load has to leave the eval running and take effect at the next step.
-        await _shielded(warm.load(julia, plugin_packages))
-        backend_setup = GL_CONTEXT_WARMUP if native_plotting else WEB_BACKEND_SETUP
-        for essential in (HYPRE_THREADS_SETUP, backend_setup):
-            await _shielded(julia.eval(essential))
+        with (reports or Progress()).follow():
+            # Shielded: cancelling here is what kills the kernel, so a cancel that lands
+            # mid-load has to leave the eval running and take effect at the next step.
+            await _shielded(warm.load(julia, plugin_packages))
+            progress.step(WARMING)
+            backend_setup = GL_CONTEXT_WARMUP if native_plotting else WEB_BACKEND_SETUP
+            for essential in (HYPRE_THREADS_SETUP, backend_setup):
+                await _shielded(julia.eval(essential))
         if abandonable is not None:
             abandonable.set()
         # Run plugin snippets after loading and selecting the session's backend.

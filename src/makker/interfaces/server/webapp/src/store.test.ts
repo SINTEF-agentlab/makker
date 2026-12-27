@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { framePool } from "./canvas/framePool";
 import { createSessionStore } from "./store";
@@ -528,23 +528,39 @@ describe("snapshot", () => {
     expect(state().busy).toBe(false);
   });
 
-  it("shows the warm-up hint only while the server says Julia is warming", () => {
-    const snapshot = { type: "snapshot" as const, messages: [], turn: [], model: null };
-    state().handle({ ...snapshot, busy: false });
-    expect(state().warming).toBe(false); // a reconnect to a warm session
-
-    state().handle({ ...snapshot, busy: true, warming: true });
+  it("keeps each time a REPL got ready, with what is said of it as it comes", () => {
+    const setup = {
+      type: "repl_setup" as const, name: "Julia", task: null, at: 1000, ran: 4000, status: "running" as const,
+      step: "Compiling", done: 0, total: 3, log: "Compiling\n",
+    };
+    const ended = { ...setup, at: 500, ran: 9000, status: "done" as const, log: "Starting\n" };
+    const its = { ...setup, task: "t1", log: "Starting\n" };
+    vi.spyOn(Date, "now").mockReturnValue(50_000);
+    state().handle({
+      type: "snapshot", messages: [], turn: [], model: null, busy: true, setups: [ended, setup, its],
+    });
+    // One of the record is timed as its calls are, and one under way by this page's clock.
+    expect(state().setups.map((s) => [s.startedAt, s.endedAt])).toEqual([
+      [500, 9500],
+      [46_000, undefined],
+      [46_000, undefined],
+    ]);
+    const repls = [{ name: "Julia", environment: null, running: false }];
+    state().setConfig({ plugins: { plugins: [], problems: [], repls } });
     state().handle({ type: "text", text: "Reading the examples" });
-    expect(state().warming).toBe(true); // a turn's output is not the warm-up ending
-    state().handle({ type: "warm" });
-    expect(state().warming).toBe(false);
+    state().handle({ ...setup, ran: 5000, done: 2, log: "a\nb\n" });
+    expect(state().setups[1]).toMatchObject({ done: 2, log: "Compiling\na\nb\n", startedAt: 46_000 });
+    expect(state().plugins?.repls).toEqual(repls);
+    state().handle({ ...setup, ran: 6000, status: "done", log: "c\n" });
+    expect(state().setups[1]).toMatchObject({ status: "done", log: "Compiling\na\nb\nc\n", endedAt: 52_000 });
+    expect(state().setups[2]).toMatchObject({ status: "running", log: "Starting\n" });
+    // Its packages were prepared, which starts nothing.
+    expect(state().plugins?.repls).toEqual(repls);
+    // Once started it runs, before the list is read again. The turn goes on.
+    state().handle({ ...setup, at: 2000, status: "done", log: "Starting Julia\nLoading\n" });
+    expect(state().plugins?.repls?.[0].running).toBe(true);
     expect(state().busy).toBe(true);
-
-    // A warm-up that starts with the packages being compiled says so until it ends.
-    state().handle({ ...snapshot, busy: false, warming: true, building: true });
-    expect(state().building).toBe(true);
-    state().handle({ type: "warm" });
-    expect(state().building).toBe(false);
+    vi.restoreAllMocks();
   });
 });
 

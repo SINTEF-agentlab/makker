@@ -1,0 +1,36 @@
+"""The steps in which Julia gets ready, and how what it prints tells of them."""
+
+from __future__ import annotations
+
+import re
+
+from makker.progress import Progress
+
+INSTALLING = "Installing Julia packages"
+COMPILING = "Compiling Julia packages"
+STARTING = "Starting Julia"
+LOADING = "Loading Julia packages"
+WARMING = "Warming up Julia"
+
+# What the precompile step says first (``env_setup``), and Julia after it.
+TO_COMPILE = "To compile:"
+_TO_COMPILE = re.compile(rf"{TO_COMPILE} (\d+)$")
+_COMPILES = re.compile(r"\s*Precompiling \w+\.\.\.")
+# Julia's line for a package it is through with: "  1.2 s  ✓ Makie". One for an
+# extension ("Makie → SomeExt") is not of the packages counted.
+_THROUGH_WITH = re.compile(r"\s*(?:[\d.]+ m?s\s+)?[✓✗?] [^→]+$")
+# Pkg's list of all it changed in the environment, a line for each of hundreds.
+_LISTED = re.compile(r"[\s⌃⌅]*\[[0-9a-f]{8}\] ")
+
+
+def hear(progress: Progress, line: str) -> None:
+    """Take a line of what Julia prints as it installs and compiles packages."""
+    line = line.rstrip()
+    if not line or _LISTED.match(line):
+        return
+    if counted := _TO_COMPILE.match(line):
+        progress.step(COMPILING, int(counted[1]))
+    elif _COMPILES.match(line):
+        progress.step(COMPILING)
+    else:
+        progress.say(line, through=_THROUGH_WITH.match(line) is not None)

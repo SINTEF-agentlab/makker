@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import type { JobInfo, PluginInfo, SkillInfo } from "../api";
+import type { JobInfo, PluginInfo, ReplInfo, SkillInfo } from "../api";
 import { useController, useSel } from "../context";
 import { formatElapsed, formatTokens } from "../format";
 import {
@@ -20,15 +20,15 @@ import {
   SessionIcon,
   SkillsIcon,
 } from "../icons";
-import { REPL_OF } from "../repl";
-import { madePicture, subagentNow, subagentTasks, taskTitle, withSubagents, type ToolStep } from "../steps";
+import { counted as howFar, gettingReady } from "../repl";
+import { madePicture, subagentTasks, taskTitle, withSubagents, type ToolStep } from "../steps";
 import type { Picture, SessionActions, ThreadItem, ViewKind } from "../store";
 import { PICTURE, fileAddress, isFile } from "../markdown";
 import type { ContextReport } from "../protocol";
 import { status } from "./McpServers";
 import { lacks } from "./Plugins";
 import { useSubagentState } from "./Subagent";
-import { useElapsed } from "./messages";
+import { WORTH_TIMING, useElapsed, useSubagentNow } from "./messages";
 import { isGoing, useJobOutput } from "./useJobOutput";
 import { Bar, breakAfterSlashes, describe, fraction, level, pct } from "./Context";
 
@@ -260,83 +260,63 @@ function PluginsRow() {
   );
 }
 
-/** The REPLs a call of the agent's is running in now, this turn: "Julia,Python". */
-function replsInUse(items: ThreadItem[]): string {
-  const names = new Set<string>();
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i];
-    if (item.kind === "user") break;
-    const repl = item.kind === "tool" && item.status === "running" ? REPL_OF.get(item.name ?? "") : undefined;
-    if (repl) names.add(repl);
-  }
-  return [...names].sort().join(",");
-}
-
-// How often the REPLs are read again while a call starts one.
-const STARTING_POLL_MS = 3000;
-
-/** Each REPL and its state, with a restart while it runs. A click shows what ran
- *  there in the side panel. The environment shows only when the agent chose one
- *  other than the project's. A REPL that a call is starting reads "Starting", and
- *  is read again until it runs. */
+/** Each REPL of the agent's. */
 function ReplRows() {
   const repls = useSel((s) => s.plugins?.repls);
-  const warming = useSel((s) => s.warming);
+  return repls?.map((repl) => <ReplRow key={repl.name} repl={repl} />);
+}
+
+/** A REPL and its state: what it is at while it gets ready, and a restart once it runs.
+ *  A click shows what ran there in the side panel. The environment shows only when the
+ *  agent chose one other than the project's. */
+function ReplRow({ repl: { name, running, environment } }: { repl: ReplInfo }) {
+  const setup = useSel((s) => gettingReady(s.setups, undefined, name));
   const busy = useSel((s) => s.busy);
-  const inUse = useSel((s) => replsInUse(s.items));
-  const jobs = useSel((s) => s.jobs?.jobs);
+  // A call of it that went on as a job, which a restart would end.
+  const job = useSel((s) => s.jobs?.jobs.find((j) => j.repl === name && j.state === "running"));
   const openRepl = useSel((s) => s.openRepl);
   const controller = useController();
-  // Not once the turn has ended, or the connection with it: nothing starts then.
-  const called = (name: string) => busy && inUse.split(",").includes(name);
-  const waiting = !!repls?.some((repl) => !repl.running && called(repl.name));
-  // A call of the REPL that went on as a job, which a restart would end.
-  const runs = (name: string) =>
-    jobs?.find((job) => job.repl === name && job.state === "running");
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setInterval(() => void controller.setup.refreshPlugins(), STARTING_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [waiting, controller]);
-  if (!repls?.length) return null;
+  const ran = useElapsed(setup?.startedAt, !!setup) ?? 0;
   return (
-    <>
-      {repls.map((repl) => {
-        const starting = (repl.name === "Julia" && warming) || (!repl.running && called(repl.name));
-        const state = starting ? "starting" : repl.running ? "on" : "off";
-        const job = runs(repl.name);
-        return (
-          <Row
-            key={repl.name}
-            icon={<span className={`panel-dot ${state}`} />}
-            name={repl.name}
-            sub={repl.environment ? breakAfterSlashes(homeless(repl.environment)) : undefined}
-            detail={starting ? "Starting" : repl.running ? "Running" : "Not started"}
-            title={`Show what ran in ${repl.name}`}
-            onClick={() => openRepl(repl.name)}
-            action={
-              repl.running && !starting ? (
-                <button
-                  className="panel-row-action"
-                  aria-label={`Restart ${repl.name}`}
-                  disabled={busy || !!job}
-                  title={
-                    busy
-                      ? BUSY
-                      : job
-                        ? `${repl.name} is still running ${job.id}, which a restart would end`
-                        : `Restart ${repl.name}: its variables and loaded packages go. The agent is told.`
-                  }
-                  onClick={() => controller.restartRepl(repl.name)}
-                >
-                  <RegenerateIcon />
-                </button>
-              ) : null
+    <Row
+      icon={<span className={`panel-dot ${setup ? "starting" : running ? "on" : "off"}`} />}
+      name={name}
+      sub={
+        setup ? (
+          <span className="panel-now">{setup.step}</span>
+        ) : environment ? (
+          breakAfterSlashes(homeless(environment))
+        ) : undefined
+      }
+      detail={
+        setup
+          ? howFar(setup) || (ran < WORTH_TIMING ? "Starting" : formatElapsed(ran))
+          : running
+            ? "Running"
+            : "Not started"
+      }
+      title={`Show what ran in ${name}`}
+      onClick={() => openRepl(name)}
+      action={
+        running && !setup ? (
+          <button
+            className="panel-row-action"
+            aria-label={`Restart ${name}`}
+            disabled={busy || !!job}
+            title={
+              busy
+                ? BUSY
+                : job
+                  ? `${name} is still running ${job.id}, which a restart would end`
+                  : `Restart ${name}: its variables and loaded packages go. The agent is told.`
             }
-          />
-        );
-      })}
-    </>
+            onClick={() => controller.restartRepl(name)}
+          >
+            <RegenerateIcon />
+          </button>
+        ) : null
+      }
+    />
   );
 }
 
@@ -501,7 +481,7 @@ const ENDED: Record<string, string> = { done: "Done", error: "Failed" };
 
 function SubagentRow({ step }: { step: ToolStep }) {
   const state = useSubagentState(step);
-  const now = subagentNow(useSel((s) => s.subagents[step.toolCallId]));
+  const now = useSubagentNow(step.toolCallId);
   const openSubagent = useSel((s) => s.openSubagent);
   const going = useElapsed(step.startedAt, state === "running");
   const took = step.startedAt != null && step.endedAt != null ? step.endedAt - step.startedAt : null;

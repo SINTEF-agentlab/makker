@@ -157,6 +157,9 @@ export type ServerMessage =
    *  are gone. No name: every one, in a session opened again from disk. `at` as a
    *  tool's. */
   | { type: "repl_start"; name: string | null; at?: number }
+  /** A REPL gets ready: its packages are installed and compiled, it starts and loads
+   *  them. Or how that went. */
+  | ReplSetupMessage
   /** The conversation was compacted, automatically or by `/compact`. `text` is the
    *  note to show; the rest are the trace event's fields. Unlike `notice` it can
    *  arrive mid-turn and does not end the busy state. */
@@ -189,23 +192,37 @@ export type ServerMessage =
        *  server's clock, as a turn message's `at` is). */
       started_at?: number;
       now?: number;
-      /** Julia is still warming up; a `warm` message follows once it is done. */
-      warming?: boolean;
-      /** The warm-up starts with Julia's packages being compiled (minutes). */
-      building?: boolean;
+      /** Each time a REPL got ready, and those that do now, with all of their log. */
+      setups?: ReplSetupMessage[];
       /** What waits for the agent. */
       queue?: QueuedItem[];
       /** How a command that waited went, while no page was there to be told. */
       missed?: ServerMessage[];
     }
-  /** The warm-up a snapshot reported has ended. */
-  | { type: "warm" }
   /** A plugin change that waited for a turn was applied: read the plugins again. */
   | { type: "plugins_changed" }
   /** A model switch took effect: the session now runs `model`. */
   | { type: "model"; model: string | null }
   /** The session's approval mode changed; a turn that runs goes on in it. */
   | { type: "approval_mode"; mode: string };
+
+export interface ReplSetupMessage {
+  type: "repl_setup";
+  name: string;
+  /** The call its subagent works for, if it is a subagent's. */
+  task: string | null;
+  /** When it began (epoch ms, the server's clock), which tells it from the REPL's
+   *  other times, and how long it has taken (ms). */
+  at: number;
+  ran: number;
+  status: "running" | "done" | "error" | "stopped";
+  step: string;
+  /** What the step has come through, 0 of 0 where nothing is counted. */
+  done: number;
+  total: number;
+  /** The lines since the last message of it. */
+  log: string;
+}
 
 export type ServerMessageType = ServerMessage["type"];
 
@@ -283,6 +300,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "model",
   "credential_required",
   "repl_start",
+  "repl_setup",
 ]);
 
 /** Whether a message answers a command the page did not wait for: it adds a line

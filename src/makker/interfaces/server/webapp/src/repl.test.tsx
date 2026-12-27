@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type JobInfo } from "./api";
 import { Canvas } from "./components/Canvas";
 import { SessionPanel } from "./components/SessionPanel";
+import { Topbar } from "./components/Topbar";
 import type { ServerMessage } from "./protocol";
 import { doneBy, replHistory } from "./repl";
 import { groupSteps, type ToolStep } from "./steps";
-import type { SessionStore, ThreadItem } from "./store";
+import type { ReplSetup, SessionStore, ThreadItem } from "./store";
 import { renderWithStore } from "./test/util";
 
 const call = (name: string, args: Record<string, unknown>, extra: Partial<ToolStep> = {}): ToolStep => ({
@@ -30,9 +31,13 @@ const still = (job: string, printed = "", tool = "run_julia") =>
   "`wait_job` waits for its result; `stop_job` interrupts it.";
 
 /** The history in short: `code → output (how it stands)`, and `---` for a new start. */
-const read = (items: ThreadItem[], name = "Julia") =>
-  replHistory(items, name).map((entry) =>
-    entry.kind === "repl-start" ? "---" : `${entry.step.args?.code} → ${entry.output} (${entry.status})`,
+const read = (items: ThreadItem[], name = "Julia", setups: ReplSetup[] = []) =>
+  replHistory(items, name, setups).map((entry) =>
+    entry.kind === "repl-start"
+      ? "---"
+      : entry.kind === "setup"
+        ? `[${entry.setup.step}]`
+        : `${entry.step.args?.code} → ${entry.output} (${entry.status})`,
   );
 
 describe("what ran in a REPL", () => {
@@ -52,6 +57,34 @@ describe("what ran in a REPL", () => {
   it("leaves out a call still being written, and one that was declined", () => {
     const written = { ...julia(""), args: null, status: "running" as const };
     expect(read([written, julia("rm()", { status: "rejected" })])).toEqual([]);
+  });
+
+  it("has each time it got ready before the call that waited for it, and after a new start", () => {
+    const setup = (step: string, startedAt: number) => ({ step, startedAt }) as ReplSetup;
+    const items = [
+      julia("a", { startedAt: 100, endedAt: 900 }),
+      julia("b", { startedAt: 950, endedAt: 990 }),
+      fresh("Julia", 2010),
+      julia("c", { startedAt: 3000, status: "running" }),
+    ];
+    // The new start is heard of a moment after what follows it began.
+    const setups = [setup("first", 110), setup("again", 2000), setup("last", 3010)];
+    const [a, b, c] = ["a →  (done)", "b →  (done)", "c →  (running)"];
+    expect(read(items, "Julia", setups)).toEqual(["[first]", a, b, "---", "[again]", "[last]", c]);
+    expect(read([], "Julia", setups)).toEqual(["[first]", "[again]", "[last]"]);
+  });
+
+  it("leaves out the starts nothing ran in, but for the last and those with something to tell", () => {
+    const setup = (step: string, startedAt: number, took: number, status = "done") =>
+      ({ step, startedAt, endedAt: startedAt + took, status }) as ReplSetup;
+    const setups = [
+      setup("compiled", 1000, 150_000),
+      setup("opened", 200_000, 9000),
+      setup("failed", 300_000, 9000, "error"),
+      setup("opened again", 400_000, 9000),
+      setup("last", 500_000, 9000),
+    ];
+    expect(read([], "Julia", setups)).toEqual(["[compiled]", "[failed]", "[last]"]);
   });
 
   it("joins a call that became a job to the result a later call collected", () => {
@@ -160,6 +193,7 @@ describe("a REPL in the side panel", () => {
   function page() {
     const { store } = renderWithStore(
       <>
+        <Topbar />
         <SessionPanel />
         <Canvas />
       </>,
@@ -235,6 +269,37 @@ describe("a REPL in the side panel", () => {
     send(by(ran("finished", { content: "2" })), by({ type: "repl_start", name: "Julia" }));
     expect(screen.getAllByText(/^New Julia session/)).toHaveLength(1);
     expect(replHistory(state().items, "Julia")).toHaveLength(1);
+  });
+
+  it("shows how it got ready: open while it does, a line once it has", () => {
+    page();
+    const setup = {
+      type: "repl_setup", name: "Julia", task: null, at: 1, ran: 60_000, status: "running",
+      step: "Compiling Julia packages", done: 1, total: 3, log: "Compiling Julia packages\n",
+    } as const;
+    send(setup);
+    // The top bar says what it is at, and leads to it.
+    fireEvent.click(screen.getByTitle("Show how Julia gets ready"));
+    const line = () => document.querySelector(".repl .line") as HTMLElement;
+    const log = () => [...document.querySelectorAll(".repl .tool-output")].at(-1)?.textContent;
+    expect(line().textContent).toBe("Compiling Julia packages, 1 of 31:00");
+    expect(screen.getByText("Nothing has run in Julia yet.")).toBeTruthy();
+    send({ ...setup, done: 2, log: "  ✓ Roots\n" });
+    expect(log()).toBe("Compiling Julia packages\n  ✓ Roots\n");
+    send({ ...setup, ran: 252_000, status: "done", log: "" });
+    expect(line().textContent).toBe("Got ready4:12");
+    expect(log()).toBeUndefined();
+    fireEvent.click(line());
+    expect(log()).toContain("✓ Roots");
+    expect(screen.queryByTitle("Show how Julia gets ready")).toBeNull();
+
+    // One too short to notice is left out, unless it failed. A subagent's is its own.
+    send({ ...setup, at: 2, ran: 900, status: "done" }, { ...setup, at: 3, task: "t1" });
+    expect(document.querySelectorAll(".repl .line")).toHaveLength(1);
+    expect(screen.queryByTitle("Show how Julia gets ready")).toBeNull();
+    send({ ...setup, at: 4, ran: 900, status: "error", log: "ERROR: no network\n" });
+    expect(document.querySelectorAll(".repl .line")[1].textContent).toBe("Getting readyFailed");
+    expect(log()).toBe("ERROR: no network\n");
   });
 
   it("says so where nothing has run", () => {

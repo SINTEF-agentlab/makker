@@ -320,7 +320,6 @@ async def _run_session(
             backend=host.backend,
             model_label=host.model,
             approval_mode=approval_mode,
-            warmup_task=host.warmup_task,
             agent_factory=build,
             # The real host, so the TUI sees the composed plugins (and what
             # they call the session) rather than a bare wrapper around the agent.

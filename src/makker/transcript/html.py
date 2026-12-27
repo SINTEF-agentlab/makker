@@ -433,7 +433,9 @@ _SESSION_MARKER_KINDS = frozenset(
 # Internal telemetry the trace keeps for cost/efficiency analysis and eval grading,
 # but which is not part of the conversation: dropped entirely from the human
 # transcript (no card, no filter chip).
-_INTERNAL_KINDS = frozenset({schema.MODEL_USAGE, schema.EVAL_TARGET, schema.UI_EVENT})
+_INTERNAL_KINDS = frozenset(
+    {schema.MODEL_USAGE, schema.EVAL_TARGET, schema.UI_EVENT, schema.REPL_SETUP}
+)
 
 _KIND_LABELS: dict[str, str] = {
     **{kind: "Session" for kind in _SESSION_MARKER_KINDS},
