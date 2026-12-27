@@ -21,9 +21,8 @@ from makker.julia import machine
 # Operator/user override (the ``--threads`` CLI flag takes precedence over it).
 # A positive integer pins the count; ``auto`` uses every logical core Makker may use.
 # Unset falls back to the user config's ``julia_threads``, then to the conservative
-# default (physical cores minus one). Julia always
-# also gets one interactive thread on top (the kernel's eval/interrupt thread);
-# see kernel._thread_flag.
+# default (physical cores minus one). Julia always also gets two interactive threads
+# on top (one runs the session's code, one its live figures); see kernel._thread_flag.
 THREADS_ENV_VAR = "MAKKER_JULIA_THREADS"
 
 # HYPRE's BoomerAMG (JutulDarcy's CPR pressure preconditioner) is OpenMP-threaded

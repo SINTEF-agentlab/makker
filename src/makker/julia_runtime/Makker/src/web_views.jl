@@ -17,6 +17,7 @@ const Makie = WGLMakie.Makie
 const Bonito = WGLMakie.Bonito
 using WGLMakie.Bonito: @js_str, Observable, on
 using ..MakkerControls: MakkerControls
+using ..MakkerLive: MakkerLive
 
 function page_script(name)
     path = joinpath(@__DIR__, name)
@@ -29,6 +30,21 @@ const REST = page_script("rest.js")
 
 # The WGLMakie internals used here are unchanged from 0.13.13 through 0.13.17.
 supported() = v"0.13.13" <= Base.pkgversion(WGLMakie) < v"0.14"
+
+"""
+    serve(port; proxy_url)
+
+Start the session's Bonito server. What it handles, and so every callback and redraw
+of its figures, runs on the figures' thread when they can have one (`MakkerLive`).
+"""
+function serve(port::Integer; proxy_url)
+    # Before 5.3 Bonito takes no handler.
+    if hasfield(Bonito.Server, :handler) && MakkerLive.start!()
+        handler = context -> MakkerLive.call(() -> Bonito.HTTPServer.delegate(context))
+        return Bonito.Server("127.0.0.1", port; proxy_url, handler)
+    end
+    return Bonito.Server("127.0.0.1", port; proxy_url)
+end
 
 # The browser session showing each figure (keyed by its scene, since a Figure is
 # immutable), so dropping its route can close it.
@@ -67,6 +83,7 @@ function view(session::Bonito.Session, fig::Makie.Figure; screen_config...)
     config = Makie.merge_screen_config(WGLMakie.ScreenConfig, Dict{Symbol, Any}(screen_config))
     SESSIONS[scene] = session
     Bonito.evaljs(session, js"$(scene).then($(REST))")
+    show_labels(scene)
     return WGLMakie.render_with_init(WGLMakie.Screen(scene, config), session, scene, fig)
 end
 
@@ -133,6 +150,27 @@ drag_button(::Any) = LEFT
 function drag_button(ax::Makie.Axis)
     active, _ = get(Makie.interactions(ax), :dragpan, (false, nothing))
     return active ? get(BUTTONS, ax.panbutton[], LEFT) : LEFT
+end
+
+# The hover inspectors that `show_labels` serves already.
+const INSPECTORS = WeakKeyDict{Any, Nothing}()
+
+"""
+    show_labels(scene)
+
+Have a figure's hover labels drawn on the figures' thread too. A `DataInspector` draws
+them in a task that takes each hover from a channel. The code that made it started that
+task, so it runs on the session's thread, and only once the code there waits.
+"""
+function show_labels(scene)
+    inspector = scene.data_inspector
+    (MakkerLive.THREAD[] == 0 || isnothing(inspector) || haskey(INSPECTORS, inspector)) && return
+    hasproperty(inspector, :hover_channel) || return
+    INSPECTORS[inspector] = nothing
+    @async for _ in inspector.hover_channel
+        isopen(scene) && Makie.on_hover(inspector)
+    end
+    return
 end
 
 """

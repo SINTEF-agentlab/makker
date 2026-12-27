@@ -67,6 +67,11 @@ an interrupt reaches them as it reaches the eval. The Python server has the same
 list as `__after_eval__`. It is how Makker shows the
 [figures a call made](pictures.md).
 
+In Julia, `RUN_CODE[]` is the function that runs an eval's parsed code, and
+`RUN_HOOK[]` the one that runs each function in the list, for code in the session that
+must see each statement before it runs. Makker's live figures set them, as told
+[below](#live-figures-and-running-code).
+
 `display(x)` of something that is text prints into the eval's output.
 
 ## Interrupts and threading
@@ -85,11 +90,13 @@ the interrupt targets only the kernel, never the agent:
 
 Two details make delivery reliable:
 
-- The kernel always launches with an interactive thread (`--threads N,1`).
-  That pins the eval loop to one thread while the output pumps (and the
-  control reader) run on the default pool. Julia delivers the interrupt on
-  the root task's thread, and a pump sharing that thread could swallow it
-  inside one of its own uninterruptible windows.
+- The kernel always launches with interactive threads (`--threads N,2`). The
+  first is the eval loop's, while the output pumps (and the control reader) run
+  on the default pool. Julia delivers the interrupt on the root task's thread,
+  and a pump sharing that thread could swallow it inside one of its own
+  uninterruptible windows. The second runs nothing until live figures take it
+  (below): a web server that the code starts answers while the code waits, not
+  beside it.
 - The result handoff runs with interrupts deferred, so a late interrupt cannot
   tear an eval's output apart from its result frame.
 
@@ -127,6 +134,40 @@ and why. Callbacks registered with `on_restart` hear of every restart, whatever
 caused it, once the fresh process is ready. A callback can return an awaitable
 that sets the fresh process up: other evals wait for it, even ones that were
 already queued when the restart came, so none runs on a half-ready process.
+
+## Live figures and running code
+
+A live figure in the browser answers while Julia computes: its sliders, menus and
+hover labels work during a simulation, and a page opened then shows its figure. The
+figures' server, callbacks and redraws run on a thread of their own, the second
+interactive one (`julia_runtime/Makker/src/live.jl`, started with the first live
+figure).
+
+Makie is not made for two threads at once, so the session's code and the figures'
+thread *take turns* where the code uses figures:
+
+- Each statement of a call is looked at before it runs. One that names Makie, a
+  figure or something that holds one, or calls a function that does, takes turns:
+  the figures stand still while it runs, and go on whenever it waits (`sleep`,
+  `yield`, `wait`) and when it is done. So does one whose code cannot be read
+  beforehand, such as `eval(expression)`.
+- Every other statement, such as one that solves, runs beside the figures. A loop
+  that computes and updates a figure in the same statement holds them up between
+  its waits, so put the two in statements of their own, or `yield()` in the loop.
+- Tasks that the code left on its own thread (`@async`, a `Timer`) run while the
+  code waits or nothing runs, as always in Julia, and take turns too.
+- A figure's callback that computes for long holds up the other figures and the code
+  and tasks that take turns, but no other code. It runs at the same time as that code,
+  so the two must not change the same data.
+- An interrupt reaches the session's code, not a callback. Code that waits for a
+  callback longer than five seconds says so in its output; when the callback never ends,
+  only `reset_julia` does it.
+- A callback cannot open a GLMakie window or save with GLMakie, which works on the
+  process's first thread only. Save with CairoMakie there.
+
+This takes Julia 1.12 and Bonito 5.3, or newer. With older ones, the live figures
+wait until Julia is done. So do native GLMakie windows, which belong to the
+process's first thread.
 
 ## Lifecycle and limits
 

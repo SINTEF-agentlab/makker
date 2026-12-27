@@ -16,6 +16,7 @@ import WGLMakie
 import GLMakie
 
 include("ensemble.jl")   # submodule MakkerEnsemble (Distributed addprocs + pmap)
+include("live.jl")       # submodule MakkerLive (live figures beside running code)
 include("plots.jl")      # submodule MakkerPlots (native and web figure capture)
 include("controls.jl")   # submodule MakkerControls (a figure's sliders, menus, camera)
 include("web_views.jl")  # submodule MakkerWebViews (live browser views)
@@ -124,6 +125,10 @@ end
 
 @setup_workload begin
     @compile_workload begin
+        MakkerLive.uses_figures(Meta.parseall("x = map(sin, 1:3); f(x) = x"))
+        MakkerLive.uses_figures(run_ensemble)
+        foreach(empty!, (MakkerLive.CAN_DRAW, MakkerLive.PLOTTERS))  # for this session's packages
+        MakkerLive.run_statements(:(1 + 1; nothing))
         _warm_web()
         CairoMakie.activate!()
         mktempdir() do dir

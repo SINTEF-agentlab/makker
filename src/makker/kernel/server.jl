@@ -23,12 +23,13 @@
 # to stitch separate streams back together. The process's real stdout/stderr
 # (the pipes the parent owns) carry only pre-handshake boot noise.
 #
-# Threading: the parent launches Julia with an interactive thread (`-t N,1`),
-# which pins the root task — this eval loop — to the interactive thread, while
-# the pumps and the control reader run on the default pool. SIGINT ->
-# InterruptException is delivered on the root task's thread, so a pump can never
-# swallow an interrupt meant for the eval (its own sigatomic windows would
-# otherwise eat it).
+# Threading: the parent launches Julia with two interactive threads (`-t N,2`).
+# The first has the root task, this eval loop; the second runs nothing until code in
+# the session takes it for tasks that must answer while an eval computes (Makker's
+# live figures), see `KernelThreads`. The pumps and the control reader run on the
+# default pool. SIGINT -> InterruptException is delivered on the root task's thread,
+# so a pump can never swallow an interrupt meant for the eval (its own sigatomic
+# windows would otherwise eat it).
 #
 # Interrupts: SIGINT raises the exception in whichever task is running on that
 # thread when it arrives. While the eval computes, that is the eval. While it
@@ -64,6 +65,55 @@ end
 const ORIG_STDOUT = stdout
 const ORIG_STDERR = stderr
 
+"""Which thread runs what, among the interactive ones. A task that any of them may run,
+such as a web server's for a request, runs on the session's thread while the code there
+waits, never beside it, until another thread is told to `serve`."""
+module KernelThreads
+
+# The thread that runs the tasks any interactive thread may run.
+const SERVING = Threads.Atomic{Int}(1)
+
+"Start `f` as a task on a thread. What it starts with `@async` stays there."
+function on_thread(f, thread)
+    task = Task(f)
+    task.sticky = true
+    ccall(:jl_set_task_tid, Cint, (Any, Cint), task, thread - 1)
+    return schedule(task)
+end
+
+wake(thread) = ccall(:jl_wakeup_thread, Cvoid, (Int16,), thread - 1)
+
+"""Keep this thread, running no other task on it, until `ready()`. It sleeps as any
+thread without work does, in Julia's scheduler, which is told of no task but this one.
+What makes it ready must `wake` the thread. An interrupt gets through.
+
+For a task that any interactive thread may run, Julia 1.13 wakes one of them only. When
+that is this one, it wakes the one that serves."""
+function keep_until(ready)
+    this = current_task()
+    function next(_)
+        ready() && return this
+        SERVING[] == Threads.threadid() || Base.checktaskempty() || wake(SERVING[])
+        return nothing
+    end
+    ccall(:jl_task_get_next, Any, (Any, Any, Any), next, nothing, () -> !ready())
+    return
+end
+
+others() = filter(!=(Threads.threadid()), Threads.threadpooltids(:interactive))
+
+"Have the other interactive threads run nothing until they are to `serve`."
+rest_others() = for thread in others()
+    on_thread(() -> keep_until(() -> SERVING[] == thread), thread)
+end
+
+function serve(thread)
+    SERVING[] = thread
+    wake(thread)
+end
+
+end # module
+
 # Render an error like the REPL: the message, then a backtrace whose giant
 # specialized type signatures are depth-limited to `{…}`. A deeply specialized
 # frame's argument types can otherwise print to tens of kilobytes;
@@ -72,9 +122,12 @@ const ORIG_STDERR = stderr
 function format_error(e, bt)
     try
         frames = Base.stacktrace(bt)
-        # Drop the server/boot plumbing below the user's top-level eval (`none`).
-        cut = findfirst(sf -> sf.file === Symbol("none"), frames)
-        cut !== nothing && (frames = frames[1:cut])
+        # Drop the server/boot plumbing below the user's top-level eval (`none`, as
+        # is the file of the functions that evals define).
+        evaluated(sf) = sf.file in (:none, Symbol("./none"))
+        cut = findfirst(sf -> evaluated(sf) && sf.func === Symbol("top-level scope"), frames)
+        cut === nothing && (cut = findlast(evaluated, frames))
+        cut === nothing || (frames = frames[1:cut])
         return sprint(Base.showerror, e, frames;
                       context = (:stacktrace_types_limited => Ref(false),
                                  :limit => true, :displaysize => (40, 120)))
@@ -112,10 +165,16 @@ Base.exit_on_sigint(false)   # SIGINT -> InterruptException instead of process e
 # A hook that throws says so in the eval's output; an interrupt ends the eval.
 const AFTER_EVAL = Any[]
 
+# How an eval's parsed code runs. Code in the session that must see each statement
+# before it runs puts its own function here (Makker's live figures do), and one for how a
+# function of `AFTER_EVAL` runs.
+const RUN_CODE = Ref{Any}(code -> Core.eval(Main, code))
+const RUN_HOOK = Ref{Any}((hook, val) -> hook(val))
+
 function after_eval(val)
     for hook in copy(AFTER_EVAL)
         try
-            Base.invokelatest(hook, val)
+            Base.invokelatest(RUN_HOOK[], hook, val)
         catch e
             e isa InterruptException && rethrow()
             println(stderr, "After the evaluation: ", sprint(showerror, e))
@@ -123,24 +182,34 @@ function after_eval(val)
     end
 end
 
-# Whether `task` is parked in a wait queue for something to wake it (`true`), as
-# opposed to queued to run or being woken right now (`false`). Only a parked
-# task may be woken with an exception by another: one queued to run would be
-# pulled out of the scheduler's queue, which other threads add to under a lock
-# this cannot take, and one in no queue at all is being woken by another thread
-# already, which would schedule it a second time. Called on the task's own
-# thread, so the task is not running. Reads scheduler internals: if they are not
-# as expected, `nothing` (cannot tell). Like Julia's own handling of an
-# exception in `wait`, the unlink takes no lock on the condition.
-function waiting(task::Task)
-    try
-        task._state === Base.task_state_runnable || return false
-        q = task.queue
-        return q !== nothing && q !== Base.workqueue_for(Threads.threadid()).queue
-    catch
-        return nothing
+# Interrupt `task`, which waits or is queued to run: it goes on with the exception.
+# `false` when another thread is waking it right now and would schedule it a second
+# time; it is queued to run in a moment. Called on the task's own thread, so the task
+# is not running. Reads scheduler internals: if they are not as expected, `nothing`.
+# Like Julia's own handling of an exception in `wait`, taking the task off a condition
+# takes no lock. The queue of tasks to run is one that other threads add to, so that
+# one is locked. The parent's SIGINT may arrive meanwhile: it must not leave the task in
+# no queue at all, and has nothing to add.
+function interrupt_task(task::Task)
+    done = missing
+    while done === missing
+        try
+            Base.disable_sigint() do
+                done = nothing
+                queue, runs_next = task.queue, Base.workqueue_for(Threads.threadid())
+                queue === nothing && return done = false
+                queue === runs_next.queue && Base.list_deletefirst!(runs_next, task)
+                schedule(task, InterruptException(); error = true)
+                done = true
+            end
+        catch
+        end
     end
+    return done
 end
+
+# The task that interrupts a waiting eval (see `interrupter` below).
+const INTERRUPTER = Ref{Task}()
 
 # Distributed workers compute in processes of their own, which an interrupt of
 # the eval does not reach (the parent's SIGINT goes to the whole process group
@@ -260,6 +329,7 @@ function main()
     end
 
     root = current_task()
+    KernelThreads.rest_others()
     # The id of the eval the root task is running, "" between evals; and the id
     # of an eval interrupted before it started. Both are read and written only on
     # the root's thread (by the root task and the interrupter), so need no lock.
@@ -309,9 +379,8 @@ function main()
     end
 
     # The interrupter: `@async` keeps it on the root's thread, so it runs only
-    # while the eval yields, and `evaluating` cannot change under it. An eval
-    # queued to run is let run to its next wait first. If the eval's state cannot
-    # be read, this leaves it to the parent's SIGINT follow-up rather than spin.
+    # while the eval yields, and `evaluating` cannot change under it. If the eval's
+    # state cannot be read, this leaves it to the parent's SIGINT follow-up.
     function interrupter()
         while true
             try
@@ -321,20 +390,15 @@ function main()
                     continue
                 end
                 while evaluating[] == id
-                    ready = waiting(root)
-                    ready === nothing && break
-                    if ready
-                        schedule(root, InterruptException(); error = true)
-                        interrupt_workers() && sendframe("INT", (id,), UInt8[])
-                        break
-                    end
+                    done = interrupt_task(root)
+                    done === true && interrupt_workers() && sendframe("INT", (id,), UInt8[])
+                    done === false || break
                     yield()
                 end
             catch e
-                e isa InterruptException || break      # closed: the parent went away
+                isopen(interrupts) || break            # closed: the parent went away
                 # A SIGINT that landed here was meant for the eval.
-                evaluating[] != "" && waiting(root) === true &&
-                    schedule(root, InterruptException(); error = true)
+                e isa InterruptException && evaluating[] != "" && interrupt_task(root)
             end
         end
     end
@@ -412,7 +476,7 @@ function main()
 
     # The reader first: the pumps share its thread.
     Threads.@spawn read_control()
-    @async interrupter()
+    INTERRUPTER[] = @async interrupter()
     Threads.@spawn pump(pout, "stdout")
     Threads.@spawn pump(perr, "stderr")
 
@@ -441,7 +505,7 @@ function main()
                 # looks in the working directory (the workspace), also from code
                 # the eval parses itself, not next to this server's own file.
                 val = task_local_storage(:SOURCE_PATH, nothing) do
-                    Core.eval(Main, softscope(Meta.parseall(code)))
+                    Base.invokelatest(RUN_CODE[], softscope(Meta.parseall(code)))
                 end
                 val !== nothing && ends_with_semicolon(code) && (val = nothing)
             finally

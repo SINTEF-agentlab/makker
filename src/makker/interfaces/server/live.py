@@ -23,11 +23,11 @@ from makker.trace import schema
 router = APIRouter()
 
 
-# Timeouts for the live-plot proxy routes. The plot server shares Julia's
-# interactive thread with the kernel's eval loop, so a long eval (a solve, a slow
-# figure build) can leave requests unanswered for minutes while the OS still
-# accepts the TCP connection. Waiting serves those requests when the eval yields;
-# a short timeout would turn every busy spell into a 502 or a dropped socket.
+# Timeouts for the live-plot proxy routes. The plot server waits while Julia code
+# that uses figures runs (a slow figure build), and before Julia 1.12 while any code
+# does. That can leave requests unanswered for minutes while the OS still accepts the
+# TCP connection. Waiting serves those requests when the code is done; a short
+# timeout would turn every busy spell into a 502 or a dropped socket.
 # Connects stay quick so a port nothing listens on still fails fast.
 _LIVE_WS_OPEN_TIMEOUT = 120.0
 _LIVE_HTTP_TIMEOUT = {"connect": 5.0, "read": 300.0, "write": 30.0, "pool": 30.0}

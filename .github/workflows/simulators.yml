@@ -46,7 +46,7 @@ jobs:
           version: ${{ matrix.julia }}
       # Base Julia only: no simulator depot to cache or precompile.
       - name: Test JuliaKernel backend
-        run: uv run pytest tests/test_juliakernel.py -v
+        run: uv run pytest tests/test_juliakernel.py tests/test_live_figures.py -v
       # Whole eval samples on Inspect's scripted mock model: no key, no cost.
       - name: Test eval end to end
         run: uv run pytest tests/integration/test_eval_end_to_end.py -v

@@ -44,7 +44,7 @@ that Bonito hands the browser begins with, so that they go through Makker's own 
 """
 function start_server(port::Integer; proxy_url::AbstractString, secret::AbstractString)
     if SERVER[] === nothing
-        SERVER[] = Bonito.Server("127.0.0.1", port; proxy_url)
+        SERVER[] = MakkerWebViews.serve(port; proxy_url)
         SECRET[] = secret
     end
     report("port", SERVER[].port)
