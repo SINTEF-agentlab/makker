@@ -164,7 +164,8 @@ describe("Makker", { skip }, () => {
     mkdirSync(join(folder, "home/.local/bin"), { recursive: true });
     process.env.PATH = "/usr/bin:/bin";
     delete process.env.MAKKER_COMMAND;
-    script("install.sh", 'echo "No network for $MAKKER_PACKAGE."; exit 1');
+    const red = "\x1b[31m%s\x1b[0m\\n"; // what is meant for a terminal
+    script("install.sh", `printf '${red}' "No network for $MAKKER_PACKAGE."; exit 1`);
     await makker.start();
     assert.equal(makker.state, "missing");
     const busy = [];

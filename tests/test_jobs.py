@@ -704,13 +704,15 @@ def test_the_job_tools_are_offered_only_when_the_session_keeps_jobs(tmp_path: Pa
 
 
 async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path: Path) -> None:
-    session = _session(tmp_path, eval_wait=0.5)
+    session = _session(tmp_path, eval_wait=60)
     session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
     run = make_run_python_tool(session)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
-        assert await _call(run, code="x = 5\nx + 1") == "6"  # a quick call is as before
+        # A quick call is as before, here with the start of Python.
+        assert await _call(run, code="x = 5\nx + 1") == "6"
 
+        session.jobs.eval_wait = 0.5
         reply = await _call(run, code="import time\nprint('started')\ntime.sleep(1.5)\nx * 2")
         assert reply.startswith("Still running after") and "eval-2: run_python" in reply
         assert "Output so far:\nstarted" in reply and "wait_job" in reply

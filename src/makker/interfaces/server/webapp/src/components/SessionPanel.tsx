@@ -531,7 +531,11 @@ function JobsPart() {
           job={job}
           open={opened === job.id}
           onOpen={() => setOpened(opened === job.id ? null : job.id)}
-          onStop={async () => setError(await controller.overview.stopJob(job.id))}
+          onStop={async () => {
+            const failed = await controller.overview.stopJob(job.id);
+            setError(failed);
+            return !failed;
+          }}
         />
       ))}
       <More hidden={listing.jobs.length - shown.length} onClick={() => setAll(true)} />
@@ -549,8 +553,10 @@ function JobRow({
   job: JobInfo;
   open: boolean;
   onOpen: () => void;
-  onStop: () => void;
+  onStop: () => Promise<boolean>;
 }) {
+  // It gets some seconds to end itself.
+  const [stopping, setStopping] = useState(false);
   const going = isGoing(job);
   const state = STATES[job.state] ?? job.state;
   const warn = ["failed", "timed_out", "lost"].includes(job.state);
@@ -565,8 +571,15 @@ function JobRow({
         onClick={onOpen}
         action={
           going && job.kind === "process" ? (
-            <button className="panel-text-btn" onClick={onStop}>
-              Stop
+            <button
+              className="panel-text-btn"
+              disabled={stopping}
+              onClick={async () => {
+                setStopping(true);
+                setStopping(await onStop());
+              }}
+            >
+              {stopping ? "Stopping" : "Stop"}
             </button>
           ) : null
         }

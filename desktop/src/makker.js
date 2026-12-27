@@ -8,6 +8,7 @@ import { accessSync, constants } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 const WINDOWS = process.platform === "win32";
 // Not `makker`'s own 8742, which a terminal may be serving on. The same one each time:
@@ -283,7 +284,8 @@ export class Makker extends EventEmitter {
     return child;
   }
 
-  _say(line) {
+  _say(said) {
+    const line = stripVTControlCharacters(said); // its colours are for a terminal
     this.log.push(line);
     if (this.log.length > LOG_LINES) this.log.shift();
     this.emit("log", line);

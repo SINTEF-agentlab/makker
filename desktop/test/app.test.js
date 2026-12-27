@@ -53,6 +53,8 @@ const launch = (name, env) =>
   });
 
 before(async () => {
+  mkdirSync(join(folder, "app"));
+  writeFileSync(join(folder, "app", "makker.log"), "The start before.\n");
   app = await launch("app");
   page = await app.firstWindow();
   // First: on a first start the UI asks for a folder by itself.
@@ -82,6 +84,14 @@ after(async () => {
 test("shows Makker's UI", async () => {
   await page.waitForSelector(".topbar");
   assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\//);
+});
+
+test("keeps the log of the start before", () => {
+  const [now, before] = ["makker.log", "makker.old.log"].map((name) =>
+    readFileSync(join(folder, "app", name), "utf8"),
+  );
+  assert.equal(before, "The start before.\n");
+  assert.doesNotMatch(now, /The start before/);
 });
 
 test("opens a folder with the system's dialog", async () => {

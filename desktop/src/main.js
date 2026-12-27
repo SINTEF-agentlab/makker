@@ -3,7 +3,7 @@
 // the web UI that Makker serves; the app adds what a browser tab lacks, and sets Makker
 // up where there is none.
 
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +48,7 @@ const INSTALLER = {
 };
 
 const logFile = join(app.getPath("userData"), "makker.log");
+const lastLog = join(app.getPath("userData"), "makker.old.log"); // of the start before
 let log = null;
 let quitting = false;
 // Opened again while it was quitting.
@@ -468,7 +469,8 @@ async function followMakker({ makker, machine }) {
   followed = version;
   const { autoUpdater } = electronUpdater;
   const note = (text) => log.write(`App update: ${text}\n`);
-  autoUpdater.logger = { info: note, warn: note, error: note };
+  // Of an error, what it says: a page of its trace follows.
+  autoUpdater.logger = { info: note, warn: note, error: (text) => note(`${text}`.split("\n")[0]) };
   // A .deb is the system's to install, and asks for a password.
   const deb = process.platform === "linux" && !process.env.APPIMAGE;
   autoUpdater.autoDownload = !deb;
@@ -529,6 +531,7 @@ app.on("will-quit", async (event) => {
 void app.whenReady().then(async () => {
   Menu.setApplicationMenu(appMenu());
   mkdirSync(app.getPath("userData"), { recursive: true });
+  if (existsSync(logFile)) renameSync(logFile, lastLog);
   log = createWriteStream(logFile, { mode: 0o600 });
   // The cookie of the last start's token, and those before it.
   await session.defaultSession.clearStorageData({ storages: ["cookies"] });

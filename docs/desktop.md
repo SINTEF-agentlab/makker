@@ -93,7 +93,8 @@ where there is one, and otherwise offers to update it.
 
 It listens on this computer only, on port 8743 when that is free, and answers no
 one but the app. It ends with the app, also when the app crashes.
-**Help > Show Log** opens what it said since the app started.
+**Help > Show Log** opens what it said since the app started, `makker.log`. Beside it,
+`makker.old.log` is from the start before.
 
 ## Updates
 
