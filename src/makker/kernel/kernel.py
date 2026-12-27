@@ -753,16 +753,17 @@ def describe_exit(code: int | None) -> str:
 
 
 def _thread_flag(threads: str | None) -> str:
-    """The ``--threads`` value, always reserving an interactive thread.
+    """The ``--threads`` value, always with two interactive threads.
 
-    The server pins its eval loop to the interactive thread and its output
-    pumps to the default pool; SIGINT delivery relies on that separation (a
-    pump sharing the eval's thread could swallow the InterruptException). So
-    a plain thread count N becomes ``N,1``. ``auto`` already implies one
-    interactive thread, and an explicit ``N,M`` is respected as given.
+    The server runs its eval loop on the first and its output pumps on the default
+    pool; SIGINT delivery relies on that separation (a pump sharing the eval's
+    thread could swallow the InterruptException). The second is for tasks that
+    must answer while an eval computes, such as a live figure's, and runs nothing
+    else. So a plain count N (or ``auto``) becomes ``N,2``; an explicit ``N,M`` is
+    respected as given.
     """
     if threads is None:
-        return "1,1"
-    if threads == "auto" or "," in threads:
+        return "1,2"
+    if "," in threads:
         return threads
-    return f"{threads},1"
+    return f"{threads},2"

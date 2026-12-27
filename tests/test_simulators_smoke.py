@@ -14,10 +14,13 @@ participates once you've run ``Pkg.instantiate()`` on its env.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 
 import pytest
 
+from makker.julia.precompile import julia_defaults
+from makker.julia.warmup import HYPRE_THREADS_SETUP
 from makker.kernel import JuliaKernel, KernelConfig
 from makker.plugins import environments
 from makker.plugins.base import Plugin
@@ -122,6 +125,55 @@ async def test_simulator_warm_workload_runs(plugin: Plugin, warm_display) -> Non
         assert result.error is None, f"{plugin.name}: {result.error}"
         ran = await julia.eval(f"{plugin.julia.warm_package}._warm()")
         assert ran.error is None, f"{plugin.name}: warm workload failed: {ran.error}"
+
+
+# A small waterflood, which solves its pressure with HYPRE.
+_WATERFLOOD = """using JutulDarcy, Jutul
+function waterflood()
+    darcy, bar, day = si_units(:darcy, :bar, :day)
+    domain = reservoir_domain(reservoir_mesh((10, 8, 3), (1000.0, 800.0, 30.0));
+        permeability = 0.3darcy, porosity = 0.2)
+    wells = [setup_vertical_well(domain, 1, 1; name = :I),
+        setup_vertical_well(domain, 10, 8; name = :P)]
+    phases = (AqueousPhase(), LiquidPhase())
+    system = ImmiscibleSystem(phases; reference_densities = [1000.0, 800.0])
+    model, parameters = setup_reservoir_model(domain, system; wells, extra_out = true)
+    state0 = setup_reservoir_state(model; Pressure = 200bar, Saturations = [0.0, 1.0])
+    control = Dict(
+        :I => InjectorControl(TotalRateTarget(500 / day), [1.0, 0.0]; density = 1000.0),
+        :P => ProducerControl(BottomHolePressureTarget(190bar)))
+    result = simulate_reservoir(state0, model, fill(5day, 3); parameters,
+        forces = setup_reservoir_forces(model; control), info_level = -1)
+    length(result.states)
+end
+"""
+
+
+async def test_a_solve_in_another_task_does_not_freeze_julia() -> None:
+    """A page or a slider that starts a simulation runs it in a task of its own.
+
+    On macOS, HYPRE's OpenMP took its threads for each other then, for the task's
+    stack lies elsewhere, and all of Julia waited for ever (``KMP_GTID_MODE`` in
+    ``julia_defaults``). Elsewhere this passes without it too.
+    """
+    from makker.julia.threads import HYPRE_THREADS_ENV_VAR
+
+    plugin = next(plugin for plugin in _PLUGINS if plugin.name == "jutuldarcy")
+    env = plugin.julia.env
+    if not _env_ready(plugin):
+        pytest.skip(f"jutuldarcy env not instantiated (run `Pkg.instantiate()` on {env})")
+    config = KernelConfig(
+        julia_project=env, env={**julia_defaults(), HYPRE_THREADS_ENV_VAR: "4"}, threads="4,1"
+    )
+    async with JuliaKernel(config) as julia:
+        first = await julia.eval(f"{_WATERFLOOD}\n{HYPRE_THREADS_SETUP}\nwaterflood()")
+        assert first.output == "3", first.error
+        # The larger stack puts it where the stacks of HYPRE's threads lie in between.
+        in_a_task = "wait(schedule(Task(waterflood, 256 * 2^20)))"
+        async with asyncio.timeout(30):
+            for _ in range(3):
+                result = await julia.eval(in_a_task)
+                assert result.error is None, result.error
 
 
 # HYPRE's OpenMP thread count, or 0 where the simulator doesn't load HYPRE.

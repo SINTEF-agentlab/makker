@@ -78,6 +78,7 @@ def test_an_operator_who_set_the_variable_keeps_their_value(
     monkeypatch.setenv(precompile.CACHE_FILES_ENV_VAR, "4")
     monkeypatch.setenv(precompile.CPU_THREADS_ENV_VAR, "2")
     monkeypatch.setenv(precompile.COMPUTE_THREADS_ENV_VAR, "3")
+    monkeypatch.setenv(precompile.OPENMP_THREADS_ENV_VAR, "3")
 
     assert precompile.julia_defaults() == {}
     assert precompile.julia_environment()[precompile.PRECOMPILE_TASKS_ENV_VAR] == "1"

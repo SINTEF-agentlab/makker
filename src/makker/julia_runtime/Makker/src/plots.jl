@@ -20,6 +20,7 @@ module MakkerPlots
 import CairoMakie
 import GLMakie
 import WGLMakie
+using ..MakkerLive: MakkerLive
 const Makie = GLMakie.Makie  # Shared API; native capture activates GLMakie.
 
 export capture, recapture, close_windows
@@ -46,8 +47,8 @@ end
 
 """Run `code` in Main a statement at a time, as at the prompt, and give its last value:
 its definitions stay, and a macro from a package it loads itself is defined by the time
-it is expanded."""
-run_in_main(code::AbstractString) = Core.eval(Main, Meta.parseall(code))
+it is expanded. Live figures go on beside the statements that use none."""
+run_in_main(code::AbstractString) = MakkerLive.run(Meta.parseall(code))
 
 """Whether GLMakie can open a screen here. Before 0.13.17 it takes the process
 down when there is no monitor (a Mac whose display sleeps, a box with none),

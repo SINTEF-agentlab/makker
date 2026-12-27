@@ -156,7 +156,8 @@ turns a 3D camera, and the open page follows.
 
 The figures are served on this computer only (127.0.0.1), on a port opened when
 the first figure is drawn. Each link carries a random key, and nothing is served
-without it. A live figure stops responding while Julia is busy, as in the web UI.
+without it. A live figure answers while Julia computes, as in the web UI (see
+[live figures and running code](julia-kernel.md#live-figures-and-running-code)).
 
 ## What is recorded
 

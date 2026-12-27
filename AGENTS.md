@@ -54,7 +54,8 @@ GitHub Actions workflows:
   `web-ui` (`npm ci`, typecheck, tests, then builds the package and serves the web
   UI in it).
 - `simulators.yml`: runs JuliaKernel (Linux and Windows on Julia 1.13), with
-  whole eval samples on scripted models
+  live figures beside running code (`tests/test_live_figures.py`, on a stand-in for
+  Makie) and whole eval samples on scripted models
   (`tests/integration/test_eval_end_to_end.py`), and all four simulator integration jobs
   on every PR and push to `main`, plus weekly Monday and manual runs. The
   JutulDarcy smoke job also runs real plot and ensemble tests, and an eval sample plotting
@@ -134,7 +135,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `julia_runtime/Makker` package (`plots.jl` draws for the terminal, `web_plots.jl` sizes,
   serves and saves a figure for the browser), and `plot_julia_src.py` writes the calls to
   it; `controls.jl` there lists and sets a
-  figure's sliders, menus, buttons and 3D camera for the agent; `julia_runtime/figures.jl`, which the
+  figure's sliders, menus, buttons and 3D camera for the agent, and `live.jl` keeps
+  the live figures answering while the session's code computes (the design is in
+  `docs/julia-kernel.md`); `julia_runtime/figures.jl`, which the
   session's Julia includes at its start, saves a still picture of what
   `run_julia` code displays or ends with. The full system prompt is assembled in
   `prompts.py`: one text for every session, from sections (how to work, where
@@ -411,6 +414,23 @@ client turns every HTTP error but 404 into one generic error, so a 401 is noted
 by the request's own `httpx2.Auth` (`_NoteRefusal`). `test_beta_surfaces_we_rely_on`
 in `tests/test_mcp_servers.py` checks each one.
 
+## Julia scheduler private-surface contacts
+
+`kernel/server.jl` interrupts an eval that waits by reading a task's `queue` and
+`Base.workqueue_for`. Its `KernelThreads` has a thread stand still with
+`jl_set_task_tid`, `jl_task_get_next` and `jl_wakeup_thread`, and passes on a wakeup
+meant for any interactive thread with `Base.checktaskempty` (Julia 1.13 wakes only
+one); every session keeps its second interactive thread idle that way.
+`julia_runtime/Makker/src/live.jl` gives that thread to the live figures, with
+`Base.Experimental.make_io_thread` (Julia 1.12), and decides from the same run queue
+what runs next on the session's thread. To tell which code uses figures it reads
+lowered code (`Base.uncompressed_ast`, where `Package.name` is a `getproperty` call of
+its own), `Base._methods_by_ftype`, `Base.binding_module`, `Base.get_extension` and
+`Base.identify_package`. It hears of HYPRE being loaded from `Base.package_callbacks`.
+All of them are in Julia 1.12 and 1.13 as used, and those of
+`KernelThreads` in 1.10 too; `tests/test_juliakernel.py` and
+`tests/test_live_figures.py` drive them, and CI runs both on each supported Julia.
+
 ## Inspect AI private-surface contact
 
 `eval/solver.py` imports `inspect_ai.model._model.record_and_check_model_usage`
@@ -428,6 +448,14 @@ calls `WGLMakie.render_with_init` and `delete_wgl_robj!`, reads `Screen.session`
 and deletes the `:glyph_data` plot attribute. It runs on WGLMakie 0.13.13 up to
 0.14 and falls back to `WithConfig` elsewhere; `tests/integration/web_views.jl`
 asserts CI's resolved version is in that range.
+
+`MakkerWebViews.serve` hands Bonito's server a handler that runs
+`Bonito.HTTPServer.delegate`, what the server does on its own, on the figures'
+thread. Bonito takes one from 5.3 (`Bonito.Server.handler`); on older ones, live
+figures wait for Julia as they did before. `show_labels` there takes hovers from
+`Scene.data_inspector`'s `hover_channel` and calls `Makie.on_hover`, as Makie's own
+task for them does on the session's thread; where the field is gone, hover labels wait
+for Julia. `test_a_live_figure_opens_while_julia_computes` checks it.
 
 WGLMakie takes no touch, so `add_touch!` there hands the figure's page `touch.js`,
 which turns fingers into the mouse, wheel and key events WGLMakie listens to on its

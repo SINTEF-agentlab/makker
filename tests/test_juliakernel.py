@@ -51,7 +51,7 @@ def test_build_launch_assembles_flags(tmp_path: Path) -> None:
     assert command == "julia"
     assert f"--project={tmp_path / 'env'}" in args
     assert f"--sysimage={tmp_path / 'sys.so'}" in args
-    assert "--threads=auto" in args
+    assert "--threads=auto,2" in args
     assert "54321" in args
     assert any(a.endswith("server.jl") for a in args)
     assert env["DISPLAY"] == ":7"
@@ -74,12 +74,12 @@ def test_build_launch_leaves_out_removed_variables(monkeypatch: pytest.MonkeyPat
     assert env["MAKKER_TEST_KEPT"] == "yes"
 
 
-def test_thread_flag_always_reserves_an_interactive_thread() -> None:
-    """The eval loop must end up alone on the interactive thread (SIGINT routing)."""
-    assert _thread_flag(None) == "1,1"
-    assert _thread_flag("4") == "4,1"
-    assert _thread_flag("auto") == "auto"  # auto already implies 1 interactive
-    assert _thread_flag("4,2") == "4,2"  # explicit pools are respected
+def test_thread_flag_always_reserves_two_interactive_threads() -> None:
+    """One for the eval loop (SIGINT routing), one for what must answer beside it."""
+    assert _thread_flag(None) == "1,2"
+    assert _thread_flag("4") == "4,2"
+    assert _thread_flag("auto") == "auto,2"
+    assert _thread_flag("4,1") == "4,1"  # explicit pools are respected
 
 
 def test_exit_status_names_the_way_the_process_died() -> None:
@@ -454,6 +454,42 @@ async def test_error_stacktrace_is_compact() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_an_error_names_the_calls_that_led_to_it() -> None:
+    async with JuliaKernel(KernelConfig()) as k:
+        await k.eval('inner(x) = error("boom")\nouter(x) = inner(x) + 1')
+        r = await k.eval("y = 1\nouter(2)")
+        assert r.error is not None
+        assert all(part in r.error for part in ("boom", "inner(", "outer(", "none:2"))
+        assert "server.jl" not in r.error
+
+
+# As a server's requests are: handed over by a thread that is not the session's. Each is
+# a chance for Julia to wake the one that does not run it.
+REQUESTS = """
+served = Int[]
+Threads.@spawn :default for i in 1:20
+    sleep(0.01)
+    wait(Threads.@spawn :interactive push!(served, Threads.threadid()))
+end;
+"""
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_a_servers_tasks_run_between_the_code_not_beside_it() -> None:
+    """The second interactive thread is for what asks for it, such as live figures."""
+    async with JuliaKernel(KernelConfig(threads="2")) as k:
+        task = "Threads.@spawn :interactive (sleep(0.01); Threads.threadid())"
+        ran = await k.eval(f"unique(fetch.([{task} for _ in 1:50])) == [Threads.threadid()]")
+        assert ran.output == "true"
+        await k.eval(REQUESTS)
+        await asyncio.sleep(1)
+        # Answered while nothing ran here, and garbage collection is not held up.
+        assert (await k.eval("GC.gc(); served == fill(Threads.threadid(), 20)")).output == "true"
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_error_keeps_output_printed_before_the_throw() -> None:
     """Output the user code printed before it threw is kept, not discarded."""
     async with JuliaKernel(KernelConfig()) as k:
@@ -789,6 +825,15 @@ def test_julia_stops_when_its_parent_dies_mid_eval(tmp_path: Path) -> None:
         assert beat.stat().st_mtime_ns == last, "Julia ran on after its parent died"
     finally:
         parent.kill()
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_the_kernel_hides_no_exported_name() -> None:
+    """What server.jl defines in Main would hide a function that a package exports."""
+    async with JuliaKernel(KernelConfig()) as k:
+        result = await k.eval("using Distributed; parentmodule(interrupt)")
+        assert result.output == "Distributed"
 
 
 @pytest.mark.integration

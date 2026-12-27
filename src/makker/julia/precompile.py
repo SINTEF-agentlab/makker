@@ -46,6 +46,12 @@ CACHE_FILES = 30
 # What Julia takes for the machine's core count (``Sys.CPU_THREADS``).
 CPU_THREADS_ENV_VAR = "JULIA_CPU_THREADS"
 
+# How OpenMP tells which of its threads runs, for HYPRE, which solves on several. On
+# macOS it goes by the address of the stack, and each Julia task has a stack of its own:
+# a solve in another task than the one before (a button's, a web page's) then waited in
+# HYPRE for ever, with all of Julia. 2 keeps it with the thread itself.
+OPENMP_THREADS_ENV_VAR = "KMP_GTID_MODE"
+
 # How many threads a session computes with. Julia compiles packages on one thread, and
 # a warm-up package compiles code for the number a session has.
 COMPUTE_THREADS_ENV_VAR = "MAKKER_COMPUTE_THREADS"
@@ -70,7 +76,8 @@ def julia_defaults() -> dict[str, str]:
     """What every Julia Makker starts is given: the ceiling, room for the caches
     of its environments, and how many cores there are where Makker has a share
     of the machine, which is the number Julia sizes its worker processes by. And
-    how many threads a session has, for the warm-up packages.
+    how many threads a session has, for the warm-up packages, and how OpenMP
+    knows its own.
 
     An operator who has set a variable keeps their value: these are defaults for
     machines nobody has tuned, not a policy that overrides one who has.
@@ -79,6 +86,7 @@ def julia_defaults() -> dict[str, str]:
     defaults = {
         CACHE_FILES_ENV_VAR: str(CACHE_FILES),
         COMPUTE_THREADS_ENV_VAR: str(resolve_compute_threads()),
+        OPENMP_THREADS_ENV_VAR: "2",
     }
     limit = precompile_task_limit()
     if limit is not None:

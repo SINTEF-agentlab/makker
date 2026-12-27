@@ -31,6 +31,7 @@ in the JutulDarcy job of the ``Simulators`` workflow.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 from pathlib import Path
@@ -404,6 +405,49 @@ async def test_the_plot_server_renders_a_figure_only_for_its_secret(plot_display
                 assert (await client.get(f"{server}/not-{secret}/viz/a")).status_code == 404
                 page = await client.get(f"{server}{jl.viz_route('a', secret)}")
             assert page.status_code == 200 and "<html" in page.text.lower()
+        finally:
+            session.finalize()
+
+
+@pytest.mark.skipif(
+    not _julia_available() or not _wgl_ready(JUTULDARCY_ENV),
+    reason="Julia and a WGLMakie-instantiated jutuldarcy env are required",
+)
+async def test_a_live_figure_opens_while_julia_computes(plot_display, tmp_path) -> None:
+    """The plot server answers beside the session's code, which a page needs both to
+    open and to follow what the user does in it (tests/test_live_figures.py)."""
+    import httpx
+
+    code = """
+    fig = WGLMakie.Figure(); WGLMakie.lines!(WGLMakie.Axis(fig[1, 1]), 1:3)
+    hovers = WGLMakie.DataInspector(fig).hover_channel
+    fig
+    """
+    compute = "start = time(); while time() - start < {}; sum(sin, 1:10^6); end"
+    slow = compute.format(60)
+    async with JuliaKernel(_plot_kernel_config(plot_display)) as julia:
+        session = _session(julia, tmp_path, "web-busy")
+        tool = make_plot_julia_tool(session, surface="web")
+        try:
+            assert "served a live interactive plot" in await _plot(tool, code, "a")
+            if (await julia.eval("Makker.MakkerLive.THREAD[] == 0")).output == "true":
+                pytest.skip("this Julia cannot give live figures a thread of their own")
+            route = jl.viz_route("a", session.web_plot_secret or "")
+            # Plot code may compute first what it draws.
+            for computes in (julia.eval(slow), _plot(tool, f"{slow}\n{code}", "b")):
+                computing = asyncio.create_task(computes)
+                await asyncio.sleep(1)
+                async with httpx.AsyncClient(timeout=50) as client:
+                    page = await client.get(f"http://127.0.0.1:{session.web_plot_port}{route}")
+                assert page.status_code == 200 and "<html" in page.text.lower()
+                assert not computing.done()
+                computing.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await computing
+                assert julia.cancel_preserved_state
+            # A hover, as the page reports one, is taken up while Julia computes too.
+            hover = f"put!(hovers, nothing); {compute.format(1)}; isready(hovers)"
+            assert (await julia.eval(hover)).output == "false"
         finally:
             session.finalize()
 
