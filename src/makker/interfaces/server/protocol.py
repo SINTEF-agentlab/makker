@@ -636,6 +636,11 @@ def page_to_wire(number: int, request: dict[str, Any]) -> dict[str, Any]:
     return {"type": "page", "id": number, **request}
 
 
+def page_stop_to_wire() -> dict[str, Any]:
+    """Have the window end what the script of the last ``page`` still does."""
+    return {"type": "page_stop"}
+
+
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """A UI-control command for the front end: an opaque action plus its payload.
 

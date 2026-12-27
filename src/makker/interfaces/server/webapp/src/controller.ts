@@ -533,6 +533,8 @@ export class Controller {
       this.s.setModel(msg.model);
     } else if (msg.type === "page") {
       void this.pages.answer(msg);
+    } else if (msg.type === "page_stop") {
+      this.pages.stop();
     } else if (msg.type === "turn_end") {
       this.pages.stop();
       this.refreshHistory();

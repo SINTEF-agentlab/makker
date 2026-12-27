@@ -65,7 +65,7 @@ describe("a page of the user's own", () => {
     vi.useFakeTimers();
     const answer = ask({ file: FILE });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(await answer).toMatchObject({ refused: "it did not load" });
+    expect(await answer).toMatchObject({ refused: expect.stringContaining("it did not load") });
   });
 
   it("says so when it is not open, or closed meanwhile", async () => {
@@ -79,7 +79,7 @@ describe("a page of the user's own", () => {
 
   it("has its forms sent nowhere and the agent's script ahead of its own, in its head", () => {
     const html = withFrameScript('<!doctype html><html><head lang="en"><script>draw()</script></head></html>');
-    expect(html).toMatch(/^<!doctype html><html><head lang="en"><meta [^>]*form-action 'none'"><script>.*<\/script><script>draw\(\)/s);
+    expect(html).toMatch(/^<!doctype html><html><head lang="en"><meta [^>]*form-action 'none'"><base [^>]*><script>.*<\/script><script>draw\(\)/s);
     expect(withFrameScript("<!doctype html><p>a")).toMatch(/^<!doctype html><meta /);
     expect(withFrameScript("<header>a</header>")).toMatch(/^<meta /);
   });
@@ -92,7 +92,7 @@ describe("a website", () => {
   });
 
   it("is used where the user agreed to, not where it led", async () => {
-    window.makkerDesktop = { machine: null, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
+    window.makkerDesktop = { machine: null, sites: true, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
     const id = store.getState().openSite(SITE);
     let at = "https://www.example.org/b";
     // The code runs on the page as it is by then: here on a stand-in for its `location`.
@@ -101,13 +101,17 @@ describe("a website", () => {
     const hand = { begin: () => ({}), say: String, settle: async () => {}, stop: () => {} };
     opened(id, { evaluate, at: () => at });
     expect(await ask({ url: SITE, script: "return 1" })).toMatchObject({ value: "1", at });
+    expect(await ask({ url: SITE, script: "return (" })).toMatchObject({ error: expect.any(String), at });
     at = "https://example.com/";
-    expect(await ask({ url: SITE, script: "return 1" })).toMatchObject({ error: expect.stringContaining(at) });
-    expect(await ask({ url: SITE, script: "return (" })).toMatchObject({ error: expect.any(String) });
+    // What is there is not told, whether it was used or only looked at.
+    for (const script of ["return 1", ""]) {
+      const answer = { type: "page_answer", id: 7, error: expect.stringContaining(at) };
+      expect(await ask({ url: SITE, script })).toEqual(answer);
+    }
   });
 
   it("is not used once the turn was stopped while it loaded", async () => {
-    window.makkerDesktop = { machine: null, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
+    window.makkerDesktop = { machine: null, sites: true, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
     vi.useFakeTimers();
     const evaluate = vi.fn(async () => ({}));
     const answer = ask({ url: SITE, script: "await click('Send')" });

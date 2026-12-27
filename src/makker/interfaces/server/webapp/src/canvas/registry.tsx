@@ -467,8 +467,10 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
           srcDoc={html}
           onLoad={(e) => {
             close.current?.();
-            close.current = pageOpened(view.id, view.url, framePage(e.currentTarget));
             onLoaded();
+            const page = framePage(e.currentTarget);
+            // Where a link has led to another page, nothing answers.
+            void page.evaluate("0").then(() => (close.current = pageOpened(view.id, view.url, page)));
           }}
         />
       </div>

@@ -1122,9 +1122,16 @@ async def test_the_window_is_asked_to_use_a_page(tmp_path: Path, monkeypatch) ->
     await st.handle({"type": "page_answer", "id": page["id"], "value": "1"})
     assert (await task)["value"] == "1"
 
-    # One that takes too long, then one whose window is closed meanwhile.
+    # One whose call the user stops, one that takes too long, then one whose window is
+    # closed meanwhile. What a script still does is ended with the first two.
+    task, _ = await asked({"file": "/p/a.html"})
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.sent.pop() == {"type": "page_stop"}
     monkeypatch.setattr("makker.interfaces.server.stream.PAGE_WAIT_S", 0.01)
     assert "did not answer" in (await (await asked({"url": "https://example.org"}))[0])["refused"]
+    assert ws.sent.pop() == {"type": "page_stop"}
     monkeypatch.undo()
     task, _ = await asked({"file": "/p/a.html"})
     st.detach(ws)

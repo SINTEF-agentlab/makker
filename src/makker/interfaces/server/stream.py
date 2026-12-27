@@ -290,6 +290,8 @@ class _SessionStream:
             except TimeoutError:
                 return {"refused": f"it did not answer within {PAGE_WAIT_S:g} seconds"}
             finally:
+                if self._answer.cancelled():  # too late, or the user stopped the call
+                    await self._send(protocol.page_stop_to_wire())
                 self._answer = None
 
     def _answered(self, answer: dict[str, Any]) -> None:

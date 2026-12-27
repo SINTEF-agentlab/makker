@@ -198,6 +198,7 @@ Messages from the server to the front end:
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
 | `page` | The agent wants to see or use a page ([below](#pages-the-agent-uses)): an `id`, the page (`file`, the full path of an HTML file it showed, or `url`), and the `script` to run on it, empty for a look |
+| `page_stop` | The answer to the last `page` is not waited for any longer: end what its script still does |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |
 | `turn_start` | A prompt began a turn, at once or after it waited: its `text`, and the `id` it was sent with |
 | `queue` | What waits for the agent, in order, whenever that changes: `items`, each with `id`, `text`, `after` (it waits for the turn to end, not for the next step), `command` (a command, not a message) and `running` (the command is being carried out) |

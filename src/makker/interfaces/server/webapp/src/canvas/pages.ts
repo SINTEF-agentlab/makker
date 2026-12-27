@@ -51,9 +51,10 @@ export function pageOpened(id: string, url: string, page: OpenPage): () => void 
   };
 }
 
-/** A page's text with what the agent needs first in it, and its forms sent nowhere. */
+/** A page's text with what the agent needs first in it, and its forms sent nowhere. Its links
+ *  within itself would lead to this app, whose address such a frame has, but for the base. */
 export function withFrameScript(html: string): string {
-  const limit = `<meta http-equiv="Content-Security-Policy" content="form-action 'none'">`;
+  const limit = `<meta http-equiv="Content-Security-Policy" content="form-action 'none'"><base href="about:srcdoc">`;
   const script = `${limit}<script>${frameScript}</script>`;
   const head = /<head(\s[^>]*)?>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const at = head ? head.index + head[0].length : 0;
@@ -103,14 +104,12 @@ export function framePage(frame: HTMLIFrameElement): OpenPage {
   };
 }
 
-/** The agent's script as an expression, with the page's hand for it to use. The user was
- *  asked about the one site, not about where it leads: the script looks where it is. */
-function asCode(script: string, url?: string): string {
-  const site = JSON.stringify(siteOf(url));
-  const elsewhere = `if (location.host !== ${site} && location.host !== "www." + ${site})
-      return { error: "the page has gone on to another site, " + location.href + ": use it by that address" };`;
+/** The agent's script as an expression, with the page's hand for it to use. On a website
+ *  it runs only where that is on the `site` the user was asked about. */
+function asCode(script: string, site?: string): string {
+  const there = JSON.stringify([site, `www.${site}`]);
   return `(async () => {
-    ${url ? elsewhere : ""}
+    ${site ? `if (!${there}.includes(location.host)) return { error: "the page is on another site" };` : ""}
     const hand = ${pageScript};
     const { click, hover, drag, set, key, wait } = hand.begin();
     try {
@@ -162,23 +161,31 @@ export class Pages {
 
   private async run(page: OpenPage, script: string, url?: string): Promise<Answer> {
     const said: Answer = {};
+    const site = url && siteOf(url);
     if (!script) {
       await page.evaluate(`${pageScript}.settle()`); // it may only just have loaded
     } else {
       try {
         new Function(`return async () => { ${script}\n}`); // a website does not say what is wrong with it
-        Object.assign(said, await page.evaluate(asCode(script, url)));
+        Object.assign(said, await page.evaluate(asCode(script, site)));
       } catch (e) {
         said.error = e instanceof Error ? e.message : String(e);
       }
     }
     said.picture = await page.picture().catch(() => undefined);
-    return { ...said, reported: page.reported(), at: page.at?.() };
+    const [reported, at] = [page.reported(), page.at?.()];
+    if (site && siteOf(at) !== site) {
+      // The user was asked about the one site, not about where it leads.
+      return { value: said.value, error: `the page has gone on to another site, ${at}: use it by that address` };
+    }
+    return { ...said, reported, at };
   }
 
   /** The page in front in the side panel, once it has loaded. */
   private async opened(file?: string, url?: string): Promise<Entry> {
-    if (url && !desktop()) throw new Error("web addresses open only in the Makker desktop app");
+    if (url && !desktop()?.sites) {
+      throw new Error("web addresses open only in the Makker desktop app, on Ubuntu the one from the .deb");
+    }
     const s = this.store.getState();
     if (isNarrow() && !s.canvasOpen) throw new Error("the user's screen has no room for it beside the chat");
     const id = url ? s.openSite(url) : Object.values(s.views).find((v) => v.kind === "page" && v.file === file)?.id;
@@ -188,6 +195,6 @@ export class Pages {
       const found = open.get(id);
       if (found && found.url === this.store.getState().views[id]?.url) return found;
     }
-    throw new Error("it did not load");
+    throw new Error(url ? "it did not load" : "it did not load, or has gone on to another address: `show` it again");
   }
 }

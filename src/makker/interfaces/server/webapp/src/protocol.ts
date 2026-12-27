@@ -175,6 +175,8 @@ export type ServerMessage =
   /** Use a page in the side panel: the `file` of one it shows, or the `url` of a
    *  website to open. Answered by `page_answer` with the same `id`. */
   | { type: "page"; id: number; file?: string; url?: string; script: string }
+  /** The answer is not waited for any longer: end what the script still does. */
+  | { type: "page_stop" }
   | { type: "credential_required"; provider: string; label: string; env_var: string }
   | { type: "error"; message: string; command?: string }
   /** The first message on every connection: the session as it stands. `messages`
@@ -312,6 +314,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "artifact",
   "ui",
   "page",
+  "page_stop",
   "popout_ready",
   "refit_done",
   "approval_mode",
