@@ -25,6 +25,7 @@ import { Makker } from "./makker.js";
 const MAC = process.platform === "darwin";
 const DOCS = "https://sintef-agentlab.github.io/makker/";
 const START_PAGE = new URL("start.html", import.meta.url).href;
+const RELEASE = "https://github.com/SINTEF-agentlab/makker/releases/latest/download/";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // What the UI may do that a browser asks the user about.
 const ALLOWED = new Set(["notifications", "clipboard-sanitized-write", "fullscreen"]);
@@ -45,6 +46,8 @@ let again = false;
 let stopped = false;
 // The page crashed: the window says so until it is opened again.
 let crashed = false;
+// A newer app that the user has to download: its version and installer.
+let newer = null;
 
 const isOurs = (url) => URL.parse(url)?.origin === makker.origin;
 
@@ -57,6 +60,10 @@ function showStatus() {
   if (win?.webContents.getURL() === START_PAGE) {
     win.webContents.send("status", { state: crashed ? "crashed" : makker.state, lines: makker.log });
   }
+}
+
+function showNewer() {
+  if (newer && win && isOurs(win.webContents.getURL())) win.webContents.send("newer", newer);
 }
 
 /** The page for how things are: Makker's own where it is serving, else the start page. */
@@ -85,7 +92,10 @@ function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1b1e" : "#f7f7f5",
     webPreferences: { preload: fileURLToPath(new URL("preload.cjs", import.meta.url)) },
   });
-  win.webContents.on("did-finish-load", showStatus);
+  win.webContents.on("did-finish-load", () => {
+    showStatus();
+    showNewer();
+  });
   win.webContents.on("render-process-gone", (_event, { reason }) => {
     if (reason === "clean-exit" || quitting) return;
     crashed = true;
@@ -222,18 +232,28 @@ function followMakker() {
 }
 
 /** Keep the app itself up to date: a new release is fetched in the background and
- *  installed when the app quits. Makker's own updates are offered in its UI, where
- *  the setting is for both. */
+ *  installed when the app quits. Where the system does not let it, the UI offers the
+ *  installer. Makker's own updates are offered in its UI, where the setting is for both. */
 function followReleases() {
-  // A .deb is the system's to update, and asks for a password.
-  if (!app.isPackaged || (process.platform === "linux" && !process.env.APPIMAGE)) return;
+  if (!app.isPackaged) return;
   const { autoUpdater } = electronUpdater;
   const note = (text) => log.write(`App update: ${text}\n`);
   autoUpdater.logger = { info: note, warn: note, error: note };
+  // A .deb is the system's to install, and asks for a password.
+  const deb = process.platform === "linux" && !process.env.APPIMAGE;
+  autoUpdater.autoDownload = !deb;
   const check = async () => {
     const setting = (await makker.ask("/settings"))?.user.update_check;
     if (!(setting?.value ?? setting?.default)) return; // off, or no Makker to say
-    await autoUpdater.checkForUpdates().catch(() => {}); // noted by its logger
+    const found = await autoUpdater.checkForUpdates().catch(() => null); // noted by its logger
+    if (!found?.isUpdateAvailable) return;
+    // On a Mac only a signed app can.
+    if (!deb && ((await found.downloadPromise.then(() => true, () => false)) || !MAC)) return;
+    const file = deb
+      ? `Makker-linux-${process.arch === "x64" ? "amd64" : process.arch}.deb`
+      : `Makker-mac-${process.arch}.dmg`;
+    newer = { version: found.updateInfo.version, url: RELEASE + file };
+    showNewer();
   };
   setTimeout(check, 30_000); // not while Makker starts
   setInterval(check, DAY_MS);

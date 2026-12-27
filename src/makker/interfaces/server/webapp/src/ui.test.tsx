@@ -1151,6 +1151,14 @@ describe("version line", () => {
     );
     expect(container.querySelector(".sidebar-update")?.textContent).toBe("Update environment");
   });
+
+  it("offers the installer of a newer desktop app", () => {
+    const url = "https://example.org/Makker.dmg";
+    vi.stubGlobal("makkerDesktop", { onNewer: (show: (app: object) => void) => show({ version: "0.3.0", url }) });
+    renderWithStore(<Sidebar collapsed={false} />);
+    expect(screen.getByRole("link", { name: "Download app 0.3.0" })).toHaveAttribute("href", url);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("sidebar width", () => {

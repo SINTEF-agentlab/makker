@@ -53,6 +53,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Python, and a later `makker setup` brings Julia.",
     )
     parser.add_argument(
+        "--no-compile",
+        action="store_true",
+        help="Fetch Julia where there is none, and leave its packages to the first "
+        "session that uses them.",
+    )
+    parser.add_argument(
         "--check", action="store_true", help="Say what is prepared; change nothing."
     )
     parser.add_argument(
@@ -214,10 +220,11 @@ def _prepare_plugins(args: argparse.Namespace, plugins: list) -> int:
 def run(args: argparse.Namespace) -> int:
     set_state_home(args.state_home)
     asks = sys.stdin.isatty() and not (args.yes or args.check)
+    if (args.no_julia or args.no_compile) and (args.plugins or args.force or args.check):
+        left_out = "--no-julia" if args.no_julia else "--no-compile"
+        print(f"error: {left_out} goes with no other step.", file=sys.stderr)
+        return 2
     if args.no_julia:
-        if args.plugins or args.force or args.check:
-            print("error: --no-julia goes with no other step.", file=sys.stderr)
-            return 2
         print(
             "Julia is left out: nothing is fetched or compiled, and a session works "
             "in Python. `makker setup` brings Julia later."
@@ -232,7 +239,7 @@ def run(args: argparse.Namespace) -> int:
         return 1
     try:
         # Asked before anything is built, so the minutes after need no one.
-        named = args.plugins or (_ask_plugins() if asks else [])
+        named = args.plugins or (_ask_plugins() if asks and not args.no_compile else [])
         plugins = _with_julia(named)
     except KeyError as exc:
         print(f"error: {exc.args[0]}", file=sys.stderr)
@@ -256,6 +263,10 @@ def run(args: argparse.Namespace) -> int:
         return 1
     own = ", Makker's own" if fetch.is_own(julia.path) else ""
     print(f"Julia {julia.version_str} ({julia.path}{own})")
+    if args.no_compile:
+        print("Its packages are compiled when a session first uses them.")
+        print(_next())
+        return 0
     ready = prepared.ready()
     try:
         if args.check or (ready and not args.force):

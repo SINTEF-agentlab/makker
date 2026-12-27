@@ -193,6 +193,7 @@ with what is left to do. Without a terminal, or with `--yes`, it asks nothing.
 |---|---|
 | `--with <name>` | Prepare this plugin's Julia packages too; can be given more than once. Without it, the ones prepared before are looked at and renewed with the rest |
 | `--yes`, `-y` | Ask nothing: prepare the base and what `--with` names |
+| `--no-compile` | Fetch Julia where there is none and compile nothing: the first Julia call of a session does that, or the [desktop app](desktop.md) behind its window |
 | `--no-julia` | Leave Julia out: nothing is fetched or compiled. Sessions work in Python, and a later `makker setup` brings Julia |
 | `--check` | Say which Julia is used and whether the packages are prepared, and change nothing; exit code 1 when Julia is missing or they are not |
 | `--force` | Prepare again, with the newest versions that fit together |

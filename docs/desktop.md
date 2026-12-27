@@ -19,13 +19,15 @@ Download it, open it, and it does the rest:
 
 On a computer without Makker the app offers to set it up. That runs the same
 [install script](usage.md#installation) as the line for a terminal, so the `makker`
-command is there afterwards too. It takes some minutes, most of them for Julia, and
-nothing needs administrator rights except the `.deb`.
+command is there afterwards too. It takes a minute or two and about 1 GB. Makker then
+opens, asks for the key of a model provider, and compiles Julia's base packages while
+you start (a few minutes, once; a first Julia call waits for them). Nothing needs
+administrator rights except the `.deb`.
 
 The installers are not signed yet, so the system asks before it opens the app for
 the first time. On macOS, open it once, then choose **Open Anyway** in System
-Settings under Privacy & Security. On Windows, choose **More info** and
-**Run anyway**.
+Settings under Privacy & Security and give your password. On Windows, choose
+**More info** and **Run anyway**.
 
 ## What it adds to the browser
 
@@ -54,8 +56,9 @@ one but the app. It ends with the app, also when the app crashes.
 Makker updates from the foot of the sidebar, as in the browser. The app around it
 changes rarely and updates itself: it looks for a release once a day, fetches it in
 the background and installs it when you quit. **Check for updates** in Makker's
-Settings turns both off. The `.deb` and, until they are signed, the Mac apps do not
-update themselves: install the new one over the old.
+Settings turns both off. The `.deb` and, until they are signed, the Mac apps cannot
+update themselves: there the foot of the sidebar offers the download, to install over
+the old one.
 
 ## Uninstalling
 

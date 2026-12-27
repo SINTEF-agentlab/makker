@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from venv import create as make_venv
 
 import pytest
@@ -533,3 +536,26 @@ async def test_the_next_call_says_that_a_stopped_one_ended_in_a_restart(
         assert "restarted" not in await _call(run, code="1 + 1")
     finally:
         await repl.aclose()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a stand-in for one of Apple's tools")
+@pytest.mark.parametrize("tools", [True, False])
+def test_uv_does_not_have_a_mac_offer_its_developer_tools(
+    tools: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.python import env
+
+    def run(command: list[str], **_: Any) -> SimpleNamespace:
+        assert command == ["/usr/bin/xcode-select", "-p"]
+        return SimpleNamespace(returncode=0 if tools else 2)
+
+    monkeypatch.setattr(env.sys, "platform", "darwin")
+    monkeypatch.setattr(env.subprocess, "run", run)
+    with env._quiet_mac() as uv_env:
+        if tools:
+            assert uv_env is None
+        else:
+            assert uv_env is not None
+            found = shutil.which("install_name_tool", path=uv_env["PATH"])
+            assert found and os.readlink(found) == "/usr/bin/true"
+            assert uv_env["UV_MANAGED_PYTHON"] == "1"

@@ -2093,6 +2093,28 @@ def test_setup_can_leave_julia_out(
     assert main(["setup", "--no-julia", "--with", "jutuldarcy", *home]) == 2
 
 
+def test_setup_can_leave_compiling_to_the_first_session(
+    pkg: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from makker.interfaces.cli import web
+    from makker.interfaces.cli.main import main
+
+    monkeypatch.setenv("OPENAI_API_KEY", "set")
+    home = ["--state-home", str(tmp_path / "data")]
+    assert main(["setup", "--no-compile", "--yes", *home]) == 0
+    assert "compiled when a session first uses them" in capsys.readouterr().out
+    assert pkg["ran"] == [] and not prepared.ready()
+    assert main(["setup", "--no-compile", "--with", "jutuldarcy", *home]) == 2
+
+    # The desktop app installs so, and compiles behind its window.
+    monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: True)
+    web._prepare_julia().join()
+    assert prepared.ready()
+
+
 def test_an_upgrade_prepares_again_what_the_machine_had_and_this_makker_outgrew(
     pkg: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

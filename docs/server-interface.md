@@ -546,3 +546,5 @@ the web only) are `Plugin` objects made in Python and handed to each session
 session, streaming a reply, a tool call, an embedded interactive plot next to the
 saved image, the user-interface round trip, and an approval round trip. Its
 `README.md` has the command to run it and notes on extending it.
+- With Julia on the machine and its base packages not compiled, it compiles them behind the
+  sessions, so an application can install with `makker setup --no-compile` and open at once.

@@ -8,9 +8,13 @@ Python Makker itself runs on.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from makker import progress
@@ -58,19 +62,40 @@ def find_uv() -> str | None:
 def _uv(uv: str, *args: str) -> subprocess.CompletedProcess[str]:
     """Run uv, each line it prints told to the REPL this is for."""
     session, said = progress.current(), []
-    with subprocess.Popen(
-        [uv, *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="replace",
-        stdin=subprocess.DEVNULL,
-    ) as proc:
+    with (
+        _quiet_mac() as env,
+        subprocess.Popen(
+            [uv, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            env=env,
+        ) as proc,
+    ):
         for line in proc.stdout:
             said.append(line)
             if session is not None:
                 session.say(line)
     return subprocess.CompletedProcess(args, proc.returncode, "".join(said), "")
+
+
+@contextlib.contextmanager
+def _quiet_mac() -> Iterator[dict[str, str] | None]:
+    """The environment for uv. On a Mac without Apple's developer tools, a call to one
+    of them has macOS offer to install them all. uv makes two: it tries ``python3``, and
+    it adjusts the Python it unpacks, which can be left out (as in ``docs/install.sh``)."""
+    if (
+        sys.platform != "darwin"
+        or not subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True).returncode
+    ):
+        yield None
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "install_name_tool").symlink_to("/usr/bin/true")
+        path = os.pathsep.join([folder, os.environ.get("PATH", "")])
+        yield {**os.environ, "PATH": path, "UV_MANAGED_PYTHON": "1"}
 
 
 def ensure_python_env(

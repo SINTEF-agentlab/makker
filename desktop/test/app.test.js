@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -43,6 +43,8 @@ const launch = (name, env) =>
       SHELL: "/bin/sh",
       XDG_DATA_HOME: join(folder, "data"),
       MAKKER_NO_UPDATE_CHECK: "1",
+      // Without Julia, whose packages Makker would compile behind the window.
+      PATH: process.env.PATH.split(delimiter).filter((path) => !/julia/i.test(path)).join(delimiter),
       ...env,
     },
   });

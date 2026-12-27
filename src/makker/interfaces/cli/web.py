@@ -84,6 +84,29 @@ def _stop_with_stdin(stop: Callable[[], None]) -> None:
     threading.Thread(target=wait, name="stdin", daemon=True).start()
 
 
+def _prepare_julia() -> threading.Thread:
+    """Compile Julia's base packages behind the window where that is not done, as
+    `makker setup` does ahead. A session that needs them meanwhile waits for these,
+    and one that comes after a failure tries again and says what is wrong."""
+
+    def prepare() -> None:
+        from makker.julia import prepared
+        from makker.julia.requirements import julia_on_machine
+
+        if not julia_on_machine() or prepared.ready():
+            return
+        print("Preparing Julia's base packages.", file=sys.stderr)
+        try:
+            prepared.prepare_base(quiet=True)
+            print("Julia's base packages are prepared.", file=sys.stderr)
+        except Exception as exc:
+            print(f"Julia's base packages are not prepared: {exc}", file=sys.stderr)
+
+    thread = threading.Thread(target=prepare, name="prepare-julia", daemon=True)
+    thread.start()
+    return thread
+
+
 def _open_when_serving(server: Any, url: str) -> None:
     """Open ``url`` in the default browser once ``server`` takes connections, so
     the page loads straight away instead of failing to connect."""
@@ -291,6 +314,7 @@ def run(args: argparse.Namespace) -> int:
     updater.bind_server(lambda: setattr(server, "should_exit", True))
     if args.until_stdin_closes:
         _stop_with_stdin(lambda: setattr(server, "should_exit", True))
+        _prepare_julia()
     # A restart after an update keeps the page that is already open.
     elif local and not restarted and not args.no_browser and _can_open_browser():
         _open_when_serving(server, url)

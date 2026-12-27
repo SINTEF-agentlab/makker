@@ -5,8 +5,8 @@ const SHOWN = {
   starting: ["Starting Makker"],
   missing: [
     "Set up Makker",
-    "This downloads Makker and the Python and Julia it works in, and prepares them on " +
-      "this computer. It takes some minutes, once.",
+    "This downloads Makker and the Python and Julia it works in, about 1 GB. " +
+      "It takes a minute or two, once.",
     "Set up",
   ],
   outdated: [
@@ -15,7 +15,7 @@ const SHOWN = {
     "Update",
   ],
   restarting: ["Updating Makker"],
-  installing: ["Setting up Makker", "This takes some minutes. The window can be left alone."],
+  installing: ["Setting up Makker", "This takes a minute or two."],
   failed: ["Makker could not be set up", "The last lines below say why.", "Try again"],
   stopped: ["Makker has stopped", "Your chats are kept. The last lines below may say why.", "Start again"],
   crashed: ["The page has crashed", "Makker still runs, and your chats go on.", "Open again"],

@@ -38,7 +38,8 @@ export async function terminalEnv(shell = process.env.SHELL || userInfo().shell)
   const mark = `env-${randomBytes(8).toString("hex")}`;
   // Oh My Zsh would ask about its update, or start tmux, and wait.
   const env = { ...own, DISABLE_AUTO_UPDATE: "true", ZSH_TMUX_AUTOSTART: "false" };
-  const child = spawn(shell, ["-ilc", `echo ${mark}; /usr/bin/env -0; echo ${mark}`], {
+  // The end has a mark of its own: a shell may have the start's in its variable `_`.
+  const child = spawn(shell, ["-ilc", `echo ${mark}; /usr/bin/env -0; echo /${mark}`], {
     env,
     stdio: ["ignore", "pipe", "ignore"],
     detached: true, // an interactive shell takes the terminal this may be run from
@@ -50,12 +51,12 @@ export async function terminalEnv(shell = process.env.SHELL || userInfo().shell)
     // Not until the shell has ended: something its settings started may hold it.
     child.stdout.setEncoding("utf8").on("data", (text) => {
       out += text;
-      if (out.split(mark).length > 2) done();
+      if (out.includes(`/${mark}`)) done();
     });
   });
   child.stdout.destroy();
   child.unref();
-  const said = out.split(mark)[1]?.trimStart();
+  const said = new RegExp(`${mark}\\s+(.*)/${mark}`, "s").exec(out)?.[1];
   if (!said) return own;
   const pairs = said.split("\0").filter((line) => line.includes("="));
   return Object.fromEntries(pairs.map((line) => line.split(/=(.*)/s).slice(0, 2)));
@@ -149,7 +150,8 @@ export class Makker extends EventEmitter {
     this.#serve();
   }
 
-  /** Install Makker, or bring it up to date, as its install line does, then start it. */
+  /** Install Makker, or bring it up to date, as its install line does, then start it.
+   *  Makker compiles Julia's packages itself then, behind the window. */
   async install() {
     this.#set("installing");
     this.#setBusy(true);
@@ -157,7 +159,7 @@ export class Makker extends EventEmitter {
     const [shell, ...args] = WINDOWS
       ? ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", script]
       : ["sh", script];
-    const child = this.#run(shell, [...args, "--yes"], ["ignore", "pipe", "pipe"]);
+    const child = this.#run(shell, [...args, "--yes", "--no-compile"], ["ignore", "pipe", "pipe"]);
     const code = child && (await new Promise((done) => child.on("close", done).on("error", done)));
     this.#setBusy(false);
     if (code !== 0) return this.#set("failed");

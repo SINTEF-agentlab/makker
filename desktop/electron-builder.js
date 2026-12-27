@@ -44,6 +44,8 @@ export default {
     syncDesktopName: true, // so that a desktop knows whose window it is
     target: ["AppImage", "deb"],
   },
+  // The one library Electron needs that the package does not name, by its new name and its old.
+  deb: { fpm: ["--depends=libasound2t64 | libasound2"] },
   toolsets: { appimage: "1.0.3" }, // the older one needs FUSE 2, which Ubuntu lacks
   publish: { provider: "github", owner: "SINTEF-agentlab", repo: "makker" },
 };

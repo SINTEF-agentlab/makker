@@ -32,9 +32,14 @@ async function reaches(makker, state) {
 
 describe("the terminal's environment", { skip }, () => {
   test("is what the login shell ends up with", async () => {
-    // Its settings may print, and values may span lines.
-    const shell = script("shell", `echo Welcome!; export KEY='a=b\nc' PATH="/opt/julia:$PATH"; eval "$2"`);
+    // Its settings may print, values may span lines, and `/bin/sh` of Debian and Ubuntu
+    // has the last word it was given in a variable.
+    const shell = script(
+      "shell",
+      `echo Welcome!; word=\${2#echo }; export LAST="\${word%%;*}" KEY='a=b\nc' PATH="/opt/julia:$PATH"; eval "$2"`,
+    );
     const env = await terminalEnv(shell);
+    assert.match(env.LAST, /^env-/);
     assert.equal(env.KEY, "a=b\nc");
     assert.match(env.PATH, /^\/opt\/julia:/);
     assert.equal(env.HOME, process.env.HOME);

@@ -9,6 +9,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useController, useSel } from "../context";
+import { desktop, type NewerApp } from "../desktop";
 import { timeAgo } from "../format";
 import { api, type HistoryEntry, type VersionInfo } from "../api";
 import { GearIcon, MoreIcon, PlugIcon, PluginIcon, PlusIcon, SkillsIcon } from "../icons";
@@ -385,6 +386,8 @@ function RenameInput({
  *  spot, and the way into an update when one is due. */
 function Foot({ versions, onLeave }: { versions: VersionInfo | null; onLeave?: () => void }) {
   const controller = useController();
+  const [app, setApp] = useState<NewerApp | null>(null);
+  useEffect(() => desktop()?.onNewer?.(setApp), []);
   const action = versions?.update
     ? `Makker ${versions.update} available`
     : versions?.env_update
@@ -412,6 +415,11 @@ function Foot({ versions, onLeave }: { versions: VersionInfo | null; onLeave?: (
         <button className="sidebar-update" onClick={() => void controller.updates.open()}>
           {action}
         </button>
+      )}
+      {app && (
+        <a className="sidebar-update" href={app.url} target="_blank" rel="noreferrer">
+          Download app {app.version}
+        </a>
       )}
     </div>
   );
