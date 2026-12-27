@@ -1,4 +1,5 @@
-// How the app is packaged: `npm run dist`. With a certificate in CSC_LINK the Mac
+// How the app is packaged: `npm run dist`. The file is not called electron-builder.js:
+// Windows would run it in place of that program. With a certificate in CSC_LINK the Mac
 // app is signed and notarized for others to open; without one it is only signed for
 // this computer ("-"), which macOS asks about before it starts for the first time.
 const signed = Boolean(process.env.CSC_LINK);

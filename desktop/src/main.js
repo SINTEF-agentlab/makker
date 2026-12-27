@@ -499,7 +499,7 @@ function reveal() {
   else go(known.last);
 }
 
-// Whose notifications these are, as the installer registers it (electron-builder.js).
+// Whose notifications these are, as the installer registers it (installers.js).
 app.setAppUserModelId("no.sintef.makker");
 // One app, and one Makker: opened again, it shows the window it has.
 if (!app.requestSingleInstanceLock()) app.exit();

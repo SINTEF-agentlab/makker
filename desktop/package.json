@@ -14,7 +14,7 @@
     "start": "electron .",
     "pretest": "install-electron",
     "test": "node --test --test-concurrency=1 --test-timeout=180000",
-    "dist": "electron-builder --publish never"
+    "dist": "electron-builder --config installers.js --publish never"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
