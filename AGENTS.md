@@ -278,6 +278,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `server/updates.py`
   runs an update started from the browser: `uv tool upgrade`, the env step of
   `makker upgrade`, then a restart of the server into the new version.
+  `server/background.py` is the server that runs on by itself (`makker web
+  --background`), which the desktop app reaches on another machine over SSH.
 - `desktop/` (repository root): the desktop app, an Electron window on the web UI of the
   Makker installed on the computer. `src/makker.js` finds or installs that and runs it as
   a child, `makker web --until-stdin-closes` (`cli/web.py`): it stops when the app's end

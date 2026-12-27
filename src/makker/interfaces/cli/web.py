@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import signal
 import sys
@@ -185,6 +186,19 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
             f"with code {RESTART_EXIT}, for that application to start it again."
         ),
     )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help=(
+            "Start Makker so that it runs on by itself, or find the one that does, and print "
+            "its port and token: what the desktop app runs on another machine, over SSH. It "
+            "ends when nobody has used it for 16 hours and nothing runs."
+        ),
+    )
+    parser.add_argument(
+        "--stop", action="store_true", help="Stop the Makker that runs in the background."
+    )
+    parser.add_argument("--until-idle", action="store_true", help=argparse.SUPPRESS)
     # The same per-session knobs the TUI/run take; here they set the default for
     # every session this server creates (each is one folder bound to one env).
     add_session_flags(parser)
@@ -192,7 +206,26 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
     return parser
 
 
+def _background(args: argparse.Namespace) -> int:
+    from makker.interfaces.server import background
+
+    if os.name == "nt":
+        print("error: Makker runs in the background on Linux and macOS only.", file=sys.stderr)
+        return 2
+    if args.stop:
+        print("Stopped." if background.stop() else "No Makker runs in the background.")
+        return 0
+    try:
+        print(json.dumps(background.find_or_start(args.port)), flush=True)
+    except (OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
+    if args.background or args.stop:
+        return _background(args)
     try:
         import uvicorn
     except ModuleNotFoundError:
@@ -308,12 +341,18 @@ def run(args: argparse.Namespace) -> int:
         token=token,
         restarted=restarted,
     )
+    if args.until_idle:
+        from makker.interfaces.server.background import UntilIdle
+
+        manager = app.state.manager
+        app = UntilIdle(app, manager.any_busy, lambda: setattr(server, "should_exit", True))
     server = uvicorn.Server(
         uvicorn.Config(app, host=args.host, port=args.port, timeout_graceful_shutdown=5)
     )
     updater.bind_server(lambda: setattr(server, "should_exit", True))
     if args.until_stdin_closes:
         _stop_with_stdin(lambda: setattr(server, "should_exit", True))
+    if args.until_stdin_closes or args.until_idle:
         _prepare_julia()
     # A restart after an update keeps the page that is already open.
     elif local and not restarted and not args.no_browser and _can_open_browser():
