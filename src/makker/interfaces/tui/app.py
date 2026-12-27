@@ -256,6 +256,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+c", "interrupt", "Interrupt / Copy / Quit", priority=True),
         Binding("ctrl+g", "cancel_turn", "Cancel", priority=True),
+        Binding("ctrl+b", "background", "Run in Background", priority=True),
         Binding("ctrl+l", "clear_visible_log", "Clear Log", priority=True),
         Binding("ctrl+o", "toggle_tool_output", "Toggle Tool Output", priority=True),
         Binding("tab", "complete_prompt", "Complete Prompt", show=False, priority=True),
@@ -935,6 +936,12 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         if self._busy and not self._cancel_requested:
             self._hand_back()
             await self._stop_turn()
+
+    def action_background(self) -> None:
+        """Have the agent go on while what it waits for runs."""
+        jobs = self._session.jobs
+        if self._busy and (jobs is None or not jobs.release()):
+            self.notify("Nothing here can go on in the background.", timeout=2.0)
 
     async def _stop_turn(self) -> bool:
         """Stop the running turn; whether there is one."""

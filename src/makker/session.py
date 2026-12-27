@@ -391,6 +391,8 @@ class Session:
     subagent_repls: Any | None = field(default=None, kw_only=True)
     # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
     jobs: Any | None = field(default=None, kw_only=True)
+    # How to stop each tool call that runs, by its id (``agent.call_controls``).
+    stop_call: dict[str, Callable[[], None]] = field(default_factory=dict, kw_only=True)
     # What the user sent while a turn runs, until the agent gets it.
     queue: MessageQueue = field(default_factory=MessageQueue, kw_only=True)
     # What the agent changes the session's plugin list through

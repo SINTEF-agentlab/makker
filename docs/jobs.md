@@ -29,6 +29,14 @@ the code keeps running in the session, `wait_job` returns its result and
 ends its wait early in the same way, so that the agent can answer you. A
 subagent's wait goes on: the message is for the agent that started it.
 
+The wait also ends when the REPL has computed nothing and printed nothing for 10
+seconds. The code then waits for something, such as a download or a lock, or is
+stuck, and the agent is told so and decides which it is.
+
+A call that takes long has two buttons in the web UI. **Run in background** ends the
+agent's wait, and the code runs on as a job. **Stop** ends the call, and the agent goes
+on knowing that you stopped it. In the TUI, `Ctrl+B` is **Run in background**.
+
 ## Several at once
 
 Each job says how many cores it uses. A session's jobs start while their cores

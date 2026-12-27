@@ -77,6 +77,8 @@ have ended, before it thinks on. A long simulation runs on meanwhile, but the
 agent stops waiting for it to read you. To have a message wait for the turn to end
 instead, and then start the next, press **Ctrl+Enter** (⌘+Enter on a Mac), or rest the
 mouse on the send button (on a phone, hold it) and choose **Send after this turn**.
+A call that runs for more than a few seconds can be [stopped or left to run in the
+background](jobs.md), and the agent goes on.
 **Send now** beside a waiting message has the agent stop what it is doing and read it;
 a simulation in Julia or Python runs on, and the agent goes on with its work after. The
 cross (or ↑ in an empty box) takes the message back into the message box.

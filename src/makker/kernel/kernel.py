@@ -15,7 +15,7 @@ takes the surrounding session down with it. It counts the processes it
 has started (``generation``), records why the latest one replaced the one
 before (``last_restart``), and tells whoever asked (``on_restart``), so that what
 set the last process up can set the new one up too, before other evals reach it.
-The package depends only on the standard library.
+The package depends on the standard library and ``psutil``.
 """
 
 from __future__ import annotations
@@ -37,8 +37,9 @@ from makker.procgroup import Tree, spawn_kwargs
 
 from .config import KernelConfig, LaunchConfig
 from .connection import KernelConnection, KernelDied, PendingEval
-from .result import EvalResult, OnChunk
+from .result import EvalResult, OnChunk, OutputChunk
 from .text import render_terminal_output
+from .work import WorkWatch
 
 _SERVER_JL = Path(__file__).resolve().parent / "server.jl"
 # A cancelled eval is first interrupted through the server, which wakes a waiting
@@ -48,6 +49,9 @@ _INTERRUPT_SIGNAL_DELAY = 0.25
 # After interrupting a cancelled eval we wait this long for its result frame;
 # past this we treat it as wedged and restart.
 _INTERRUPT_DRAIN_TIMEOUT = 10.0
+# A process that computes nothing for this long after an interrupt, and whose server has
+# not answered it either, is stuck, and is not waited for any longer.
+_STUCK_AFTER = 5.0
 # The pipes usually reach EOF a moment before the process is reaped, so allow the
 # exit status a short wait rather than reporting it as unknown.
 _EXIT_STATUS_TIMEOUT = 2.0
@@ -133,6 +137,7 @@ class Kernel:
         self._token = ""
         self._lock = asyncio.Lock()
         self._evals = 0  # running or waiting for the lock
+        self._work = WorkWatch(lambda: self._proc.pid if self.running else None)
         self._cancel_preserved_state = True
         self._generation = 0
         self._last_restart: KernelRestart | None = None
@@ -174,6 +179,11 @@ class Kernel:
         kernel, so that a deadline it sets counts its own time, not the queue's.
         """
         return self._evals > 0
+
+    def quiet_for(self) -> float:
+        """For how many seconds the process has computed nothing and printed nothing
+        while an eval runs: it waits for something, or is stuck. 0 with none running."""
+        return self._work.quiet_for()
 
     @property
     def generation(self) -> int:
@@ -299,6 +309,8 @@ class Kernel:
         if self._proc is None:
             raise RuntimeError(f"{type(self).__name__} must be used inside an `async with` block")
         self._evals += 1
+        if self._evals == 1:
+            self._work.start()
         try:
             while True:
                 while self._setting_up():
@@ -308,6 +320,8 @@ class Kernel:
                     return result
         finally:
             self._evals -= 1
+            if not self._evals:
+                self._work.stop()
 
     async def _eval_locked(self, code: str, on_chunk: OnChunk | None) -> EvalResult | None:
         async with self._lock:
@@ -327,13 +341,20 @@ class Kernel:
                 )
             conn = self._conn
             assert conn is not None
-            pending = conn.begin_eval(on_chunk)
+
+            def heard(chunk: OutputChunk) -> None:
+                self._work.heard()
+                if on_chunk is not None:
+                    on_chunk(chunk)
+
+            pending = conn.begin_eval(heard)
             try:
                 await conn.send_exec(pending, code)
-                # Shielded: cancelling this task must not cancel the result slot
-                # itself; the recovery below still needs the result frame to
+                # Waited for apart: cancelling this task must not cancel the result
+                # slot itself; the recovery below still needs the result frame to
                 # land in it (a cancelled future could never be resolved).
-                status, payload = await asyncio.shield(pending.future)
+                await asyncio.wait({pending.future})
+                status, payload = pending.future.result()
             except KernelDied as exc:
                 raise await self._explain_death(exc) from None
             except (ConnectionError, OSError) as exc:
@@ -355,6 +376,8 @@ class Kernel:
                 raise
             finally:
                 conn.end_eval(pending)
+                if pending.future.done() and not pending.future.cancelled():
+                    pending.future.exception()  # seen, also where a restart ended it
         return self._build_result(status, payload, pending)
 
     async def _explain_death(self, exc: KernelDied) -> KernelDied:
@@ -394,24 +417,32 @@ class Kernel:
         unless the server says it has interrupted it: then it is cleaning up.
         One that goes on all the same has caught the interrupt, as a loop does that
         tries each case, and is interrupted once more. If the signal can't be sent,
-        the eval ignores that too, or the process dies, fall back to a restart (the
-        only case where REPL state is lost): a running solve we can't interrupt must
-        not be left to keep going.
+        the eval ignores that too, the process is stuck or dies, fall back to a restart
+        (the only case where REPL state is lost): a running solve we can't interrupt
+        must not be left to keep going.
         """
         for _ in range(2):  # code that caught the first one and went on gets another
             if not await self._interrupt_eval(pending):
                 await self._restart_after_cancel("a cancelled evaluation could not be interrupted")
                 return
-            await asyncio.wait({pending.future}, timeout=_INTERRUPT_DRAIN_TIMEOUT)
-            if pending.future.done():
+            if await self._drained(pending) is not False:
                 break
         if pending.future.done() and pending.future.exception() is None:
             self._cancel_preserved_state = True
         else:
-            await self._restart_after_cancel(
-                "a cancelled evaluation did not stop within "
-                f"{_INTERRUPT_DRAIN_TIMEOUT:g} s of being interrupted, twice"
-            )
+            await self._restart_after_cancel("a cancelled evaluation did not stop")
+
+    async def _drained(self, pending: PendingEval) -> bool | None:
+        """Wait for an interrupted eval to end: whether it did, ``None`` when the
+        process is stuck and another interrupt would not reach it either."""
+        begun = time.monotonic()
+        while (waited := time.monotonic() - begun) < _INTERRUPT_DRAIN_TIMEOUT:
+            await asyncio.wait({pending.future}, timeout=0.5)
+            if pending.future.done():
+                return True
+            if not pending.interrupted.done() and min(waited, self.quiet_for()) > _STUCK_AFTER:
+                return None
+        return False
 
     async def _interrupt_eval(self, pending: PendingEval) -> bool:
         """Interrupt a running eval, in the two steps above. ``False`` when neither

@@ -132,6 +132,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
+  `call_controls.py`, by which the user stops one call and not the turn,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
   `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
   after a reply that was cut off or left a tool call broken, and `rate_limit.py`
@@ -209,8 +210,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/kernel/`: the backend, a self-contained, supervised
   runtime for a persistent code session (`kernel.py`, with a stdlib-only server
   per language: `server.jl` and `server.py`, same frames) with live output and
-  SIGINT interrupt, and `lazy.py`, one started on its first call (what both
-  REPLs are). Splittable into a standalone package.
+  SIGINT interrupt, `work.py`, which tells how long it has computed nothing, and
+  `lazy.py`, one started on its first call (what both REPLs are). Splittable into a
+  standalone package.
 - `src/makker/progress.py`: what a REPL is at while it gets ready (each REPL's
   `Progress`, each time a `Setup`), which any code on the way reports to with
   `progress.step`. `SessionHost._follow` records it and tells the front ends;

@@ -717,10 +717,15 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     pattern = dict(re.findall(r"^const ([A-Z_]+) =\s*/(.*)/g?;$", source, re.MULTILINE))
 
     job = EvalJob("eval-3", "run_julia", task=None)
-    assert re.fullmatch(pattern["STILL_RUNNING"], still_running(job)).groups() == ("eval-3", None)
+    found = re.fullmatch(pattern["STILL_RUNNING"], still_running(StillRunning(job)))
+    assert found.groups() == ("eval-3", None)
     job.write("step 1\n\nstep 2\n")
-    found = re.fullmatch(pattern["STILL_RUNNING"], still_running(job))
-    assert found.groups() == ("eval-3", "step 1\n\nstep 2")
+    for repl in (None, SimpleNamespace(quiet_for=lambda: 60.0)):  # one at work, one stuck
+        job.repl = repl
+        for released in (False, True):
+            reply = still_running(StillRunning(job, released=released))
+            found = re.fullmatch(pattern["STILL_RUNNING"], reply)
+            assert found.groups() == ("eval-3", "step 1\n\nstep 2")
 
     kept = interrupted("eval-3", "run_julia", 5, True, "step 1")
     assert re.search(pattern["AT_STOP"], kept)[1] == "step 1"
@@ -728,6 +733,58 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     session = SimpleNamespace(surface="web", output_dir=webapp, workspace=webapp)
     noted = f"42\n{saved_note(session, 'a.png', 'figure')}\n\n[harness] The environment is new."
     assert re.sub(pattern["FOR_THE_AGENT"], "", noted) == "42"
+
+
+async def test_a_wait_ends_early_once_the_repl_does_nothing(tmp_path: Path, monkeypatch) -> None:
+    """The agent is told, once, that a call waits or is stuck: it can tell which, and a
+    wait to its end told it only that the code "keeps running"."""
+    monkeypatch.setattr("makker.jobs.manager.QUIET_S", 3.0)
+    monkeypatch.setattr("makker.kernel.work._LOOK_S", 0.5)
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run = make_run_python_tool(session)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    busy = "import time\nend = time.time() + 5\nwhile time.time() < end: pass\n'computed'"
+    try:
+        assert await _call(run, code=busy) == "'computed'"
+
+        started = time.monotonic()
+        reply = await _call(run, code="import time\ntime.sleep(60)")
+        assert "computed nothing" in reply and "`stop_job`" in reply
+        # One that waits behind it is told at once.
+        behind = await _call(run, code="1 + 1")
+        assert "computed nothing" in behind
+        assert time.monotonic() - started < 20
+        # Told of it, the agent may still wait as long as it asks to.
+        started = time.monotonic()
+        assert "computed nothing" in await _call(tools["wait_job"], job_id="eval-2", seconds=2)
+        assert time.monotonic() - started >= 2
+        assert "intact" in await _call(tools["stop_job"], job_id="eval-2")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
+
+
+async def test_the_user_moves_a_call_to_the_background(tmp_path: Path) -> None:
+    from makker.jobs.manager import current_call
+
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run = make_run_python_tool(session)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    try:
+        await _call(run, code="1")  # started
+        current_call.set("call-7")
+        call = asyncio.ensure_future(_call(run, code="import time\ntime.sleep(2)\n'done'"))
+        await asyncio.sleep(0.3)
+        assert not session.jobs.release("another")
+        assert session.jobs.release("call-7")
+        assert "The user moved it to the background" in await asyncio.wait_for(call, 1)
+        assert await _call(tools["wait_job"], job_id="eval-2", seconds=20) == "'done'"
+        assert not session.jobs.release("call-7")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
 
 
 async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:

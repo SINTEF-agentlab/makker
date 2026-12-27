@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,13 @@ _STOP_GRACE = 60.0
 # How long work that a message from the user cuts the wait for still has to end:
 # a call about to return is not worth making a job of.
 CUT_SHORT_GRACE = 5.0
+
+# How long a REPL may compute nothing and print nothing before the wait for its call
+# ends, once: the agent, or the user, can tell whether that is right and nobody else can.
+QUIET_S = 10.0
+
+# The tool call that is being run, by which the user has its wait ended (``release``).
+current_call: ContextVar[str | None] = ContextVar("current_call", default=None)
 
 RUNNING_STATES = frozenset({"queued", "running"})
 
@@ -263,6 +271,7 @@ class EvalJob(LiveOutput):
     started: float = field(default_factory=time.time)
     # Whether a wait for it ran out: from then on it is a job the agent was told of.
     outlasted_wait: bool = False
+    told_quiet: bool = False  # the agent knows that nothing seemed to happen
 
     def seconds(self) -> int:
         return round(time.time() - self.started)
@@ -283,12 +292,40 @@ class EvalJob(LiveOutput):
         )
 
 
-class StillRunning(Exception):
-    """A wait ended before the job did. Carries the job, to say how far it is."""
+def quiet_for(repl: Any) -> float:
+    """For how many seconds the calls that run on ``repl`` have computed and printed
+    nothing."""
+    asked = getattr(repl, "quiet_for", None)
+    return asked() if asked is not None else 0.0
 
-    def __init__(self, job: EvalJob) -> None:
+
+async def goes_quiet(repl: Callable[[], Any]) -> None:
+    while quiet_for(repl()) < QUIET_S:
+        await asyncio.sleep(1)
+
+
+def quiet_note(repl: Any, stop: str) -> str | None:
+    """What the agent is told of a call that seems to do nothing; ``None`` for one that
+    works. ``stop`` is the tool that ends it."""
+    if (quiet := quiet_for(repl)) < QUIET_S:
+        return None
+    return (
+        f"Its REPL has computed nothing and printed nothing for {duration(round(quiet))}: "
+        "it waits for something (input, a download, a lock, other code that runs in the "
+        "same session), or it is stuck. If it should be computing, waiting longer does "
+        f"not help: `{stop}` ends it, and then find out what it waited for. Other calls to "
+        "this REPL wait their turn."
+    )
+
+
+class StillRunning(Exception):
+    """A wait ended before the job did. Carries the job, to say how far it is, and
+    whether it was the user who ended the wait."""
+
+    def __init__(self, job: EvalJob, *, released: bool = False) -> None:
         super().__init__(job.id)
         self.job = job
+        self.released = released
 
 
 class Jobs:
@@ -337,6 +374,7 @@ class Jobs:
         self.cut_short: Callable[[], Awaitable[None]] | None = None
         self._waits = 0  # under way, and none is to be: see ``let_go``
         self._let_go = asyncio.Event()
+        self._held: dict[str, asyncio.Event] = {}  # tool call -> set to end its wait
 
     # ---- process jobs --------------------------------------------------------
 
@@ -551,25 +589,47 @@ class Jobs:
         self._pump()
         return [job for job_id in job_ids if (job := self.get(job_id)) is not None]
 
-    async def _hold(self, work: asyncio.Future[Any], timeout: float | None) -> None:
-        """Wait for ``work``, at most ``timeout`` seconds and not on past a message
-        from the user, though work about to end is given the time to."""
+    async def _hold(
+        self,
+        work: asyncio.Future[Any],
+        timeout: float | None,
+        until: Awaitable[None] | None = None,
+    ) -> bool:
+        """Wait for ``work``, at most ``timeout`` seconds, not past ``until``, and not on
+        past a message from the user, though work about to end is given the time to.
+        Whether the user ended this very wait (``release``)."""
 
         async def message() -> None:
             assert self.cut_short is not None
             await self.cut_short()
             await asyncio.sleep(CUT_SHORT_GRACE)
 
-        cut = {asyncio.ensure_future(self._let_go.wait())}
+        call, released = current_call.get(), asyncio.Event()
+        cut = {asyncio.ensure_future(event.wait()) for event in (self._let_go, released)}
         if self.cut_short is not None:
             cut.add(asyncio.ensure_future(message()))
+        if until is not None:
+            cut.add(asyncio.ensure_future(until))
         self._waits += 1
+        if call is not None:
+            self._held[call] = released
         try:
             await asyncio.wait({work, *cut}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         finally:
             self._waits -= 1
+            if call is not None:
+                self._held.pop(call, None)
             for waiting in cut:
                 waiting.cancel()
+        return released.is_set()
+
+    def release(self, call: str | None = None) -> bool:
+        """End the wait that the tool call ``call`` is in, or every one: the agent goes on,
+        and so does the work. Whether there was one."""
+        ended = [event for held, event in self._held.items() if call in (held, None)]
+        for released in ended:
+            released.set()
+        return bool(ended)
 
     @contextlib.contextmanager
     def let_go(self) -> Iterator[bool]:
@@ -668,14 +728,16 @@ class Jobs:
         """Wait on an eval job; its reply, or :class:`StillRunning`.
 
         A caller that is itself cancelled (the user stopped the turn) stops the
-        eval too: nobody is left to collect it.
+        eval too: nobody is left to collect it. A REPL that goes quiet ends the wait
+        as well, the first time.
         """
         job = self._evals[job_id]
         if on_output is not None:
             job.listeners.append(on_output)
         try:
             wait = self.eval_wait if timeout is None else timeout
-            await self._hold(job.task, wait)
+            until = None if job.told_quiet else goes_quiet(lambda: job.repl)
+            released = await self._hold(job.task, wait, until)
         except asyncio.CancelledError:
             job.task.cancel()
             with contextlib.suppress(BaseException):
@@ -687,7 +749,8 @@ class Jobs:
                 job.listeners.remove(on_output)
         if not job.task.done():
             job.outlasted_wait = True
-            raise StillRunning(job)
+            job.told_quiet = job.told_quiet or quiet_for(job.repl) >= QUIET_S
+            raise StillRunning(job, released=released)
         self._evals.pop(job_id, None)
         if job.task.cancelled():  # stopped, and slower to end than stop_job waited
             raise RuntimeError(f"{job_id} was stopped before it finished.")

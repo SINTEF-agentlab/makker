@@ -149,6 +149,24 @@ button.line:hover .line-chevron {
   flex: none;
   color: var(--text);
 }
+/* What can be done about a call that takes long, at the end of its line. */
+.call-controls {
+  flex: none;
+  display: inline-flex;
+  gap: 0.9rem;
+}
+.call-controls button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.call-controls button:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
 /* What the step acted on: the part of the line allowed to shrink. */
 .group-what,
 .step-what {

@@ -39,6 +39,10 @@ class LazyKernel:
         """The running kernel, or ``None`` before the first call."""
         return self._kernel
 
+    def quiet_for(self) -> float:
+        """See ``Kernel.quiet_for``; 0 while it starts."""
+        return self._kernel.quiet_for() if self._kernel is not None else 0.0
+
     async def _started(self, on_chunk: OnChunk | None = None) -> Any:
         raise NotImplementedError
 

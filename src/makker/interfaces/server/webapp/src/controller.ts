@@ -704,6 +704,10 @@ export class Controller {
     if (this.transport.send({ type: "cancel" }) && this.s.busy) this.s.markStopping();
   }
 
+  changeCall(id: string, action: "stop" | "background"): void {
+    this.transport.send({ type: "call", id, action });
+  }
+
   sendDecision(decision: string, message?: string): void {
     if (!this.s.pending || !this.connected()) return;
     this.transport.send({ type: "decision", decision, ...(message ? { message } : {}) });

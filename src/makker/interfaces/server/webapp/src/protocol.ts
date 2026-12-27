@@ -238,6 +238,8 @@ export type ClientMessage =
   | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
+  /** Stop one call that runs, or have the agent go on while it runs. */
+  | { type: "call"; id: string; action: "stop" | "background" }
   /** The first letter of a message: a chat opened again starts its Julia now. */
   | { type: "typing" }
   | {

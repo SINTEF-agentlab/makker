@@ -233,6 +233,8 @@ class _SessionStream:
             await self._start_decision(message)
         elif kind == "cancel":
             await self.cancel_turn()
+        elif kind == "call":
+            await self._change_call(str(message.get("id") or ""), message.get("action"))
         elif kind == "replot":
             await self._start_replot(message)
         elif kind == "refit":
@@ -262,6 +264,17 @@ class _SessionStream:
             await self._handle_command(message)
         else:
             await self._send(protocol.error_to_wire(f"unknown message {kind!r}"))
+
+    async def _change_call(self, call: str, action: Any) -> None:
+        """Stop a call that runs, or have the agent go on without waiting for it. One
+        that has ended meanwhile needs neither."""
+        session = self._host.session
+        if (stop := session.stop_call.get(call)) is None:
+            return
+        if action == "stop":
+            stop()
+        elif session.jobs is None or not session.jobs.release(call):
+            await self._send(protocol.error_to_wire("this call cannot go on in the background"))
 
     async def _ask_window(self, request: dict[str, Any]) -> dict[str, Any] | None:
         """Have the window use a page, and wait for its answer (``agent/pages.py``).

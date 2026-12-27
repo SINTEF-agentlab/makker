@@ -3669,6 +3669,22 @@ async def test_cancel_answers_even_with_no_turn_running(tmp_path: Path) -> None:
     assert ws.sent[0]["cancelled"] is True
 
 
+async def test_the_page_stops_one_call_or_goes_on_without_it(tmp_path: Path) -> None:
+    st, ws, session = _plot_state(tmp_path)
+    stopped: list[str] = []
+    session.stop_call["c1"] = lambda: stopped.append("c1")
+    session.jobs = SimpleNamespace(release=lambda call: call == "c1")
+    await st.handle({"type": "call", "id": "c1", "action": "background"})
+    assert not stopped and not ws.sent
+    await st.handle({"type": "call", "id": "c1", "action": "stop"})
+    await st.handle({"type": "call", "id": "ended", "action": "stop"})
+    assert stopped == ["c1"] and not ws.sent
+
+    session.stop_call["c2"] = lambda: None
+    await st.handle({"type": "call", "id": "c2", "action": "background"})
+    assert [m["type"] for m in ws.sent] == ["error"]
+
+
 async def test_a_slow_stop_does_not_hold_up_the_socket(tmp_path: Path) -> None:
     # A REPL can take ten seconds and more to stop what it runs. Asking again must
     # not cut that short, and the page's other messages are read meanwhile.

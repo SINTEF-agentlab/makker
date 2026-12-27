@@ -297,6 +297,10 @@ class FakeJulia:
 
     running = True  # as ``Kernel.running``: its process has not ended
 
+    def quiet_for(self) -> float:
+        """As ``Kernel.quiet_for``: its evals never hang."""
+        return 0.0
+
     async def __aenter__(self) -> FakeJulia:
         return self
 

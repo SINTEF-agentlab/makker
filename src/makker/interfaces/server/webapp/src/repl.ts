@@ -51,7 +51,7 @@ export const setupStep = (setup: ReplSetup): string =>
 
 // What `agent/job_tools.py` says of a call that became a job, and of one it stopped.
 const STILL_RUNNING =
-  /Still running after [^\n]*? \((eval-\d+): \w+\)\.(?:\n\nOutput so far:\n([\s\S]*?))?\n\nThe code keeps running in the session[^\n]*/g;
+  /Still running after [^\n]*? \((eval-\d+): \w+\)\.(?:\n\nOutput so far:\n([\s\S]*?))?(?:\n\nThe user moved it[^\n]*)?\n\n(?:The code keeps running|Its REPL has computed nothing)[^\n]*/g;
 const NO_JOB = /^ERROR: there is no job /;
 const AT_STOP = /\n\nOutput before the interrupt:\n([\s\S]*)$/;
 // What `agent/tools.py` adds to a reply for the agent, after what the code printed.

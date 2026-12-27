@@ -297,6 +297,7 @@ another field or look from above, and the plot you have open follows.
 |---|---|
 | `Ctrl+C` | Interrupt the running turn. With text selected, copy. Twice when idle, exit |
 | `Ctrl+G` | Cancel the running turn; a REPL call that will not stop has its REPL restarted |
+| `Ctrl+B` | Have the agent go on while the code it waits for runs in the background, as a [job](jobs.md) |
 | `Ctrl+O` | Show every step and its full output, or fold them again |
 | `Ctrl+L` | Clear the visible log |
 | `Shift+Tab` | Cycle approval mode |

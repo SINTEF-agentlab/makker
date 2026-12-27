@@ -19,6 +19,7 @@ from makker.jobs.manager import (
     duration,
     interrupted,
     lost_note,
+    quiet_note,
     tail,
 )
 from makker.jobs.runner import line_break_refusal
@@ -28,15 +29,22 @@ from makker.trace.subagents import current_task
 DEFAULT_WAIT = 120.0
 
 
-def still_running(job: EvalJob) -> str:
+def still_running(still: StillRunning) -> str:
     """The reply of a REPL call that became a job."""
+    job = still.job
     text = f"Still running after {duration(job.seconds())} ({job.id}: {job.title})."
     if output := job.output():
         text += f"\n\nOutput so far:\n{output}"
-    return (
-        f"{text}\n\nThe code keeps running in the session and other calls to this REPL "
-        f"wait their turn. `wait_job` waits for its result; `stop_job` interrupts it."
+    if still.released:
+        text += (
+            "\n\nThe user moved it to the background. Go on with what does not need its "
+            "result, or tell them what you need it for."
+        )
+    note = quiet_note(job.repl, "stop_job") or (
+        "The code keeps running in the session and other calls to this REPL wait their "
+        "turn. `wait_job` waits for its result; `stop_job` interrupts it."
     )
+    return f"{text}\n\n{note}"
 
 
 async def bounded(
@@ -58,7 +66,7 @@ async def bounded(
         return await jobs.run_eval(tool, call, on_output=writer, repl=repl)
     except StillRunning as still:
         _note_subagents(jobs, still.job.id)
-        return still_running(still.job)
+        return still_running(still)
 
 
 def _note_subagents(jobs: Jobs, job_id: str) -> None:
@@ -184,7 +192,7 @@ def make_job_tools(session) -> list[BaseTool]:
                     await jobs.attend(eval_id, on_output=live_output_writer(), timeout=left)
                 )
             except StillRunning as still:
-                replies.append(still_running(still.job))
+                replies.append(still_running(still))
         if commands:
             left = deadline - time.monotonic()
             replies.extend(report(job) for job in await jobs.wait(commands, left))

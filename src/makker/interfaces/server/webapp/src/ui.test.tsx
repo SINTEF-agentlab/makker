@@ -677,6 +677,34 @@ describe("Thread rendering", () => {
     }
   });
 
+  it("offers to stop a call that takes long, or to go on without it", () => {
+    vi.useFakeTimers();
+    try {
+      const { store, controller } = renderWithStore(<Thread />);
+      const changed = vi.spyOn(controller, "changeCall").mockImplementation(() => {});
+      act(() => store.getState().startTurn("go"));
+      const button = (name: string) => screen.queryByRole("button", { name });
+      drive(store, { type: "tool", event: "requested", name: "run_julia", label: "Julia", tool_call_id: "1", args: { code: "simulate()" } });
+      expect(button("Stop")).toBeNull(); // most calls end before anyone could want it
+      act(() => void vi.advanceTimersByTime(6000));
+      fireEvent.click(button("Run in background")!);
+      expect(changed).toHaveBeenCalledWith("1", "background");
+      expect(button("Stop")).toBeNull();
+      drive(store, { type: "tool", event: "finished", name: "run_julia", tool_call_id: "1", content: "Still running" });
+
+      // A shell command has no background to go to.
+      drive(store, { type: "tool", event: "requested", name: "execute", label: "Shell", tool_call_id: "2", args: { command: "make" } });
+      act(() => void vi.advanceTimersByTime(6000));
+      expect(button("Run in background")).toBeNull();
+      fireEvent.click(button("Stop")!);
+      expect(changed).toHaveBeenLastCalledWith("2", "stop");
+      drive(store, { type: "tool", event: "error", name: "execute", tool_call_id: "2", content: "The user stopped this call after 6 s." });
+      expect(store.getState().items.at(-1)).toMatchObject({ status: "stopped" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a running step on the status line when a note comes after it, such as a compaction", () => {
     vi.useFakeTimers();
     try {

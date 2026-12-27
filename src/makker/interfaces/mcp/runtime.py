@@ -37,7 +37,7 @@ from makker.interfaces.cli._helpers import not_a_project
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
 from makker.interfaces.mcp.specs import FOLDER, GUIDE, INTERRUPT, WAIT
-from makker.jobs.manager import LiveOutput, interrupted
+from makker.jobs.manager import LiveOutput, goes_quiet, interrupted, quiet_note
 from makker.plugins import listing
 from makker.plugins.base import collect_skill_dirs, select_for_surface
 
@@ -122,6 +122,7 @@ class Call(LiveOutput):
         self.task: asyncio.Task[Outcome]
         self.started = time.monotonic()
         self.running = False  # False while it waits its turn
+        self.told_quiet = False  # the client knows that nothing seemed to happen
         self.beside = tool in JOB_TOOLS  # it takes no turn
 
     def seconds(self) -> int:
@@ -409,15 +410,19 @@ class McpRuntime:
 
         ``asyncio.wait`` leaves the call running when the wait ends, or when the
         caller is cancelled: the call is then collected by a later ``julia_wait``.
+        The first time its REPL goes quiet ends the wait too.
         """
         if on_output is not None:
             call.listeners.append(on_output)
+        quiet = asyncio.ensure_future(goes_quiet(lambda: self._repl(call)))
+        waits = {call.task} if call.told_quiet else {call.task, quiet}
         try:
-            done, _ = await asyncio.wait({call.task}, timeout=self.launch.wait)
+            await asyncio.wait(waits, timeout=self.launch.wait, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            quiet.cancel()
             if on_output is not None:
                 call.listeners.remove(on_output)
-        if not done:
+        if not call.task.done():
             return Outcome(self._still_running(call))
         if self._calls.pop(call.name, None) is None:
             # Two calls waited on it, and the result goes to one.
@@ -449,10 +454,20 @@ class McpRuntime:
         text = f"Still running after {call.seconds()} s ({call.name}: {call.tool}). {state}".strip()
         if output := call.output():
             text += f"\n\nOutput so far:\n{output}"
+        if note := quiet_note(self._repl(call), INTERRUPT):
+            call.told_quiet = True
+            return f"{text}\n\n{note}"
         return (
             f"{text}\n\nCall `{WAIT}` to keep waiting for the result, "
             f"or `{INTERRUPT}` to stop the running code."
         )
+
+    def _repl(self, call: Call) -> Any:
+        """The REPL ``call`` runs on, or waits for."""
+        if self.host is None or call.beside:
+            return None
+        session = self.host.session
+        return session.python if "python" in call.tool and session.python else session.julia
 
     async def _run(self, call: Call, arguments: dict[str, Any]) -> Outcome:
         """Run ``call`` when its turn comes (a job tool's at once), recorded in the trace."""
@@ -563,10 +578,8 @@ class McpRuntime:
                 failed=True,
             )
         self._calls.pop(call.name, None)
-        session = self.host.session if self.host is not None else None
-        python = "python" in call.tool and getattr(session, "python", None) is not None
-        repl = session.python.kernel if python else getattr(session, "julia", None)
-        kept = getattr(repl, "cancel_preserved_state", True)
+        repl = self._repl(call)
+        kept = getattr(getattr(repl, "kernel", repl), "cancel_preserved_state", True)
         return Outcome(interrupted(call.name, call.tool, call.seconds(), kept, output))
 
     def _guide(self, name: Any) -> Outcome:

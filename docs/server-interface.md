@@ -218,7 +218,9 @@ Messages from the front end to the server are a prompt, a change to one that wai
 (both [below](#messages-sent-during-a-turn)), a
 decision to answer the pending approval requests (`approve`, `reject` with an
 optional reason, `respond` with a message, or `always_allow`; one decision
-answers every pending request), a cancel to stop a running turn, a command to change a session setting
+answers every pending request), a cancel to stop a running turn, a `call` with the
+`id` of one tool call and an `action` (`stop` ends it, `background` ends the agent's
+wait for a REPL call or a job, and the turn goes on after either), a command to change a session setting
 or run a session action (`set_model`, `set_approval`, `add_dir`, `compact`,
 `restart_repl` with `julia` or `python`), a plot replay (`replot`, below), a
 re-fit of a live view (`refit`, below), a popout-window close (`popout_closed`),

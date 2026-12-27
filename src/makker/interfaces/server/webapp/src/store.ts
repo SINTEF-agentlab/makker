@@ -154,6 +154,9 @@ export type ThreadItem =
 type ToolItem = Extract<ThreadItem, { kind: "tool" }>;
 type ToolMessage = Extract<ServerMessage, { type: "tool" }>;
 
+// How the result of a call the user stopped begins (`agent/call_controls.py`).
+const USER_STOPPED = "The user stopped this call";
+
 /** The items after a tool event: a call not seen before is added, and a known
  *  one brought up to date. `task` is the subagent's whose call it is. */
 function withTool(items: ThreadItem[], msg: ToolMessage, nextId: () => string, task?: string): ThreadItem[] {
@@ -185,7 +188,8 @@ function withTool(items: ThreadItem[], msg: ToolMessage, nextId: () => string, t
   if (msg.event === "stopped") return update({ status: "stopped" });
   if (msg.event === "finished" || msg.event === "error") {
     const failed = msg.event === "error";
-    const patch: Partial<ToolItem> = { status: failed ? "error" : "done", endedAt: at };
+    const status = !failed ? "done" : msg.content?.startsWith(USER_STOPPED) ? "stopped" : "error";
+    const patch: Partial<ToolItem> = { status, endedAt: at };
     if (msg.content) patch.output = msg.content;
     if (!failed) patch.note = toolNote(msg.name, known?.args ?? msg.args, msg.content ?? "");
     return update(patch);
