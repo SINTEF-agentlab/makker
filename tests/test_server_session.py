@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import socket
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -551,8 +553,8 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
     # The folder-fixed launch knobs (--threads/--add-dir/--ephemeral-memory/
     # --julia-project) ride in the default host factory's closure and are handed
     # to SessionHost.start for every session, so the server honours them.
-    from makker.interfaces.server import manager as manager_mod
     from makker.interfaces.server.manager import SessionLaunchDefaults, make_host_factory
+    from makker.session_host import SessionHost
 
     captured: dict[str, Any] = {}
 
@@ -560,7 +562,7 @@ async def test_launch_defaults_reach_session_host_start(monkeypatch, tmp_path: P
         captured.update(kwargs)
         return SimpleNamespace(session=SimpleNamespace())
 
-    monkeypatch.setattr(manager_mod.SessionHost, "start", staticmethod(fake_start))
+    monkeypatch.setattr(SessionHost, "start", staticmethod(fake_start))
 
     factory = make_host_factory(
         SessionLaunchDefaults(
@@ -720,6 +722,70 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     await host.aclose()
     assert warmups[1].cancelled()
     assert kernel.restart_count == 1 and len(warmups) == 2
+
+
+@pytest.mark.parametrize("writes", ["typing", "turn"])
+async def test_a_chat_opened_again_starts_julia_once_someone_writes(
+    monkeypatch, tmp_path: Path, writes: str
+) -> None:
+    """Most are only read, and Julia with a simulator takes 2 GB."""
+    import makker.kernel as kernel_mod
+    from makker.agent import builder as builder_mod
+    from makker.julia import prepared
+    from makker.julia import requirements as requirements_mod
+    from makker.julia import warmup as warmup_mod
+    from makker.plugins import base as plugins_mod
+
+    kernels: list[FakeJulia] = []
+    monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        kernel_mod, "JuliaKernel", lambda config: kernels.append(FakeJulia()) or kernels[-1]
+    )
+    monkeypatch.setattr(warmup_mod, "start_warmup", lambda *a, **kw: None)
+    monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
+    monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
+    monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
+    monkeypatch.setattr(prepared, "project_env", lambda ws, plugins: prepared.Made(ws))
+    monkeypatch.setattr(prepared, "due", lambda *args: False)
+
+    async def start(surface: str = "web", **kwargs: Any) -> SessionHost:
+        plugins = [make_fake_plugin(tmp_path)]
+        return await SessionHost.start(
+            workspace=tmp_path, state_root=tmp_path, surface=surface, plugins=plugins, **kwargs
+        )
+
+    host = await start(julia=True)
+    host.session.trace.append("message_user", {"content": "hello"})
+    await asyncio.wait([host.warmup_task])
+    assert len(kernels) == 1  # a new session's starts at once
+    await host.aclose()
+
+    again = await start(julia=True, session_id=host.session_id, resume=True)
+    try:
+        await asyncio.sleep(0)
+        assert again.warmup_task is None and len(kernels) == 1
+        if writes == "typing":
+            await _stream(_FakeWS(), again).handle({"type": "typing"})
+        else:
+            with pytest.raises(RuntimeError, match="no turn"):
+                await again.drive_turn(_no_turn)
+        await asyncio.wait([again.warmup_task])
+        again.wake_julia()  # and only once
+        assert len(kernels) == 2
+    finally:
+        await again.aclose()
+
+    # In the terminal a chat is opened to go on with it.
+    terminal = await start("tui", julia=True, session_id=host.session_id, resume=True)
+    try:
+        await asyncio.wait([terminal.warmup_task])
+        assert len(kernels) == 3
+    finally:
+        await terminal.aclose()
+
+
+async def _no_turn() -> None:
+    raise RuntimeError("no turn")
 
 
 async def test_a_session_that_fails_to_start_leaves_nothing_to_resume(
@@ -2734,6 +2800,40 @@ def test_history_caps_by_last_use_not_creation(tmp_path: Path) -> None:
     assert ids[0] == "2026-06-22-0100-cccc"  # oldest id, used most recently → top
     assert "2026-06-22-2300-aaaa" not in ids  # newest id, used first → cut by the limit
     assert len(ids) == 2
+
+
+def test_history_opens_only_the_traces_it_shows_and_only_when_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.session import sessions_root
+    from makker.trace import TraceLog
+
+    root = sessions_root()
+    for day in range(1, 6):
+        d = root / f"2026-06-0{day}-1200-aaaa"
+        d.mkdir(parents=True)
+        at = datetime(2026, 6, day, 12, tzinfo=UTC)
+        with TraceLog(d / "trace.sqlite") as log:
+            log.append("message_user", {"content": f"day {day}"}, at=at)
+        os.utime(d / "trace.sqlite", (at.timestamp() + 1,) * 2)
+    opened: list[str] = []
+    real = TraceLog.open_readonly
+    monkeypatch.setattr(
+        TraceLog, "open_readonly", lambda path: opened.append(path.parent.name[8:10]) or real(path)
+    )
+
+    with _client(echo_agent, tmp_path) as client:
+
+        def titles() -> list[str]:
+            opened.clear()
+            sessions = client.get("/sessions/history?limit=2").json()["sessions"]
+            return [s["title"] for s in sessions]
+
+        assert titles() == ["day 5", "day 4"] and opened == ["05", "04"]
+        assert titles() == ["day 5", "day 4"] and opened == []
+        with TraceLog(root / "2026-06-01-1200-aaaa" / "trace.sqlite") as log:
+            log.append("message_assistant", {"content": "used again"})
+        assert titles() == ["day 1", "day 5"] and opened == ["01"]
 
 
 def test_delete_refuses_a_session_open_in_a_connection(tmp_path: Path) -> None:

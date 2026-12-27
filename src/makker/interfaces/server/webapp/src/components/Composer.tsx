@@ -309,6 +309,7 @@ export function Composer() {
           placeholder={placeholder}
           value={value}
           onChange={(e) => {
+            if (!value) controller.startedTyping();
             setValue(e.target.value);
             setSlashIndex(0);
           }}

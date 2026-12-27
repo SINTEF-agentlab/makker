@@ -28,11 +28,19 @@ from makker.trace.schema import (
     SESSION_TITLE,
 )
 
+# What is refused while the agent is rebuilt around a change of its plugins or
+# of the MCP servers.
+CHANGING = "the session is changing its plugins or tools: try again when that is done"
+
 TITLE_FILENAME = "title"
 HOST_CONTEXT_FILENAME = "host_context.json"
 APPROVAL_FILENAME = "approval-mode"
 _SLUG_MAX_CHARS = 32
 _TITLE_MAX_CHARS = 80
+
+
+class HostBusy(RuntimeError):
+    """The session cannot take this change now; the message says what to wait for."""
 
 
 def default_session_id(now: datetime | None = None) -> str:
@@ -149,6 +157,35 @@ def started_from_id(session_id: str) -> datetime | None:
         return None
 
 
+def last_write(state_dir: Path) -> float | None:
+    """When a session's trace was last written to, or ``None`` when it has none.
+
+    New events go to the write-ahead log first. An empty one says nothing: only
+    reading the trace makes it.
+    """
+    try:
+        written = (state_dir / "trace.sqlite").stat().st_mtime
+    except OSError:
+        return None
+    with contextlib.suppress(OSError):
+        wal = (state_dir / "trace.sqlite-wal").stat()
+        if wal.st_size:
+            written = max(written, wal.st_mtime)
+    return written
+
+
+def session_info(state_dir: Path) -> SessionInfo:
+    started = started_from_id(state_dir.name)
+    if started is None:
+        started = datetime.fromtimestamp(state_dir.stat().st_mtime)
+    return SessionInfo(
+        session_id=state_dir.name,
+        state_dir=state_dir,
+        title=read_session_title(state_dir),
+        started=started,
+    )
+
+
 def list_sessions(state_root: Path | None = None) -> list[SessionInfo]:
     """Every session under this workspace's state dir, newest first.
 
@@ -159,21 +196,7 @@ def list_sessions(state_root: Path | None = None) -> list[SessionInfo]:
     root = sessions_root(state_root)
     if not root.is_dir():
         return []
-    infos: list[SessionInfo] = []
-    for entry in root.iterdir():
-        if not entry.is_dir() or not (entry / "trace.sqlite").exists():
-            continue
-        started = started_from_id(entry.name)
-        if started is None:
-            started = datetime.fromtimestamp(entry.stat().st_mtime)
-        infos.append(
-            SessionInfo(
-                session_id=entry.name,
-                state_dir=entry,
-                title=read_session_title(entry),
-                started=started,
-            )
-        )
+    infos = [session_info(entry) for entry in root.iterdir() if (entry / "trace.sqlite").exists()]
     infos.sort(key=lambda info: info.started, reverse=True)
     return infos
 

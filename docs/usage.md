@@ -115,7 +115,8 @@ installed at the start. Each REPL's environment is made at its
 first call: the Python one with numpy, scipy, matplotlib and pandas, the Julia
 one with Makie for figures and a few packages for data and numerics, and the
 packages of the plugins that bring Julia packages. Where a plugin does, Julia
-starts behind the session at once, and the session does not wait for it. A
+starts behind the session at once, and the session does not wait for it (in a
+chat opened again in the browser, once you begin to write). A
 session that makes no file leaves none in the folder.
 
 ```sh

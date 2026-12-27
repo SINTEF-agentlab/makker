@@ -12,13 +12,12 @@ import contextlib
 import sys
 import time
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from makker.agent.approval import SUPPORTED_APPROVAL_DECISIONS, build_resume_payload
-from makker.agent.turns import TurnUsage, TurnUserMessage
 from makker.context_panel import context_meter
 from makker.interfaces.server import protocol
 from makker.interfaces.server.deps import ManagerDep
@@ -27,8 +26,11 @@ from makker.interfaces.server.manager import SessionManager
 from makker.interfaces.server.replay import artifact_wire_events, replay_events
 from makker.interfaces.server.urls import public_url
 from makker.preview import TOOL_STREAM_RENDER_INTERVAL, TOOL_STREAM_TAIL_CAP
-from makker.session_host import CHANGING, HostBusy, SessionHost
+from makker.session import CHANGING, HostBusy
 from makker.trace import schema
+
+if TYPE_CHECKING:
+    from makker.session_host import SessionHost
 
 router = APIRouter()
 
@@ -213,6 +215,8 @@ class _SessionStream:
             await self._refit(message)
         elif kind == "popout_closed":
             await self._close_popout(str(message.get("url") or ""))
+        elif kind == "typing":
+            self._host.wake_julia()
         elif kind == "ui_event":
             payload = message.get("payload")
             # The canvas-size hint doubles as live session state: plot_julia
@@ -1086,6 +1090,8 @@ class _SessionStream:
             await self._send(protocol.ui_command("history_changed", {}))
 
     async def _on_message(self, event: Any) -> None:
+        from makker.agent.turns import TurnUsage, TurnUserMessage
+
         await self._announce_history_once()
         if isinstance(event, TurnUsage):
             await self._send_context()

@@ -85,6 +85,21 @@ describe("the open project", () => {
     expect(calls.create.mock.calls[0][0].workspace).toBeUndefined();
   });
 
+  it("keeps the chat a message has opened while the page started up", async () => {
+    const calls = server([here]);
+    const store = createSessionStore();
+    const controller = new Controller(store);
+    calls.projects.mockImplementation(async () => {
+      store.getState().setSession("sent-early", "");
+      return { projects: [here], needs_folder: false };
+    });
+    await controller.init();
+
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(store.getState().sessionId).toBe("sent-early");
+    expect(JSON.parse(sessionStorage.getItem("makker.tab")!).session).toBe("sent-early");
+  });
+
   it("does not decide whose chats are listed: every project's are", async () => {
     server([here, other]);
     const { store } = await start();

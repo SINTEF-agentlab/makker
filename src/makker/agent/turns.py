@@ -23,6 +23,7 @@ from makker.agent.skills import pinned_skill_names
 from makker.trace import Event, TraceLog
 from makker.trace.messages import content_to_str
 from makker.trace.schema import (
+    COMPACTION_NOTE,
     CONTEXT_COMPACTION,
     HITL_REQUEST,
     HITL_RESPONSE,
@@ -479,8 +480,6 @@ class _ContextWatch:
     async def surface(self) -> None:
         if self._trace is None or self._on_message is None:
             return
-        from makker.agent.summarization import COMPACTION_NOTE
-
         usage = None
         for event in self._trace.events_after(self._mark, kinds=(CONTEXT_COMPACTION, MODEL_USAGE)):
             self._mark = event.id

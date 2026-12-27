@@ -77,6 +77,7 @@ def test_an_operator_who_set_the_variable_keeps_their_value(
     monkeypatch.setenv(precompile.PRECOMPILE_TASKS_ENV_VAR, "1")
     monkeypatch.setenv(precompile.CACHE_FILES_ENV_VAR, "4")
     monkeypatch.setenv(precompile.CPU_THREADS_ENV_VAR, "2")
+    monkeypatch.setenv(precompile.COMPUTE_THREADS_ENV_VAR, "3")
 
     assert precompile.julia_defaults() == {}
     assert precompile.julia_environment()[precompile.PRECOMPILE_TASKS_ENV_VAR] == "1"
@@ -87,6 +88,16 @@ def test_room_for_the_caches_of_many_environments(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv(precompile.CACHE_FILES_ENV_VAR, raising=False)
 
     assert int(precompile.julia_defaults()[precompile.CACHE_FILES_ENV_VAR]) > 10
+
+
+def test_the_warm_up_packages_know_the_threads_of_a_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Julia compiles packages on one thread, so they cannot ask it."""
+    monkeypatch.delenv(precompile.COMPUTE_THREADS_ENV_VAR, raising=False)
+    monkeypatch.setenv("MAKKER_JULIA_THREADS", "6")
+
+    assert precompile.julia_environment()[precompile.COMPUTE_THREADS_ENV_VAR] == "6"
 
 
 def test_julia_is_told_of_a_share_of_the_machine_only(monkeypatch: pytest.MonkeyPatch) -> None:

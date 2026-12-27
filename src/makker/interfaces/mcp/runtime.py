@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib
 import sys
 import time
 import uuid
@@ -33,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from makker.agent.skills import skill_sources, skills_in_use
+from makker.agent.stack import import_agent_stack
 from makker.interfaces.cli._helpers import not_a_project
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
@@ -126,18 +126,6 @@ class Call(LiveOutput):
 
     def seconds(self) -> int:
         return round(time.monotonic() - self.started)
-
-
-def _import_agent_stack() -> None:
-    """Import what a session is built from, off the event loop.
-
-    It takes seconds, and the server must keep answering the client meanwhile.
-    Nothing else may import any of it until this returns: two threads importing
-    LangChain at once deadlock on each other's module locks. So the code that
-    calls the tools imports them only once the session is up.
-    """
-    importlib.import_module("makker.session_host")
-    importlib.import_module("makker.agent.builder")
 
 
 class McpRuntime:
@@ -236,7 +224,7 @@ class McpRuntime:
         return self._startup
 
     async def _start_session(self) -> SessionHost:
-        await asyncio.to_thread(_import_agent_stack)
+        await asyncio.to_thread(import_agent_stack)
         host = await (self._start_host or self._start_real_host)()
         host.session.base_path = self._pages.prefix
         self._bind_tools(host)
@@ -379,7 +367,7 @@ class McpRuntime:
     def _trace_call(
         self, call_id: str, name: str, arguments: dict[str, Any], at: datetime | None = None
     ) -> None:
-        # Imported only once the session is up: see ``_import_agent_stack``.
+        # Imported only once the session is up: see ``import_agent_stack``.
         from makker.trace.schema import TOOL_CALL, tool_call_payload
 
         assert self.host is not None
@@ -473,7 +461,7 @@ class McpRuntime:
                 host = await self._session()
             except StartupFailed as exc:
                 return Outcome(f"ERROR: {exc}", failed=True)
-            # Only now: see ``_import_agent_stack``.
+            # Only now: see ``import_agent_stack``.
             from makker.agent.tools import tool_output_writer
             from makker.trace.messages import content_to_str
             from makker.trace.schema import ARTIFACT

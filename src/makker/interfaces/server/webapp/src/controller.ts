@@ -263,6 +263,9 @@ export class Controller {
     this.watchHostContext();
     if (back?.session && open && open.path === back.project) {
       await this.comeBack(back.session, open.path);
+    } else if (this.s.sessionId) {
+      // A message sent while the page started up has opened its chat already.
+      this.rememberPlace();
     } else if (!needsFolder) {
       // Without a folder there is nowhere to start: the sidebar asks for one.
       await this.startSession();
@@ -562,6 +565,12 @@ export class Controller {
   }
 
   // --- composing / sending --------------------------------------------------
+
+  /** Tell the server a message is being written: a chat opened again starts its
+   *  Julia now, so that it is ready when the message arrives. */
+  startedTyping(): void {
+    this.transport.send({ type: "typing" });
+  }
 
   /** Send what the user typed, with what they pasted beside it. While a turn runs it
    *  waits for the agent's next step, or with `after` for the turn to end. False when

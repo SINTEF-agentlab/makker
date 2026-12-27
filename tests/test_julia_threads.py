@@ -122,13 +122,13 @@ def _without_hypre_env():
 
 
 def test_hypre_default_is_physical_minus_one():
-    with _without_hypre_env(), _physical(6):
-        assert resolve_hypre_threads() == 5
+    with _without_hypre_env(), _physical(4):
+        assert resolve_hypre_threads() == 3
 
 
-def test_hypre_capped_at_eight():
+def test_hypre_capped_at_four():
     with _without_hypre_env(), _physical(32):
-        assert resolve_hypre_threads() == 8
+        assert resolve_hypre_threads() == 4
 
 
 def test_hypre_floor_of_one():

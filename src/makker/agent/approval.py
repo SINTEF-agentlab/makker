@@ -17,15 +17,16 @@ from collections.abc import Iterable
 from copy import deepcopy
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
-
-from langchain.agents.middleware import InterruptOnConfig
+from typing import TYPE_CHECKING, Any, Protocol
 
 from makker.mcp_servers import safe_server_name, server_of, split_tool_name
 from makker.paths import resolve_in_workspace, write_json
 from makker.preview import task_title
 from makker.trace.messages import content_to_str
 from makker.trace.subagents import current_task
+
+if TYPE_CHECKING:
+    from langchain.agents.middleware import InterruptOnConfig
 
 # Tools that require human approval. Action name → human-readable description
 # shown in the approval card. All entries use approve/reject only.

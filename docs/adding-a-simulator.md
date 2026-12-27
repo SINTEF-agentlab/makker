@@ -109,12 +109,14 @@ precompilation. Start from a shipped plugin's and adapt the workload:
 - The shared `Makker` package, imported inside that block too, and declared
   in the warm package's own `[deps]`. That makes it a dependency rather than a
   sibling, which is what lets a session load it by loading this one.
-- A `_warm()` function running the smallest representative solve and the
+- A `_warm()` function running the smallest representative solves and the
   plotters your skills teach. Build each figure under GLMakie and save it
   through GLMakie and CairoMakie, and build it once more with WGLMakie active
-  (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
-  figures, CairoMakie draws their still pictures, and none of these is warm
-  from another.
+  (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the
+  terminal's pictures, WGLMakie builds the web UI's live figures, GLMakie or CairoMakie
+  draws their still pictures (`gl_draws` in `web_plots.jl`), and none of these is warm
+  from another. `run_ensemble` knows a warm package by this function, and loads
+  it on its workers too.
 - A `@compile_workload` whose whole body is `try _warm() catch end`.
 
 This is what makes the difference between a first solve in seconds and one in
@@ -122,8 +124,11 @@ minutes, and the same for the first plot. Name it as `warm_package` in
 `plugin.toml`, and it is loaded in the background at session start. A plugin
 works without one, with a slow first solve.
 
-Four things are easy to get wrong here, and all of them fail silently:
+Five things are easy to get wrong here, and all of them fail silently:
 
+- Bake the models people build. Julia compiles a solver for the types of a
+  model, such as its fluid phases and its mesh, so a workload on another kind
+  of model leaves the first solve slow. Run a tiny one of each common kind.
 - Bake the plotter the skills teach, not a cheaper relative of it. The
   workload only warms the call it actually makes. A skill that teaches an
   interactive explorer is not served by baking the plain mesh plotter

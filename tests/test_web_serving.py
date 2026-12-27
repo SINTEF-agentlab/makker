@@ -106,6 +106,25 @@ def test_serves_the_single_page_app(web_ui) -> None:
         assert resp.headers["content-type"].startswith("text/javascript")
 
 
+def test_the_page_travels_compressed(tmp_path, monkeypatch) -> None:
+    assets = _build_ui(tmp_path, monkeypatch) / "assets"
+    script, font = "const page = 1;\n" * 9000, b"already small" * 9000
+    (assets / "index-vDJ_-sY3.js").write_text(script, encoding="utf-8", newline="")
+    (assets / "font.woff2").write_bytes(font)
+    with TestClient(create_app(ui=True)) as client:
+        url = "/assets/index-vDJ_-sY3.js"
+        whole = client.get(url)
+        assert whole.headers["content-encoding"] == "gzip" and whole.text == script
+        assert int(whole.num_bytes_downloaded) < len(script) / 10
+        # A client that reads no gzip, a part of a file and what is already
+        # compressed are sent as they are.
+        plain = client.get(url, headers={"accept-encoding": "identity"})
+        part = client.get(url, headers={"range": "bytes=0-4999"})
+        packed = client.get("/assets/font.woff2")
+        assert [plain.text, part.text, packed.content] == [script, script[:5000], font]
+        assert not any("content-encoding" in r.headers for r in (plain, part, packed))
+
+
 def test_serves_spa_with_base_path_injected(web_ui) -> None:
     with TestClient(create_app(ui=True, base_path="/restricted")) as client:
         body = client.get("/").text
@@ -207,3 +226,17 @@ def test_popout_wrapper_stages_the_live_route() -> None:
             client.get("/popout/sid-1", params={"route": "res", "w": 9, "h": 600}).status_code
             == 404
         )
+
+
+def test_the_server_loads_the_agent_stack_behind_its_page(monkeypatch):
+    import queue
+
+    from makker.agent import stack
+
+    loaded: queue.Queue[str | None] = queue.Queue()
+    monkeypatch.setattr(stack, "import_agent_stack", loaded.put)
+    with TestClient(create_app(default_model="openai:gpt-6.2-sol")):
+        assert loaded.get(timeout=10) == "openai:gpt-6.2-sol"
+    # A host that brings its own sessions loads what they need itself.
+    with TestClient(create_app(SessionManager())):
+        assert loaded.empty()

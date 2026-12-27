@@ -7,8 +7,8 @@ version = "0.1.0"
 # JutulDarcy warm-up: it loads the solver, then the Makie backends under
 # @recompile_invalidations (recompiling + caching the solver code they would
 # otherwise invalidate), and bakes the agent's simulate_reservoir + plot_reservoir
-# paths via @compile_workload. This is what makes the first solve ~0.5s, not ~30s,
-# and the first plot seconds rather than ~30s.
+# paths via @compile_workload. This is what makes the first solve and the first plot
+# take seconds rather than ~30s.
 
 [deps]
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"

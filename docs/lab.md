@@ -99,9 +99,11 @@ It runs a fresh interpreter under `-X importtime` (heaviest imports, rolled up p
 top-level package) and times the post-import phases (creating a session, building the
 agent graph) with the fakes. Most of the cold-start cost is third-party imports:
 LangSmith and the LangChain stack, and Textual for the terminal UI. The profiler
-names the heaviest.
-A guard test (`tests/test_cli_startup.py`) keeps the CLI entry from importing the
-agent stack, so light commands like `--version` stay fast.
+names the heaviest. Unset `PYTHONDONTWRITEBYTECODE` first (some tools set it for the
+programs they start): without cached bytecode, imports take about twice as long.
+A guard test (`tests/test_cli_startup.py`) keeps the CLI entry and the web server's
+page from importing the agent stack, so light commands like `--version` stay fast
+and the page is there before a session can be.
 
 The hot path (our own Python during a turn):
 

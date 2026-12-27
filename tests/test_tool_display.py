@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from makker.agent.tool_output import strip_read_file_gutter
 from makker.interfaces.tui.tool_display import display_path, display_tool_body, step_note
+from makker.preview import strip_read_file_gutter
 
 
 def test_display_path_keeps_filename_for_long_paths() -> None:

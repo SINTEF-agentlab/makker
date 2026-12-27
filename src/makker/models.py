@@ -182,6 +182,9 @@ def model_profile(model_id: str) -> dict:
     if (info := provider_info(model_id)) is not None and info.base_url:
         return _profile_of(info.name, model_id.partition(":")[2])
     try:
+        from makker.agent.stack import import_agent_stack
+
+        import_agent_stack(model_id)  # the web server may be importing it already
         from langchain.chat_models import init_chat_model
 
         return init_chat_model(model_id).profile or {}

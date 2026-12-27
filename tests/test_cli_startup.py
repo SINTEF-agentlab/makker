@@ -1,10 +1,11 @@
-"""Guard the CLI cold-start cost: the entry point must stay light.
+"""Guard the cold-start cost: what needs no agent must not import its stack.
 
-The agent stack (deepagents, the Anthropic SDK) is ~0.9s to import. Commands that
-never build an agent (``--version``, ``--help``, ``doctor``, ``sessions``,
-``transcript``) must not pay it. This catches a stray top-level import that would
-quietly pull the stack back in. Run in a fresh interpreter so prior tests'
-imports don't mask a regression.
+The agent stack (LangChain, LangGraph, deepagents, a provider's SDK) takes a second
+to import, and many times that when its files are not cached. Commands that never
+build an agent (``--version``, ``doctor``, ``sessions``, ``transcript``) must not pay
+it, and the web server serves its page before it is there. This catches a stray
+top-level import that would quietly pull the stack back in. Run in a fresh
+interpreter so prior tests' imports don't mask a regression.
 """
 
 from __future__ import annotations
@@ -12,19 +13,43 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
 
-def test_cli_entry_does_not_import_the_agent_stack():
-    code = (
-        "import sys, makker.interfaces.cli.main as m;"
-        "heavy=[x for x in ('deepagents', 'anthropic', 'langchain_anthropic') "
-        "if x in sys.modules];"
-        "print(heavy);"
-        "sys.exit(1 if heavy else 0)"
+_LOADED = (
+    "import sys;"
+    "stack=('deepagents', 'langchain', 'langchain_core', 'langgraph', 'openai', 'anthropic');"
+    "sys.exit(' '.join(x for x in stack if x in sys.modules) or None)"
+)
+
+
+def _assert_light(code: str, cwd=None) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", f"{code}\n{_LOADED}"], capture_output=True, text=True, cwd=cwd
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, (
-        f"the CLI entry now imports the agent stack ({result.stdout.strip()}); "
-        "a top-level import is pulling it in. Defer it into the command that needs it."
+        f"the agent stack is imported, or this failed: {result.stderr.strip()}. Defer the "
+        "import that pulls it in to where a session is built."
+    )
+
+
+@pytest.mark.parametrize(
+    "module", ["interfaces.cli.main", "session", "trace", "transcript", "interfaces.server.app"]
+)
+def test_light_modules_do_not_import_the_agent_stack(module):
+    _assert_light(f"import makker.{module}")
+
+
+def test_the_page_loads_before_the_agent_stack(tmp_path):
+    # The server imports the stack in another thread meanwhile, and two threads
+    # importing LangChain at once deadlock: nothing the page asks for may touch it.
+    _assert_light(
+        "from fastapi.testclient import TestClient\n"
+        "from makker.interfaces.server.app import create_app\n"
+        "client = TestClient(create_app())\n"
+        "for path in ('/models', '/models/menu', '/models/window?model=openai:gpt-6.2-sol',"
+        " '/credentials', '/start', '/version', '/projects', '/sessions/history'):\n"
+        "    assert client.get(path).status_code == 200, path",
+        cwd=tmp_path,
     )
 
 

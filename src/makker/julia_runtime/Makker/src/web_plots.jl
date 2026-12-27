@@ -3,8 +3,8 @@ give it a size, and serve it live from the session's Bonito server.
 
 A served figure is kept, with its Observables, so the widgets in it (a timestep
 slider, a field selector) run their Julia callbacks. Without a server it is exported
-as a page that stands alone, where only the camera works. CairoMakie draws its still
-picture, the poster.
+as a page that stands alone, where only the camera works. Its still picture, the
+poster, is drawn by GLMakie or by CairoMakie: see `gl_draws`.
 
 What the Python side (`agent/plot_julia.py`) reads back is printed, a line for each:
 see `MakkerPlots.report`.
@@ -12,10 +12,11 @@ see `MakkerPlots.report`.
 module MakkerWebPlots
 
 import CairoMakie
+import GLMakie
 import WGLMakie
 const Makie = WGLMakie.Makie
 const Bonito = WGLMakie.Bonito
-using ..MakkerPlots: WEB_FIGURES, own_figure!, report, run_in_main, start_web_capture,
+using ..MakkerPlots: WEB_FIGURES, gl_screens, own_figure!, report, run_in_main, start_web_capture,
     stop_web_capture, web_figure
 using ..MakkerWebViews: MakkerWebViews
 
@@ -240,14 +241,35 @@ export_page(fig, html) = Bonito.export_static(
     html, Bonito.App(() -> page(WGLMakie.WithConfig(fig; resize_to = :parent)))
 )
 
+# What may be drawn by GLMakie first and still be shown live by WGLMakie. A surface or a
+# volume belongs to the first backend that draws it, and its live view then stays empty.
+const GL_FIRST = Union{
+    Makie.Mesh, Makie.MeshScatter, Makie.Voxels, Makie.Lines, Makie.LineSegments,
+    Makie.Scatter, Makie.Text, Makie.Heatmap, Makie.Image,
+}
+
+"""
+    gl_draws(fig)
+
+Whether GLMakie draws the figure's poster. It draws a 3D scene as the live view does,
+nearest first, in a tenth of a second. CairoMakie paints one triangle after another, so
+what lies behind can cover what is in front, and a mesh of 36,000 cells takes seconds. It
+draws the rest: charts, whose text it draws best, what is not in `GL_FIRST`, and every
+figure where GLMakie cannot open a screen.
+"""
+function gl_draws(fig)
+    any(block -> block isa Union{Makie.LScene, Makie.Axis3}, fig.content) || return false
+    return gl_screens() && all(plot -> plot isa GL_FIRST, Makie.collect_atomic_plots(fig.scene))
+end
+
 """
     save_poster(fig, png; html = nothing)
 
-Save the figure's picture with CairoMakie, which needs no GL context; its 3D can differ
-from the live view, which is the one that counts. Where it cannot draw the scene, the
-figure is exported to `html` instead, so that its record is not a dead link.
+Save the figure's picture. Where neither GLMakie nor CairoMakie can draw it, the figure is
+exported to `html` instead, so that its record is not a dead link.
 """
 function save_poster(fig, png; html = nothing)
+    gl_draws(fig) && save_with_gl(fig, png) && return nothing
     try
         CairoMakie.activate!()
         CairoMakie.save(png, fig)
@@ -259,6 +281,21 @@ function save_poster(fig, png; html = nothing)
     end
     drop_cairo_screens!(fig.scene)
     return nothing
+end
+
+"""Save the figure's picture with GLMakie, off screen, in the size CairoMakie gives it.
+Whether that worked. The figure's GLMakie screen is closed again: it would be sent every
+later change of the live figure."""
+function save_with_gl(fig, png)
+    try
+        Makie.save(png, fig; backend = GLMakie, visible = false, px_per_unit = 2)
+        return true
+    catch
+        return false
+    finally
+        screen = Makie.getscreen(fig.scene, GLMakie)
+        screen === nothing || close(screen)
+    end
 end
 
 """Take the screens off a figure that saving it with CairoMakie put on its scene and

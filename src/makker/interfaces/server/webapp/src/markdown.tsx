@@ -6,13 +6,14 @@
 
 import "katex/dist/katex.min.css";
 import "katex/contrib/copy-tex";
-import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useRef, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 import { withBase } from "./basePath";
+import { splitBlocks } from "./blocks";
 import { CopyablePre } from "./components/CopyablePre";
 import { decoded } from "./format";
 import { languageOf, tokenize, type Language } from "./highlight";
@@ -159,6 +160,15 @@ const remarkPlugins: NonNullable<Options["remarkPlugins"]> = [
 ];
 const rehypePlugins: Options["rehypePlugins"] = [rehypeSanitize];
 
+// Memoized: while a reply streams in, the parts before its last stay as they are.
+const Part = memo(function Part({ text, remark }: { text: string; remark: Options["remarkPlugins"] }) {
+  return (
+    <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehypePlugins} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 export function Markdown({
   text,
   className = "markdown",
@@ -182,9 +192,9 @@ export function Markdown({
     <div className={className}>
       <Live.Provider value={live}>
         <OpenFile.Provider value={onOpenFile}>
-          <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehypePlugins} components={components}>
-            {normalizeMath(text)}
-          </ReactMarkdown>
+          {splitBlocks(normalizeMath(text)).map((part, i) => (
+            <Part key={i} text={part} remark={remark} />
+          ))}
         </OpenFile.Provider>
       </Live.Provider>
     </div>

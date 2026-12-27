@@ -119,9 +119,9 @@ async def _load_web_plot_backend(session: Session) -> str | None:
     """Load the web plotting backends once: WGLMakie + Bonito, plus GLMakie.
 
     The web surface builds and renders figures with WGLMakie. The shared
-    runtime also loads GLMakie for native captures and for packages whose
-    plotters use GLMakie extensions. CairoMakie supplies the provisional PNG
-    poster.
+    runtime also loads GLMakie for native captures, for the poster of a 3D figure
+    and for packages whose plotters use GLMakie extensions. CairoMakie draws the
+    other posters.
     """
 
     # The live figures are held by Makker.MakkerPlots, so this surface needs the
@@ -289,7 +289,7 @@ def _finalize_web(
 
     What lasts is the PNG of a figure served live, and otherwise the page it was
     exported as: a figure without a server always has one, and a live one has it where
-    CairoMakie could not draw the scene, so that no record names a file that is not
+    its poster could not be drawn, so that no record names a file that is not
     there. The PNG, when there is one, is also the poster and what ``view`` returns.
     """
     png = f"artifacts/{plot_id}.png"

@@ -69,9 +69,9 @@ Samples run on the web surface, the front end most people use, so the bench
 measures the system prompt and plotting path they get. `--surface tui` runs
 them as the terminal UI instead. The surface decides what the agent is told
 about the display and how `plot_julia` makes a figure. On the web, the figure
-is built with WGLMakie and served live from the session's plot server, and
-CairoMakie renders the PNG that the agent views and that `artifact_produced`
-grades. No browser connects, so a figure keeps the size its code gives it
+is built with WGLMakie and served live from the session's plot server. The PNG
+that the agent views and that `artifact_produced` grades is drawn by GLMakie for
+a 3D figure and by CairoMakie for the rest. No browser connects, so a figure keeps the size its code gives it
 rather than fitting a panel. On the terminal surface, GLMakie renders the
 figure offscreen. The RunConfig records the surface, and the prompt hash
 differs between the two.

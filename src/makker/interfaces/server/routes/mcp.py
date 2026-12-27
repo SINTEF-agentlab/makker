@@ -34,7 +34,7 @@ from makker.mcp_servers import (
 )
 from makker.paths import workspace_root
 from makker.plugins import listing
-from makker.session_host import HostBusy
+from makker.session import HostBusy
 from makker.settings_files import SettingsFileError
 
 router = APIRouter()

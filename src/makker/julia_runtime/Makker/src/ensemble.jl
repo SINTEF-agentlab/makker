@@ -62,9 +62,10 @@ end
 
 Run `f(case)` for each `case` in `cases` in parallel across warm workers and return
 the results in order. Spawns workers as needed (up to `nworkers`, one per core
-unless given, and never more than there are cases), optionally evaluates `setup` (an expression, e.g.
-`:(using JutulDarcy)`) on every worker first, `pmap`s the work, then removes the
-workers it spawned unless `keep_workers`.
+unless given, and never more than there are cases), optionally evaluates `setup` (an
+expression, e.g. `:(using JutulDarcy)`) on every worker first, after loading the
+simulator's compiled code there, `pmap`s the work, then removes the workers it spawned
+unless `keep_workers`.
 
 `f` runs on the workers, so anything it needs must be available there: load packages
 via `setup`, and prefer a named top-level function over a closure capturing local
@@ -84,10 +85,39 @@ function run_ensemble(
     target = min(Int(nworkers), length(cases))
     spawned = length(existing) < target ? warm_addprocs(target - length(existing); threads) : Int[]
     try
-        setup === nothing || Distributed.remotecall_eval(Main, Distributed.workers(), setup)
+        if setup !== nothing
+            pids = Distributed.workers()
+            # About 2 GB a worker, with the plotting packages they bring. Where that
+            # is more than half of the memory, compiling again costs less than swap.
+            if length(pids) * 2^31 <= Sys.total_memory() ÷ 2
+                Distributed.remotecall_eval(Main, pids, _load_warm_packages())
+            end
+            Distributed.remotecall_eval(Main, pids, setup)
+        end
         return _pmap_with_progress(f, cases)
     finally
         (keep_workers || isempty(spawned)) || rmprocs(spawned)
+    end
+end
+
+"""
+    _load_warm_packages() -> Expr
+
+For a worker to evaluate: load the warm-up packages this process has loaded (each
+defines `_warm`). The solver code compiled ahead lies in their caches, so a worker
+with only the simulator compiles all of it again. They come before the simulator,
+as in a session, since a cache holds for the order it was made in.
+"""
+function _load_warm_packages()
+    ids = [id for (id, m) in Base.loaded_modules if isdefined(m, :_warm)]
+    return quote
+        for id in $ids
+            try
+                Base.require(id)
+            catch
+                # Slower without it, but the case still runs.
+            end
+        end
     end
 end
 

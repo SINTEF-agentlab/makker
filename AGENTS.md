@@ -247,7 +247,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   commands in `command_handlers.py` and `/model` in `model_switch.py`), and the `server`
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
-  the UI mount; `routes/` holds the REST routers by group (sessions, models, settings,
+  the UI mount, and serves the page while a thread imports what sessions are built
+  from (`agent/stack.py`): no route the page needs before a session may import
+  LangChain; `routes/` holds the REST routers by group (sessions, models, settings,
   update, artifacts, skills, plugins, projects, mcp, jobs); `stream.py` is the per-session turn WebSocket; `live.py`
   the live-plot proxy and popout routes; `replay.py` reads a recorded session
   back for the browser; `archive.py` streams a project or a session as one zip; `deps.py` holds the shared state routes read from
@@ -437,6 +439,11 @@ A click reaches a live figure that picks on it because `repair_picking!`
 (`julia_runtime/Makker/src/web_plots.jl`) replaces `Makie.getscreen` and
 `WGLMakie`'s `pick` once per session. A replacement that no longer applies is
 printed as a warning, and `tests/integration/web_plots.jl` fails.
+
+The web UI keeps the page of a figure whose tab is hidden. `rest.js` takes the canvas's
+size and the drawing (`screen.canvas`, `renderer.render`, `picking_target`) from it until
+it is shown again, or `toDataURL` asks for its picture, and draws it then with
+`WGL.render_scene`. Without that each hidden figure holds hundreds of MB of graphics memory.
 
 A film recorded while WGLMakie is active is drawn by CairoMakie:
 `julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each

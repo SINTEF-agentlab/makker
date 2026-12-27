@@ -16,7 +16,7 @@ from makker.interfaces.server.deps import ManagerDep, require_host
 from makker.paths import workspace_root
 from makker.plugins import finding, listing, requirements
 from makker.plugins.folder import AgentCanAdd, PluginError
-from makker.session_host import HostBusy
+from makker.session import HostBusy
 from makker.settings_files import SettingsFileError
 from makker.workspace import load_workspace_config
 

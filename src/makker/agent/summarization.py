@@ -1,4 +1,4 @@
-"""Manual /compact, and the note every front end shows for a compaction.
+"""Manual /compact.
 
 Auto-compaction is deepagents' stock ``SummarizationMiddleware`` — installed by
 ``create_deep_agent`` and sized from the model profile, which
@@ -52,11 +52,6 @@ _ENGINE_METHODS: tuple[str, ...] = (
 def manual_compaction_available() -> bool:
     """Whether the installed deepagents still exposes the engine /compact drives."""
     return all(hasattr(SummarizationMiddleware, name) for name in _ENGINE_METHODS)
-
-
-# The note every front end shows when the conversation was compacted, by /compact
-# or automatically. The trace and transcripts keep the details.
-COMPACTION_NOTE = "Context compacted."
 
 
 @dataclass(frozen=True)
