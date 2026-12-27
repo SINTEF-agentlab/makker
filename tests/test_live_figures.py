@@ -298,6 +298,18 @@ async def test_a_solver_started_by_a_callback_takes_one_core(julia: JuliaKernel)
     assert await _value(julia, code) == "true"
 
 
+async def test_threaded_loops_use_other_threads(julia: JuliaKernel) -> None:
+    """Polyester's first worker is on the figures' thread, and no loop uses one that is taken."""
+    code = """
+    module Weave; const TAKEN = []; request_threads(n, workers) = push!(TAKEN, (n, workers)); end
+    Base.loaded_modules[MakkerLive.POLYESTER] = Weave
+    foreach(hear -> hear(MakkerLive.POLYESTER), Base.package_callbacks)
+    delete!(Base.loaded_modules, MakkerLive.POLYESTER)
+    Weave.TAKEN == [(1, 0b1)]
+    """
+    assert await _value(julia, code) == "true"
+
+
 async def test_a_long_list_is_looked_at_quickly(julia: JuliaKernel) -> None:
     code = """
     words = [string(i) for i in 1:10^6]; mixed = Vector{Any}(1:10^6)

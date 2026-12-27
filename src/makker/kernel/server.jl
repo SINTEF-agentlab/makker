@@ -102,9 +102,17 @@ end
 
 others() = filter(!=(Threads.threadid()), Threads.threadpooltids(:interactive))
 
-"Have the other interactive threads run nothing until they are to `serve`."
+"""Have the other interactive threads run nothing until they are to `serve`, but what was
+put on that very thread. Polyester, with which many packages thread their loops, has a
+worker on every thread from the second on, and its loops wait for them."""
 rest_others() = for thread in others()
-    on_thread(() -> keep_until(() -> SERVING[] == thread), thread)
+    on_thread(thread) do
+        queue = Base.workqueue_for(thread)
+        while SERVING[] != thread
+            keep_until(() -> SERVING[] == thread || !isempty(queue))
+            isempty(queue) || yield()  # this task is in the queue then, so no other is looked for
+        end
+    end
 end
 
 function serve(thread)

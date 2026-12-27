@@ -456,7 +456,9 @@ one); every session keeps its second interactive thread idle that way.
 what runs next on the session's thread. To tell which code uses figures it reads
 lowered code (`Base.uncompressed_ast`, where `Package.name` is a `getproperty` call of
 its own), `Base._methods_by_ftype`, `Base.binding_module`, `Base.get_extension` and
-`Base.identify_package`. It hears of HYPRE being loaded from `Base.package_callbacks`.
+`Base.identify_package`. It hears of HYPRE and Polyester being loaded from
+`Base.package_callbacks`, and takes the worker Polyester has on that thread out of use
+with `PolyesterWeave.request_threads`.
 All of them are in Julia 1.12 and 1.13 as used, and those of
 `KernelThreads` in 1.10 too; `tests/test_juliakernel.py` and
 `tests/test_live_figures.py` drive them, and CI runs both on each supported Julia.

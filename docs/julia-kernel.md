@@ -96,7 +96,8 @@ Two details make delivery reliable:
   and a pump sharing that thread could swallow it inside one of its own
   uninterruptible windows. The second runs nothing until live figures take it
   (below): a web server that the code starts answers while the code waits, not
-  beside it.
+  beside it. The one exception is what a package puts on that very thread, as
+  Polyester does with a worker for its threaded loops.
 - The result handoff runs with interrupts deferred, so a late interrupt cannot
   tear an eval's output apart from its result frame.
 

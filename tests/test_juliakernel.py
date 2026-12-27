@@ -488,6 +488,33 @@ async def test_a_servers_tasks_run_between_the_code_not_beside_it() -> None:
         assert (await k.eval("GC.gc(); served == fill(Threads.threadid(), 20)")).output == "true"
 
 
+# As Polyester, with which many packages thread their loops, has a worker on every thread
+# from the second on: a loop puts it in the thread's queue and waits for it.
+WORKER = """
+ran = Threads.Atomic{Int}(0)
+worker = Task(() -> while true; ran[] += 1; wait(); end)
+worker.sticky = true
+ccall(:jl_set_task_tid, Cint, (Any, Cint), worker, 1)
+function loop()
+    before = ran[]
+    push!(Base.workqueue_for(2), worker)
+    ccall(:jl_wakeup_thread, Cvoid, (Int16,), 1)
+    timedwait(() -> ran[] > before && worker.queue === nothing, 5; pollint = 0.001)
+end;
+"""
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_what_a_package_puts_on_the_second_thread_runs() -> None:
+    async with JuliaKernel(KernelConfig(threads="2")) as k:
+        assert (await k.eval(f"{WORKER} all(loop() === :ok for _ in 1:20)")).output == "true"
+        # What any thread may run still does not, once that has.
+        task = "Threads.@spawn :interactive (sleep(0.01); Threads.threadid())"
+        ran = await k.eval(f"unique(fetch.([{task} for _ in 1:50])) == [Threads.threadid()]")
+        assert ran.output == "true"
+
+
 @pytest.mark.integration
 @needs_julia
 async def test_error_keeps_output_printed_before_the_throw() -> None:
