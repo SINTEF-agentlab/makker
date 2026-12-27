@@ -114,11 +114,11 @@ after(async () => {
 
 test("asks before a command, and reads what it says", async () => {
   await page.getByText("prøve mappe æøå").first().waitFor();
+  writeFileSync(join(data, "config.toml"), 'approval_mode = "auto"\n'); // of the chats to come
   const said = await call("execute", { command: "echo Blåbærsyltetøy" }, () =>
     click(app, page.getByRole("button", { name: "approve", exact: true })),
   );
   assert.match(said, /Blåbærsyltetøy/);
-  writeFileSync(join(data, "config.toml"), 'approval_mode = "auto"\n'); // of the chats to come
 });
 
 test("writes, reads and shows files whose names have other letters", async () => {
