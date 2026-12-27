@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -28,6 +29,11 @@ from makker.trace.subagents import current_task
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
 
+MOVED = (
+    "The user moved it to the background. Go on with what does not need its result, or tell "
+    "them what you need it for."
+)
+
 
 def still_running(still: StillRunning) -> str:
     """The reply of a REPL call that became a job."""
@@ -36,10 +42,7 @@ def still_running(still: StillRunning) -> str:
     if output := job.output():
         text += f"\n\nOutput so far:\n{output}"
     if still.released:
-        text += (
-            "\n\nThe user moved it to the background. Go on with what does not need its "
-            "result, or tell them what you need it for."
-        )
+        text += f"\n\n{MOVED}"
     note = quiet_note(job.repl, "stop_job") or (
         "The code keeps running in the session and other calls to this REPL wait their "
         "turn. `wait_job` waits for its result; `stop_job` interrupts it."
@@ -185,17 +188,24 @@ def make_job_tools(session) -> list[BaseTool]:
         else:
             commands = [job.id for job in jobs.list() if job.kind == "process" and job.running]
         replies: list[Reply] = []
+        write = live_output_writer()
         for eval_id in evals:
             try:
                 left = max(0.0, deadline - time.monotonic())
-                replies.append(
-                    await jobs.attend(eval_id, on_output=live_output_writer(), timeout=left)
-                )
+                replies.append(await jobs.attend(eval_id, on_output=write, timeout=left))
             except StillRunning as still:
                 replies.append(still_running(still))
+                if still.released:  # from the wait for all of them
+                    deadline = 0.0
+            except asyncio.CancelledError:
+                if write is not None:  # what the agent is told of a call the user stopped
+                    write(f"\n{eval_id} was interrupted, and is no longer a job.")
+                raise
         if commands:
-            left = deadline - time.monotonic()
-            replies.extend(report(job) for job in await jobs.wait(commands, left))
+            released = await jobs.hold(commands, deadline - time.monotonic())
+            replies.extend(report(job) for job_id in commands if (job := jobs.get(job_id)))
+            if released:
+                replies.append(MOVED)
         return _joined(replies)
 
     @error_reply_tool

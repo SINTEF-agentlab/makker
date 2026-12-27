@@ -53,6 +53,7 @@ export const setupStep = (setup: ReplSetup): string =>
 const STILL_RUNNING =
   /Still running after [^\n]*? \((eval-\d+): \w+\)\.(?:\n\nOutput so far:\n([\s\S]*?))?(?:\n\nThe user moved it[^\n]*)?\n\n(?:The code keeps running|Its REPL has computed nothing)[^\n]*/g;
 const NO_JOB = /^ERROR: there is no job /;
+const INTERRUPTED = /^(eval-\d+) was interrupted, /m;
 const AT_STOP = /\n\nOutput before the interrupt:\n([\s\S]*)$/;
 // What `agent/tools.py` adds to a reply for the agent, after what the code printed.
 const FOR_THE_AGENT = /(?:(?:^|\n+)\[(?:harness\] |figure (?:saved at|shown to the user)).*)+$/;
@@ -108,6 +109,7 @@ export function replHistory(items: ThreadItem[], name: string, setups: ReplSetup
       if (!call) continue;
       if (still.has(job)) call.output = still.get(job) || call.output;
       else if (step.status === "stopped") {
+        if ((INTERRUPTED.exec(step.output)?.[1] ?? job) !== job) continue; // the others run on
         // Its turn was stopped, and the call with it. A wait for it alone shows what it
         // printed meanwhile; not what came between that and the last reply.
         const seen = step.args?.job_id ? step.output : "";

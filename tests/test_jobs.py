@@ -809,6 +809,9 @@ async def test_the_user_moves_a_call_to_the_background(tmp_path: Path) -> None:
 
 
 async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
+    from makker.agent.tools import tool_output_writer
+    from makker.jobs.manager import current_call
+
     session = _session(tmp_path, eval_wait=0.01)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     ends = asyncio.Event()
@@ -826,6 +829,27 @@ async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
         waited = await _call(tools["wait_job"], seconds=1)
         assert time.monotonic() - started < 2
         assert waited.count("Still running after") == 2 and "job-1  running" in waited
+
+        # The user has the agent go on: that ends the wait for each of them.
+        current_call.set("call-1")
+        for job_id in ("", "job-1"):
+            waiting = asyncio.ensure_future(_call(tools["wait_job"], job_id=job_id, seconds=60))
+            await asyncio.sleep(0.1)
+            assert session.jobs.release("call-1")
+            waited = await asyncio.wait_for(waiting, 2)
+            assert waited.count("The user moved it to the background") == 1
+            assert "job-1  running" in waited
+
+        # The user stops the call: the agent is told which run was stopped with it.
+        told: list[str] = []
+        tool_output_writer.set(told.append)
+        waiting = asyncio.ensure_future(_call(tools["wait_job"], seconds=60))
+        await asyncio.sleep(0.1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert "eval-1 was interrupted" in "".join(told)
+        assert [job.id for job in session.jobs.eval_jobs()] == ["eval-2"]
     finally:
         ends.set()
         await session.jobs.aclose()

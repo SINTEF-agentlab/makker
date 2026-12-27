@@ -572,8 +572,13 @@ class Jobs:
         return self.get(job_id)
 
     async def wait(self, job_ids: Sequence[str], timeout: float) -> list[Job]:
+        """The named process jobs, once they have all ended or ``hold`` ends."""
+        await self.hold(job_ids, timeout)
+        return [job for job_id in job_ids if (job := self.get(job_id)) is not None]
+
+    async def hold(self, job_ids: Sequence[str], timeout: float) -> bool:
         """Wait until the named process jobs have all ended, ``timeout`` passes, or
-        the wait is cut short (``cut_short``)."""
+        the wait is cut short (``cut_short``). Whether the user ended it (``release``)."""
 
         async def ended() -> None:
             while any((job := self.get(job_id)) and job.running for job_id in job_ids):
@@ -583,11 +588,10 @@ class Jobs:
         self._pump()
         waiting = asyncio.ensure_future(ended())
         try:
-            await self._hold(waiting, timeout)
+            return await self._hold(waiting, timeout)
         finally:
             waiting.cancel()
-        self._pump()
-        return [job for job_id in job_ids if (job := self.get(job_id)) is not None]
+            self._pump()
 
     async def _hold(
         self,

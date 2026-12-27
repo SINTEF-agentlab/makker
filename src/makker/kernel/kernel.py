@@ -122,6 +122,7 @@ class Kernel:
 
     language = ""  # as written in messages: "Julia", "Python"
     interrupt_error = ""  # the error text of an interrupted eval
+    answers_interrupts = False  # its server says so when it has interrupted an eval
     # How much of the process's own last output to quote back on a death; a crash
     # banner and the top of its backtrace fit, a whole solver log does not.
     death_tail_chars = 600
@@ -440,7 +441,8 @@ class Kernel:
             await asyncio.wait({pending.future}, timeout=0.5)
             if pending.future.done():
                 return True
-            if not pending.interrupted.done() and min(waited, self.quiet_for()) > _STUCK_AFTER:
+            unanswered = self.answers_interrupts and not pending.interrupted.done()
+            if unanswered and min(waited, self.quiet_for()) > _STUCK_AFTER:
                 return None
         return False
 
@@ -713,6 +715,7 @@ class JuliaKernel(Kernel):
 
     language = "Julia"
     interrupt_error = "InterruptException: evaluation was interrupted"
+    answers_interrupts = True
     _config: KernelConfig
 
     def __init__(self, config: KernelConfig | None = None) -> None:
