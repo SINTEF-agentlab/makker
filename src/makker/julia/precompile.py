@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 
 from makker.julia import machine
+from makker.julia.threads import resolve_compute_threads
 
 # Julia's own knob. Set for every Julia we run that might precompile, and
 # inherited by any Julia those in turn spawn -- which is the point, since
@@ -45,6 +46,10 @@ CACHE_FILES = 30
 # What Julia takes for the machine's core count (``Sys.CPU_THREADS``).
 CPU_THREADS_ENV_VAR = "JULIA_CPU_THREADS"
 
+# How many threads a session computes with. Julia compiles packages on one thread, and
+# a warm-up package compiles code for the number a session has.
+COMPUTE_THREADS_ENV_VAR = "MAKKER_COMPUTE_THREADS"
+
 
 def precompile_task_limit() -> int | None:
     """The ceiling for this machine, judged by memory rather than by cores.
@@ -64,13 +69,17 @@ def precompile_task_limit() -> int | None:
 def julia_defaults() -> dict[str, str]:
     """What every Julia Makker starts is given: the ceiling, room for the caches
     of its environments, and how many cores there are where Makker has a share
-    of the machine, which is the number Julia sizes its worker processes by.
+    of the machine, which is the number Julia sizes its worker processes by. And
+    how many threads a session has, for the warm-up packages.
 
     An operator who has set a variable keeps their value: these are defaults for
     machines nobody has tuned, not a policy that overrides one who has.
     """
 
-    defaults = {CACHE_FILES_ENV_VAR: str(CACHE_FILES)}
+    defaults = {
+        CACHE_FILES_ENV_VAR: str(CACHE_FILES),
+        COMPUTE_THREADS_ENV_VAR: str(resolve_compute_threads()),
+    }
     limit = precompile_task_limit()
     if limit is not None:
         defaults[PRECOMPILE_TASKS_ENV_VAR] = str(limit)

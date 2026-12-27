@@ -156,6 +156,26 @@ function _warm_co2()
     return nothing
 end
 
+# Jutul compiles its ILU preconditioner again for each number of blocks: one for every
+# 1,000 cells, up to the session's threads. That takes 5 s of a first solve with 7
+# blocks, and 11 s with 17. So bake it for as many blocks as there are threads, which
+# all larger models have, with two and with three equations in a cell. This can go once
+# Jutul's `ParallelILUFactorCSR` no longer has the number in its type.
+function _warm_ilu(blocks = parse(Int, get(ENV, "MAKKER_COMPUTE_THREADS", "1")))
+    1 < blocks <= 32 || return nothing
+    n = 2 * blocks
+    for equations in (2, 3)
+        cell = one(Jutul.SMatrix{equations, equations, Float64})
+        matrix = Jutul.StaticCSR.static_sparsity_sparse(
+            1:n, 1:n, fill(cell, n), nthreads = blocks, minbatch = 1)
+        factor = Jutul.ilu0_csr(matrix, mod1.(1:n, blocks))
+        Jutul.ilu0_csr!(factor, matrix)
+        x = ones(n * equations)
+        Jutul.ilu_apply!(similar(x), factor, x)
+    end
+    return nothing
+end
+
 # The plotters behind plot_julia, on the types `_warm_solve` produces. They need a
 # GL context, so they are baked separately from the solve; a context-less precompile
 # (headless, no xvfb) skips them but still bakes _warm_solve.
@@ -190,6 +210,7 @@ function _warm()
     _warm_co2()
     model, result = _warm_solve()
     _warm_plot(model, result)
+    _warm_ilu()
     return nothing
 end
 
