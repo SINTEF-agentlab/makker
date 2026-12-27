@@ -119,9 +119,10 @@ A page is what many libraries write for a figure to explore: plotly, Bokeh,
 a pyvista export. It is shown **closed off**. Its scripts run, and it may load
 what it needs from the internet, but it is a document of no origin: it gets no
 cookie of Makker's server, reads nothing of the page around it, and cannot
-open windows, send forms or start downloads. The frame in the side panel says
+open windows or start downloads. A form works, for its script to read, but is sent
+nowhere. The frame in the side panel says
 so, and the server says so again when the page is opened in a tab of its own
-(`Content-Security-Policy: sandbox allow-scripts` on everything under
+(a `Content-Security-Policy` with `sandbox` on everything under
 `artifacts/pages/`). One file is copied: a page that needs other files beside
 it shows without them, so write it as a single file. The same file shown again
 replaces its tab.

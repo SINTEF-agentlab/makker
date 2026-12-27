@@ -96,13 +96,17 @@ def get_artifact(session_id: str, path: str, manager: ManagerDep) -> FileRespons
     target = _resolve_artifact(out_dir, path)
     if target is None:
         raise HTTPException(status_code=404, detail="no such artifact")
-    # A page some program wrote runs its scripts, as a document of no origin:
-    # it gets no cookie of this server's and reads nothing of the page around it.
     from makker.agent.pictures import PAGES_DIR
 
     closed = target.parent.name == PAGES_DIR
-    headers = {"Content-Security-Policy": "sandbox allow-scripts"} if closed else None
+    headers = {"Content-Security-Policy": _CLOSED_PAGE} if closed else None
     return FileResponse(target, headers=headers)
+
+
+# A page some program wrote runs its scripts, as a document of no origin: it gets no
+# cookie of this server's and reads nothing of the page around it. Its forms work, but
+# are sent nowhere.
+_CLOSED_PAGE = "sandbox allow-scripts allow-forms; form-action 'none'"
 
 
 @router.get("/sessions/{session_id}/picture")

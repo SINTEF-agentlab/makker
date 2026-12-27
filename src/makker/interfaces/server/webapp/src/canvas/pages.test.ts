@@ -77,11 +77,11 @@ describe("a page of the user's own", () => {
     expect(await answer).toMatchObject({ refused: expect.stringContaining("closed") });
   });
 
-  it("has the agent's script ahead of its own, in its head", () => {
+  it("has its forms sent nowhere and the agent's script ahead of its own, in its head", () => {
     const html = withFrameScript('<!doctype html><html><head lang="en"><script>draw()</script></head></html>');
-    expect(html).toMatch(/^<!doctype html><html><head lang="en"><script>.*<\/script><script>draw\(\)/s);
-    expect(withFrameScript("<!doctype html><p>a")).toMatch(/^<!doctype html><script>/);
-    expect(withFrameScript("<header>a</header>")).toMatch(/^<script>/);
+    expect(html).toMatch(/^<!doctype html><html><head lang="en"><meta [^>]*form-action 'none'"><script>.*<\/script><script>draw\(\)/s);
+    expect(withFrameScript("<!doctype html><p>a")).toMatch(/^<!doctype html><meta /);
+    expect(withFrameScript("<header>a</header>")).toMatch(/^<meta /);
   });
 });
 

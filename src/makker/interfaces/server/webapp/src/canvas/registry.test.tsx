@@ -215,8 +215,8 @@ describe("IframePanel live readiness", () => {
       for (let hop = 0; hop < 5; hop += 1) await Promise.resolve(); // the page is read
     });
     const frame = page.container.querySelector("iframe")!;
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("srcdoc")).toMatch(/^<script>.*<\/script>/s); // for the agent
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+    expect(frame.getAttribute("srcdoc")).toMatch(/^<meta [^>]*form-action 'none'">\s*<script>.*<\/script>/s);
     expect(frame.getAttribute("srcdoc")!.endsWith(text)).toBe(true);
     expect(frame.hasAttribute("src")).toBe(false);
 

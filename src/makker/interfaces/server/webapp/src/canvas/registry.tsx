@@ -403,9 +403,9 @@ export function FilePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
 }
 
 /** A page some program wrote, closed off: its scripts run, as a document of
- *  no origin that reaches neither this app nor the session. The page is read
- *  here and handed to the frame whole, so the frame itself asks the server for
- *  nothing. */
+ *  no origin that reaches neither this app nor the session, and its forms work but
+ *  are sent nowhere. The page is read here and handed to the frame whole, so the
+ *  frame itself asks the server for nothing. */
 export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
   const [html, setHtml] = useState<string | null>(null);
   // Counts the readings: each gets a frame of its own, so a page read again
@@ -453,7 +453,7 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
         <iframe
           key={reading}
           title={view.title}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-forms"
           srcDoc={html}
           onLoad={(e) => {
             close.current?.();

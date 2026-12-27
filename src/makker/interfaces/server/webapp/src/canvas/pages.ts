@@ -51,9 +51,10 @@ export function pageOpened(id: string, url: string, page: OpenPage): () => void 
   };
 }
 
-/** A page's text with what the agent needs first in it. */
+/** A page's text with what the agent needs first in it, and its forms sent nowhere. */
 export function withFrameScript(html: string): string {
-  const script = `<script>${frameScript}</script>`;
+  const limit = `<meta http-equiv="Content-Security-Policy" content="form-action 'none'">`;
+  const script = `${limit}<script>${frameScript}</script>`;
   const head = /<head(\s[^>]*)?>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const at = head ? head.index + head[0].length : 0;
   return html.slice(0, at) + script + html.slice(at);

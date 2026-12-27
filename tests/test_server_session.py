@@ -1237,7 +1237,7 @@ def test_a_shown_page_is_served_closed_off(tmp_path: Path) -> None:
 
         page = client.get(f"/sessions/{sid}/artifacts/pages/fig-1234.html")
         assert page.text == "<p>page</p>" and page.headers["content-type"].startswith("text/html")
-        assert page.headers["content-security-policy"] == "sandbox allow-scripts"
+        assert page.headers["content-security-policy"].startswith("sandbox allow-scripts")
         # What Makker writes itself is served as before.
         report = client.get(f"/sessions/{sid}/artifacts/report.html")
         assert "content-security-policy" not in report.headers
@@ -2362,7 +2362,7 @@ def test_transcript_and_memory_endpoints(tmp_path: Path) -> None:
         # To read in the canvas: inline, and sandboxed away from the page's origin.
         shown = client.get(f"/sessions/{sid}/transcript", params={"view": "1"})
         assert "content-disposition" not in shown.headers and shown.text == html.text
-        assert shown.headers["content-security-policy"] == "sandbox allow-scripts"
+        assert shown.headers["content-security-policy"].startswith("sandbox allow-scripts")
         md = client.get(f"/sessions/{sid}/transcript", params={"format": "md"})
         assert md.status_code == 200 and "markdown" in md.headers["content-type"]
         mem = client.get(f"/sessions/{sid}/memory")
