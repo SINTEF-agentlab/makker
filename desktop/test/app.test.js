@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -38,7 +38,7 @@ const launch = (name, env) =>
   _electron.launch({
     executablePath: MAKKER_APP ?? createRequire(import.meta.url)("electron"),
     args: [
-      ...(MAKKER_APP ? [] : [fileURLToPath(new URL("..", import.meta.url))]),
+      ...(MAKKER_APP ? [] : [resolve(import.meta.dirname, "..")]),
       `--user-data-dir=${join(folder, name)}`,
     ],
     env: {
