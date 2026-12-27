@@ -146,6 +146,7 @@ describe("Makker", { skip }, () => {
     process.env.PATH = [join(script("new/makker", "echo No module. >&2; exit 1"), ".."), "/usr/bin", "/bin"].join(delimiter);
     await makker.start();
     await reaches(makker, "broken");
+    if (!makker.log.length) await once(makker, "log"); // what it said may be yet to come
     assert.deepEqual(makker.log, ["No module."]);
   });
 

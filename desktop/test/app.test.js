@@ -291,8 +291,10 @@ test("opens no website where the system leaves it no sandbox", async () => {
 });
 
 test("says when its page crashed, and opens it again", async () => {
+  // Killed, as where memory runs out: what crashes is first collected by the system, which
+  // can take minutes.
   await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer(),
+    process.kill(BrowserWindow.getAllWindows()[0].webContents.getOSProcessId(), "SIGKILL"),
   );
   await until(`document.querySelector("h1")?.textContent === "The page has crashed"`);
   await inPage(`document.querySelector("button").click()`);

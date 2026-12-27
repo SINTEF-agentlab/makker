@@ -138,7 +138,7 @@ jobs:
           MAKKER_APP: ${{ matrix.app }}
 
       - name: Install the app and let it update itself
-        run: $WITH_DISPLAY node --test --test-timeout=300000 test/update.test.js
+        run: $WITH_DISPLAY node --test --test-force-exit --test-timeout=300000 test/update.test.js
         env:
           MAKKER_DIST: dist
 
@@ -146,7 +146,7 @@ jobs:
         run: |
           uv tool uninstall makker
           export MAKKER_PACKAGE=$(ls ../dist/*.whl)
-          $WITH_DISPLAY node --test --test-timeout=1500000 test/setup.test.js
+          $WITH_DISPLAY node --test --test-force-exit --test-timeout=1500000 test/setup.test.js
         env:
           MAKKER_APP: ${{ matrix.app }}
 

@@ -21,6 +21,10 @@ MAKKER_COMMAND=../.venv/bin/makker npm test
 npm run dist
 ```
 
+Ubuntu lets only programs it knows make the sandbox that websites open in, and the `.deb`
+makes the app one of them. To run this code there, allow it to all:
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+
 `npm run dist` writes the installers for this system to `dist/`. The app has no
 settings of its own and knows little about Makker on purpose: what can be done in the
 web UI is done there, where a browser gets it too.
