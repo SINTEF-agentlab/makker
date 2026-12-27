@@ -1,13 +1,14 @@
 // The sidebar's projects: a row for each folder, which folds its chats away and
 // starts a new chat there, and "Open folder", which adds one. A browser cannot
 // hand over a folder's real path, so the folder is typed, and the server
-// completes it.
+// completes it. The desktop app asks with the system's own dialog.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { api, type ProjectInfo } from "../api";
 import { useController, useSel } from "../context";
+import { desktop } from "../desktop";
 import type { Refusal } from "../setup";
 import { CheckIcon, ChevronRight, FolderIcon, MoreIcon, PlusIcon } from "../icons";
 import { isTouch } from "../screen";
@@ -175,6 +176,7 @@ export function OpenFolder({ from, onClose }: { from: string; onClose: () => voi
   return (
     <FolderDialog
       title="Open folder"
+      ask="Choose a folder for Makker to work in"
       action="Open"
       from={from}
       onSubmit={(folder, create) => controller.addProject(folder, create)}
@@ -183,25 +185,49 @@ export function OpenFolder({ from, onClose }: { from: string; onClose: () => voi
   );
 }
 
-/** A path field that lists the folders the path can go on to. `onSubmit`
- *  resolves to why the folder was refused, or null; a folder that is not there
- *  can then be made, and `create` says so. */
-export function FolderDialog({
-  title,
-  action,
-  from,
-  onSubmit,
-  onClose,
-}: {
+interface FolderAsk {
   title: string;
   action: string;
   from: string;
+  /** Resolves to why the folder was refused, or null. One that is not there can then
+   *  be made, and `create` says so. */
   onSubmit: (folder: string, create: boolean) => Promise<Refusal | null>;
   onClose: () => void;
+}
+
+/** Asks for a folder: with the system's dialog in the desktop app, which shows `ask`,
+ *  and else, or where that folder was refused, with a field to type its path in. */
+export function FolderDialog({ ask, ...props }: FolderAsk & { ask: string }) {
+  const { action, from, onSubmit, onClose } = props;
+  const [picking, setPicking] = useState(() => Boolean(desktop()));
+  // The folder picked in the system's dialog, when it was refused.
+  const [refused, setRefused] = useState<{ from: string; refused: Refusal } | null>(null);
+  useEffect(() => {
+    void desktop()?.pickFolder(ask, action, from).then(async (folder) => {
+      const problem = folder && (await onSubmit(folder, false));
+      if (!folder || !problem) return onClose();
+      setRefused({ from: folder, refused: problem });
+      setPicking(false);
+    });
+  }, []);
+  return picking ? null : <TypedFolder {...props} {...refused} />;
+}
+
+/** A path field that lists the folders the path can go on to. */
+function TypedFolder({
+  title,
+  action,
+  from,
+  refused = null,
+  onSubmit,
+  onClose,
+}: FolderAsk & {
+  /** Why the folder it starts with was refused. */
+  refused?: Refusal | null;
 }) {
   const [path, setPath] = useState(from);
   const [found, setFound] = useState<string[]>([]);
-  const [error, setError] = useState<Refusal | null>(null);
+  const [error, setError] = useState<Refusal | null>(refused);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const sep = path.includes("\\") && !path.includes("/") ? "\\" : "/";
@@ -238,9 +264,9 @@ export function FolderDialog({
     const folder = path.trim();
     if (!folder || busy) return;
     setBusy(true);
-    const refused = await onSubmit(folder, Boolean(error?.missing));
+    const problem = await onSubmit(folder, Boolean(error?.missing));
     setBusy(false);
-    if (refused) setError(refused);
+    if (problem) setError(problem);
     else onClose();
   };
 

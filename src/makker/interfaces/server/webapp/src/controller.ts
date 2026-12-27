@@ -1107,7 +1107,7 @@ export class Controller {
 
   transcript(fmt: "html" | "md"): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     download(api.transcriptUrl(sessionId, fmt), `transcript.${fmt}`);
     this.s.addSysNote(`Downloading the transcript (${fmt}) to share.`);
   }
@@ -1116,20 +1116,20 @@ export class Controller {
    *  its transcript as a page and as Markdown, and what it made. */
   downloadChat(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     download(api.sessionArchiveUrl(sessionId));
   }
 
   /** The transcript as it stands, to read in the canvas. */
   openTranscript(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.pinDoc(api.transcriptViewUrl(sessionId), "Transcript", "transcript", false);
   }
 
   memory(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory", false);
   }
 
@@ -1137,7 +1137,7 @@ export class Controller {
 
   /** Open the context view; it loads its report (`refreshContext`) while open. */
   openContext(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    if (!this.s.sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.setContextView({ open: true });
   }
 
@@ -1489,7 +1489,7 @@ export class Controller {
   private notifyDone(body: string): void {
     if (document.hidden && this.notifies() && Notification.permission === "granted") {
       try {
-        new Notification("Makker", { body });
+        new Notification("Makker", { body }).onclick = () => window.focus();
       } catch {
         /* best-effort */
       }

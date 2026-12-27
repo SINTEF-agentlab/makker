@@ -131,6 +131,7 @@ export function Plugins() {
         createPortal(
           <FolderDialog
             title="Add a plugin folder"
+            ask="Choose a plugin's folder"
             action="Add"
             from=""
             onSubmit={(folder) => controller.setup.changePlugin(folder, true, true)}

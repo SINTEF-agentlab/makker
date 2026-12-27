@@ -623,6 +623,39 @@ describe("Open folder", () => {
     expect(open).toHaveBeenLastCalledWith("/work/other", true);
   });
 
+  it("asks with the system's dialog in the desktop app", async () => {
+    const pickFolder = vi.fn().mockResolvedValue("/work/new");
+    vi.stubGlobal("makkerDesktop", { pickFolder });
+    const add = vi.spyOn(Controller.prototype, "addProject").mockResolvedValue(null);
+    const onClose = vi.fn();
+    const view = renderWithStore(<OpenFolder from="/work/" onClose={onClose} />);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(pickFolder).toHaveBeenCalledWith("Choose a folder for Makker to work in", "Open", "/work/");
+    expect(add).toHaveBeenCalledWith("/work/new", false);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.unmount();
+
+    // Closed without a folder: nothing is opened.
+    pickFolder.mockResolvedValue(null);
+    add.mockClear();
+    onClose.mockClear();
+    renderWithStore(<OpenFolder from="/work/" onClose={onClose} />).unmount();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("says why the server would not open a folder picked in the desktop app", async () => {
+    vi.stubGlobal("makkerDesktop", { pickFolder: async () => "/home/me" });
+    vi.spyOn(api, "folders").mockResolvedValue({ folders: [], home: "/home/me" });
+    vi.spyOn(Controller.prototype, "addProject").mockResolvedValue({
+      text: "Not a project folder.",
+      missing: false,
+    });
+    renderWithStore(<OpenFolder from="/work/" onClose={() => {}} />);
+    expect(await screen.findByText("Not a project folder.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Folder path")).toHaveValue("/home/me");
+  });
+
   it("starts from the folder above, whichever way the path is written", () => {
     expect(parentFolder("/work/here")).toBe("/work/");
     expect(parentFolder("/work/here/")).toBe("/work/");

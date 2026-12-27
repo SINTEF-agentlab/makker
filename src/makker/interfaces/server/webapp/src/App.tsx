@@ -130,6 +130,7 @@ export function App() {
   return (
     <SessionProvider value={ctx}>
       <div className={`workspace${collapsed ? " sidebar-closed" : ""}`}>
+        <div className="window-bar" />
         {/* Outside both panes, so it stays put whether the sidebar is open or not. */}
         <button
           className={`icon-btn sidebar-toggle${collapsed ? "" : " on"}`}

@@ -16,7 +16,7 @@
 .sidebar-toggle {
   position: absolute;
   top: calc((var(--bar-h) - var(--btn)) / 2);
-  left: 0.7rem;
+  left: var(--first-btn);
   z-index: 80;
 }
 .sidebar-toggle:hover,
@@ -80,6 +80,27 @@
   color: var(--accent);
   font-weight: 650;
   pointer-events: none;
+}
+
+/* The desktop app's window is moved by its top row, as by a title bar. It comes first in
+   the page: where such areas lie over each other the last one counts, whichever is on
+   top, so what can be clicked there has to come after it. */
+.window-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--bar-h);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+button,
+a,
+input,
+.sidebar-grip,
+.canvas-grip,
+.canvas-tabs,
+.modal-backdrop,
+.scrim {
+  -webkit-app-region: no-drag;
 }
 
 /* ---- Top bar ---- */
@@ -281,7 +302,7 @@ button.works-with[aria-expanded="true"] {
   pointer-events: none;
 }
 .sidebar-closed .topbar {
-  padding-left: calc(0.7rem + var(--btn) + 0.8rem);
+  padding-left: calc(var(--first-btn) + var(--btn) + 0.8rem);
 }
 .sidebar-head {
   flex: none;
