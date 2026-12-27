@@ -82,6 +82,10 @@ GitHub Actions workflows:
   uploads to PyPI, in two jobs: npm packages run in the first, and only the second
   can upload. The tag is the only source of the version.
 
+`dependabot.yml` opens one PR a month with the newest versions of the actions.
+`release.yml` names them by commit, and CI does not run it: read what changed in
+`upload-artifact` and `download-artifact` before merging one.
+
 ## Local git hooks
 
 One-time per clone: `uv run pre-commit install`. Commits then run Ruff format
