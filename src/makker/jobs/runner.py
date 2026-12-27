@@ -69,9 +69,9 @@ def line_break_refusal(command: str, *, windows: bool | None = None) -> str | No
 
 def for_shell(command: str) -> str:
     """``command`` as it goes to the shell: on Windows without the blank lines and
-    spaces around it, since a leading line break leaves `cmd.exe` nothing to run.
-    Unchanged elsewhere."""
-    return command.strip() if os.name == "nt" else command
+    spaces around it, since a leading line break leaves `cmd.exe` nothing to run, and
+    with UTF-8 as the character set its programs write (65001). Unchanged elsewhere."""
+    return f"chcp 65001>nul 2>&1 & {command.strip()}" if os.name == "nt" else command
 
 
 def stop_tree(child: subprocess.Popen, tree: Tree) -> None:

@@ -7,6 +7,7 @@ checkout is writable, and a type-filtered grep recurses into subdirectories.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -38,6 +39,18 @@ def test_workspace_backend_relative_and_absolute_resolve_to_the_same_file(tmp_pa
         result = backend.read(key)
         assert result.error is None
         assert "x = 1" in result.file_data["content"]
+
+
+def test_what_a_command_prints_is_read_with_all_its_letters(tmp_path: Path) -> None:
+    (tmp_path / "målinger æøå.csv").touch()
+    (tmp_path / "say.py").write_text("print('høyde → 2')", encoding="utf-8")
+    env = dict(os.environ)
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, env=env)
+    listed = backend.execute("dir /b" if os.name == "nt" else "ls")
+    assert "målinger æøå.csv" in listed.output
+    said = backend.execute(f'"{sys.executable}" say.py')
+    assert (said.output.splitlines()[0], said.exit_code) == ("høyde → 2", 0)
+    assert backend.execute("exit 3").exit_code == 3
 
 
 def test_workspace_backend_nests_relative_subdirs(tmp_path: Path) -> None:

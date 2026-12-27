@@ -13,12 +13,14 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from typing import Any
 
-from deepagents.backends import CompositeBackend, LocalShellBackend
+from deepagents.backends import CompositeBackend, LocalShellBackend, local_shell
 from deepagents.backends.protocol import (
     DeleteResult,
     EditResult,
@@ -193,6 +195,19 @@ _JOB_HINT = (
     " A command that needs longer can run as a background job (`start_job`), "
     "which has no time limit."
 )
+
+if os.name == "nt":
+
+    class _Popen(subprocess.Popen):
+        """The stock tool takes what a command prints to be in the character set of
+        old Windows programs, and ``for_shell`` has it printed as UTF-8. That setting is
+        the console's, so the command gets one of its own, not the user's terminal."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            window = subprocess.CREATE_NO_WINDOW
+            super().__init__(*args, encoding="utf-8", creationflags=window, **kwargs)
+
+    local_shell.subprocess = SimpleNamespace(**{**vars(subprocess), "Popen": _Popen})
 
 
 class WorkspaceShellBackend(LocalShellBackend):

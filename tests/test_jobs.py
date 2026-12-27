@@ -301,6 +301,13 @@ def test_a_command_on_several_lines_is_refused_on_windows_only() -> None:
     assert runner.line_break_refusal("\n  echo hi\r\n", windows=True) is None
 
 
+async def test_what_a_job_prints_is_logged_with_all_its_letters(jobs: Jobs, tmp_path: Path) -> None:
+    (tmp_path / "say.py").write_text("print('høyde → 2')", encoding="utf-8")
+    command = f'echo målinger æøå&& "{sys.executable}" say.py'
+    job = await _ended(jobs, jobs.start(command).id)
+    assert tail(job).split() == ["målinger", "æøå", "høyde", "→", "2"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="cmd.exe's first-line limit")
 async def test_a_job_on_several_lines_fails_with_why_instead_of_running_its_first_line(
     jobs: Jobs, tmp_path: Path

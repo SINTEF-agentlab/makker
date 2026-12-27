@@ -46,7 +46,9 @@ def env_python(env_dir: Path) -> Path:
 
 def activated(env: dict[str, str], workspace: Path) -> dict[str, str]:
     """``env`` with the project's Python environment active, once it is made:
-    `python`, `pip` and the programs installed in it are found first."""
+    `python`, `pip` and the programs installed in it are found first. Any Python then
+    reads and writes UTF-8, as the project's session does."""
+    env = {"PYTHONUTF8": "1", **env}
     env_dir = python_env_dir(workspace)
     python = env_python(env_dir)
     if not python.exists():
