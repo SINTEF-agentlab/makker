@@ -7,6 +7,7 @@ export const WINDOWS = process.platform === "win32";
 const powershell = (script) =>
   execFileSync("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
     encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
   });
 
 /** Every program that runs, by its number: which started it, and its command line. */
@@ -18,8 +19,12 @@ function programs() {
   return new Map(read.filter(Boolean).map(([, id, parent, command]) => [id, { parent, command }]));
 }
 
+/** The app's own process. The one Playwright started is on Windows a shell. */
+export const mainOf = (app) => app.evaluate(() => process.pid);
+
 /** What `app` runs, and that in turn. */
-export function family(app) {
+export async function family(app) {
+  const main = await mainOf(app);
   const all = programs();
   const found = new Map();
   const add = (id) => {
@@ -27,7 +32,7 @@ export function family(app) {
     found.set(id, all.get(id).command);
     all.forEach(({ parent }, child) => parent === id && add(child));
   };
-  add(String(app.process().pid));
+  add(String(main));
   return found;
 }
 

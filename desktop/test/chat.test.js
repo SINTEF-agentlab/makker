@@ -12,7 +12,7 @@ import { after, before, test } from "node:test";
 
 import { _electron } from "playwright";
 
-import { click, clickAt, family, gone, until, WINDOWS } from "./system.js";
+import { click, clickAt, family, gone, mainOf, until, WINDOWS } from "./system.js";
 
 const MINUTE = 60_000;
 const folder = mkdtempSync(join(tmpdir(), "makker chåt "));
@@ -93,7 +93,7 @@ async function call(tool, args, meanwhile = async () => {}) {
 
 const python = (code) => call("run_python", { code });
 
-const runs = (what) => [...family(app).values()].some((command) => command.includes(what));
+const runs = async (what) => [...(await family(app)).values()].some((command) => command.includes(what));
 
 before(async () => {
   model = await standIn();
@@ -155,7 +155,7 @@ test("has no control a mouse cannot reach", { skip: !WINDOWS && "a mouse to use"
         const note = (event) => {
           event.preventDefault();
           event.stopImmediatePropagation();
-          if (kind !== "mousedown") return;
+          if (kind !== "pointerdown") return; // refused, it has no mousedown after it
           const hit = ({ el, left, middle }) =>
             el.contains(event.target) && Math.abs(left - event.clientX) < 3 && Math.abs(middle - event.clientY) < 3;
           globalThis.places.filter(hit).forEach((place) => (place.got = true));
@@ -207,9 +207,9 @@ test("asks before it ends a job, and leaves nothing behind", async () => {
   await close();
   await until("It does not ask", () => app.evaluate(() => globalThis.asked), MINUTE / 4);
   assert.equal(await app.evaluate(() => globalThis.asked), "Makker is still working.");
-  assert.ok(runs("lang jobb.py"));
+  assert.ok(await runs("lang jobb.py"));
 
-  const all = family(app);
+  const all = await family(app);
   const closed = app.waitForEvent("close");
   await quit(1);
   await close();
@@ -221,8 +221,8 @@ test("ends with the app also when that is killed", async () => {
   await start();
   await ask("run_python", { code: LONG });
   await page.getByRole("button", { name: "Run in background" }).waitFor({ timeout: MINUTE });
-  const all = family(app);
+  const all = await family(app);
   assert.ok(all.size > 5, [...all.values()].join("\n")); // the session's Python among them
-  process.kill(app.process().pid, "SIGKILL");
+  process.kill(await mainOf(app), "SIGKILL");
   await gone(all);
 });

@@ -47,9 +47,9 @@ test("sets Makker up on a computer without it", { skip: !MAKKER_PACKAGE && "inst
   await click(app, page.getByRole("button", { name: "Toggle sidebar" }));
   await page.getByTitle("Show chats").waitFor();
 
-  const compiles = () => [...family(app).values()].some((command) => /julia/i.test(command));
+  const compiles = async () => [...(await family(app)).values()].some((command) => /julia/i.test(command));
   await until("Julia does not compile its packages", compiles, 5 * MINUTE);
-  const all = family(app);
+  const all = await family(app);
   await app.close();
   await gone(all);
 });
