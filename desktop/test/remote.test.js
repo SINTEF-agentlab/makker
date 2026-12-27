@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -72,6 +72,9 @@ describe("Makker on another machine", { skip: process.platform === "win32" && "n
     const { pid } = await ask("/");
     await makker.stop();
     await assert.rejects(fetch(makker.origin));
+    // Also where the connection is a terminal's, which goes on.
+    const closed = readFileSync(join(home, "closed"), "utf8");
+    assert.match(closed, new RegExp(`-O cancel -L 127\\.0\\.0\\.1:${new URL(makker.origin).port}:.* -- work\n$`));
 
     await connectTo("work");
     await reaches(makker, "ready");

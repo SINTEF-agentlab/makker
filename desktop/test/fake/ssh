@@ -2,10 +2,15 @@
 // Stands in for ssh: the other computer is this one. `-L` leads to a port here, and the
 // command runs here, until the connection is lost.
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 
 const args = process.argv.slice(2);
 const [machine, command] = args.slice(args.indexOf("--") + 1);
+if (args[0] === "-O") {
+  appendFileSync(`${process.env.HOME}/closed`, `${args.join(" ")}\n`);
+  process.exit();
+}
 if (machine === "nowhere") {
   console.error("ssh: Could not resolve hostname nowhere");
   process.exit(255);

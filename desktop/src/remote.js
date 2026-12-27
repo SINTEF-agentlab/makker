@@ -3,6 +3,7 @@
 // itself (`makker web --background`), so a closed laptop or a lost connection ends
 // nothing; what ends with this app is only the way to it.
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -97,6 +98,14 @@ export class RemoteMakker extends Makker {
     const child = this._child;
     this._child = null;
     child?.kill();
+    await this.#closeWay();
+  }
+
+  /** Where a terminal shares its connection, the ports asked for stay open with that. */
+  async #closeWay() {
+    const args = ["-O", "cancel", ...this.#way(), "--", this.machine];
+    const child = spawn("ssh", args, { env: this._env, stdio: "ignore", windowsHide: true, timeout: 2000 });
+    await new Promise((done) => child.on("close", done).on("error", done));
   }
 
   /** The connection may be gone without a word, as after a sleep: make it anew. */
@@ -117,13 +126,18 @@ export class RemoteMakker extends Makker {
     return this._run("ssh", args, ["pipe", "pipe", "pipe"]);
   }
 
+  /** What leads there: to Makker's port, and for a browser anywhere. */
+  #way() {
+    const page = `127.0.0.1:${this._port}:127.0.0.1:${this.#there}`;
+    return ["-L", page, "-D", `127.0.0.1:${this.#proxy}`];
+  }
+
   /** Connect, and have Makker run there. `tries` counts from when the connection was lost. */
   #connect(tries = null) {
     if (this.#ended) return;
     // It ends with the connection, which `cat` holds open.
     const script = `makker web --background --port ${this.#there} && exec cat >/dev/null`;
-    const way = `127.0.0.1:${this._port}:127.0.0.1:${this.#there}`;
-    const child = this.#ssh(["-L", way, "-D", `127.0.0.1:${this.#proxy}`], inTerminal(script));
+    const child = this.#ssh(this.#way(), inTerminal(script));
     if (!child) return this._set("unreachable");
     this._child = child;
     let answered = false;
@@ -141,9 +155,11 @@ export class RemoteMakker extends Makker {
       if (port === this.#there) return void this._untilServing(child, tries !== null && same);
       // It runs on another port than asked for: the way has to lead there.
       this._child = null;
-      this.#there = port;
       child.kill();
-      this.#connect(tries);
+      void this.#closeWay().then(() => {
+        this.#there = port;
+        this.#connect(tries);
+      });
     });
     child.on("error", () => {});
     child.on("close", (code) => {
