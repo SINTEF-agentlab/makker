@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 
 export const WINDOWS = process.platform === "win32";
 
-const powershell = (script) =>
+export const powershell = (script) =>
   execFileSync("powershell", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],

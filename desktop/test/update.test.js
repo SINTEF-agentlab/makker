@@ -4,13 +4,15 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, createReadStream, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { _electron } from "playwright";
+
+import { family, gone, powershell, until, WINDOWS } from "./system.js";
 
 const { MAKKER_DIST } = process.env;
 const dist = resolve(MAKKER_DIST ?? ".");
@@ -24,7 +26,7 @@ function install(folder) {
     execFileSync("ditto", [join(dist, built ?? "mac", "Makker.app"), bundle]);
     return [join(bundle, "Contents/MacOS/Makker"), bundle];
   }
-  if (process.platform === "win32") {
+  if (WINDOWS) {
     execFileSync(join(dist, "Makker-win-x64.exe"), ["/S"]);
     const program = join(process.env.LOCALAPPDATA, "Programs", "makker-desktop", "Makker.exe");
     return [program, program];
@@ -46,18 +48,15 @@ function release() {
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
 }
 
-test("the installed app puts a newer one in its place", { skip: !MAKKER_DIST && "installs a program" }, async (t) => {
+/** A copy of what an app may keep, and the app started on it. */
+function computer(t) {
   const folder = mkdtempSync(join(tmpdir(), "makker-update-"));
-  const server = await release();
-  t.after(() => {
-    server.close();
-    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
-  });
-  const [program, replaced] = install(folder);
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 }));
   const data = join(folder, "data");
-  const start = () =>
+  const log = () => readFileSync(join(data, "makker.log"), "utf8");
+  const start = (executablePath) =>
     _electron.launch({
-      executablePath: program,
+      executablePath,
       args: [`--user-data-dir=${data}`],
       env: {
         ...process.env,
@@ -68,13 +67,21 @@ test("the installed app puts a newer one in its place", { skip: !MAKKER_DIST && 
         PATH: process.env.PATH.split(delimiter).filter((path) => !/julia/i.test(path)).join(delimiter),
       },
     });
-  const until = async (what, ready) => {
-    for (let waited = 0; !ready(); waited += 1) {
-      const log = readFileSync(join(data, "makker.log"), "utf8");
-      assert.ok(waited < 120, `${what} within two minutes:\n${log}`);
-      await new Promise((done) => setTimeout(done, 1000));
-    }
-  };
+  return { folder, log, start };
+}
+
+const ready = async (app) => {
+  const page = await app.firstWindow();
+  await page.waitForSelector(".topbar", { timeout: 60_000 });
+  return page;
+};
+
+test("the installed app puts a newer one in its place", { skip: !MAKKER_DIST && "installs a program" }, async (t) => {
+  const { folder, log, start } = computer(t);
+  const server = await release();
+  t.after(() => server.close());
+  const [program, replaced] = install(folder);
+  const within = (what, done) => until(() => `${what} within two minutes:\n${log()}`, done, 120_000);
   const which = () => {
     try {
       const { ino, birthtimeMs } = statSync(replaced);
@@ -85,7 +92,7 @@ test("the installed app puts a newer one in its place", { skip: !MAKKER_DIST && 
   };
 
   const before = which();
-  let app = await start();
+  let app = await start(program);
   // An older app than the Makker here, with this server for its releases. The window comes
   // first, and the look for a newer app when Makker is serving.
   await app.evaluate(({ app: it }, url) => {
@@ -93,14 +100,43 @@ test("the installed app puts a newer one in its place", { skip: !MAKKER_DIST && 
     const load = process.getBuiltinModule("node:module").createRequire(`${it.getAppPath()}/`);
     load("electron-updater").autoUpdater.setFeedURL({ provider: "generic", url });
   }, `http://127.0.0.1:${server.address().port}/`);
-  await until("the update is fetched", () =>
-    readFileSync(join(data, "makker.log"), "utf8").includes(`${NEWER} is put in place`),
-  );
+  await within("the update is fetched", () => log().includes(`${NEWER} is put in place`));
   assert.equal(which(), before); // not while the user works
   await app.close();
-  await until("the new app is in place", () => which() !== null && which() !== before);
+  await within("the new app is in place", () => which() !== null && which() !== before);
 
-  app = await start();
-  await (await app.firstWindow()).waitForSelector(".topbar", { timeout: 60_000 });
+  app = await start(program);
+  await ready(app);
   await app.close();
+});
+
+// What Windows keeps of an installed program, and only that of an installed one.
+test("Windows knows the app until it is uninstalled", { skip: !(MAKKER_DIST && WINDOWS) && "installs a program" }, async (t) => {
+  const { folder, start } = computer(t);
+  const [program] = install(folder);
+  const entry = `(New-Object -ComObject Shell.Application).Namespace(2).ParseName("Makker.lnk")`;
+  const id = () => powershell(`${entry}.ExtendedProperty("System.AppUserModel.ID")`).trim();
+  assert.equal(id(), "no.sintef.makker"); // in the Start menu
+
+  let app = await start(program);
+  const told = await (await ready(app)).evaluate(
+    () =>
+      new Promise((say) => {
+        const note = new Notification("Makker", { body: "The agent finished your turn." });
+        note.onshow = () => say("shown");
+        note.onerror = () => say("refused");
+      }),
+  );
+  assert.equal(told, "shown");
+
+  const all = await family(app);
+  install(folder); // over the open app, which it closes
+  await gone(all);
+  app = await start(program);
+  await ready(app);
+  await app.close();
+
+  execFileSync(join(dirname(program), "Uninstall Makker.exe"), ["/S"]);
+  await until("The program is still there", () => !existsSync(program), 60_000);
+  await until("It is still in the Start menu", () => !powershell(entry).trim(), 10_000);
 });

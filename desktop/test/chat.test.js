@@ -3,6 +3,7 @@
 // names the tool to call. On Windows the computer's own mouse does the clicking.
 
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -18,6 +19,7 @@ const MINUTE = 60_000;
 const folder = mkdtempSync(join(tmpdir(), "makker chåt "));
 const project = join(folder, "prøve mappe æøå");
 const data = join(folder, "data", "makker");
+const DRIVER = resolve(import.meta.dirname, "../../src/makker/plugins/computer_use/mcp.json");
 const { MAKKER_APP } = process.env;
 let app;
 let page;
@@ -184,6 +186,49 @@ test("has no control a mouse cannot reach", { skip: !WINDOWS && "a mouse to use"
   await look("in the settings");
   await page.keyboard.press("Escape");
   assert.deepEqual(missed, Object.fromEntries(Object.keys(missed).map((when) => [when, []])));
+});
+
+test("comes back when its notification is clicked", async () => {
+  const seen = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).isVisible());
+  await page.evaluate(() => {
+    // Under test a page is told it is in view, whatever becomes of its window.
+    Object.defineProperty(document, "hidden", { value: true });
+    globalThis.Notification = class {
+      static permission = "granted";
+      constructor() {
+        globalThis.told = this;
+      }
+    };
+  });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.fromId(1).hide());
+  await call("list_jobs", {});
+  assert.equal(await seen(), false);
+  await page.evaluate(() => globalThis.told.onclick());
+  await until("The window stays away", seen, MINUTE / 4);
+});
+
+test("uses the window of another program", { skip: !WINDOWS && "a program every computer has" }, async () => {
+  // Before the chat, which waits for the driver no longer than for any server.
+  const { mcpServers } = JSON.parse(readFileSync(DRIVER, "utf8"));
+  execFileSync("uvx", [mcpServers.computer.args[0], "--version"]);
+  writeFileSync(join(data, "config.toml"), 'approval_mode = "auto"\ncomputer_use = true\n');
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  results.length = 0;
+  writeFileSync(join(project, "notat.txt"), "");
+  const notepad = spawn("notepad.exe", [join(project, "notat.txt")]);
+  try {
+    let apps;
+    const open = async () => /notat/.test((apps = await call("mcp__computer__apps", {})));
+    await until(() => `No Notepad: ${apps}`, open, MINUTE / 2);
+    await call("mcp__computer__apps", { select: notepad.pid });
+    const view = await call("mcp__computer__computer", {});
+    const actions = [{ type: { point: [200, 200], value: "Blåbær" } }, { shortcut: "save" }];
+    const did = await call("mcp__computer__computer", { view: Number(view.match(/Current view (\d+)/)?.[1]), actions });
+    const saved = () => readFileSync(join(project, "notat.txt"), "utf8") === "Blåbær";
+    await until(`Nothing is saved:\n${view}\n${did}`, saved, MINUTE / 4);
+  } finally {
+    notepad.kill();
+  }
 });
 
 const LONG = "import time\nfor i in range(600): print(i, flush=True); time.sleep(1)\n";
