@@ -19,12 +19,11 @@ let page;
 let stream; // the server's end of the chat's connection
 let answered; // what a `page` sent on it led to
 
-/** Run `code` in the window's page without Playwright, which loses a page that crashed
+/** Run `code` in the first window's page without Playwright, which loses a page that crashed
  *  and waits for a navigation that was refused. */
 const inPage = (code) =>
   app.evaluate(
-    ({ BrowserWindow }, script) =>
-      BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(script),
+    ({ BrowserWindow }, script) => BrowserWindow.fromId(1).webContents.executeJavaScript(script),
     code,
   );
 async function until(code) {

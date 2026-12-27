@@ -1,8 +1,8 @@
 name: Desktop app
 
 # The desktop app (desktop/) on each system: its tests, the installers, and the app in
-# them, started with the Makker of this checkout and updated to a newer one. release.yml
-# runs it too, and puts the installers on the release.
+# them, started with the Makker of this checkout, updated to a newer one, and setting Makker
+# up itself. release.yml runs it too, and puts the installers on the release.
 on:
   push:
     branches: [main]
@@ -136,6 +136,14 @@ jobs:
         run: $WITH_DISPLAY node --test --test-timeout=300000 test/update.test.js
         env:
           MAKKER_DIST: dist
+
+      - name: Set Makker up with the app, as on a computer without it
+        run: |
+          uv tool uninstall makker
+          export MAKKER_PACKAGE=$(ls ../dist/*.whl)
+          $WITH_DISPLAY node --test --test-timeout=1500000 test/setup.test.js
+        env:
+          MAKKER_APP: ${{ matrix.app }}
 
       # An app that waits behind a dialog says nothing in the log.
       - name: Take a picture of the screen (Windows)
