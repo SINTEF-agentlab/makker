@@ -97,6 +97,8 @@ jobs:
 
       - name: Test
         run: $WITH_DISPLAY npm test
+        env:
+          DEBUG: pw:browser
 
       - name: Build the installers
         # npm wants a hyphen in the version of a pre-release: v0.9.0rc1 is 0.9.0-rc1.
@@ -125,6 +127,23 @@ jobs:
         run: $WITH_DISPLAY node --test --test-timeout=300000 test/update.test.js
         env:
           MAKKER_DIST: dist
+
+      # An app that waits behind a dialog says nothing in the log.
+      - name: Take a picture of the screen (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size.Size)
+          $picture.Save("$pwd\screen.png")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: screen
+          path: desktop/screen.png
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
