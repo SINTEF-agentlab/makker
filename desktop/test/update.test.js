@@ -56,6 +56,7 @@ function computer(t) {
   const log = () => readFileSync(join(data, "makker.log"), "utf8");
   const start = (executablePath) =>
     _electron.launch({
+      chromiumSandbox: true,
       executablePath,
       args: [`--user-data-dir=${data}`],
       env: {

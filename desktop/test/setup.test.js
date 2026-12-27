@@ -20,6 +20,7 @@ test("sets Makker up on a computer without it", { skip: !MAKKER_PACKAGE && "inst
   const folder = mkdtempSync(join(tmpdir(), "makker-setup-"));
   t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 }));
   const app = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: MAKKER_APP ? resolve(MAKKER_APP) : createRequire(import.meta.url)("electron"),
     args: [...(MAKKER_APP ? [] : [resolve(import.meta.dirname, "..")]), `--user-data-dir=${folder}`],
     env: {

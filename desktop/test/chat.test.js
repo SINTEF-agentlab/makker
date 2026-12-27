@@ -55,6 +55,7 @@ function standIn() {
 
 async function start() {
   app = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: MAKKER_APP ? resolve(MAKKER_APP) : createRequire(import.meta.url)("electron"),
     args: [...(MAKKER_APP ? [] : [resolve(import.meta.dirname, "..")]), `--user-data-dir=${join(folder, "app")}`],
     env: {

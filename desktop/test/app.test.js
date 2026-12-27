@@ -33,12 +33,14 @@ async function until(code) {
 }
 
 /** Start the app with data folders of its own, and a shell with no settings to change that. */
-const launch = (name, env) =>
+const launch = (name, env, ...args) =>
   _electron.launch({
+    chromiumSandbox: true, // as for a user, also on Linux
     executablePath: MAKKER_APP ? resolve(MAKKER_APP) : createRequire(import.meta.url)("electron"),
     args: [
       ...(MAKKER_APP ? [] : [resolve(import.meta.dirname, "..")]),
       `--user-data-dir=${join(folder, name)}`,
+      ...args,
     ],
     env: {
       ...process.env,
@@ -278,6 +280,14 @@ test("has websites in the side panel, for the agent and closed off", async () =>
   } finally {
     server.close();
   }
+});
+
+test("opens no website where the system leaves it no sandbox", async () => {
+  const open = await launch("open", {}, "--no-sandbox");
+  const window = await open.firstWindow();
+  await window.waitForSelector(".topbar");
+  assert.equal(await window.evaluate(() => makkerDesktop.sites), false);
+  await open.close();
 });
 
 test("says when its page crashed, and opens it again", async () => {
