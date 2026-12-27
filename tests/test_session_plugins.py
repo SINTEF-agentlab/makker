@@ -258,6 +258,41 @@ async def test_a_plugins_servers_that_could_not_be_started_are_started_at_the_ne
         await host.aclose()
 
 
+async def test_the_use_of_the_users_programs_is_a_setting_and_on_no_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from makker import session_host
+    from makker.user_config import update_user_config
+
+    served: list[list[str]] = []
+
+    async def begin(stack: Any, workspace: Path, state: Path, launch: Any, plugins: Any):
+        served.append([server.name for server in listing.servers(plugins, workspace)])
+        return None, []
+
+    monkeypatch.setattr(session_host, "_begin_mcp", begin)
+    monkeypatch.setattr(listing, "has_display", lambda: True)
+    update_user_config(computer_use=True)
+    host, _ = await _start(monkeypatch, tmp_path, [scripted_final("done")], mcp=True)
+    try:
+        assert served == [["computer"]] and host.plugin_entries == ()
+        assert "computer-use" in [plugin.name for plugin in host.session_plugins]
+        assert not [offer for offer in listing.offers(host.workspace) if "computer" in offer.name]
+
+        update_user_config(computer_use=False)
+        await host.apply_plugins()
+        assert served == [["computer"], []]
+        assert "computer-use" not in [plugin.name for plugin in host.session_plugins]
+    finally:
+        await host.aclose()
+
+    # Where nobody asked for MCP servers, as in an evaluation, it is left out.
+    update_user_config(computer_use=True)
+    host, _ = await _start(monkeypatch, tmp_path, [scripted_final("done")])
+    assert "computer-use" not in [plugin.name for plugin in host.session_plugins]
+    await host.aclose()
+
+
 async def test_a_plugin_another_one_brought_is_said_to_come_with_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

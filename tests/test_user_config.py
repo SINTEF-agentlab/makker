@@ -21,6 +21,7 @@ def test_every_setting_round_trips_and_a_change_keeps_the_rest(threads: int | st
         "job_cores": 6,
         "max_live_sessions": 2,
         "update_check": False,
+        "computer_use": True,
         "ollama_host": "http://gpu:11434",
     }
     update_user_config(**settings)
@@ -33,6 +34,7 @@ def test_a_setting_that_makes_no_sense_is_as_unset() -> None:
     user_config_path().parent.mkdir(parents=True, exist_ok=True)
     user_config_path().write_text(
         'approval_mode = "never"\njulia_threads = 0\nmax_live_sessions = true\nupdate_check = 1\n'
+        'computer_use = "yes"\n'
     )
     assert load_user_config() == UserConfig()
 

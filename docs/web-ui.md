@@ -206,7 +206,8 @@ up. A change is saved as you make it:
 
 - **General**: light or dark appearance and notifications when a chat finishes
   (both for this browser), the [approval mode](approval.md#modes) new chats start
-  in, and the check for updates.
+  in, whether the agent may [use the programs open on your computer](computer-use.md),
+  and the check for updates.
 - **Models**: the default [model](models.md), where a long conversation is
   [compacted](context.md#growth-and-its-limits), and the providers: their keys,
   where [Ollama](models.md#local-models-ollama) answers, and

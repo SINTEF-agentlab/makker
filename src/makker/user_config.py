@@ -48,6 +48,9 @@ class UserConfig:
     max_live_sessions: int | None = None
     # Whether to look for a new release; see ``update_check``.
     update_check: bool | None = None
+    # Whether the agent may use the programs open on the computer; see
+    # ``plugins.listing.with_settings``.
+    computer_use: bool | None = None
     # Where Ollama answers; see ``ollama_client.host``.
     ollama_host: str | None = None
     # Skills turned off by name, wherever they are; see ``agent.skills``.
@@ -70,12 +73,15 @@ def load_user_config() -> UserConfig:
     settings = data.get("model_settings")
     programs = data.get("executables")
     approval = data.get("approval_mode")
-    checks = data.get("update_check")
     ollama = data.get("ollama_host")
 
     def names(key: str) -> tuple[str, ...]:
         value = data.get(key)
         return tuple(n for n in value if isinstance(n, str)) if isinstance(value, list) else ()
+
+    def switch(key: str) -> bool | None:
+        value = data.get(key)
+        return value if isinstance(value, bool) else None
 
     def count(key: str) -> int | None:
         value = data.get(key)
@@ -92,7 +98,8 @@ def load_user_config() -> UserConfig:
         julia_threads="auto" if data.get("julia_threads") == "auto" else count("julia_threads"),
         job_cores=count("job_cores"),
         max_live_sessions=count("max_live_sessions"),
-        update_check=checks if isinstance(checks, bool) else None,
+        update_check=switch("update_check"),
+        computer_use=switch("computer_use"),
         ollama_host=ollama if isinstance(ollama, str) else None,
         disabled_skills=names("disabled_skills"),
         disabled_mcp_servers=names("disabled_mcp_servers"),

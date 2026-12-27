@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from makker.context_budget import COMPACT_PERCENT_RANGE, DEFAULT_COMPACT_PERCENT
+from makker.display import has_display
 from makker.interfaces.server.deps import (
     DefaultsDep,
     ManagerDep,
@@ -48,6 +49,7 @@ class UserSettings(BaseModel):
     job_cores: Count | None = None
     max_live_sessions: Count | None = None
     update_check: bool | None = None
+    computer_use: bool | None = None
 
 
 class ProjectSettings(BaseModel):
@@ -87,6 +89,8 @@ def _user(config: UserConfig, defaults: ServerDefaults) -> dict[str, Any]:
         "update_check": _setting(
             config.update_check, True, False if disabled_by_env() else None, DISABLE_ENV_VAR
         ),
+        # A server without a desktop has no programs to use.
+        "computer_use": _setting(config.computer_use, False) if has_display() else None,
     }
 
 
@@ -170,12 +174,15 @@ def get_settings(defaults: DefaultsDep, workspace: str | None = None) -> dict[st
 
 
 @router.post("/settings")
-def change_settings(
-    req: UserSettings, defaults: DefaultsDep, workspace: str | None = None
+async def change_settings(
+    req: UserSettings, defaults: DefaultsDep, manager: ManagerDep, workspace: str | None = None
 ) -> dict[str, Any]:
     """Save the settings the request names, for every project."""
     _known_model(req.model)
     update_user_config(**req.model_dump(exclude_unset=True))
+    if "computer_use" in req.model_fields_set:
+        for host in manager.hosts():
+            host.recheck_plugins()  # the open chats have it, or not, from now on
     return _listing(workspace, defaults)
 
 

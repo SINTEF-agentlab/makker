@@ -161,6 +161,14 @@ function General({ settings: { user, file }, save }: PageProps) {
           name={(id) => MODES.find((m) => m.mode === id)?.name ?? id}
           onChange={(approval_mode) => save(controller.saveSettings({ approval_mode }))}
         />
+        {user.computer_use ? (
+          <Toggle
+            label="Computer use"
+            note="The agent can see and use the programs open on this computer"
+            setting={user.computer_use}
+            onChange={(computer_use) => save(controller.saveSettings({ computer_use }))}
+          />
+        ) : null}
         <Toggle
           label="Check for updates"
           note="Looks for a new version once a day"

@@ -340,6 +340,11 @@ Each shipped folder is also written for other agents (`plugin.json`,
 them in code. A folder of the same shape outside the repository works the
 same way (`docs/adding-a-simulator.md`).
 
+`src/makker/plugins/computer_use/` has the same shape and is on no list: a guide and an
+MCP server, Cua Driver, for the programs open on the user's computer. The user turns it
+on in Settings (`computer_use` in the user config), and `listing.with_settings` puts it
+in every session that has MCP servers.
+
 ## deepagents / langgraph private-surface contacts
 
 We pin deepagents (see `[tool.uv] exclude-newer` in `pyproject.toml`) and

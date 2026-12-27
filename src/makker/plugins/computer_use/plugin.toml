@@ -1,0 +1,14 @@
+# What the setting "Computer use" gives every session (listing.with_settings).
+name = "computer-use"
+description = "See and use the programs open on this computer: read their windows, click, type and choose from their menus."
+hints = """
+With `mcp__computer__apps` and `mcp__computer__computer` you see and use the programs
+open on the user's computer. Where a program can be scripted, or reads and writes files,
+that is faster and can be run again: use its window for what only the window does, or
+when the user wants to see it there. Read the skill `using-programs` first.
+"""
+
+# The programs are read and used by Cua Driver, which uv fetches at the first start.
+[[executable]]
+name = "uvx"
+hint = "install uv, which brings it: https://docs.astral.sh/uv/"

@@ -23,6 +23,7 @@ from makker.workspace import load_workspace_config
 
 @pytest.fixture(autouse=True)
 def _environment(monkeypatch) -> None:
+    monkeypatch.setattr("makker.interfaces.server.routes.settings.has_display", lambda: True)
     monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder")
     for name in (
         "MAKKER_MODEL",
@@ -108,7 +109,29 @@ def test_what_the_launch_fixes_is_said(tmp_path: Path, monkeypatch) -> None:
         "job_cores": (None, None),
         "max_live_sessions": (9, "MAKKER_MAX_LIVE_SESSIONS"),
         "update_check": (False, "MAKKER_NO_UPDATE_CHECK"),
+        "computer_use": (None, None),
     }
+
+
+def test_computer_use_is_off_until_the_user_says_so_and_then_the_open_chats_have_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, manager, _ = _client(tmp_path)
+    looked: list[bool | None] = []
+    with client:
+        host = manager.get(client.post("/sessions", json={}).json()["session_id"])
+        monkeypatch.setattr(
+            host, "recheck_plugins", lambda: looked.append(load_user_config().computer_use)
+        )
+        assert client.get("/settings").json()["user"]["computer_use"]["default"] is False
+        for on in (True, False):
+            user = client.post("/settings", json={"computer_use": on}).json()["user"]
+            assert user["computer_use"]["value"] is on
+        client.post("/settings", json={"update_check": False})
+        assert looked == [True, False]
+
+        monkeypatch.setattr("makker.interfaces.server.routes.settings.has_display", lambda: False)
+        assert client.get("/settings").json()["user"]["computer_use"] is None
 
 
 def test_the_projects_own_settings_go_in_its_config(tmp_path: Path) -> None:
