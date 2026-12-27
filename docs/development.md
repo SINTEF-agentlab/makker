@@ -107,8 +107,9 @@ The workflows in `.github/workflows/`:
   (`MAKKER_PACKAGE`) and Julia left out.
 - `desktop.yml`, when `desktop/` or what it relies on changes: tests the desktop app on
   the three systems, builds its installers, starts the packaged app with the checkout's
-  Makker, installs it and has it update itself, and has it set Makker up where there is
-  none. On Windows that test clicks with the computer's own mouse.
+  Makker, has a chat in it on a stand-in for a model, installs it and has it update
+  itself, and has it set Makker up where there is none. On Windows those tests click with
+  the computer's own mouse.
   A run keeps the installers and the Makker they were tested with (`desktop-*` and
   `makker`), so a pull request's app can be tried before a release: set
   `MAKKER_PACKAGE` to the wheel's path, and the app sets that Makker up.

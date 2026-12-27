@@ -132,6 +132,11 @@ jobs:
         env:
           MAKKER_APP: ${{ matrix.app }}
 
+      - name: Work in the packaged app
+        run: $WITH_DISPLAY node --test --test-force-exit --test-timeout=400000 test/chat.test.js
+        env:
+          MAKKER_APP: ${{ matrix.app }}
+
       - name: Install the app and let it update itself
         run: $WITH_DISPLAY node --test --test-timeout=300000 test/update.test.js
         env:
