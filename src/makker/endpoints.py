@@ -12,8 +12,8 @@ their limits, under the names LiteLLM's model info uses::
     supports_vision = true
 
 Its key is ``<NAME>_API_KEY`` in the global ``.env``, like every provider key (and the
-variable Inspect reads for ``openai-api/<name>/<model>``); a server that takes none
-needs none. A model id names the endpoint: ``gateway:vendor/model-a``. What the
+variable Inspect reads for ``openai-api/<name>/<model>``); for a server that takes
+none, any value. A model id names the endpoint: ``gateway:vendor/model-a``. What the
 file leaves out of a model's limits is asked of the server (LiteLLM's model info),
 and what neither says is assumed: a 200K window, images taken.
 """
@@ -23,11 +23,12 @@ from __future__ import annotations
 import contextlib
 import os
 import re
-import tomllib
+import time
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from makker import settings_files
 
 # A model's limits in the file and in LiteLLM's model info, and the model profile keys
 # (LangChain's, which the rest of Makker reads) they stand for.
@@ -40,6 +41,9 @@ _PROFILE_KEYS = {
 }
 # How long the server's model list and model info may take.
 _LOOKUP_TIMEOUT_S = 5.0
+# How long a server that did not answer is left alone.
+_RETRY_S = 30.0
+_answers: dict[tuple[str, str], tuple[Any, float]] = {}
 # An endpoint's name: it becomes the model ids' prefix and its key's variable name.
 _NAME = re.compile(r"[a-z][a-z0-9_-]*")
 
@@ -54,12 +58,26 @@ class Endpoint:
 
     @property
     def key_env_var(self) -> str:
-        return re.sub(r"[^A-Z0-9]", "_", self.name.upper()) + "_API_KEY"
+        return _key_env_var(self.name)
 
     @property
     def base_url_env_var(self) -> str:
         """Where Inspect looks for the base URL of ``openai-api/<name>/<model>``."""
         return self.key_env_var.removesuffix("_API_KEY") + "_BASE_URL"
+
+
+def _key_env_var(name: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
+
+
+def _built_in(name: str) -> bool:
+    """Whether ``name`` is a built-in provider's, or would take that one's key
+    (``google`` reads ``GOOGLE_API_KEY``) and send it to another host."""
+    from makker.models import PROVIDERS
+
+    return name in PROVIDERS or any(
+        _key_env_var(name) == info.key_env_var for info in PROVIDERS.values()
+    )
 
 
 def providers_path() -> Path:
@@ -71,20 +89,18 @@ def providers_path() -> Path:
 def endpoints() -> dict[str, Endpoint]:
     """The endpoints in ``providers.toml``, by name; ``{}`` when there is none.
 
-    A table without a ``base_url``, or named like a built-in provider, is skipped.
+    A table without a ``base_url``, or named like a built-in provider or its key,
+    is skipped.
     Read on each call: the file is small, and an edit counts from the next session.
     """
-    from makker.models import PROVIDERS
-
-    path = providers_path()
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        data = settings_files.read(providers_path())
+    except settings_files.SettingsFileError:
         return {}
     found: dict[str, Endpoint] = {}
     for name, table in data.items():
         url = table.get("base_url") if isinstance(table, dict) else None
-        if not isinstance(url, str) or not url.strip() or name in PROVIDERS:
+        if not isinstance(url, str) or not url.strip() or _built_in(name):
             continue
         models = table.get("models")
         found[name] = Endpoint(
@@ -126,22 +142,15 @@ def served_models(endpoint: Endpoint) -> list[str]:
     """The chat models the server lists (``/models``), or ``[]`` when it cannot be
     reached. Ones its model info marks as something other than chat are left out."""
     key = os.environ.get(endpoint.key_env_var, "")
-    info = _model_info(endpoint.base_url, key)
-    return [
-        model
-        for model in _models(endpoint.base_url, key)
-        if info.get(model, {}).get("mode", "chat") == "chat"
-    ]
-
-
-@lru_cache(maxsize=16)
-def _models(base_url: str, key: str) -> list[str]:
-    data = _get(f"{base_url}/models", key)
+    data = _get(f"{endpoint.base_url}/models", key)
     rows = data.get("data") if isinstance(data, dict) else None
-    return [row["id"] for row in rows or () if isinstance(row, dict) and row.get("id")]
+    if not rows:
+        return []
+    info = _model_info(endpoint.base_url, key)
+    names = [row["id"] for row in rows if isinstance(row, dict) and row.get("id")]
+    return [name for name in names if info.get(name, {}).get("mode", "chat") == "chat"]
 
 
-@lru_cache(maxsize=16)
 def _model_info(base_url: str, key: str) -> dict[str, dict[str, Any]]:
     data = _get(f"{base_url}/model/info", key)
     found: dict[str, dict[str, Any]] = {}
@@ -154,11 +163,18 @@ def _model_info(base_url: str, key: str) -> dict[str, dict[str, Any]]:
 
 
 def _get(url: str, key: str) -> Any:
-    with contextlib.suppress(Exception):
-        response = _request(url, key)
-        if response.status_code == 200:
-            return response.json()
-    return None
+    """What a server answers, kept for the life of the process. One that did not
+    answer is left alone for a while, then asked again."""
+    answer, ask_again = _answers.get((url, key), (None, 0.0))
+    if answer is None and time.monotonic() >= ask_again:
+        with contextlib.suppress(Exception):
+            response = _request(url, key)
+            if response.status_code == 200:
+                answer = response.json()
+            elif response.status_code == 404:
+                answer = {}  # a server without model info
+        _answers[(url, key)] = (answer, time.monotonic() + _RETRY_S)
+    return answer
 
 
 def _request(url: str, key: str) -> Any:
@@ -207,9 +223,7 @@ def save_endpoint(
     name or address that cannot be used.
     """
 
-    from makker.models import PROVIDERS
-
-    if not _NAME.fullmatch(name) or name in PROVIDERS:
+    if not _NAME.fullmatch(name) or _built_in(name):
         raise ValueError(
             f"{name!r} cannot name a provider: use lowercase letters, digits, - and _, "
             "starting with a letter, and not a built-in provider's name."
@@ -217,7 +231,6 @@ def save_endpoint(
     base = base_url.strip().rstrip("/")
     if not re.match(r"https?://[^/\s]+", base):
         raise ValueError(f"{base_url!r} is not an http(s) address.")
-    data = _read()
     table: dict[str, Any] = {"base_url": base}
     if label and label.strip() and label.strip() != name:
         table["label"] = label.strip()
@@ -228,37 +241,14 @@ def save_endpoint(
     }
     if limits:
         table["models"] = limits
-    data[name] = table
-    _write(data)
+    with settings_files.change(providers_path()) as data:
+        data[name] = table
+    _answers.clear()
     return endpoints()[name]
 
 
 def remove_endpoint(name: str) -> bool:
     """Take ``name`` out of ``providers.toml``; whether it was there. Its saved key
     stays in the global ``.env`` (``credentials.remove_credential``)."""
-    data = _read()
-    if name not in data:
-        return False
-    del data[name]
-    _write(data)
-    return True
-
-
-def _read() -> dict[str, Any]:
-    """The file as it is; a file that does not parse is refused rather than replaced."""
-    path = providers_path()
-    try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"{path} could not be read ({exc}); fix or move it first.") from exc
-
-
-def _write(data: dict[str, Any]) -> None:
-    import tomli_w
-
-    path = providers_path()
-    path.write_text(tomli_w.dumps(data), encoding="utf-8")
-    _models.cache_clear()
-    _model_info.cache_clear()
+    with settings_files.change(providers_path()) as data:
+        return data.pop(name, None) is not None

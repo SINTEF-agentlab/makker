@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -25,6 +26,10 @@ from langchain_core.runnables.config import (
 )
 
 from makker.agent.turns import TurnTextEnd
+
+# It warns, on the user's terminal, of every thought it leaves out of a request:
+# those of another provider, and Gemini's own that came without a signature.
+logging.getLogger("langchain_google_genai._compat").setLevel(logging.ERROR)
 
 
 class Replies(AgentMiddleware):

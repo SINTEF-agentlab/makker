@@ -22,7 +22,7 @@ from makker.lab.fakes import (
     scripted_final,
     scripted_tool_call,
 )
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
 
 

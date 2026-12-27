@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import tomli_w
 
+from makker.file_lock import file_lock
 from makker.julia import env_setup, requirements
 from makker.julia.fetch import is_own
 from makker.paths import PACKAGE_ROOT, state_home
@@ -148,16 +149,20 @@ def _stale(plugin: Plugin) -> dict[str, Path]:
 
 
 def _hold(plugin: Plugin) -> dict[str, Path]:
-    """Put the packages a plugin's environment folder ships at their place, each
-    whole before it is there. Where the machine holds each package its
-    environment gets from Makker."""
+    """Put the packages a plugin's environment folder ships at their place. Where
+    the machine holds each package its environment gets from Makker."""
     for name, source in _stale(plugin).items():
-        target = _held_copy(name, source)
-        partial = target.with_name(f"{target.name}.partial")
-        shutil.rmtree(partial, ignore_errors=True)
-        shutil.copytree(source, partial)
-        partial.rename(target)
+        _place(source, _held_copy(name, source))
     return held(plugin)
+
+
+def _place(source: Path, target: Path) -> None:
+    """Copy a package to its place on the machine, whole before it is there."""
+    partial = target.with_name(f"{target.name}.partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    shutil.copytree(source, partial)
+    shutil.rmtree(target, ignore_errors=True)
+    partial.rename(target)
 
 
 def _stamp(plugin: Plugin | None = None) -> str:
@@ -194,7 +199,7 @@ def _locked() -> Iterator[None]:
     """One preparation at a time on the machine, across sessions and processes."""
 
     machine_dir().mkdir(parents=True, exist_ok=True)
-    with env_setup.file_lock(machine_dir() / "prepare.lock"):
+    with file_lock(machine_dir() / "prepare.lock"):
         yield
 
 
@@ -233,23 +238,43 @@ def prepare(plugin: Plugin | None = None, *, force: bool = False, quiet: bool = 
         prepare_base(quiet=quiet)
     with _locked():
         if force or not ready(plugin):
-            if plugin is None:
-                _make_base(env, quiet)
-            else:
-                _make_with_base(plugin, env, quiet)
-            _probe(env)
-            (env / STAMP).write_text(_stamp(plugin), encoding="utf-8")
+            with _anew(env):
+                if plugin is None:
+                    _make_base(env, quiet)
+                else:
+                    _make_with_base(plugin, env, quiet)
+                _probe(env)
+                (env / STAMP).write_text(_stamp(plugin), encoding="utf-8")
     return env
+
+
+@contextmanager
+def _anew(env: Path) -> Iterator[None]:
+    """An empty ``env`` to prepare in. Where that fails, what was there comes
+    back, also when a preparation that was killed had left it aside. Made at its
+    own path: Pkg keeps the packages of environments it finds where it made them."""
+
+    before = env.with_name(f"{env.name}.before")
+    if env.is_dir() and not before.is_dir():
+        env.rename(before)
+    shutil.rmtree(env, ignore_errors=True)
+    env.mkdir(parents=True)
+    try:
+        yield
+    except BaseException:
+        shutil.rmtree(env, ignore_errors=True)
+        if before.is_dir():
+            before.rename(env)
+        raise
+    shutil.rmtree(before, ignore_errors=True)
 
 
 def _make_base(base: Path, quiet: bool) -> None:
 
-    # The runtime as this Makker ships it, at its one place.
-    shutil.rmtree(held_dir(), ignore_errors=True)
-    shutil.copytree(shared_julia_package_path(), held_dir())
+    # The runtime as this Makker ships it, at its one place. It stays when the
+    # rest fails: this Makker calls it, in environments made before too.
+    _place(shared_julia_package_path(), held_dir())
     # Resolved anew: a renewed base takes the versions of today.
-    shutil.rmtree(base, ignore_errors=True)
-    base.mkdir(parents=True)
     (base / "Project.toml").write_text(_project_text(), encoding="utf-8")
     env_setup.resolve_and_instantiate(base, capture=quiet)
 
@@ -258,9 +283,9 @@ def _make_with_base(plugin: Plugin, env: Path, quiet: bool) -> None:
 
     held = _hold(plugin)
     for start in (env_dir(), None):
-        shutil.rmtree(env, ignore_errors=True)
-        env.mkdir(parents=True)
         if start is None:
+            shutil.rmtree(env)  # what Pkg left of the try beside the base
+            env.mkdir()
             (env / "Project.toml").write_text("[deps]\n", encoding="utf-8")
         else:
             for name in ("Project.toml", "Manifest.toml"):
@@ -354,7 +379,9 @@ def project_env(workspace: Path, plugins: Sequence[Plugin] = ()) -> Made:
     Makker made. Then the checkout of a plugin's package the project's
     config names (``[plugin.<name>] source_path``) is developed in it.
 
-    A folder with a ``Project.toml`` of its own is used as it is.
+    Where what is prepared cannot be renewed (offline, say), an environment the
+    project has is used as it is, and the note says so. A folder with a
+    ``Project.toml`` of its own is used as it is.
     """
 
     requirements.require_julia()
@@ -528,7 +555,17 @@ def _make(workspace: Path, plugins: Sequence[Plugin]) -> Made:
     target = at.target
     switched = julia_changed(workspace)
     unready = [each for each in (at.start, *at.wanted) if not ready(each)]
-    prepare(at.start, quiet=True)
+    try:
+        prepare(at.start, quiet=True)
+    except (env_setup.EnvSetupError, OSError) as exc:
+        if not (target / "Manifest.toml").is_file():
+            raise
+        why = str(exc).strip().splitlines()[-1].rstrip(".")
+        note = (
+            "This project's Julia environment is as it was, since its packages could not "
+            f"be prepared for this Makker: {why}. The next start tries again."
+        )
+        return Made(target, note, at.own)
     checkouts = agreed_checkouts(workspace)
     notes: list[str] = []
     new, kept = _follow(target, at.name, at.together, notes)

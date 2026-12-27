@@ -87,7 +87,8 @@ async def test_a_headless_turn_is_driven_by_the_host(monkeypatch, tmp_path, caps
     from makker.agent import builder as builder_mod
     from makker.agent.turns import TurnRunner
     from makker.lab.fakes import make_scripted_model, scripted_final
-    from makker.session_host import CALL_WAITS, COMPILING, SessionHost
+    from makker.session_host import SessionHost
+    from makker.session_julia import CALL_WAITS, COMPILING
     from makker.trace.schema import MESSAGE_USER
 
     real, model = (
@@ -120,11 +121,11 @@ async def test_a_headless_turn_is_driven_by_the_host(monkeypatch, tmp_path, caps
         # Packages compile first: the terminal is told, in its own words.
         compiling = COMPILING.format("Fimbul") + CALL_WAITS
         monkeypatch.setattr(host.session, "julia", SimpleNamespace(waits_for=lambda: compiling))
-        monkeypatch.setattr(host, "_warmup_task", asyncio.get_running_loop().create_future())
+        monkeypatch.setattr(host, "warmup_task", asyncio.get_running_loop().create_future())
         assert await run_cmd._headless_turn(host, "go") == 0
         # Nothing is compiled behind a session whose plugins bring no Julia
         # packages: Julia is made at a first call, if the turn makes one.
-        monkeypatch.setattr(host, "_warmup_task", None)
+        monkeypatch.setattr(host, "warmup_task", None)
         assert await run_cmd._headless_turn(host, "again") == 0
         monkeypatch.undo()
         said = [event.payload for event in host.session.trace.events_of(MESSAGE_USER)]

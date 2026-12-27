@@ -15,6 +15,7 @@ import os
 import platform
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 DEFAULT_HOST = "http://localhost:11434"
@@ -71,6 +72,12 @@ def _is_here() -> bool:
     return urlsplit(host()).hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
+def client_options() -> dict[str, Any]:
+    """How to reach the server: one on this machine directly, whatever proxy the
+    environment names."""
+    return {"trust_env": False} if _is_here() else {}
+
+
 def how_to_start() -> str:
     if _is_here():
         return "Start it with `ollama serve` (or install it from https://ollama.com)"
@@ -98,13 +105,13 @@ class PullProgress:
 def _client():
     from ollama import AsyncClient
 
-    return AsyncClient(host())
+    return AsyncClient(host(), **client_options())
 
 
 def _sync_client(timeout: float = 2.0):
     from ollama import Client
 
-    return Client(host(), timeout=timeout)
+    return Client(host(), timeout=timeout, **client_options())
 
 
 async def is_reachable() -> bool:
@@ -176,7 +183,9 @@ def thinking_levels(name: str) -> tuple[list[str], str | None]:
     with contextlib.suppress(Exception):
         import httpx
 
-        response = httpx.post(f"{host()}/api/show", json={"model": name}, timeout=2.0)
+        response = httpx.post(
+            f"{host()}/api/show", json={"model": name}, timeout=2.0, **client_options()
+        )
         thinking = response.json().get("thinking") or {}
         values = thinking.get("values") or []
         named = [v for v in values if isinstance(v, str)]
@@ -319,7 +328,8 @@ def version() -> str | None:
     with contextlib.suppress(Exception):
         import httpx
 
-        return httpx.get(f"{host()}/api/version", timeout=2.0).json().get("version")
+        response = httpx.get(f"{host()}/api/version", timeout=2.0, **client_options())
+        return response.json().get("version")
     return None
 
 

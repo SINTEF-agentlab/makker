@@ -68,7 +68,7 @@ function Scrim({ sidebar, closeSidebar }: { sidebar: boolean; closeSidebar: () =
   // A row of the overview that opens a view leads to it.
   const view = useSel((s) => (s.canvasOpen ? s.activeView : null));
   useEffect(() => {
-    if (view && overview) controller.setPanel(false);
+    if (view && overview) controller.overview.setPanel(false);
     // Only when a view opens, not when the overview does.
   }, [view]);
   if (!sidebar && !overview) return null;
@@ -77,7 +77,7 @@ function Scrim({ sidebar, closeSidebar }: { sidebar: boolean; closeSidebar: () =
       className="scrim"
       onClick={() => {
         closeSidebar();
-        if (overview) controller.setPanel(false);
+        if (overview) controller.overview.setPanel(false);
       }}
     />
   );
@@ -121,7 +121,7 @@ export function App() {
   useEffect(() => {
     const el = main.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => ctx.controller.fitPanel(overviewFits(el)));
+    const watch = new ResizeObserver(() => ctx.controller.overview.fitPanel(overviewFits(el)));
     watch.observe(el);
     if (el.parentElement) watch.observe(el.parentElement);
     return () => watch.disconnect();

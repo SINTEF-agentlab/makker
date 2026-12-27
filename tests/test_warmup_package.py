@@ -16,35 +16,23 @@ the load-bearing ``@recompile_invalidations`` trick.
 
 from __future__ import annotations
 
-import inspect
 import re
 import tomllib
 
-from makker.agent import plot_julia_src
+from makker.julia.warmup import GL_CONTEXT_WARMUP
 from makker.plugins import environments
 from makker.workspace import SHARED_JULIA_PACKAGE_DIRNAME, shared_julia_package_path
 
 _SHARED = "Makker"
-_SHARED_CORE_FILES = ("src/Makker.jl", "src/plots.jl", "src/ensemble.jl")
+_SHARED_CORE_FILES = ("src/Makker.jl", "src/plots.jl", "src/web_plots.jl", "src/ensemble.jl")
 
 
 def _plot_path_backends() -> set[str]:
-    """The Makie backends the plot tool loads into a session, read from its source.
+    """The Makie backends that plotting uses, read from the source of the shared package,
+    which loads them, so that this tracks the plot path instead of a copy of it."""
 
-    Read rather than listed, so the invariant below tracks the plot path instead of
-    a copy of it that can go stale. Only the Julia ``import`` statements the module
-    emits count, so that merely naming a backend in prose does not oblige every warm
-    package to depend on it. ``Makie`` itself is excluded: the backends carry it, and
-    no package here depends on it directly.
-    """
-
-    src = inspect.getsource(plot_julia_src)
-    imported = {
-        name.strip()
-        for statement in re.findall(r"import\s+([\w,\s]+)", src)
-        for name in statement.split(",")
-    }
-    return {name for name in imported if name.endswith("Makie") and name != "Makie"}
+    src = (shared_julia_package_path() / "src" / "Makker.jl").read_text(encoding="utf-8")
+    return set(re.findall(r"^import (\w+Makie)$", src, re.M))
 
 
 def test_shared_package_has_single_source_with_core_files() -> None:
@@ -97,7 +85,7 @@ def test_warm_packages_load_every_backend_the_plot_path_does() -> None:
     # warm packages have to load them all, and the shared package too, since it
     # loads first and would otherwise be invalidated by the per-simulator one.
     backends = _plot_path_backends()
-    assert backends, "no Makie backends found in the plot path; the regex has gone stale"
+    assert backends, "no Makie backends found in the shared package; the regex has gone stale"
 
     projects = [("shared " + _SHARED, shared_julia_package_path() / "Project.toml")]
     for name in environments.names():
@@ -127,6 +115,18 @@ def test_warm_packages_expose_the_workload_as_a_function() -> None:
             f"{name}: @compile_workload should call _warm() so the baked workload and "
             "the tested one cannot drift apart"
         )
+
+
+def test_warm_ups_write_to_folders_of_their_own() -> None:
+    # The temp folder is shared: a file another user of the machine left there under
+    # the same name cannot be written over, and the save that would warm it fails.
+    sources = [
+        shared_julia_package_path(),
+        *(environments.get(n).julia.env for n in environments.names()),
+    ]
+    texts = [f.read_text(encoding="utf-8") for s in sources for f in s.rglob("*.jl")]
+    for text in (GL_CONTEXT_WARMUP, *texts):
+        assert not re.search(r"(?<!mk)tempdir\(\)", text)
 
 
 def test_every_env_declares_both_runtime_packages() -> None:

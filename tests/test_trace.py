@@ -32,12 +32,15 @@ def test_append_and_iter(tmp_path: Path) -> None:
     assert [e.id for e in events] == sorted(e.id for e in events)
 
 
-def test_creates_parent_dir(tmp_path: Path) -> None:
-    db = tmp_path / "nested" / "deeper" / "trace.sqlite"
+def test_a_trace_in_any_folder_is_made_and_read_back(tmp_path: Path) -> None:
+    # What an SQLite address gives a meaning of its own: `#`, `?` and `%20`.
+    db = tmp_path / "nested" / "case #2 a%20b æ" / "trace.sqlite"
     log = TraceLog(db)
     log.append("session_start", {"session_id": "x"})
     log.close()
-    assert db.exists()
+    with TraceLog.open_readonly(db) as read:
+        assert [e.kind for e in read.iter_events()] == ["session_start"]
+    assert [p.name for p in (tmp_path / "nested").iterdir()] == ["case #2 a%20b æ"]
 
 
 def test_events_after_and_max_id(tmp_path: Path) -> None:

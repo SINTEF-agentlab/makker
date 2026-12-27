@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -165,6 +166,7 @@ def make_job_tools(session) -> list[BaseTool]:
             job_id: The job. Empty waits for every running job.
             seconds: The longest to wait.
         """
+        deadline = time.monotonic() + seconds
         evals = [job.id for job in jobs.eval_jobs()]
         if job_id in evals:
             evals, commands = [job_id], []
@@ -177,13 +179,15 @@ def make_job_tools(session) -> list[BaseTool]:
         replies: list[Reply] = []
         for eval_id in evals:
             try:
+                left = max(0.0, deadline - time.monotonic())
                 replies.append(
-                    await jobs.attend(eval_id, on_output=live_output_writer(), timeout=seconds)
+                    await jobs.attend(eval_id, on_output=live_output_writer(), timeout=left)
                 )
             except StillRunning as still:
                 replies.append(still_running(still.job))
         if commands:
-            replies.extend(report(job) for job in await jobs.wait(commands, seconds))
+            left = deadline - time.monotonic()
+            replies.extend(report(job) for job in await jobs.wait(commands, left))
         return _joined(replies)
 
     @error_reply_tool

@@ -191,7 +191,7 @@ def typed_plugin(typed: str, workspace: Path) -> str:
     shell's folder, not the workspace's, so it is given by its full path. A
     name that can be used in the project stays a name, also beside a folder
     called the same."""
-    from makker.plugins.folder import available, is_path
+    from makker.plugins.finding import available, is_path
 
     if is_path(typed) or (Path(typed).is_dir() and typed not in available(workspace)):
         return str(Path(typed).expanduser().resolve())

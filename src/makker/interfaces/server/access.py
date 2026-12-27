@@ -27,6 +27,7 @@ they cover every route and WebSocket, including the live-plot proxy.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -122,6 +123,9 @@ class TokenGuard:
     ) -> None:
         self.app = app
         self.token = token.encode()
+        # Browsers share cookies between the ports of a host, so the name says which
+        # token it holds: a laptop's server and a tunnel to another keep one each.
+        self.cookie = f"{_COOKIE}-{hashlib.sha256(self.token).hexdigest()[:8]}"
         self.base_path = base_path
         self.open_prefixes = tuple(open_prefixes)
         self.open_paths = frozenset(open_paths)
@@ -135,7 +139,8 @@ class TokenGuard:
             await self.app(scope, receive, send)
             return
         conn = HTTPConnection(scope)
-        if self._matches(conn.cookies.get(_COOKIE)) or self._matches(_bearer(conn.headers)):
+        cookies = (value for name, value in conn.cookies.items() if name.startswith(_COOKIE))
+        if any(map(self._matches, cookies)) or self._matches(_bearer(conn.headers)):
             await self.app(scope, receive, send)
         elif self._matches(conn.query_params.get("token")):
             if scope["type"] == "http" and scope["method"] == "GET" and _wants_html(conn):
@@ -166,7 +171,7 @@ class TokenGuard:
         )
         response = HTMLResponse(page, headers={"Cache-Control": "no-store"})
         response.set_cookie(
-            _COOKIE,
+            self.cookie,
             self.token.decode(),
             max_age=_COOKIE_MAX_AGE,
             path=self.base_path or "/",

@@ -71,9 +71,9 @@ async def test_moves_the_oldest_results_to_files_and_keeps_the_newest(tmp_path: 
         # Each leaves its path and a preview; the file has the full text.
         first = moved[0]
         assert first.content.startswith("[Moved out of the conversation to save context.")
-        assert "/state/large_tool_results/c0" in first.content
+        assert "/state/large_tool_results/t0" in first.content
         assert "line 0 of result 0" in first.content
-        assert backend.files["/state/large_tool_results/c0"] == messages[2].content
+        assert backend.files["/state/large_tool_results/t0"] == messages[2].content
         (event,) = [e.payload for e in trace.iter_events() if e.kind == "context_offload"]
         assert event["count"] == len(moved) and event["freed_tokens"] > 0
 
@@ -92,6 +92,26 @@ async def test_skips_small_results_and_ones_referred_to_by_value() -> None:
     attempt = ToolMessage(content="x" * 9_000, tool_call_id="r", name="record_attempt", id="r")
     assert await middleware._move(small) is None
     assert await middleware._move(attempt) is None
+
+
+async def test_only_the_newest_pictures_stay_once_there_are_many() -> None:
+    middleware = ToolResultOffloadMiddleware(_BUDGET, _Backend(), None)
+    picture = {"type": "image", "mime_type": "image/png", "base64": "iVBOR"}
+
+    def plots(count: int) -> dict:
+        content = [{"type": "text", "text": "saved at plot.png"}, picture]
+        results = [
+            ToolMessage(content=content, tool_call_id=f"c{i}", id=f"t{i}") for i in range(count)
+        ]
+        return {"messages": [HumanMessage(content="go", id="h"), *results]}
+
+    assert await middleware.abefore_model(plots(20), None) is None
+    update = await middleware.abefore_model(plots(21), None)
+    assert update is not None
+    assert [m.id for m in update["messages"]] == [f"t{i}" for i in range(11)]
+    for message in update["messages"]:
+        assert message.content[0]["text"] == "saved at plot.png"
+        assert picture not in message.content
 
 
 def test_context_used_counts_from_the_last_measured_call() -> None:

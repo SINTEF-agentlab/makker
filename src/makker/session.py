@@ -360,7 +360,7 @@ class Session:
 
     # The Julia REPL, or ``None`` in a session without one.
     julia: JuliaSession | None = _Repl()
-    # The Python REPL (``makker.python.session.PythonRepl``) when the workspace
+    # The Python REPL (``makker.python.repl.PythonRepl``) when the workspace
     # has one; it starts on its first call. Set after construction.
     python = _Repl()
     # The subagents' own (``makker.agent.subagent_repls.SubagentRepls``). Without
@@ -667,13 +667,15 @@ class Session:
 
         Called when a turn settles (no pending interrupts), so the linked
         transcript includes the model's closing message. Best-effort: a write
-        failure must never disturb the turn loop.
+        failure must never disturb the turn loop. Runs in a thread, so it reads
+        the trace through a connection of its own.
         """
         if not self.reports:
             return
         from makker.transcript.report import write_sidecar_transcript
 
-        events = list(self.trace.iter_events())
+        with TraceLog.open_readonly(self.trace.path) as trace:
+            events = trace.iter_events()
         for directory in {report.parent for report in self.reports}:
             with contextlib.suppress(OSError):
                 write_sidecar_transcript(directory, events)

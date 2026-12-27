@@ -35,6 +35,23 @@ describe("Markdown", () => {
   });
 });
 
+describe("Copy", () => {
+  it("works on a page the browser gives no clipboard, as over plain http", async () => {
+    // jsdom has neither, so the page is one of those.
+    expect(navigator.clipboard).toBeUndefined();
+    let copied = "";
+    document.execCommand = vi.fn(() => {
+      copied = (document.activeElement as HTMLTextAreaElement).value;
+      return true;
+    });
+    const { getByRole, findByText } = render(<Markdown text={"```\nx = 1\n```"} />);
+    fireEvent.click(getByRole("button", { name: "Copy" }));
+    await findByText("Copied");
+    expect(copied).toBe("x = 1\n");
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+});
+
 describe("Markdown pictures", () => {
   const src = (text: string, sessionId?: string) =>
     render(<Markdown text={text} sessionId={sessionId} />).container.querySelector("img")?.getAttribute("src");

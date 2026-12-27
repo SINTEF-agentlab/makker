@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from makker.interfaces.server import protocol
@@ -155,6 +156,16 @@ def _require_credential(model: str) -> None:
     )
 
 
+def _approval_mode(requested: str | None, default: str | None) -> str | None:
+    """The mode a request names, else ``default``; a 400 for one that is none."""
+    from makker.agent.approval import parse_approval_mode
+
+    try:
+        return parse_approval_mode(requested).value if requested else default
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/sessions/history")
 def session_history(
     manager: ManagerDep, limit: int = 40, workspace: str | None = None
@@ -218,9 +229,7 @@ def session_history(
 
 
 @router.get("/sessions/{session_id}/messages")
-def session_messages(
-    session_id: str, manager: ManagerDep, base_path: BasePathDep
-) -> dict[str, Any]:
+def session_messages(session_id: str, manager: ManagerDep, base_path: BasePathDep) -> Response:
     """The full conversation for replay on resume, in the live wire shape.
 
     Emits the same message types the WebSocket streams during a turn — user
@@ -240,13 +249,13 @@ def session_messages(
         raise HTTPException(status_code=404, detail="no such session")
     from makker.trace import TraceLog
 
-    with TraceLog(state_dir / "trace.sqlite") as log:
+    with TraceLog.open_readonly(state_dir / "trace.sqlite") as log:
         events = list(log.iter_events())
     live = host is not None and host.session.web_plot_port is not None
     bp = host.session.base_path if host is not None else base_path
     routes = host.session.live_routes if live else None
     messages = replay_events(events, session_id, live=live, live_routes=routes, base_path=bp)
-    return {"messages": messages}
+    return Response(protocol.wire_json({"messages": messages}), media_type="application/json")
 
 
 def _refuse_while_updating(updater: Updater) -> None:
@@ -270,8 +279,9 @@ async def create_session(
     # Refuse before standing up the kernel if the model has no key: the UI
     # shows a key prompt on this structured error, then retries the create.
     _require_credential(model)
-    # Likewise validate the host address up here, so a rejected one cannot
-    # leave a live session behind that no caller knows the id of.
+    # Likewise validate the rest up here, so a refusal cannot leave a live
+    # session behind that no caller knows the id of.
+    approval_mode = _approval_mode(req.approval_mode, defaults.new_session_approval())
     host_api = _host_api_url(req.host_api)
     try:
         if req.plugins:
@@ -281,7 +291,7 @@ async def create_session(
             await asyncio.to_thread(listing.put_on, workspace or workspace_root(), req.plugins)
         host = await manager.create(
             model=model,
-            approval_mode=req.approval_mode or defaults.new_session_approval(),
+            approval_mode=approval_mode,
             workspace=workspace,
             plugins=_request_plugins(req.tools, req.host_context),
         )
@@ -366,16 +376,19 @@ async def resume_session(
     state_dir, folder = stored
     # The folder its record is kept for is the one it ran in, and runs in again.
     workspace = request_folder(req.workspace or str(folder))
+    # The model it last ran, unless the request names one.
+    model = req.model or recorded_model(state_dir) or defaults.new_session_model(workspace)
+    _require_credential(model)
+    in_effect = resumed_approval(defaults.new_session_approval(), state_dir)
+    approval_mode = _approval_mode(req.approval_mode, in_effect)
     host_context = req.host_context
     if host_context is None:
         host_context = read_host_context(state_dir)
     try:
         host = await manager.resume(
             session_id,
-            # The model it last ran, unless the request names one.
-            model=req.model or recorded_model(state_dir) or defaults.model,
-            approval_mode=req.approval_mode
-            or resumed_approval(defaults.new_session_approval(), state_dir),
+            model=model,
+            approval_mode=approval_mode,
             workspace=workspace,
             plugins=_request_plugins(req.tools, host_context),
         )

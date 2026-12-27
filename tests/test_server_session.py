@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import socket
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from typing import Any, ClassVar
 import pytest
 from fastapi.testclient import TestClient
 
+from _config import write_config
 from _server import open_stream
 from makker.agent.turns import TurnInterrupt, TurnRunResult
 from makker.interfaces.server.app import create_app
@@ -149,6 +152,15 @@ def test_model_menu_endpoint_returns_the_short_list(tmp_path: Path, monkeypatch)
     async def ollama():
         return [models.ModelInfo("ollama:qwen3.8:27b", "qwen3.8:27b", local=True)]
 
+    listed = models.discover_models
+
+    def off_the_loop() -> Any:
+        # A model server that is down takes seconds, which no session may wait for.
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return listed()
+
+    monkeypatch.setattr(models, "discover_models", off_the_loop)
     monkeypatch.setattr(models, "discover_ollama_models", ollama)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     record_recent_model("openai:gpt-6-luna")
@@ -350,6 +362,38 @@ def test_create_session_requires_credential(
         assert client.post("/sessions", json={"model": "ollama:qwen3"}).status_code == 200
 
 
+def test_a_resume_without_the_models_key_asks_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The page opens its key prompt on this answer, as it does for a new chat.
+    from makker.session import sessions_root
+    from makker.trace import TraceLog
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    sid = _on_disk(default_session_id())
+    with TraceLog(sessions_root() / sid / "trace.sqlite") as log:
+        log.append("model", {"model": "openrouter:vendor/test-model"})
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        refused = client.post(f"/sessions/{sid}/resume", json={})
+        assert refused.status_code == 400
+        assert refused.json()["detail"]["error"] == "credential_required"
+        assert refused.json()["detail"]["env_var"] == "OPENROUTER_API_KEY"
+        assert manager.list_ids() == []
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        assert client.post(f"/sessions/{sid}/resume", json={}).status_code == 200
+
+
+def test_an_unknown_approval_mode_is_refused(tmp_path: Path) -> None:
+    sid = _on_disk(default_session_id())
+    with _client(echo_agent, tmp_path) as client:
+        for path in ("/sessions", f"/sessions/{sid}/resume"):
+            refused = client.post(path, json={"approval_mode": "never"})
+            assert refused.status_code == 400
+            assert "ask, workspace, auto" in refused.json()["detail"]
+        assert client.get("/sessions").json()["sessions"] == []
+
+
 def test_version_reports_the_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from makker import update_check
 
@@ -389,10 +433,9 @@ def test_the_welcome_names_what_the_projects_list_names(tmp_path: Path, monkeypa
     from makker.interfaces.server.routes.models import GENERAL_EXAMPLES
     from makker.paths import workspace_root
     from makker.plugins import environments
-    from makker.workspace import WorkspaceConfig, write_workspace_config
 
     def start(*plugins: str) -> dict:
-        write_workspace_config(WorkspaceConfig(plugins=plugins), workspace=workspace_root())
+        write_config(workspace_root(), plugins=plugins)
         with _client(echo_agent, tmp_path) as client:
             return client.get("/start").json()
 
@@ -561,10 +604,10 @@ async def test_start_wires_surface_and_plugin_dependencies(
     and makes the project's environment with the local packages of discovered
     and passed-in plugins."""
     import makker.kernel as kernel_mod
+    from makker import session_julia
     from makker.agent import builder as builder_mod
     from makker.julia import prepared
     from makker.julia import requirements as requirements_mod
-    from makker.julia import warmup as warmup_mod
     from makker.plugins import base as plugins_mod
 
     workspace = tmp_path / "ws"
@@ -578,7 +621,7 @@ async def test_start_wires_surface_and_plugin_dependencies(
     def _fake_warmup(*args, **kwargs):
         warmup_calls.update(kwargs)
 
-    monkeypatch.setattr(warmup_mod, "start_warmup", _fake_warmup)
+    monkeypatch.setattr(session_julia, "start_warmup", _fake_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
 
     discovered_cap = Plugin(name="discovered", julia=JuliaPackages(package="DiscoveredCap"))
@@ -630,9 +673,9 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
     stops before the kernel closes, is whichever is current, not the first. And
     a restart that stopping it causes starts no warm-up of its own."""
     import makker.kernel as kernel_mod
+    from makker import session_julia
     from makker.agent import builder as builder_mod
     from makker.julia import requirements as requirements_mod
-    from makker.julia import warmup as warmup_mod
     from makker.plugins import base as plugins_mod
 
     kernel = FakeJulia()
@@ -654,7 +697,7 @@ async def test_teardown_stops_the_warmup_a_restart_started(monkeypatch, tmp_path
 
     monkeypatch.setattr(requirements_mod, "require_julia", lambda *a, **kw: None)
     monkeypatch.setattr(kernel_mod, "JuliaKernel", lambda config: kernel)
-    monkeypatch.setattr(warmup_mod, "start_warmup", _start_warmup)
+    monkeypatch.setattr(session_julia, "start_warmup", _start_warmup)
     monkeypatch.setattr(builder_mod, "resolve_package_sources", lambda project: [])
     monkeypatch.setattr(plugins_mod, "discover_plugins", lambda: [])
     monkeypatch.setattr(builder_mod, "build_agent", lambda session, **kw: (object(), None))
@@ -767,6 +810,23 @@ def test_unbound_server_starts_a_session_without_a_simulator(tmp_path: Path) -> 
         assert client.post("/sessions", json={}).status_code == 200
 
 
+@pytest.fixture
+def no_wait_for_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session no page has connected to yet can be evicted at once."""
+    monkeypatch.setattr("makker.interfaces.server.manager.CONNECT_WITHIN_S", 0.0)
+
+
+async def test_a_session_just_opened_waits_for_its_page(tmp_path: Path) -> None:
+    """Pages that open together past the cap do not close each other's sessions."""
+    manager = _manager(echo_agent, tmp_path, max_live=1)
+    a, b = await manager.create(), await manager.create()
+    assert await manager.acquire(a.session_id) is a and await manager.acquire(b.session_id) is b
+    a.detach()  # its page has come and gone
+    await manager.create()
+    assert a.session_id not in manager.list_ids() and b.session_id in manager.list_ids()
+
+
+@pytest.mark.usefixtures("no_wait_for_pages")
 def test_manager_caps_live_sessions(tmp_path: Path) -> None:
     # Each live session pins a Julia kernel, so the manager keeps only the most
     # recent ``max_live`` and closes the rest (they stay resumable on disk).
@@ -777,6 +837,7 @@ def test_manager_caps_live_sessions(tmp_path: Path) -> None:
     assert set(live) == {ids[1], ids[2]}  # the oldest was evicted
 
 
+@pytest.mark.usefixtures("no_wait_for_pages")
 async def test_eviction_skips_attached_sessions(tmp_path: Path) -> None:
     # A session a client is connected to must not be torn down mid-turn: eviction
     # skips attached hosts and takes the oldest idle one instead, even when the
@@ -854,6 +915,44 @@ async def test_manager_aclose_isolates_a_failing_teardown(tmp_path: Path) -> Non
     assert manager.list_ids() == []  # and both removed from the registry
 
 
+async def test_a_session_still_closing_is_waited_for(tmp_path: Path) -> None:
+    # Its REPLs and database are open until the close ends: a session started from
+    # the same files before that, or a record deleted under it, would clash with it.
+    manager = _manager(echo_agent, tmp_path)
+    host = await manager.create()
+    release = asyncio.Event()
+    really_close = host.aclose
+
+    async def slow_close() -> None:
+        await release.wait()
+        await really_close()
+
+    host.aclose = slow_close  # type: ignore[method-assign]
+    closing = asyncio.ensure_future(manager.close(host.session_id))
+    await asyncio.sleep(0)
+    others = {
+        asyncio.ensure_future(manager.resume(host.session_id)),
+        asyncio.ensure_future(manager.stop(host.session_id)),
+    }
+    done, _ = await asyncio.wait(others, timeout=0.05)
+    assert manager.list_ids() == [] and not done
+
+    release.set()
+    await asyncio.wait({closing, *others})
+    assert manager.list_ids() == [host.session_id]
+
+    # The server going down waits for one that was already closing.
+    release.clear()
+    again = manager.get(host.session_id)
+    again.aclose = slow_close  # type: ignore[union-attr, method-assign]
+    closing = asyncio.ensure_future(manager.close(host.session_id))
+    await asyncio.sleep(0)
+    down = asyncio.ensure_future(manager.aclose())
+    assert not (await asyncio.wait({down}, timeout=0.05))[0]
+    release.set()
+    await asyncio.wait({closing, down})
+
+
 def test_reattach_leaves_the_live_host_as_is(tmp_path: Path) -> None:
     # Reattaching to a live idle session must NOT reconfigure it from the resume
     # request. The live host is authoritative: an in-session model/approval change
@@ -923,8 +1022,8 @@ class _FakeWS:
     def __init__(self) -> None:
         self.sent: list[dict] = []
 
-    async def send_json(self, message: dict) -> None:
-        self.sent.append(message)
+    async def send_text(self, message: str) -> None:
+        self.sent.append(json.loads(message))
 
 
 def _stream(ws: _FakeWS, host: Any) -> Any:
@@ -1406,13 +1505,13 @@ async def test_side_outputs_forward_artifacts_and_ui_commands(tmp_path: Path) ->
     # the turn just as a step ends.
     for p in (3, 4):
         session.trace.append(schema.UI_COMMAND, {"action": "set_param", "payload": {"p": p}})
-    send = ws.send_json
+    send = ws.send_text
 
-    async def slow(message: dict) -> None:
+    async def slow(message: str) -> None:
         await asyncio.sleep(0.01)
         await send(message)
 
-    ws.send_json = slow
+    ws.send_text = slow
     await asyncio.gather(st._flush_side_outputs(), st._flush_side_outputs())
     assert sorted(m["payload"]["p"] for m in ws.sent[2:]) == [3, 4]
 
@@ -1424,9 +1523,9 @@ async def test_side_outputs_are_sent_once_when_two_calls_end_together(tmp_path: 
     sent: list[str] = []
 
     class SlowWS(_FakeWS):
-        async def send_json(self, message: dict) -> None:
+        async def send_text(self, message: str) -> None:
             await asyncio.sleep(0)  # a send lets others run
-            sent.append(message["action"])
+            sent.append(json.loads(message)["action"])
 
     st = _stream(SlowWS(), SessionHost(session=session, agent=None))
     for action in ("a", "b", "c"):
@@ -1609,22 +1708,19 @@ def test_artifact_wire_events_prefixes_base_path() -> None:
 
 
 def _plot_eval_handler(code: str):
-    """Answers for the Julia the replot path evaluates, keyed on its markers."""
-    from makker.agent import plot_julia_src as jl
+    """Answers for the plot functions the replot path calls."""
     from makker.julia.session import EvalResult
 
-    if "Bonito.Server" in code and "__MAKKER_WEB_PORT__" in code:
-        return EvalResult(output="__MAKKER_WEB_PORT__=9123\n__MAKKER_WEB_SECRET__=s3cret")
-    if "get(Main.__MAKKER_WEB_FIGS__" in code:  # a refit: echo the requested size
-        m = re.search(r"resize!\(_fig, (\d+), (\d+)\)", code)
-        return EvalResult(output=f"{jl.FIG_SIZE_MARKER}={m.group(1)}x{m.group(2)}")
-    if "__MAKKER_WEB_FIGS__[" in code:
-        return EvalResult(output=f"{jl.FIG_SIZE_MARKER}=1600x900")
-    if jl.SCREEN_PREFERENCE_MARKER in code:
-        return EvalResult(output=f"{jl.SCREEN_PREFERENCE_MARKER}=ok")
-    if jl.PICK_GUARD_MARKER in code:
-        return EvalResult(output=f"{jl.PICK_GUARD_MARKER}=ok")
-    return EvalResult(output="")
+    said = {}
+    if "MakkerWebPlots.start_server(" in code:
+        said = {"port": 9123, "secret": "s3cret"}
+    elif "MakkerWebPlots.repair_picking!(" in code:
+        said = {"open_screen": "ok", "pick": "ok"}
+    elif "MakkerWebPlots.live(" in code:
+        said = {"size": "1600x900"}
+    elif refit := re.search(r"MakkerWebPlots\.refit\([^(]*\((\d+), (\d+)\)", code):
+        said = {"size": "x".join(refit.groups())}  # echo the requested size
+    return EvalResult(output="".join(f"__MAKKER_PLOT__ {k}={v}\n" for k, v in said.items()))
 
 
 def _plot_state(tmp_path: Path):
@@ -1682,7 +1778,7 @@ async def test_replot_revive_reserves_route_and_revives_view(tmp_path: Path) -> 
     assert "regenerated a plot" in note.content
     assert "plot_reservoir(model, states)" in note.content
     # The replay served the figure and saved a fresh poster (the poster block runs).
-    assert any("__MAKKER_WEB_FIGS__[" in c and "CairoMakie.save" in c for c in session.julia.calls)
+    assert any("MakkerWebPlots.live(" in c and "poster = true" in c for c in session.julia.calls)
 
 
 async def test_replot_unknown_record_is_an_error(tmp_path: Path) -> None:
@@ -1705,13 +1801,13 @@ async def test_replot_popout_serves_independent_route_and_close_releases_it(
     # (1600x900 from the fake kernel), hosting the independent live route.
     assert ready["url"] == f"/popout/{session.session_id}?route=res--pop1&w=1600&h=900"
     assert not any(m["type"] == "viz" for m in ws.sent)  # no artifact re-recorded
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
     assert "res--pop1" in serve
-    assert "CairoMakie.save" not in serve  # poster skipped for the ephemeral view
+    assert "poster = false" in serve  # poster skipped for the ephemeral view
 
     await st._close_popout(ready["url"])
     close = session.julia.calls[-1]
-    assert "delete_route!" in close and "res--pop1" in close
+    assert "MakkerWebPlots.close_plots(" in close and "res--pop1" in close
     # A second close for the same URL is a no-op (the route is no longer ours).
     calls = len(session.julia.calls)
     await st._close_popout(ready["url"])
@@ -1727,8 +1823,8 @@ async def test_replot_with_target_size_refits_the_figure(tmp_path: Path) -> None
         {"type": "replot", "record": "artifacts/res.png", "width": 900, "height": 850}
     )
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "local _pw, _ph = 900, 850" in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit = (900, 850)" in serve
     # The viz reports the echoed size, not the request: the figure's own layout
     # has the last word on what a resize actually produced.
     viz = next(m for m in ws.sent if m["type"] == "viz")
@@ -1741,8 +1837,8 @@ async def test_replot_with_junk_size_replays_unresized(tmp_path: Path) -> None:
         {"type": "replot", "record": "artifacts/res.png", "width": "huge", "height": -3}
     )
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "resize!(_fig" not in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit =" not in serve and "size =" not in serve
 
 
 async def test_replot_without_size_fits_the_session_panel_hint(tmp_path: Path) -> None:
@@ -1752,8 +1848,8 @@ async def test_replot_without_size_fits_the_session_panel_hint(tmp_path: Path) -
     session.web_canvas_hint = (900, 1100)
     await st._start_replot({"type": "replot", "record": "artifacts/res.png"})
     await st._turn
-    serve = next(c for c in session.julia.calls if "__MAKKER_WEB_FIGS__[" in c)
-    assert "local _pw, _ph = 900, 1100" in serve
+    serve = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit = (900, 1100)" in serve
 
 
 async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
@@ -1766,8 +1862,8 @@ async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
     await st.handle({"type": "refit", "record": "artifacts/res.png", "width": 1200, "height": 1000})
     await asyncio.gather(*st._refits)
     call = session.julia.calls[-1]
-    assert "resize!(_fig, 1200, 1000)" in call
-    assert 'raw"/s3cret/viz/res"' in call
+    assert "(1200, 1000)" in call
+    assert '"/s3cret/viz/res"' in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["record"], done["width"], done["height"]) == ("artifacts/res.png", 1200, 1000)
     assert not any(m["type"] == "viz" for m in ws.sent)  # in place: no re-pin
@@ -1780,7 +1876,7 @@ async def test_refit_resizes_the_live_figure_in_place(tmp_path: Path) -> None:
 
 
 def test_fit_target_is_the_panel_shape_scaled_only_by_the_floors() -> None:
-    # The one fit rule (the Python twin of jl._fig_size_block): aspect clamped
+    # The one fit rule (the Python twin of ``fit_target`` in web_plots.jl): aspect clamped
     # near the authored shape (letterbox rather than distort), fitted inside
     # the panel at full text size, scaled up only by the squash floors.
     from makker.interfaces.server.live import _fit_target
@@ -1834,7 +1930,7 @@ async def test_refit_anchors_its_floor_to_the_authored_size(tmp_path: Path) -> N
     # The aspect clamp reshapes it toward the panel (4:3, from 2:1) and the
     # squash floor then holds the authored 1600 width rather than the 1067 the
     # panel would allow. The browser scales the result down.
-    assert "resize!(_fig, 1600, 1200)" in call
+    assert "(1600, 1200)" in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["width"], done["height"]) == (1600, 1200)
 
@@ -1864,7 +1960,7 @@ async def test_refit_widens_a_tall_figure_only_to_the_distortion_bound(tmp_path:
     await st.handle({"type": "refit", "record": "artifacts/tall.png", "width": 1600, "height": 900})
     await asyncio.gather(*st._refits)
     call = session.julia.calls[-1]
-    assert "resize!(_fig, 1200, 1000)" in call
+    assert "(1200, 1000)" in call
     done = next(m for m in ws.sent if m["type"] == "refit_done")
     assert (done["width"], done["height"]) == (1200, 1000)
 
@@ -1932,7 +2028,7 @@ async def test_a_refit_deadline_counts_only_the_resize(tmp_path: Path) -> None:
         refit = asyncio.create_task(refit_web(session, "res", [900, 600]))
         await asyncio.sleep(0.5)  # ten deadlines
         assert not refit.done()
-        assert not any("resize!" in code for code in session.julia.calls)
+        assert not any("refit(" in code for code in session.julia.calls)
         session.julia.busy = False
         err, echoed = await asyncio.wait_for(refit, timeout=5)
     finally:
@@ -1958,7 +2054,7 @@ async def test_a_newer_refit_replaces_one_still_waiting(tmp_path: Path) -> None:
     session.julia.busy = False
     assert await asyncio.wait_for(newer, timeout=5) == (None, [900, 600])
     assert (await asyncio.wait_for(other_view, timeout=5))[0] is None
-    resizes = [code for code in session.julia.calls if "resize!" in code]
+    resizes = [code for code in session.julia.calls if "refit(" in code]
     assert len(resizes) == 2 and not any("700" in code for code in resizes)
 
 
@@ -1980,7 +2076,7 @@ async def test_refit_queues_behind_a_running_turn_without_blocking(tmp_path: Pat
         # handle() returned immediately (no await on the eval); the spawned task
         # completes on its own even though the "turn" is still running.
         await asyncio.gather(*st._refits)
-        assert any("resize!(_fig, 1500, 900)" in c for c in session.julia.calls)
+        assert any("(1500, 900)" in c for c in session.julia.calls)
     finally:
         st._turn.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -2116,9 +2212,47 @@ def test_command_compact_and_add_dir(tmp_path: Path) -> None:
             ws.send_json({"type": "command", "command": "compact"})
             n2 = _answer(ws)
             meter = _answer(ws)
-    assert n1 == {"type": "notice", "text": "added:/data"}
-    assert n2 == {"type": "notice", "text": "compacted:ok"}
+    assert n1 == {"type": "notice", "text": "added:/data", "command": "add_dir"}
     assert meter["type"] == "context"
+    assert n2 == {"type": "notice", "text": "compacted:ok", "command": "compact"}
+
+
+async def test_compacting_can_be_stopped_and_always_answers(tmp_path: Path) -> None:
+    # The summary is a model call, which can take minutes.
+    from makker.session_host import HostBusy
+
+    st, _ws, _session = _plot_state(tmp_path)
+    started = asyncio.Event()
+
+    async def slow() -> tuple[str, None]:
+        started.set()
+        await asyncio.sleep(60)
+        return "never", None
+
+    async def compact_with(compact: Any) -> None:
+        st._host.compact = compact
+        await st.handle({"type": "command", "command": "compact"})
+
+    await compact_with(slow)
+    await started.wait()
+    later = _FakeWS()
+    await st.attach(later)
+    assert later.sent[0]["busy"] is True
+    await st.handle({"type": "cancel"})
+    await asyncio.gather(*st._queue_tasks)
+    answers = [m for m in later.sent[1:] if m["type"] != "queue"]
+    assert answers == [{"type": "notice", "text": "Compaction stopped.", "command": "compact"}]
+    assert not st._busy()
+
+    for problem, kind in ((HostBusy("wait a little"), "notice"), (OSError("no model"), "error")):
+
+        async def refuse(problem: Exception = problem) -> tuple[str, None]:
+            raise problem
+
+        await compact_with(refuse)
+        await asyncio.gather(*st._queue_tasks)
+        answer = [m for m in later.sent if m["type"] != "queue"][-1]
+        assert (answer["type"], answer["command"]) == (kind, "compact")
 
 
 def test_transcript_and_memory_endpoints(tmp_path: Path) -> None:
@@ -2417,6 +2551,7 @@ def test_opening_a_session_does_not_reorder_the_list(tmp_path: Path) -> None:
         assert order() == [older, newer]
 
 
+@pytest.mark.usefixtures("no_wait_for_pages")
 def test_live_marker_follows_the_kernel_budget(tmp_path: Path) -> None:
     # Only DEFAULT_MAX_LIVE hosts (and so Julia kernels) are kept at once, so most
     # of a long history can never be live: opening one evicts the oldest, which
@@ -2780,12 +2915,70 @@ def test_upload_writes_to_workspace(tmp_path: Path) -> None:
     assert (tmp_path / "uploads" / "my_data.csv").read_bytes() == b"a,b\n1,2\n"
 
 
+def test_an_upload_never_replaces_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.interfaces.server.routes import artifacts
+
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        manager.get(sid).workspace = tmp_path  # type: ignore[union-attr]
+
+        def upload(name: str, data: bytes) -> Any:
+            return client.post(f"/sessions/{sid}/upload", files={"file": (name, data)})
+
+        names = ["å.csv", "ø.csv", "å.csv", "a\u030a.csv", "../a b?.csv"]
+        paths = [upload(n, str(i).encode()).json()["path"] for i, n in enumerate(names)]
+        assert paths == [
+            "uploads/å.csv",
+            "uploads/ø.csv",
+            "uploads/å-2.csv",
+            "uploads/å-3.csv",
+            "uploads/a_b_.csv",
+        ]
+        assert [(tmp_path / p).read_bytes() for p in paths] == [b"0", b"1", b"2", b"3", b"4"]
+
+        # One refused as too large leaves the file of its name alone.
+        monkeypatch.setattr(artifacts, "_MAX_UPLOAD_BYTES", 4)
+        assert upload("å.csv", b"too much").status_code == 413
+    assert (tmp_path / "uploads" / "å.csv").read_bytes() == b"0"
+    assert len(list((tmp_path / "uploads").iterdir())) == len(names)
+
+
 def test_resume_rejects_malformed_session_id(tmp_path: Path) -> None:
     # A client-supplied id that isn't the server-generated shape is refused before
     # any disk access, so it can't become a path traversal into mkdir.
     with _client(echo_agent, tmp_path) as client:
         resp = client.post("/sessions/foo%24bar/resume", json={})
     assert resp.status_code == 404
+
+
+def test_a_number_json_cannot_say_reaches_the_page_as_text(tmp_path: Path) -> None:
+    # A failed run is often recorded as rmse=NaN. A bare NaN is no JSON: the browser
+    # would drop the whole message, and with a snapshot the whole chat.
+    from makker.trace import TraceLog
+
+    metrics = {"rmse": float("nan"), "peak": float("inf"), "steps": 3, "name": "a"}
+    said = {"rmse": "NaN", "peak": "Infinity", "steps": 3, "name": "a"}
+
+    def strict(text: str) -> Any:
+        return json.loads(text, parse_constant=lambda name: pytest.fail(f"bare {name}"))
+
+    manager = _manager(echo_agent, tmp_path)
+    with TestClient(create_app(manager)) as client:
+        sid = client.post("/sessions", json={}).json()["session_id"]
+        state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
+        call = {"id": "c1", "name": "record_attempt", "args": {"metrics": metrics}}
+        with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
+            log.append("message_user", {"content": "calibrate"})
+            log.append("tool_call", call)
+        with client.websocket_connect(f"/sessions/{sid}/stream") as ws:
+            snapshot = strict(ws.receive_text())
+        listed = strict(client.get(f"/sessions/{sid}/messages").text)
+    for messages in (snapshot["messages"], listed["messages"]):
+        calls = [m["args"]["metrics"] for m in messages if m.get("args")]
+        assert calls and all(call == said for call in calls)
 
 
 def test_messages_rejects_malformed_session_id(tmp_path: Path) -> None:
@@ -2997,11 +3190,10 @@ def test_the_conversation_is_left_alone_while_approval_pending(
             ws.send_json({"type": "prompt", "text": "run it"})
             assert _drain_turn(ws)[-1]["type"] == "interrupt"
             ws.send_json(message)
-            err = ws.receive_json()
+            answer = ws.receive_json()
             ws.send_json({"type": "decision", "decision": "approve"})
             events = _drain_turn(ws)
-    assert err["type"] == "error"
-    assert "pending approval" in err["message"]
+    assert "the pending approval before" in answer.get("message", answer.get("text"))
     assert events[-1]["type"] == "turn_end"
     assert events[-1]["text"] == "approval handled"
 
@@ -3258,6 +3450,35 @@ def test_live_plot_get_waits_out_a_busy_julia(
     assert (captured[0].connect or 0) <= 10, "a dead port must still fail fast"
 
 
+def test_live_plots_do_not_go_through_the_users_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plot server is on this computer, where a company's or cluster's proxy cannot go."""
+    from websockets.sync.server import serve
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+        monkeypatch.setenv(name.lower(), "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    def page(connection: Any, request: Any) -> Any:
+        return None if "Upgrade" in request.headers else connection.respond(200, "a figure")
+
+    plots = serve(lambda ws: ws.send("a frame"), "127.0.0.1", 0, process_request=page)
+    threading.Thread(target=plots.serve_forever, daemon=True).start()
+    try:
+        manager = _manager(echo_agent, tmp_path)
+        with TestClient(create_app(manager)) as client:
+            sid = client.post("/sessions", json={}).json()["session_id"]
+            manager.get(sid).session.web_plot_port = plots.socket.getsockname()[1]
+            assert client.get(f"/live/{sid}/viz/plot").text == "a figure"
+            with client.websocket_connect(f"/live/{sid}/viz/plot") as ws:
+                assert ws.receive_text() == "a frame"
+    finally:
+        plots.shutdown()
+
+
 async def test_a_turn_that_breaks_after_the_agent_still_ends(tmp_path: Path) -> None:
     # The composer is locked until the server says the turn ended, so a failure
     # after the agent returned, while shaping the end itself, must not take
@@ -3380,14 +3601,14 @@ async def test_a_page_hears_when_the_warm_up_it_was_shown_ends(tmp_path: Path) -
     st, _ws, _session = _plot_state(tmp_path)
     loop = asyncio.get_running_loop()
     first = loop.create_future()
-    st._host._warmup_task = first
+    st._host.warmup_task = first
     ws = _FakeWS()
     await st.attach(ws)
     assert ws.sent[0]["type"] == "snapshot" and ws.sent[0]["warming"] is True
 
     # A Julia restart cancels the warm-up and starts another: wait for that one.
     second = loop.create_future()
-    st._host._warmup_task = second
+    st._host.warmup_task = second
     first.cancel()
     for _ in range(3):
         await asyncio.sleep(0)
@@ -4024,3 +4245,18 @@ async def test_a_message_sent_while_an_approval_is_open_waits_for_it(tmp_path: P
     await _soon(lambda: _sent(ws, "turn_start") == ["and then plot it"])
     ends.put_nowait(None)
     await _soon(lambda: not st.working)
+
+
+async def test_a_rebuild_that_begins_under_a_command_is_answered_too(tmp_path: Path) -> None:
+    st, ws, _session = _plot_state(tmp_path)
+
+    async def rebuild_begins() -> list:
+        st._host._rebuilding = True
+        return []
+
+    st._host.pending_interrupts = rebuild_begins
+    await st.handle({"type": "replot", "record": "artifacts/res.png"})
+    assert not await st._run_command("compact", "")
+    assert [m["type"] for m in ws.sent] == ["error", "notice"]
+    assert all("changing its plugins" in str(m.values()) for m in ws.sent)
+    assert not st._busy()

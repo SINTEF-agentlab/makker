@@ -64,6 +64,10 @@ fire only when the cheaper ones are not enough:
   text. Each step is a `context_offload` trace event (`agent/offload.py`),
   which the context view counts; the chat does not announce it. This replaced clearing old results to a
   bare `[cleared]` on every call, which left the agent nothing to read back.
+- **Leaving out old pictures.** A picture counts few tokens but half a megabyte in
+  every request, and providers limit both a request's size and its pictures. Past
+  20 pictures from tools, only the newest 10 stay. The text beside each older one
+  still says where it is saved.
 - **Summarization.** When offloading is not enough and the conversation reaches
   the compaction point (85% of the window by default, earlier for a model with
   a large output allowance), the older turns are replaced by a structured summary

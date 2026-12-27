@@ -12,7 +12,6 @@ from makker.models import (
     RECOMMENDED_OLLAMA_LOCAL,
     discover_available_models,
     discover_models,
-    is_known_model,
     is_local,
     is_ollama_cloud,
     key_env_var,
@@ -95,7 +94,7 @@ def test_discovery_reads_names_windows_and_status_from_the_data() -> None:
 
 
 def test_discovery_includes_the_default_model() -> None:
-    assert is_known_model(DEFAULT_MODEL)
+    assert DEFAULT_MODEL in {m.id for m in discover_models()["openai"]}
 
 
 def test_openrouter_profile_uses_installed_provider_data(monkeypatch) -> None:
@@ -260,14 +259,9 @@ def test_openrouter_discovery_without_key_makes_no_request(openrouter_http, monk
     assert not requests
 
 
-def test_is_known_model_rejects_free_text() -> None:
-    assert is_known_model(discover_models()["openai"][0].id)
-    assert not is_known_model("openrouter:some/model")
-    assert not is_known_model("anthropic:haiku")  # not a real id
-
-
 def test_ollama_cloud_detection() -> None:
     assert is_ollama_cloud("ollama:test-model:cloud")
+    assert is_ollama_cloud("ollama:test-model:120b-cloud")
     assert not is_ollama_cloud("ollama:test-model")
     assert not is_ollama_cloud("openai:test-model")
 

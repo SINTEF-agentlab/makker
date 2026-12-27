@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from _config import write_config
 from makker.interfaces.server import updates
 from makker.interfaces.server.access import is_loopback_host, request_is_local
 from makker.interfaces.server.app import create_app
@@ -613,11 +614,9 @@ def test_a_server_on_the_network_never_updates(web_run) -> None:
 
 def test_upgrade_choice_for_a_system_image(tmp_path, monkeypatch) -> None:
     from makker.interfaces.cli import upgrade
-    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config
 
-    write_workspace_config(
-        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=tmp_path
-    )
+    write_config(tmp_path, plugins=("jutuldarcy",), julia={"sysimage": True})
     monkeypatch.setattr("builtins.input", lambda _p: pytest.fail("must not ask"))
     assert upgrade.decide_sysimage(tmp_path, interactive=True, choice="rebuild") is True
     assert load_workspace_config(tmp_path).sysimage is True

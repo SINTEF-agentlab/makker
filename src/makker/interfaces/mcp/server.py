@@ -23,7 +23,7 @@ from mcp.server.lowlevel import Server
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.runtime import Launch, McpRuntime, Outcome, UnknownTool
 from makker.kernel.text import render_terminal_output
-from makker.workspace import WorkspaceConfigError
+from makker.settings_files import SettingsFileError
 
 # How often live output is forwarded: often enough to watch a solve, not so often
 # that a chatty one floods the client.
@@ -53,13 +53,7 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
         try:
             yield runtime
         finally:
-            from makker.julia.run import stop_running
-
-            stop_running()  # a build of the environment that is still going
-            # Shielded, so a shutdown that arrives as a cancellation still stops
-            # Julia rather than orphaning it; bounded, as the kernel's close is.
-            with anyio.move_on_after(_CLOSE_TIMEOUT, shield=True):
-                await runtime.aclose()
+            await _close(runtime)
 
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(
@@ -88,7 +82,7 @@ def build_server(runtime: McpRuntime) -> Server[McpRuntime]:
                 instructions, first = orient(), True
         except UnknownTool:
             outcome = Outcome(f"Unknown tool: {params.name}", failed=True)
-        except WorkspaceConfigError as exc:
+        except SettingsFileError as exc:
             # The folder's config cannot be read: the line a command prints.
             return call_result(Outcome(f"ERROR: {exc}.", failed=True))
         finally:
@@ -129,9 +123,19 @@ async def _terminate(runtime: McpRuntime) -> None:
     close the session, then exit. Python's default would leave a busy Julia running
     until its code finishes, and cancelling the server would wait on its blocked
     stdin read, which only the client can end."""
+    await _close(runtime)
+    os._exit(0)
+
+
+async def _close(runtime: McpRuntime) -> None:
+    """End what the session runs."""
+    from makker.julia.run import stop_running
+
+    stop_running()  # a build of the environment that is still going
+    # Shielded, so a shutdown that arrives as a cancellation still stops Julia rather
+    # than orphaning it; bounded, as the kernel's close is.
     with anyio.move_on_after(_CLOSE_TIMEOUT, shield=True):
         await runtime.aclose()
-    os._exit(0)
 
 
 def call_result(outcome: Outcome) -> types.CallToolResult:

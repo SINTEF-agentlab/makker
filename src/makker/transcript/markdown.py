@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from makker.preview import fenced_block
 from makker.trace import Event, schema
 from makker.trace.subagents import by_task
 from makker.transcript.events import ArtifactPayload, model_line, offload_line
@@ -30,7 +31,7 @@ def _fmt_artifact_block(artifact: ArtifactPayload) -> list[str]:
         lines.append(meta)
     lines.append(f"![{artifact.caption}]({artifact.path or '?'})")
     if artifact.source_code:
-        lines.extend(["", "```julia", artifact.source_code.rstrip(), "```"])
+        lines.extend(["", fenced_block(artifact.source_code.rstrip(), language="julia")])
     return lines
 
 
@@ -131,9 +132,7 @@ def render_markdown(events: Iterable[Event]) -> str:
             lines += [
                 f"### Tool result · `{name}` · `{ts}`",
                 "",
-                "```",
-                content,
-                "```",
+                fenced_block(content),
                 "",
             ]
         elif kind == schema.HITL_REQUEST:

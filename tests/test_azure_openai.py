@@ -16,13 +16,6 @@ def azure_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_VERSION", "2025-04-01-preview")
 
 
-@pytest.fixture
-def fresh_catalog():
-    discover_models.cache_clear()
-    yield
-    discover_models.cache_clear()
-
-
 def _reasoning_base() -> tuple[str, dict]:
     """A bundled OpenAI reasoning model with a known window, from the installed data."""
     profiles = models._load_profiles(PROVIDERS["openai"].package)
@@ -56,18 +49,14 @@ def test_deployment_reads_the_profile_of_the_model_behind_it() -> None:
     assert models.azure_deployment_profile("my-deployment") == {}
 
 
-def test_catalog_offers_the_configured_deployments(
-    monkeypatch: pytest.MonkeyPatch, fresh_catalog: None
-) -> None:
+def test_catalog_offers_the_configured_deployments(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "main-deployment")
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENTS", " other ,main-deployment,,")
     ids = [model.id for model in discover_models()["azure_openai"]]
     assert ids == ["azure_openai:main-deployment", "azure_openai:other"]
 
 
-def test_catalog_has_no_azure_section_without_deployments(
-    monkeypatch: pytest.MonkeyPatch, fresh_catalog: None
-) -> None:
+def test_catalog_has_no_azure_section_without_deployments(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in models.AZURE_DEPLOYMENT_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     # Azure ids name deployments: OpenAI's catalog must not appear under them.

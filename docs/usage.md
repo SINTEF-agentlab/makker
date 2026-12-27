@@ -296,7 +296,7 @@ another field or look from above, and the plot you have open follows.
 | `Ctrl+O` | Show every step and its full output, or fold them again |
 | `Ctrl+L` | Clear the visible log |
 | `Shift+Tab` | Cycle approval mode |
-| `Ctrl+P` / `↑` | Previous history entry |
+| `Ctrl+P` / `Ctrl+N` | Previous or next history entry (also `Ctrl+↑` and `Ctrl+↓`) |
 | `Enter` during a turn | Send at the agent's next step |
 | `Tab` during a turn | Send when the turn has ended |
 | `Enter` in an empty prompt during a turn | Have the agent stop and read the last message that waits now |

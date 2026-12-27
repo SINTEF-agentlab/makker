@@ -422,7 +422,7 @@ async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_pa
 
     from makker.agent.builder import WRITE_TODOS_DESCRIPTION, build_agent
     from makker.lab.fakes import FakeJulia, ScriptedChatModel, scripted_final
-    from makker.python.session import PythonRepl
+    from makker.python.repl import PythonRepl
     from makker.session import Session
 
     seen: dict = {}

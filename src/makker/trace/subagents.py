@@ -17,9 +17,10 @@ from langgraph.config import get_config
 from makker.trace.log import Event, TraceLog
 from makker.trace.schema import MESSAGE_USER, SUBAGENT, TASK_TOOL, TOOL_CALL, TOOL_RESULT
 
-# Who hears of each event of a subagent as it is recorded. Set around the ``task``
-# call it works for: a subagent's run has no way to the stream of the agent's.
-subagent_listener: ContextVar[Callable[[Event], None] | None] = ContextVar(
+# Who hears of each event of a subagent as it is recorded, and of what the user is told
+# meanwhile (a ``TurnNote``). Set around the ``task`` call it works for: a subagent's run
+# has no way to the stream of the agent's.
+subagent_listener: ContextVar[Callable[[Any], None] | None] = ContextVar(
     "subagent_listener", default=None
 )
 

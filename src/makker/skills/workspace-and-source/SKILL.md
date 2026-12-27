@@ -12,9 +12,9 @@ Treat it like a project: read, write, and execute files here freely. The
 workspace owns its Julia environment under `.makker/julia-env/` (or the
 user's own `Project.toml` at the workspace root).
 
-Sessions, traces, and artifacts live *outside* the workspace under the
-user's state home (`$XDG_DATA_HOME/makker/workspaces/<hash>/`). Don't
-write transcripts or logs into the workspace.
+What a session makes (pictures, reports, transcripts) is saved under
+`makker-output/sessions/`, on its own. Its trace and Makker's logs live outside the
+workspace, in the user's state home; don't write logs of your own there or here.
 
 ## Paths
 

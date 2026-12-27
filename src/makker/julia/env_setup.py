@@ -8,13 +8,9 @@ and what Julia says about the warm-up package.
 
 from __future__ import annotations
 
-import errno
 import json
-import os
 import re
 import sys
-import threading
-import time
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -22,6 +18,7 @@ from pathlib import Path
 
 import tomli_w
 
+from makker.file_lock import file_lock
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.plugins.base import Plugin
 from makker.workspace import (
@@ -32,6 +29,7 @@ from makker.workspace import (
     env_declares_warm_packages,
     manifest_entries,
     project_deps,
+    read_toml,
     record_warm_failure,
     warm_failure_is_current,
 )
@@ -370,47 +368,6 @@ def workspace_env_lock(workspace: Path):
         yield
 
 
-# The locks each thread holds, so that taking one again goes on at once.
-_held = threading.local()
-
-
-@contextmanager
-def file_lock(path: Path):
-    """Hold ``path`` as a lock, waiting for whoever has it, in this process or
-    another. A thread that holds it already goes on."""
-    held: set[Path] = _held.__dict__.setdefault("paths", set())
-    if path.resolve() in held:
-        yield
-        return
-    with path.open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-
-            lock.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EACCES:
-                        raise
-                    time.sleep(0.2)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        held.add(path.resolve())
-        try:
-            yield
-        finally:
-            held.discard(path.resolve())
-            if os.name == "nt":
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-
-
 # ``Pkg.resolve`` holds every version in the manifest fixed, so what it is asked to
 # add either fits beside what is installed or fails at once, with the reason. Its
 # first line, which names the package, is said again after a long one: the end of
@@ -421,6 +378,35 @@ _RESOLVE_AS_INSTALLED = (
 )
 
 
+# Puts what two bounds on the package ``name`` both allow in the project file, or
+# refuses in Pkg's own words where they allow no version in common.
+_HOLD_BOTH = """let (name, ours, theirs) = {clash}, file = Base.active_project()
+    both = intersect(Pkg.Versions.semver_spec(ours), Pkg.Versions.semver_spec(theirs))
+    if isempty(both)
+        println(stderr, "empty intersection between ", name, "@", ours,
+                " and project compatibility ", theirs)
+        exit(1)
+    end
+    said(bound) = bound.n == 0 ? "0" : join(bound.t[1:bound.n], ".")
+    project = Pkg.TOML.parsefile(file)
+    project["compat"][name] = join(
+        [r.upper.n == 0 ? ">= $(said(r.lower))" : "$(said(r.lower)) - $(said(r.upper))"
+         for r in both.ranges], ", ")
+    open(io -> Pkg.TOML.print(io, project), file, "w")
+end"""
+
+
+def _clashing_bounds(project: Path, template: Path) -> list[str]:
+    """The packages the environment in ``project`` and a plugin's own list bound
+    differently, each with both bounds, as Julia tuples."""
+    ours, theirs = (read_toml(at / "Project.toml").get("compat", {}) for at in (project, template))
+    return [
+        f"({', '.join(json.dumps(each) for each in (name, ours[name], bound))})"
+        for name, bound in theirs.items()
+        if name != "julia" and ours.get(name, bound) != bound
+    ]
+
+
 def add_plugin_packages(
     plugin: Plugin, project: Path, held: Mapping[str, Path], *, capture: bool = True
 ) -> None:
@@ -429,10 +415,12 @@ def add_plugin_packages(
     ``held`` is where the machine holds the packages Makker ships; the
     environment names them there. The versions the environment has stay where
     the plugin's fit beside them and move where they do not, which is how
-    ``Pkg.add`` resolves. Raises ``EnvSetupError`` when there is no such set.
+    ``Pkg.add`` resolves, and a package both bound keeps to both bounds. Raises
+    ``EnvSetupError`` when there is no such set.
     """
 
     template = plugin.julia.env
+    clashes = _clashing_bounds(project, template)
     added = add_listed_packages(template, project, held)
     steps = []
     if registered := sorted(set(added) - set(held)):
@@ -445,6 +433,7 @@ def add_plugin_packages(
         steps.append(f"Pkg.add({json.dumps(registered)})")
     cmds = [
         "using Pkg",
+        *(_HOLD_BOTH.replace("{clash}", clash) for clash in clashes),
         *(
             _RESOLVE_AS_INSTALLED.replace(
                 "Pkg.resolve()", f'withenv(() -> {step}, "JULIA_PKG_PRECOMPILE_AUTO" => "0")'
@@ -474,7 +463,7 @@ _UNSATISFIABLE = re.compile(r"Unsatisfiable requirements detected for package (\
 # The same refusal for a package the environment has already: a version the
 # compat entry being added rules out.
 _OUTSIDE_COMPAT = re.compile(
-    r"empty intersection between (\S+?)@(\S+) and project compatibility ([^\n]+)"
+    r"empty intersection between (\S+?)@(.+?) and project compatibility ([^\n]+)"
 )
 
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -36,20 +38,71 @@ _BLOCKED_INTERPRETERS = frozenset({"julia"})
 PYTHON_INTERPRETERS = frozenset({"python", "python3", "pip", "pip3"})
 
 
-def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]) -> str | None:
-    """Name of the interpreter a shell command launches, or ``None``.
+# What stands before the program a command runs, with the options it takes.
+_BEFORE_A_PROGRAM = frozenset(
+    {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
+    | {"time", "nohup", "env", "exec", "command", "nice", "sudo", "timeout", "stdbuf"}
+)
+# After `command`: it looks the program up (`command -v julia`) and runs nothing.
+_LOOKUP = re.compile(r"-p?[vV]")
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+_OPTION = re.compile(r"-|\d+(\.\d+)?[smhd]?$")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1(.*?\n).*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
+# A command substitution, which the shell also runs inside double quotes.
+_SUBSTITUTION = r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`"
+_QUOTED = re.compile(rf"""'[^']*'|"(?:\\.|{_SUBSTITUTION}|\$(?!\()|[^"\\$`])*\"""", re.DOTALL)
+_IN_QUOTES = re.compile(rf"\\.|({_SUBSTITUTION})", re.DOTALL)
 
-    Looks at the executable position of each pipeline/sequence segment, so
-    ``julia -e ...`` and ``echo x | julia`` match while an interpreter name
-    appearing as data (``ls ~/.julia/...``, ``grep julia src/``) does not.
+
+def _commands(line: str) -> Iterator[list[str]]:
+    """The commands of a shell line, each from the word that names its program on.
+    Words in quotes and the text of a here-document name none, but for what double
+    quotes hold in ``$(...)`` or backticks."""
+    line = _HEREDOC.sub(r"\3", line)
+    substituted: list[str] = []
+
+    def without_substitutions(quoted: re.Match[str]) -> str:
+        if quoted[0].startswith("'"):
+            return quoted[0]
+        substituted.extend(part for part in _IN_QUOTES.findall(quoted[0]) if part)
+        return _IN_QUOTES.sub(lambda part: "" if part[1] else part[0], quoted[0])
+
+    line = _QUOTED.sub(without_substitutions, line)
+    words = shlex.shlex(line, posix=True, punctuation_chars=";|&()`\n")
+    words.whitespace, words.whitespace_split = " \t\r", True
+    words.escape, words.commenters = "", ""  # a Windows path keeps its backslashes
+    try:
+        listed = list(words)
+    except ValueError:  # a quote that does not close
+        listed = re.sub(r"([;|&()`\n]+)", r" \1 ", line).split(" ")
+    command: list[str] = []
+    before = ""
+    for word in [*listed, ";"]:
+        if not word:
+            continue
+        if not word.strip(";|&()`\n"):
+            if command:
+                yield command
+            command, before = [], ""
+        elif not command and before == "command" and _LOOKUP.match(word):
+            command = [before, word]
+        elif not command and word in _BEFORE_A_PROGRAM:
+            before = word
+        elif command or not (_ASSIGNMENT.match(word) or _OPTION.match(word)):
+            command.append(word)
+    for part in substituted:
+        yield from _commands(part.removeprefix("$"))
+
+
+def interpreter_invocation(command: str, names: frozenset[str] | tuple[str, ...]) -> str | None:
+    """Name of the interpreter a shell command launches, or ``None``: one of
+    ``names`` where a program is named, not as data (``grep julia src/``).
+
     The bench scorers audit recorded execute calls with it; the backend's guard
     refuses only the plain calls among them (:func:`plain_invocations`).
     """
-    for segment in re.split(r"[;|&]+|\$\(", command):
-        head = segment.strip().split()
-        if head and Path(head[0]).name in names:
-            return Path(head[0]).name
-    return None
+    programs = (Path(words[0]).name for words in _commands(command))
+    return next((name for name in programs if name in names), None)
 
 
 def plain_invocations(command: str) -> list[str]:
@@ -58,18 +111,15 @@ def plain_invocations(command: str) -> list[str]:
     their bare names. ``julia --project=<folder>`` and a ``python`` by its path
     name theirs."""
     found = []
-    for segment in re.split(r"[;|&]+|\$\(", command):
-        head = segment.strip().split()
-        if not head:
-            continue
+    for program, *arguments in _commands(command):
         # As either system writes a program: `julia`, `C:\Julia\bin\julia.exe`.
-        program = PureWindowsPath(head[0])
-        name = (program.stem if program.suffix.lower() == ".exe" else program.name).lower()
+        path = PureWindowsPath(program)
+        name = (path.stem if path.suffix.lower() == ".exe" else path.name).lower()
         if name in _BLOCKED_INTERPRETERS and not any(
-            arg.startswith("--project") for arg in head[1:]
+            argument.startswith("--project") for argument in arguments
         ):
             found.append(name)
-        if name in PYTHON_INTERPRETERS and not re.search(r"[\\/]", head[0]):
+        if name in PYTHON_INTERPRETERS and not re.search(r"[\\/]", program):
             found.append(name)
     return found
 

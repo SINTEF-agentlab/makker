@@ -72,7 +72,9 @@ variable is not set is reported as not configured.
 
 Every server starts when the session does, all at once, each with 30 seconds to
 answer. One that fails is a line at the start of the session with the reason,
-and the session goes on without it. Each server program ends with its session.
+and the session goes on without it. One that stops during the session is started
+again by the next call to it; the call it stopped in is not repeated. Each server
+program ends with its session.
 
 The agent calls a tool by the name `mcp__<server>__<tool>`; the transcript shows
 it as `server: tool`. A server's own instructions join the agent's prompt. A

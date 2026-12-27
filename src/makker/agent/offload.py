@@ -10,6 +10,10 @@ needs. The change is stored in the conversation (the full text stays in the trac
 and in the file), which keeps the prompt the same between calls for provider
 caching, and each step is one ``context_offload`` trace event that the front ends
 announce.
+
+Pictures go by number instead: a provider counts few tokens for one, but each is
+half a megabyte in every request, and requests have a size limit. The text beside a
+picture says where it was saved.
 """
 
 from __future__ import annotations
@@ -32,6 +36,11 @@ _MIN_CHARS = 2_000
 _NEVER_OFFLOAD = frozenset({"record_attempt"})
 _PREVIEW_LINES = 5
 _PREVIEW_LINE_CHARS = 200
+# Past the first number of pictures, only the newest few stay in the conversation.
+# Taking many at once keeps the prompt the same, for caching, in between.
+_MAX_PICTURES = 20
+_KEEP_PICTURES = 10
+_PICTURE_LEFT_OUT = "[an older picture, no longer in this conversation]"
 # deepagents' own replacement for a result too large to keep in the first place.
 _EVICTED = "was saved in the filesystem at this path"
 
@@ -53,6 +62,8 @@ class ToolResultOffloadMiddleware(AgentMiddleware):
         event = state.get("_summarization_event")
         start = event.get("cutoff_index", 0) if isinstance(event, dict) else 0
         live = messages[start:]
+        if fewer := _without_old_pictures(live):
+            return {"messages": fewer}
         used = context_used(live)
         if used <= self._budget.offload_at:
             return None
@@ -90,13 +101,36 @@ class ToolResultOffloadMiddleware(AgentMiddleware):
             or message.name in _NEVER_OFFLOAD
         ):
             return None
-        path = f"{self._folder}/{sanitize_tool_call_id(message.tool_call_id or message.id)}"
+        path = f"{self._folder}/{sanitize_tool_call_id(message.id)}"
         written = await self._backend.awrite(path, content)
         if written is None or getattr(written, "error", None):
             return None
         return message.model_copy(
             update={"content": _replacement(getattr(written, "path", None) or path, content)}
         )
+
+
+def _without_old_pictures(messages: list[AnyMessage]) -> list[ToolMessage]:
+    """The tool results to replace, without their pictures, when there are many."""
+    shown = [
+        m
+        for m in messages
+        if isinstance(m, ToolMessage)
+        and m.id is not None
+        and isinstance(m.content, list)
+        and any(_is_picture(block) for block in m.content)
+    ]
+    if len(shown) <= _MAX_PICTURES:
+        return []
+    note = {"type": "text", "text": _PICTURE_LEFT_OUT}
+    return [
+        m.model_copy(update={"content": [note if _is_picture(b) else b for b in m.content]})
+        for m in shown[:-_KEEP_PICTURES]
+    ]
+
+
+def _is_picture(block: Any) -> bool:
+    return isinstance(block, dict) and block.get("type") in ("image", "image_url")
 
 
 def context_used(messages: list[AnyMessage]) -> int:

@@ -1,6 +1,6 @@
 # Ensemble helpers for Makker: warm Distributed workers + pmap, for the
 # parallel runs an uncertainty quantification or parameter sweep needs. Loaded into
-# the session on demand (like julia_plot.jl), so it adds no environment dependency.
+# the session on demand (like plots.jl), so it adds no environment dependency.
 #
 # Design: the agent's eval runs in the *master* process, so `addprocs` + `pmap`
 # here are the standard Julia pattern — the master has every package loaded, so the
@@ -57,12 +57,12 @@ function _exit_with(pid::Integer)
 end
 
 """
-    run_ensemble(f, cases; nworkers=length(cases), setup=nothing,
+    run_ensemble(f, cases; nworkers=Sys.CPU_THREADS, setup=nothing,
                  threads=nothing, keep_workers=false) -> Vector
 
 Run `f(case)` for each `case` in `cases` in parallel across warm workers and return
-the results in order. Spawns workers as needed (up to `nworkers`, capped at the
-number of cases), optionally evaluates `setup` (an expression, e.g.
+the results in order. Spawns workers as needed (up to `nworkers`, one per core
+unless given, and never more than there are cases), optionally evaluates `setup` (an expression, e.g.
 `:(using JutulDarcy)`) on every worker first, `pmap`s the work, then removes the
 workers it spawned unless `keep_workers`.
 
@@ -73,7 +73,7 @@ state.
 function run_ensemble(
     f,
     cases;
-    nworkers::Integer=length(cases),
+    nworkers::Integer=Sys.CPU_THREADS,
     setup::Union{Nothing,Expr}=nothing,
     threads::Union{Nothing,Integer}=nothing,
     keep_workers::Bool=false,

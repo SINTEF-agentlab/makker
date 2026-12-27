@@ -188,6 +188,42 @@ async def test_a_simulator_joins_a_running_julia_from_what_the_machine_prepared(
 
 
 @pytest.mark.skipif(shutil.which("julia") is None, reason="Julia is required")
+@pytest.mark.parametrize(("ours", "version"), [("0.5", "0.5.3"), ("0.5.4", None)])
+def test_a_package_two_plugins_bound_keeps_to_both_bounds(
+    tmp_path: Path, ours: str, version: str | None
+) -> None:
+    """The plugin does not fit where no version is within both, and has an
+    environment of its own then: beside the other it would not run."""
+    from makker.julia import env_setup
+    from makker.workspace import manifest_entries
+
+    plugin = _stand_in_simulator(tmp_path / "sim")
+    template = plugin.julia.env / "Project.toml"
+    listed = template.read_text(encoding="utf-8").splitlines()
+    listed = [line for line in listed if not line.startswith("Makker =")]  # no part in this
+    listed += ["[compat]", 'Example = "0.5 - 0.5.3"']
+    template.write_text("\n".join(listed), encoding="utf-8")
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "Project.toml").write_text(
+        '[deps]\nExample = "7876af07-990d-54b4-ab0e-23690620f79a"\n\n'
+        f'[compat]\nExample = "{ours}"\n',
+        encoding="utf-8",
+    )
+    held = {"MakkerTiny": plugin.julia.env / "MakkerTiny"}
+    if version is not None:
+        env_setup.add_plugin_packages(plugin, env, held)
+        assert manifest_entries(env)["Example"]["version"] == version
+        return
+    with pytest.raises(env_setup.EnvSetupError) as refused:
+        env_setup.add_plugin_packages(plugin, env, held)
+    assert env_setup.unsatisfiable(str(refused.value))
+    assert env_setup.why_unsatisfiable(str(refused.value)) == (
+        "this project has Example 0.5.4, and it asks for Example 0.5 - 0.5.3"
+    )
+
+
+@pytest.mark.skipif(shutil.which("julia") is None, reason="Julia is required")
 async def test_a_session_whose_plugin_brings_julia_packages_starts_julia_behind_it(
     tmp_path: Path,
 ) -> None:

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from _config import write_config
 from makker.agent.prompts import assemble_session_prompt
 from makker.agent.tools import make_run_julia_tool
 from makker.julia import prepared
@@ -21,7 +22,7 @@ from makker.julia.requirements import JuliaCheck, JuliaRequirementError
 from makker.lab.fakes import FakeJulia
 from makker.session import Session
 from makker.session_host import SessionHost
-from makker.workspace import WorkspaceConfig, workspace_julia_env, write_workspace_config
+from makker.workspace import workspace_julia_env
 
 
 @pytest.fixture
@@ -138,6 +139,49 @@ def test_a_base_that_does_not_start_is_not_called_prepared(
     with pytest.raises(EnvSetupError, match="no such package"):
         prepared.prepare_base()
     assert not prepared.ready()
+
+
+def test_a_preparation_that_fails_leaves_what_was_prepared_and_projects_run_on(
+    pkg: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline after an update, no project could start Julia: the old base was
+    gone before the new one was resolved."""
+    from makker.julia import env_setup
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    env = prepared.project_env(old).path
+    files = {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()}
+    resolve = env_setup.resolve_and_instantiate
+
+    def offline(project: Path, **_: Any) -> None:
+        (project / "Manifest.toml").write_text("half a list", encoding="utf-8")
+        raise EnvSetupError("Julia failed (exit code 1):\ncould not download CSV")
+
+    monkeypatch.setattr(env_setup, "resolve_and_instantiate", offline)
+    with pytest.raises(EnvSetupError, match="could not download"):
+        prepared.prepare_base(force=True)
+    assert {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()} == files
+
+    pkg["version"] = (1, 13, 0)  # so the base is prepared again
+    made = prepared.project_env(old)
+    assert made.path == env and "could not download CSV" in made.note
+    assert "as it was" in made.note and prepared.due(old)
+    with pytest.raises(EnvSetupError, match="could not download"):
+        prepared.project_env(new)  # nothing to go on with there
+
+    # A preparation that was killed left the old one aside: that one comes back.
+    prepared.env_dir().rename(prepared.env_dir().with_name("base.before"))
+    prepared.env_dir().mkdir()
+    with pytest.raises(EnvSetupError):
+        prepared.prepare_base(force=True)
+    assert {p.name: p.read_bytes() for p in prepared.env_dir().iterdir()} == files
+
+    monkeypatch.setattr(env_setup, "resolve_and_instantiate", resolve)
+    prepared.project_env(old)
+    assert prepared.ready() and prepared.current(old)
+    assert [p.name for p in prepared.env_dir().parent.iterdir()] == ["base"]
 
 
 def test_a_project_gets_a_copy_of_the_base_at_its_first_call(
@@ -488,16 +532,16 @@ def test_julia_on_a_folder_makker_did_not_make_has_the_projects_behind_it(
 ) -> None:
     import os
 
-    from makker.session_host import _behind
+    from makker.session_julia import behind
 
     made = prepared.Made(tmp_path / "env")
     monkeypatch.delenv("JULIA_LOAD_PATH", raising=False)
-    assert _behind(tmp_path / "env", made) == {}
+    assert behind(tmp_path / "env", made) == {}
     # An empty entry is Julia's own load path, so the folder's packages come first.
-    behind = {"JULIA_LOAD_PATH": os.pathsep + str(tmp_path / "env")}
-    assert _behind(tmp_path / "study", made) == behind
+    project_behind = {"JULIA_LOAD_PATH": os.pathsep + str(tmp_path / "env")}
+    assert behind(tmp_path / "study", made) == project_behind
     monkeypatch.setenv("JULIA_LOAD_PATH", "/mine")
-    assert _behind(tmp_path / "study", made)["JULIA_LOAD_PATH"].startswith("/mine" + os.pathsep)
+    assert behind(tmp_path / "study", made)["JULIA_LOAD_PATH"].startswith("/mine" + os.pathsep)
 
 
 def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_own(
@@ -506,7 +550,7 @@ def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_
     from types import SimpleNamespace
 
     from makker.plugins.base import JuliaPackages, Plugin
-    from makker.session_host import _reached
+    from makker.session_julia import reached
 
     def env(name: str, *packages: str) -> Path:
         folder = tmp_path / name
@@ -526,7 +570,7 @@ def test_the_projects_plugins_are_in_julia_behind_a_folder_but_not_in_a_plugins_
 
     def on(chosen, env_dir):
         julia = SimpleNamespace(chosen=chosen, made=made)
-        return [p.name for p in _reached([jutul, battmo], julia, project, env_dir)]
+        return [p.name for p in reached([jutul, battmo], julia, project, env_dir)]
 
     assert on(None, project) == ["jutuldarcy"]
     assert on(study, study) == ["jutuldarcy"]
@@ -995,10 +1039,10 @@ async def test_only_the_plugins_a_project_waits_for_are_said_to_be_unprepared(
         return next(line for line in capsys.readouterr().out.splitlines() if " Julia: " in line)
 
     # Fimbul's packages are in the project's environment: nothing is prepared for it.
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy", "fimbul")), workspace=workspace)
+    write_config(workspace, plugins=("jutuldarcy", "fimbul"))
     assert julia_line().endswith("its packages prepared")
     listed = ("jutuldarcy", "fimbul", "mocca")
-    write_workspace_config(WorkspaceConfig(plugins=listed), workspace=workspace)
+    write_config(workspace, plugins=listed)
     assert julia_line().endswith("not prepared on this machine: Mocca")
 
     # A call that comes while they are compiled is told the same.
@@ -1018,7 +1062,7 @@ def test_what_is_prepared_is_used_while_something_else_is_being_prepared(
 ) -> None:
     import threading
 
-    from makker.julia.env_setup import file_lock
+    from makker.file_lock import file_lock
 
     plugin = _jutuldarcy()
     prepared.prepare(plugin, quiet=True)
@@ -1111,15 +1155,14 @@ def test_a_checkout_the_config_names_is_developed_and_kept_through_a_renewal(
     pkg: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from makker.julia import env_setup
-    from makker.workspace import PluginConfig, agree_to_checkout
+    from makker.workspace import agree_to_checkout
 
     plugin = _jutuldarcy()
     workspace = tmp_path / "project"
     workspace.mkdir()
     checkout = tmp_path / "JutulDarcy.jl"
-    settings = {"jutuldarcy": PluginConfig(source_path=checkout)}
-    config = WorkspaceConfig(plugins=("jutuldarcy",), plugin_settings=settings)
-    write_workspace_config(config, workspace=workspace)
+    settings = {"jutuldarcy": {"source_path": str(checkout)}}
+    write_config(workspace, plugins=("jutuldarcy",), plugin=settings)
     developed: list[Path] = []
 
     def develop(project: Path, package: str, source: Path) -> None:
@@ -1254,7 +1297,7 @@ async def test_a_simulators_project_opens_while_its_packages_are_compiled(
 
     monkeypatch.setattr(sysimage, "decide", image)
 
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy",)), workspace=workspace)
+    write_config(workspace, plugins=("jutuldarcy",))
     start = partial(
         SessionHost.start,
         workspace=workspace,
@@ -1394,7 +1437,7 @@ async def test_a_julia_that_starts_again_keeps_the_sessions_virtual_display(
     def xvfb(**_kwargs: Any):
         started.append(f":{7 + len(started)}")
         try:
-            yield started[-1]
+            yield {"DISPLAY": started[-1]}
         finally:
             stopped.append(started[-1])
 
@@ -1587,7 +1630,7 @@ async def test_only_a_plugin_that_brings_julia_packages_waits_for_a_julia_that_s
     workspace = tmp_path / "ws"
     workspace.mkdir()
     # OPM Flow asks for JutulDarcy's environment: Julia starts behind the session.
-    write_workspace_config(WorkspaceConfig(plugins=("opm",)), workspace=workspace)
+    write_config(workspace, plugins=("opm",))
     host = await _general_session(monkeypatch, tmp_path, FakeJulia())
     try:
         assert await asyncio.to_thread(begun.wait, 10)
@@ -1968,7 +2011,8 @@ def test_an_upgrade_prepares_again_what_the_machine_had_and_this_makker_outgrew(
     for name in ("base", "jutuldarcy"):
         (prepared.env_dir(name) / prepared.STAMP).write_text("an older Makker\n")
     assert main(["upgrade", "--env-only", *here]) == 0
-    assert "(the base, JutulDarcy)" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "(the base)" in said and "(JutulDarcy)" in said
     assert prepared.ready() and prepared.ready(_jutuldarcy())
     assert not prepared.env_dir("battmo").exists()
     assert prepared.current(tmp_path, [_jutuldarcy()])

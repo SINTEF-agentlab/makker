@@ -17,7 +17,7 @@ Slash commands typed into the input box:
 - ``/memory [note | edit [note]]``: view workspace memory, or open it in $EDITOR.
 - ``/clear``: clear the visible log and restore the welcome card.
 - ``/approval-mode [ask|workspace|auto]``: cycle or set permission mode (Shift+Tab cycles).
-- ``/quit``: quit the app (same as Ctrl+D).
+- ``/quit``: quit the app (same as Ctrl+C twice).
 - ``/help``: list available commands.
 """
 
@@ -38,8 +38,8 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Markdown, Static
+from textual.worker import Worker, WorkerState
 
-from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import (
     ApprovalMode,
     ApprovalPolicy,
@@ -47,7 +47,7 @@ from makker.agent.approval import (
     build_resume_payload,
     pending_allowed_decisions,
 )
-from makker.agent.skills import Skill, skill_index, skill_sources, skill_states
+from makker.agent.skills import Skill, skill_index
 from makker.agent.turns import (
     TurnCompaction,
     TurnInterrupt,
@@ -64,12 +64,11 @@ from makker.agent.turns import (
 from makker.approval_preview import render_interrupt_cards
 from makker.context_panel import (
     context_meter,
-    context_report,
-    render_context_markdown,
     status_label,
     usage_alert,
 )
 from makker.interfaces.tui.approval_menu import ApprovalMenu, build_approval_options
+from makker.interfaces.tui.command_handlers import CommandHandlers
 from makker.interfaces.tui.commands import (
     ALL_COMMANDS,
     InputHistory,
@@ -77,14 +76,8 @@ from makker.interfaces.tui.commands import (
     find_command,
     looks_like_command,
     matching_specs,
-    needs_rest,
 )
-from makker.interfaces.tui.model_menu import (
-    ApiKeyModal,
-    ModelChoice,
-    ModelMenu,
-    OllamaPullModal,
-)
+from makker.interfaces.tui.model_switch import ModelSwitch
 from makker.interfaces.tui.prompt import PromptTextArea
 from makker.interfaces.tui.steps import (
     Activity,
@@ -110,14 +103,13 @@ from makker.interfaces.tui.widgets import (
 from makker.open_file import open_path, reveal_path
 from makker.paths import workspace_root
 from makker.plugins.base import collect_skill_dirs
-from makker.preview import shorten_single_line, step_what
+from makker.preview import shorten, shorten_single_line, step_what
 from makker.recent_models import record_recent_model
 from makker.session import Session
-from makker.session_host import HostBusy, SessionHost
+from makker.session_host import SessionHost
 from makker.tool_labels import tool_label
-from makker.trace import TraceLog, schema
+from makker.trace import schema
 from makker.trace.subagents import subagent_tools_under_way, tasks_under_way
-from makker.transcript import render_html, render_markdown
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -130,6 +122,8 @@ _RESIZE_DEBOUNCE_SECONDS = 0.05
 # Enter sends a message, and again has the agent read it now. A key held a little
 # long, or pressed twice, is not meant as that.
 _SECOND_ENTER_S = 0.7
+# How long the list of skills stands before the folders are read again, in seconds.
+_SKILLS_FRESH_FOR = 3.0
 # Most prior messages replayed into the log when resuming a session.
 _REPLAY_MAX_MESSAGES = 40
 # File types a clicked link opens in their viewer. Anything else is revealed in
@@ -138,22 +132,6 @@ _VIEWABLE_SUFFIXES = frozenset(
     {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
     | {".pdf", ".html", ".htm", ".csv", ".txt", ".md"}
 )
-
-
-def _resolve_editor() -> str | None:
-    """The editor command for ``/memory edit``: ``$VISUAL``/``$EDITOR``, else
-    a platform default, so the command works out of the box."""
-    import os
-    import shutil
-    import sys
-
-    for var in ("VISUAL", "EDITOR"):
-        value = os.environ.get(var)
-        if value:
-            return value
-    if sys.platform == "win32":
-        return "notepad"
-    return next((name for name in ("nano", "vim", "vi") if shutil.which(name)), None)
 
 
 @dataclass
@@ -226,7 +204,7 @@ class _AssistantStream:
             self.reasoning = None
 
 
-class TUIApp(App[None]):
+class TUIApp(CommandHandlers, ModelSwitch, App[None]):
     CSS = """
     Screen {
         layout: vertical;
@@ -272,6 +250,8 @@ class TUIApp(App[None]):
     }
     """
 
+    # Textual's own, Ctrl+P, is the prompt's key for the previous input.
+    COMMAND_PALETTE_BINDING = "ctrl+backslash"
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+c", "interrupt", "Interrupt / Copy / Quit", priority=True),
         Binding("ctrl+g", "cancel_turn", "Cancel", priority=True),
@@ -411,6 +391,20 @@ class TUIApp(App[None]):
             self.run_worker(self._note_mcp_failures(), name="mcp-notes")
         self._refresh_context_status()
 
+    def run_worker(self, work: Any, *args: Any, **kwargs: Any) -> Worker[Any]:
+        """A worker whose error is shown in the log. Textual's own would end the app,
+        and with it both REPLs."""
+        kwargs.setdefault("exit_on_error", False)
+        return super().run_worker(work, *args, **kwargs)
+
+    async def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.state is WorkerState.ERROR and event.worker.error is not None:
+            await self._render_error(event.worker.error)
+
+    async def _render_error(self, exc: BaseException) -> None:
+        await self._log.mount(MessageBlock("Error", "error", str(exc) or type(exc).__name__))
+        self._jump_to_latest()
+
     async def _note_mcp_failures(self) -> None:
         """A line for each MCP server that did not start; the session goes on without it."""
         for note in self._host.mcp_notes:
@@ -461,92 +455,6 @@ class TUIApp(App[None]):
         self.query_one("#status", StatusBar).set_context(
             status_label(meter), alert=usage_alert(meter)
         )
-
-    def _memory_dir(self) -> Path:
-        from makker.agent.memory import ensure_memory_dir
-        from makker.paths import workspace_memory_dir
-
-        return ensure_memory_dir(self._session.memory_dir(workspace_memory=workspace_memory_dir()))
-
-    async def _command_memory(self, arg: str) -> None:
-        """View workspace memory, one note, or open it in $EDITOR."""
-        from makker.agent.memory import (
-            memory_note_path,
-            render_memory_overview,
-        )
-
-        memory_dir = self._memory_dir()
-        head, _, rest = arg.partition(" ")
-        head = head.strip()
-
-        if head == "edit":
-            await self._memory_edit(memory_dir, rest.strip())
-            return
-        if not head:
-            body = render_memory_overview(memory_dir)
-            await self._log.mount(MessageBlock("Memory", "system", body, markdown=True))
-            self._jump_to_latest()
-            return
-
-        target = memory_note_path(memory_dir, head)
-        if not target.exists():
-            await self._note(f"no memory note named `{target.name}`. /memory lists them.")
-            return
-        body = target.read_text(encoding="utf-8")
-        await self._log.mount(MessageBlock(target.name, "system", body, markdown=True))
-        self._jump_to_latest()
-
-    async def _memory_edit(self, memory_dir: Path, name: str) -> None:
-        """Suspend the TUI and open a memory file in the user's editor."""
-        import shlex
-        import subprocess
-
-        from makker.agent.memory import MEMORY_INDEX_FILENAME, memory_note_path
-
-        target = memory_note_path(memory_dir, name) if name else memory_dir / MEMORY_INDEX_FILENAME
-        if not target.exists():
-            await self._note(f"no memory note named `{target.name}`. /memory lists them.")
-            return
-        editor = _resolve_editor()
-        if not editor:
-            await self._note(f"no editor found. Set $EDITOR, or open the file directly: {target}")
-            return
-        with self.suspend():
-            subprocess.run([*shlex.split(editor), str(target)], check=False)
-        await self._note(f"edited `{target.name}`; the agent sees it from its next turn.")
-
-    async def _command_compact(self, _arg: str) -> None:
-        """Summarize older turns of the live thread on request."""
-        if not self._model_label or self._agent is None:
-            await self._note("compacting needs an active model.")
-            return
-        self._busy = True
-        self._cancel_requested = False
-        self._cancel_rendered = False
-        self._turn_worker = self.run_worker(
-            self._run_compaction(), exclusive=True, group="turn", name="turn"
-        )
-
-    async def _run_compaction(self) -> None:
-        self._set_status("compacting…")
-        try:
-            note, result = await self._host.compact()
-        except asyncio.CancelledError:
-            await self._note("Compaction cancelled.")
-            raise
-        except Exception as exc:
-            await self._note(f"compaction failed: {exc}")
-        else:
-            if result is not None:
-                self._refresh_context_status()
-            await self._note(note)
-        finally:
-            await self._finish_turn()
-
-    async def _command_context(self, _arg: str) -> None:
-        body = render_context_markdown(context_report(self._session.trace))
-        await self._log.mount(MessageBlock("Context", "system", body, markdown=True))
-        self._jump_to_latest()
 
     async def _replay_history(self) -> None:
         """Mount the resumed conversation's prior exchanges from the trace.
@@ -850,8 +758,17 @@ class TUIApp(App[None]):
         """Carry out a command that no turn may run under: now, or once it has
         ended. In the queue either way, so a message sent meanwhile waits for it."""
         queue = self._session.queue
-        queue.add(text, run=run, brief=not self._under_way and not queue.items)
+        waits = self._under_way or bool(queue.items)
+        queue.add(text, run=partial(self._attempt, run), brief=not waits)
         await self._go_on()
+
+    async def _attempt(self, run: Command) -> bool:
+        """Carry out a command, showing an error of its in the log. Whether it was done."""
+        try:
+            return await run() is not False
+        except Exception as exc:
+            await self._render_error(exc)
+            return False
 
     async def _go_on(self) -> None:
         """Take up what waited for a turn to end: the commands, up to the next
@@ -949,383 +866,9 @@ class TUIApp(App[None]):
         self._set_prompt_value(completed)
         self._refresh_prompt_guide()
 
-    async def _handle_command(self, command: str) -> None:
-        """Dispatch a slash command to its ``_command_<name>`` handler.
-
-        The handler method is named by the spec (``SlashCommandSpec.handler_attr``),
-        so declaring a spec in ``commands.py`` and defining the method here is all
-        it takes to add a command.
-        """
-        head, _, tail = command.partition(" ")
-        spec = find_command(head.lower())
-        if spec is None:
-            await self._note(f"unknown command: {head}. Try /help.")
-            return
-        arg = tail.strip()
-        run = partial(getattr(self, spec.handler_attr), arg)
-        if needs_rest(spec.name, arg):
-            await self._at_rest(command, run)
-        else:
-            await run()
-
-    async def _command_transcript(self, arg: str) -> None:
-        fmt = arg.lower()
-        if fmt in ("", "html"):
-            target = self._session.output_dir / "transcript.html"
-            with TraceLog(self._session.state_dir / "trace.sqlite") as log_db:
-                content = render_html(log_db.iter_events())
-        elif fmt in ("md", "markdown"):
-            target = self._session.output_dir / "transcript.md"
-            with TraceLog(self._session.state_dir / "trace.sqlite") as log_db:
-                content = render_markdown(log_db.iter_events())
-        else:
-            await self._note("usage: /transcript [md]")
-            return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-        open_path(target)
-        await self._note(f"transcript written to {target}")
-
-    async def _command_copy(self, _arg: str) -> None:
-        await self._copy_last_assistant_message()
-
-    async def _command_clear(self, _arg: str) -> None:
-        await self._clear_visible_log()
-
-    async def _command_quit(self, _arg: str) -> None:
-        self.exit()
-
-    async def _command_help(self, _arg: str) -> None:
-        # Commands only; /skills lists the skills a message can call up.
-        lines = [f"{spec.name:<16}{spec.description}" for spec in ALL_COMMANDS]
-        await self._note("\n".join(lines))
-
-    async def _command_approval_mode(self, arg: str) -> None:
-        if not arg:
-            await self._note(
-                f"approval mode is `{self._approval.mode.value}`. "
-                "Usage: /approval-mode ask|workspace|auto"
-            )
-            return
-        try:
-            self._host.set_approval_mode(arg)
-        except ValueError as exc:
-            await self._note(str(exc))
-            return
-        await self._note(f"approval mode set to `{self._approval.mode.value}` for this session.")
-        await self._auto_approve_pending_if_allowed()
-        self._refresh_prompt_guide()
-
-    async def _command_key(self, arg: str) -> None:
-        """View provider API keys, or set one (``/key openai``).
-
-        Setting a key here works even when the provider's key is already present,
-        so it is the way to replace a wrong or expired one without leaving the app.
-        """
-        from makker.credentials import key_status, provider_by_name, user_env_path
-
-        if not arg:
-            lines = [f"API keys are saved in {user_env_path()}", ""]
-            for st in key_status():
-                if not st.is_set:
-                    detail = "not set"
-                elif st.source == "environment":
-                    detail = f"set in your environment ({st.masked})"
-                elif st.shadowed:
-                    detail = f"saved, overridden by your environment ({st.masked})"
-                else:
-                    detail = f"saved ({st.masked})"
-                lines.append(f"  {st.label:<10} {st.env_var:<20} {detail}")
-            lines.append("")
-            lines.append("Set or replace one with `/key <provider>`, e.g. `/key openai`.")
-            await self._note("\n".join(lines))
-            return
-
-        info = provider_by_name(arg)
-        if info is None or info.key_env_var is None:
-            from makker.credentials import key_providers
-
-            known = ", ".join(p.name for p in key_providers())
-            await self._note(f"unknown provider `{arg}`. Known: {known}.")
-            return
-
-        env_var = info.key_env_var
-
-        def _on_key(key: str | None) -> None:
-            if not key:
-                self.run_worker(self._note(f"`{info.label}` key unchanged."), name="key-note")
-                return
-            from makker.credentials import store_credential
-
-            store_credential(env_var, key)
-            saved = partial(self._key_saved, env_var)
-            self.run_worker(self._at_rest(f"/key {info.name}", saved), name="key-note")
-
-        self.push_screen(ApiKeyModal(env_var=env_var, provider_label=info.label), _on_key)
-
-    async def _key_saved(self, env_var: str) -> None:
-        """Say where a key was saved, and rebuild the agent if its model uses it.
-
-        The model client reads its key when it is built, so without the rebuild
-        the running agent keeps the old one.
-        """
-        from makker.credentials import user_env_path
-        from makker.models import key_env_var
-
-        note = f"Saved {env_var} to {user_env_path()}."
-        model = self._model_label
-        uses_it = model and self._agent_factory is not None and key_env_var(model) == env_var
-        if uses_it and await self._rebuild_agent(model):
-            note += f" `{model}` uses it from the next turn."
-        await self._note(note)
-
     async def _note(self, text: str) -> None:
         await self._log.mount(MessageBlock("System", "system", text))
         self._jump_to_latest()
-
-    async def _copy_last_assistant_message(self) -> None:
-        """Copy the most recent assistant reply to the clipboard (OSC 52).
-
-        A reliable alternative to mouse-selection when the terminal doesn't
-        cooperate with Textual's text selection.
-        """
-        assistant_blocks = [
-            block for block in self._log.query(MessageBlock) if block.has_class("assistant")
-        ]
-        if not assistant_blocks:
-            await self._note("no assistant message to copy yet")
-            return
-        self.copy_to_clipboard(assistant_blocks[-1].content_text)
-        await self._note("copied the last assistant message to the clipboard")
-
-    async def _command_add_dir(self, raw: str) -> bool | None:
-        """Add a folder to the agent filesystem, or list the folders already added.
-
-        With no argument, lists the folders added this session; with a path,
-        records it so the file tools reach it. The real-path backend already
-        reaches any absolute path, so the folder is usable on the next tool call.
-        """
-        if self._backend is None:
-            await self._note("adding folders isn't available in this session.")
-            return
-
-        path = raw.strip().strip("\"'")
-        if not path:
-            dirs = added_dirs(self._backend)
-            if dirs:
-                lines = ["Added folders:"]
-                lines += [f"  `{entry.path}`" for entry in dirs]
-                await self._note("\n".join(lines))
-            else:
-                await self._note(
-                    "usage: /add-dir <path>. Adds a folder the agent can read and edit."
-                )
-            return
-
-        try:
-            entry = add_dir(self._backend, path, workspace=workspace_root())
-        except AddDirError as exc:
-            await self._note(f"could not add folder: {exc}")
-            return False
-
-        await self._note(
-            f"Added `{entry.path}`. The agent reads, greps, writes, and edits it "
-            f"by its real absolute path in every tool."
-        )
-
-    async def _command_model(self, raw: str) -> None:
-        """Open the selector, or switch directly to a given ``provider:model``."""
-        target = raw.strip().strip("\"'")
-        if not target:
-            self.push_screen(ModelMenu(current=self._model_label), self._after_model_menu)
-            return
-        await self._switch_model(target)
-
-    def _after_model_menu(self, choice: ModelChoice | None) -> None:
-        if choice is None:
-            return
-        model_id, scope = choice
-        self.run_worker(self._switch_model(model_id, scope=scope), name="model-switch")
-
-    async def _switch_model(self, model_id: str, *, scope: str = "workspace") -> None:
-        """Switch to ``model_id``, prompting for a missing provider key first.
-
-        What there is to ask or refuse comes at once; the switch itself waits for a
-        running turn to end. Local models go through ``_prepare_local_model``
-        instead of the key prompt.
-        """
-        if self._agent_factory is None:
-            await self._note("switching models isn't available in this session.")
-            return
-        waits = any(item.run is not None for item in self._session.queue.items)
-        if model_id == self._model_label and self._agent is not None and not waits:
-            await self._note(f"already using `{model_id}`.")
-            return
-
-        from makker.models import is_local, missing_provider_error
-
-        # A prefix-less free-text spec would skip every check below and fail
-        # opaquely on the next turn instead.
-        problem = missing_provider_error(model_id)
-        if problem is not None:
-            await self._note(problem)
-            return
-
-        if is_local(model_id):
-            await self._prepare_local_model(model_id, scope)
-            return
-
-        from makker.credentials import missing_credential
-
-        env_var = missing_credential(model_id)
-        if env_var is not None:
-            self._prompt_api_key(model_id, scope, env_var)
-            return
-        await self._apply_at_rest(model_id, scope)
-
-    async def _prepare_local_model(self, model_id: str, scope: str) -> None:
-        """Check a local (Ollama) model is reachable, pulled, and tool-capable,
-        then switch. Reports if the server is down; pulls the model if missing.
-        """
-        from makker import ollama_client
-        from makker.models import is_ollama_cloud
-
-        if not await ollama_client.is_reachable():
-            await self._note(
-                f"Ollama isn't reachable at {ollama_client.host()}. "
-                f"{ollama_client.how_to_start()}, then try again."
-            )
-            return
-        if is_ollama_cloud(model_id):
-            # Hosted by Ollama (needs `ollama signin`); nothing to pull locally.
-            await self._apply_at_rest(model_id, scope)
-            return
-        name = ollama_client.model_name(model_id)
-        if await ollama_client.is_installed(name):
-            await self._apply_local_if_tool_capable(model_id, scope, name)
-            return
-
-        def _after_pull(ok: bool | None) -> None:
-            if ok:
-                self.run_worker(
-                    self._apply_local_if_tool_capable(model_id, scope, name), name="model-switch"
-                )
-            else:
-                self.run_worker(
-                    self._note(f"`{name}` was not pulled; switch cancelled."),
-                    name="model-note",
-                )
-
-        self.push_screen(OllamaPullModal(model_name=name), _after_pull)
-
-    async def _apply_local_if_tool_capable(self, model_id: str, scope: str, name: str) -> None:
-        """Switch only if the daemon exposes tool calling for the model; the
-        agent is tool-driven, so a tool-less model can't run here."""
-        from makker import ollama_client
-
-        if not await ollama_client.supports_tools(name):
-            await self._note(
-                f"`{model_id}` doesn't support tool calling, which this agent requires. "
-                "Pick a tool-capable model, or update Ollama and re-pull if it should "
-                "support tools."
-            )
-            return
-        await self._apply_at_rest(model_id, scope)
-
-    def _prompt_api_key(self, model_id: str, scope: str, env_var: str) -> None:
-        """Collect the provider key in a modal, store it, then resume the switch."""
-        from makker.models import provider_info
-
-        info = provider_info(model_id)
-        label = info.label if info else model_id
-
-        def _on_key(key: str | None) -> None:
-            if not key:
-                self.run_worker(
-                    self._note(f"`{model_id}` needs {env_var}; switch cancelled."),
-                    name="model-note",
-                )
-                return
-            from makker.credentials import store_credential
-
-            store_credential(env_var, key)
-            self.run_worker(self._apply_at_rest(model_id, scope), name="model-switch")
-
-        self.push_screen(ApiKeyModal(env_var=env_var, provider_label=label), _on_key)
-
-    async def _apply_at_rest(self, model_id: str, scope: str) -> None:
-        await self._at_rest(f"/model {model_id}", partial(self._apply_model, model_id, scope))
-
-    async def _apply_model(self, model_id: str, scope: str) -> bool:
-        """Rebuild the agent on the new model and persist the choice."""
-        if not await self._rebuild_agent(model_id):
-            return False
-        from makker.model_choices import remember_model
-
-        where = remember_model(model_id, scope=scope, workspace=workspace_root())
-        await self._note(f"model changed to `{model_id}` (saved to {where}).")
-        return True
-
-    async def _rebuild_agent(self, model_id: str) -> bool:
-        """Build the agent on ``model_id``; ``False`` (with a note) if that fails.
-
-        The rebuilt agent shares the session's checkpointer and thread id, so
-        the conversation continues; ``/add-dir`` folders are re-applied.
-        """
-        dirs = [entry.path for entry in added_dirs(self._backend)] if self._backend else []
-        # A local model not used here before is loaded to see what fits this
-        # machine; off the event loop, so the screen stays alive meanwhile.
-        name = model_id.partition(":")[2] or model_id
-        await self._host.measure_model(
-            model_id,
-            on_wait=lambda: self._note(
-                f"Measuring what context size `{name}` can run with on this machine…"
-            ),
-        )
-        try:
-            agent, backend = self._agent_factory(model_id, dirs)
-        except Exception as exc:
-            await self._note(f"could not switch to `{model_id}`: {exc}")
-            return False
-
-        self._agent = agent
-        self._backend = backend
-        self._model_label = model_id
-        self._host.adopt_agent(agent, backend, model=model_id)
-        self.query_one("#status", StatusBar).set_model(model_id)
-        self._refresh_context_status()
-        self._refresh_subtitle()
-        return True
-
-    async def _command_effort(self, arg: str) -> None:
-        """Show the current model's effort and its levels, or set one. The level is
-        saved for the model (``model_settings``) and applies from the next turn."""
-        from dataclasses import replace
-
-        from makker.model_settings import effort, effort_levels, load_settings, save_settings
-
-        model_id = self._model_label
-        levels, default = effort_levels(model_id) if model_id else ([], None)
-        if not levels:
-            await self._note(f"`{model_id or 'this model'}` has no effort levels to choose from.")
-            return
-        level = arg.strip().lower()
-        if not level:
-            await self._note(
-                f"effort is `{effort(model_id)}`. Levels: {', '.join(levels)}. "
-                "Usage: /effort <level>"
-            )
-            return
-        if level not in levels:
-            await self._note(f"`{model_id}` offers these levels: {', '.join(levels)}.")
-            return
-        if self._agent_factory is None:
-            await self._note("changing the effort isn't available in this session.")
-            return
-        chosen = None if level == default else level
-        save_settings(model_id, replace(load_settings(model_id), effort=chosen))
-        if await self._rebuild_agent(model_id):
-            await self._note(f"effort set to `{level}` for `{model_id}`.")
 
     def _refresh_subtitle(self) -> None:
         parts = [self._session_label]
@@ -1471,7 +1014,7 @@ class TUIApp(App[None]):
         self._reset_approval_state()
         await self._clear_approval_note()
         self._hand_back()
-        await self._log.mount(MessageBlock("Error", "error", str(exc)))
+        await self._render_error(exc)
         await self._note(
             "The turn stopped early. You can retry your last message or continue from here."
         )
@@ -1791,7 +1334,7 @@ class TUIApp(App[None]):
     def _command_specs(self) -> list[SlashCommandSpec]:
         # A skill is called up as /<name>; a command of the same name wins.
         skills = [
-            SlashCommandSpec(f"/{skill.name}", _clip(skill.description, 80), "[message]")
+            SlashCommandSpec(f"/{skill.name}", shorten(skill.description, 80), "[message]")
             for skill in self._skills()
             if find_command(f"/{skill.name}") is None
         ]
@@ -1816,101 +1359,6 @@ class TUIApp(App[None]):
             return False
         return head[1:] in {skill.name for skill in self._skills()}
 
-    async def _command_mcp(self, _arg: str) -> None:
-        statuses = self._host.mcp_servers
-        lines = [f"- {status.line()}" for status in statuses] or [
-            "None yet. Add one with `makker mcp add <name> -- <command>`."
-        ]
-        lines += ["", "Change them with `makker mcp`; a change counts from the next session."]
-        await self._log.mount(
-            MessageBlock("MCP servers", "system", "\n".join(lines), markdown=True)
-        )
-        self._jump_to_latest()
-
-    async def _command_plugins(self, arg: str) -> None:
-        action, _, target = arg.strip().partition(" ")
-        target = target.strip()
-        if action in ("add", "remove") and target:
-            # Preparing a plugin can take minutes: the chat goes on meanwhile.
-            await self._note(f"{'Adding' if action == 'add' else 'Removing'} {target}…")
-            self.run_worker(self._change_plugins(action, target), name="plugins")
-            return
-        await self._show_plugins([])
-
-    async def _change_plugins(self, action: str, target: str) -> None:
-        from makker.plugins.folder import PluginError
-
-        try:
-            await self._host.change_plugins(**{action: target})
-        except (PluginError, HostBusy) as exc:
-            lines = [f"{str(exc)[:1].upper()}{str(exc)[1:]}.", ""]
-        else:
-            lines = [f"{'Added' if action == 'add' else 'Removed'} {target}.", ""]
-        await self._show_plugins(lines)
-
-    async def _show_plugins(self, lines: list[str]) -> None:
-        from makker.plugins import listing
-
-        entries = self._host.plugin_entries
-        offers = {o.name: o for o in listing.offers(workspace_root(), entries)}
-
-        def line(name: str) -> str:
-            offer = offers.get(name)
-            about = f"{offer.label}. {offer.description}" if offer else "not found"
-            return f"- `{name}` {_clip(about, 100)}"
-
-        lines += [line(name) for name in entries] or ["None in this session."]
-        more = [name for name in offers if name not in entries]
-        if more:
-            lines += ["", "**Can be added**", *(line(name) for name in more)]
-        lines += ["", "`/plugins add <name or folder>` and `/plugins remove <name>` change them."]
-        await self._log.mount(MessageBlock("Plugins", "system", "\n".join(lines), markdown=True))
-        self._jump_to_latest()
-
-    async def _command_jobs(self, arg: str) -> None:
-        from makker.jobs.manager import describe, read_jobs, request_stop
-
-        workspace = workspace_root()
-        action, _, job_id = arg.strip().partition(" ")
-        if action == "stop" and job_id.strip():
-            found = request_stop(workspace, job_id.strip())
-            text = (
-                f"Stopping {job_id.strip()}." if found else f"There is no job `{job_id.strip()}`."
-            )
-        else:
-            jobs = read_jobs(workspace)
-            mine = self._session.session_id
-            shown = [job for job in jobs if job.running or job.session == mine]
-            text = "\n".join(f"- {describe(job, workspace)}" for job in shown) or "No jobs."
-        await self._log.mount(MessageBlock("Jobs", "system", text, markdown=True))
-        self._jump_to_latest()
-
-    async def _command_skills(self, _arg: str) -> None:
-        sources = skill_sources(
-            plugins=collect_skill_dirs(self._host.session_plugins),
-            workspace=workspace_root(),
-            user_skills=self._session.user_skills,
-        )
-        states = skill_states(sources)
-        lines: list[str] = []
-        for folder, label in reversed(sources):
-            here = [state for state in states if state.skill.source == label]
-            if not here and label not in ("User", "Project"):
-                continue
-            lines.append(f"**{label}** · `{folder}`")
-            lines += [
-                f"- `/{state.skill.name}` {_clip(state.skill.description, 90)}"
-                + (f" *({state.note})*" if state.note else "")
-                for state in here
-            ] or ["- none yet"]
-            lines.append("")
-        lines.append(
-            "Call one up with `/<name>`. Add your own with `makker skills add <folder>`, "
-            "or ask Makker to turn this chat into a skill."
-        )
-        await self._log.mount(MessageBlock("Skills", "system", "\n".join(lines), markdown=True))
-        self._jump_to_latest()
-
     def _refresh_prompt_guide(self) -> None:
         guide = self.query_one("#prompt-guide", PromptGuide)
         guide.set_message(self._compute_prompt_guide())
@@ -1931,7 +1379,7 @@ class TUIApp(App[None]):
         position = self._history.position
         if position is not None:
             idx, total = position
-            return f"History {idx}/{total} · Ctrl+P/↑ prev · Ctrl+N/↓ next"
+            return f"History {idx}/{total} · Ctrl+P prev · Ctrl+N next"
         if self._pending_interrupts:
             value = self._prompt.value
             if looks_like_command(value):
@@ -1959,7 +1407,7 @@ class TUIApp(App[None]):
         # The current mode lives in the top status bar (always visible); the
         # footer only needs to say how to change it, not repeat its value.
         return (
-            f"Enter send · Shift+Enter newline · Ctrl+P/↑ history · Shift+Tab cycle mode{tool_hint}"
+            f"Enter send · Shift+Enter newline · Ctrl+P history · Shift+Tab cycle mode{tool_hint}"
         )
 
     def _command_guide(self, value: str) -> str:
@@ -1968,7 +1416,7 @@ class TUIApp(App[None]):
         exact = next((spec for spec in specs if spec.name == command), None)
 
         if separator and not rest and exact and exact.argument_hint:
-            return f"{exact.name} {exact.argument_hint} · Enter send · Up/Down history"
+            return f"{exact.name} {exact.argument_hint} · Enter send · Ctrl+P history"
 
         matches = matching_specs(command, specs)
         if len(matches) == 1 and exact is not None:
@@ -2044,7 +1492,7 @@ class TUIApp(App[None]):
                 continue
             tool_name = str(action.get("name") or "tool")
             for block in reversed(self._tool_blocks):
-                if id(block) in used or block.tool_name != tool_name or block.has_output:
+                if id(block) in used or block.tool_name != tool_name or not block.under_way:
                     continue
                 await block.set_pending_approval()
                 used.add(id(block))
@@ -2086,31 +1534,15 @@ class TUIApp(App[None]):
 
         await self._clear_approval_blocks()
 
-        # A subagent whose call was asked about goes on, whatever the answer.
-        asked = [
-            block
-            for block in self._tool_blocks
-            if not block.has_output and block.tool_name != schema.TASK_TOOL
-        ]
-        if decision_type == "approve":
-            for block in asked:
+        # Not a call an earlier turn left without output, which was cancelled there, nor
+        # a subagent whose call was asked about, which goes on whatever the answer.
+        for block in self._tool_blocks:
+            if block.status != "approval":
+                continue
+            if decision_type == "approve":
                 await block.set_running()
-            return
-
-        if decision_type == "reject":
-            for block in asked:
+            elif decision_type == "reject":
                 await block.set_rejected(reason)
-            return
-
-        if decision_type == "respond":
-            # The tool does not run; the user's message goes back as its
-            # result. Without this the cards stay "waiting for approval".
-            for block in asked:
+            elif decision_type == "respond":
+                # The tool does not run; the user's message goes back as its result.
                 await block.set_responded(reason)
-
-
-_SKILLS_FRESH_FOR = 3.0  # seconds
-
-
-def _clip(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: width - 1] + "…"

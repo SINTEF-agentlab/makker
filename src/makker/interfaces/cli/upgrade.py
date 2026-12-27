@@ -143,21 +143,29 @@ def _named(outgrown: list) -> str:
     return ", ".join(each.label if each else "the base" for each in outgrown)
 
 
-def renew_prepared() -> bool:
+def renew_prepared() -> list:
     """Prepare again what the machine has prepared and this Makker has outgrown.
 
     Here, where waiting is expected, and not behind the first session after
-    the upgrade. Projects follow at their next session, in seconds.
+    the upgrade. Projects follow at their next session, in seconds. Returns what
+    could not be prepared, as ``_outgrown`` lists it: one plugin that fails does
+    not keep the others back.
     """
     from makker.julia.env_setup import EnvSetupError
     from makker.julia.requirements import JuliaRequirementError
 
-    try:
-        _prepare(_outgrown())
-    except (EnvSetupError, JuliaRequirementError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return False
-    return True
+    outgrown = _outgrown()
+    failed = []
+    for each in outgrown:
+        try:
+            _prepare([each])
+        except JuliaRequirementError as exc:  # holds for all of them
+            print(f"error: {exc}", file=sys.stderr)
+            return outgrown
+        except EnvSetupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            failed.append(each)
+    return failed
 
 
 def _prepare(which: list) -> None:
@@ -225,12 +233,13 @@ def update_workspace_env(ws: Path, *, sysimage: str | None = None) -> int:
     from makker.julia.env_setup import EnvSetupError
     from makker.julia.requirements import JuliaRequirementError
 
-    if not renew_prepared():
+    plugins = env_plugins(ws)
+    here = {None, *(plugin.name for plugin in plugins)}
+    if any((each and each.name) in here for each in renew_prepared()):
         return 1
     if not _has_env(ws):
         print("No Julia environment Makker makes in this folder, so nothing else to update.")
         return 0
-    plugins = env_plugins(ws)
     if prepared.current(ws, plugins):
         print("This folder's Julia environment is up to date.")
         return 0
@@ -291,10 +300,9 @@ def decide_sysimage(ws: Path, *, interactive: bool, choice: str | None = None) -
 
     from makker import sysimage as sysimage_mod
     from makker.sysimage_build import TYPICAL_BUILD_MINUTES
-    from makker.workspace import load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config, update_workspace_config
 
-    config = load_workspace_config(ws)
-    if not config.sysimage:
+    if not load_workspace_config(ws).sysimage:
         return False
     asked = choice is None and interactive
     if asked:
@@ -313,10 +321,8 @@ def decide_sysimage(ws: Path, *, interactive: bool, choice: str | None = None) -
                 flush=True,
             )
         return True
-    from dataclasses import replace
-
     sysimage_mod.clear(ws)
-    write_workspace_config(replace(config, sysimage=False), workspace=ws)
+    update_workspace_config(ws, sysimage=False)
     print("This folder no longer starts from a system image.", flush=True)
     return False
 

@@ -109,11 +109,11 @@ COMMANDS = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    from makker.workspace import WorkspaceConfigError
+    from makker.settings_files import SettingsFileError
 
     try:
         return _main(argv)
-    except WorkspaceConfigError as exc:
+    except SettingsFileError as exc:
         print(f"error: {exc}.", file=sys.stderr)
         return 2
 

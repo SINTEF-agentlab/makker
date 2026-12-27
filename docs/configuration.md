@@ -58,12 +58,12 @@ This file is safe to commit: API keys never go here, and the approval mode
 is never the folder's to set.
 
 Opening a folder runs its Julia environment, the way `julia --project` does:
-its packages, and a system image if it has one, run as you. So open a folder
-from someone else only if you would run its code. A plugin folder that came
+its packages, and a system image if it has one, run as you. Its Python
+environment, `.makker/python-env/`, runs at the first Python call. So open a
+folder from someone else only if you would run its code. A plugin folder that came
 with the project (in `.makker/plugins/`, or named by its path in the config)
 is used without its Julia environment and its MCP servers until you agree:
-`makker plugins add` is the yes, and `makker plugins trust` gives it for one
-already listed. The servers in a folder's `.mcp.json` wait for
+`makker plugins trust <name>` is the yes, and so is adding it by its path. The servers in a folder's `.mcp.json` wait for
 `makker mcp trust` the same way ([MCP servers](mcp-servers.md)).
 
 ## User config
@@ -119,8 +119,8 @@ workspace `.env`; its other variables are left alone. The workspace is the
 folder Makker was started in: a server reads that folder's `.env` once, not
 the one of each project opened in the window. Ollama needs none. The agent's
 shell commands, REPLs and jobs run without these variables, or any other
-named like a credential (ending in `_API_KEY`, `_ADMIN_KEY`, `_TOKEN` or
-`_SECRET`, such as `GITHUB_TOKEN`), so a command that prints its environment
+named like a credential (ending in `_KEY`, `_TOKEN`, `_SECRET`, `_PAT`,
+`PASSWORD`, `PASSWD` or `PASSPHRASE`), so a command that prints its environment
 cannot copy one into the session's trace or transcript.
 
 You never have to edit that file by hand. `makker key` lists which provider
@@ -139,7 +139,7 @@ so a stale shell variable can't silently override a key you just changed.
 | Variable | Meaning |
 |---|---|
 | `MAKKER_MODEL` | Default model when no flag or config sets one (useful in CI) |
-| `MAKKER_JULIA_THREADS` | Compute threads for the Julia REPL: an integer, or `auto` for all logical cores. The `--threads` flag overrides it; without either, `julia_threads` in the user config counts, then the default, physical cores minus one. Julia gets one interactive thread on top. With more than one thread, OpenBLAS is pinned to one thread in the session's REPLs and jobs (unless `OPENBLAS_NUM_THREADS` is set), so Julia's threads and BLAS's do not oversubscribe the machine; numpy built on OpenBLAS (the Linux and Windows wheels) then runs on one thread in the Python REPL too. Evaluations use the same default |
+| `MAKKER_JULIA_THREADS` | Compute threads for the Julia REPL: an integer, or `auto` for all logical cores. The `--threads` flag overrides it; without either, `julia_threads` in the user config counts, then the default, physical cores minus one. In a Slurm job or a container, the cores it was given count, not the machine's. Julia gets one interactive thread on top. With more than one thread, OpenBLAS is pinned to one thread in the session's REPLs and jobs (unless `OPENBLAS_NUM_THREADS` is set), so Julia's threads and BLAS's do not oversubscribe the machine; numpy built on OpenBLAS (the Linux and Windows wheels) then runs on one thread in the Python REPL too. Evaluations use the same default |
 | `MAKKER_HYPRE_THREADS` | OpenMP threads for HYPRE's BoomerAMG, the pressure preconditioner JutulDarcy uses. Defaults to physical cores minus one, at most 8, since HYPRE gets slower with many threads |
 | `OLLAMA_HOST` | Where Ollama answers. Overrides `ollama_host` in the user config (default `http://localhost:11434`) |
 | `MAKKER_NO_XVFB` | Opt out of starting a virtual display on headless Linux (GLMakie, and so `plot_julia`, then cannot draw) |

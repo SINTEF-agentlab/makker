@@ -42,8 +42,7 @@ def configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """The file above, and servers that answer nothing (no network in tests)."""
     providers_path().write_text(_FILE, encoding="utf-8")
     monkeypatch.setattr(endpoints, "_get", lambda url, key: None)
-    endpoints._models.cache_clear()
-    endpoints._model_info.cache_clear()
+    endpoints._answers.clear()
 
 
 def test_endpoints_come_from_the_file(configured: None) -> None:
@@ -106,11 +105,7 @@ def test_the_server_fills_in_what_the_file_leaves_out(
 
 
 def test_the_menu_offers_the_models_the_file_names(configured: None) -> None:
-    models.discover_models.cache_clear()
-    try:
-        offered = {m.id: m.window for m in models.discover_models()["gateway"]}
-    finally:
-        models.discover_models.cache_clear()
+    offered = {m.id: m.window for m in models.discover_models()["gateway"]}
     assert offered == {"gateway:moonshotai/Kimi-K2.6": 174762, "gateway:openai/gpt-oss-120b": 87380}
 
 
@@ -225,7 +220,12 @@ def test_saving_an_endpoint_keeps_the_rest_of_the_file(configured: None) -> None
 
 @pytest.mark.parametrize(
     ("name", "url"),
-    [("openai", "https://x.org/v1"), ("Bad Name", "https://x.org/v1"), ("lab", "ftp://x.org")],
+    [
+        ("openai", "https://x.org/v1"),
+        ("google", "https://x.org/v1"),
+        ("Bad Name", "https://x.org/v1"),
+        ("lab", "ftp://x.org"),
+    ],
 )
 def test_an_endpoint_needs_a_free_name_and_an_http_address(
     configured: None, name: str, url: str
@@ -236,7 +236,7 @@ def test_an_endpoint_needs_a_free_name_and_an_http_address(
 
 def test_a_file_that_does_not_parse_is_not_overwritten(configured: None) -> None:
     providers_path().write_text("[gateway\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="could not be read"):
+    with pytest.raises(ValueError, match="not valid TOML"):
         endpoints.save_endpoint("lab", "http://localhost:8000/v1", {})
     assert providers_path().read_text(encoding="utf-8") == "[gateway\n"
 

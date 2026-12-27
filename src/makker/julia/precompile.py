@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import os
 
+from makker.julia import machine
+
 # Julia's own knob. Set for every Julia we run that might precompile, and
 # inherited by any Julia those in turn spawn -- which is the point, since
 # PackageCompiler runs its own precompile from inside ``create_sysimage``.
@@ -40,6 +42,9 @@ JULIA_MAX_PRECOMPILE_TASKS = 16
 CACHE_FILES_ENV_VAR = "JULIA_MAX_NUM_PRECOMPILE_FILES"
 CACHE_FILES = 30
 
+# What Julia takes for the machine's core count (``Sys.CPU_THREADS``).
+CPU_THREADS_ENV_VAR = "JULIA_CPU_THREADS"
+
 
 def precompile_task_limit() -> int | None:
     """The ceiling for this machine, judged by memory rather than by cores.
@@ -49,7 +54,7 @@ def precompile_task_limit() -> int | None:
     read, which leaves Julia's default alone rather than guessing at it blind.
     """
 
-    total = _total_memory_bytes()
+    total = machine.memory()
     if total is None:
         return None
     by_memory = int(total // (GIB_PER_PRECOMPILE_TASK * 2**30))
@@ -57,8 +62,9 @@ def precompile_task_limit() -> int | None:
 
 
 def julia_defaults() -> dict[str, str]:
-    """What every Julia Makker starts is given: the ceiling, and room for the
-    caches of its environments.
+    """What every Julia Makker starts is given: the ceiling, room for the caches
+    of its environments, and how many cores there are where Makker has a share
+    of the machine, which is the number Julia sizes its worker processes by.
 
     An operator who has set a variable keeps their value: these are defaults for
     machines nobody has tuned, not a policy that overrides one who has.
@@ -68,6 +74,8 @@ def julia_defaults() -> dict[str, str]:
     limit = precompile_task_limit()
     if limit is not None:
         defaults[PRECOMPILE_TASKS_ENV_VAR] = str(limit)
+    if (cpus := machine.cpus()) < (os.cpu_count() or 1):
+        defaults[CPU_THREADS_ENV_VAR] = str(cpus)
     return {name: value for name, value in defaults.items() if name not in os.environ}
 
 
@@ -80,54 +88,6 @@ def julia_environment() -> dict[str, str]:
 def julia_default_precompile_tasks() -> int:
     """Julia's own default, mirrored from ``base/precompilation.jl``."""
 
-    cpus = os.cpu_count() or 1
+    cpus = machine.cpus()
     default = cpus // 2 + 1 if os.name == "nt" else cpus + 1
     return min(default, JULIA_MAX_PRECOMPILE_TASKS)
-
-
-def _total_memory_bytes() -> int | None:
-    """Physical RAM, or ``None`` where it cannot be read.
-
-    Read from the OS rather than through ``psutil``, which only arrives with the
-    ``eval`` extra and so is absent from an ordinary install -- exactly the
-    installs this has to work on. ``sysconf`` covers Linux and macOS;
-    ``GlobalMemoryStatusEx`` covers Windows, which is where the ceiling matters
-    most, since it is the platform whose out-of-memory death carries no message.
-    """
-
-    if os.name == "nt":
-        return _windows_total_memory_bytes()
-    try:
-        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def _windows_total_memory_bytes() -> int | None:
-    """``ullTotalPhys`` from ``GlobalMemoryStatusEx``, or ``None`` if the call fails."""
-
-    import ctypes
-
-    class _MemoryStatusEx(ctypes.Structure):
-        # The layout the API expects; only ullTotalPhys is read, but the struct
-        # has to be declared whole or dwLength is wrong and the call refuses.
-        _fields_ = [
-            ("dwLength", ctypes.c_ulong),
-            ("dwMemoryLoad", ctypes.c_ulong),
-            ("ullTotalPhys", ctypes.c_ulonglong),
-            ("ullAvailPhys", ctypes.c_ulonglong),
-            ("ullTotalPageFile", ctypes.c_ulonglong),
-            ("ullAvailPageFile", ctypes.c_ulonglong),
-            ("ullTotalVirtual", ctypes.c_ulonglong),
-            ("ullAvailVirtual", ctypes.c_ulonglong),
-            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-        ]
-
-    try:
-        status = _MemoryStatusEx()
-        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
-            return None
-        return int(status.ullTotalPhys) or None
-    except Exception:
-        return None

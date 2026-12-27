@@ -115,7 +115,7 @@ second is refused while the first is open.
 | `GET` | `/projects` | The folders with sessions: the server's own first (`launch`), then the others, the one used last first. Each has `path` and `name` |
 | `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists. The home folder is refused |
 | `DELETE` | `/projects?path=` | Take a folder off the list. Its sessions and files stay |
-| `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git` and `.env` |
+| `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git`, `.env`, `.env.*` and `.mcp.json` |
 | `GET` | `/folders?prefix=` | The folders a path typed so far can go on to, for a path field: `/data/re` gives the folders of `/data` whose names start with `re` |
 | `POST` | `/sessions/{id}/resume` | Reopen an earlier session (reattaches if still live, else starts it again from disk; `kernel_restarted` says which) |
 | `DELETE` | `/sessions/{id}` | Close a live session; its record stays and can be resumed. Answers 409 while a connection holds it, a turn runs or its jobs still run. `?force=true` is the user stopping it: a running turn is cancelled first, its jobs end with it, and only a connection that still holds it gives the 409 |
@@ -204,13 +204,13 @@ Messages from the server to the front end:
 | `turn_end` | The turn has finished |
 | `plugins_changed` | A change of the session's plugins that waited for a turn was applied, at the turn's end or once a stopped turn has ended: read its plugins, skills and MCP servers again |
 | `ui` | A command for the front end to apply to its interface |
-| `notice` | A system note from a command's result (e.g. `/compact`, `/add-dir`) |
+| `notice` | What came of a command (e.g. `/compact`, `/add-dir`): `text`, and `command`, the command it answers (`host_context` for a change of the application's selection) |
 | `note` | A line about the turn to show in the thread, such as a model that stopped without a reply. It does not end the turn |
 | `model` | A `set_model` command took effect: the model the session now runs |
 | `approval_mode` | A `set_approval` command took effect: the `mode` the session now runs in |
 | `compaction` | The conversation was compacted to free context: the note to show (`text`) and the trace event's fields. It can arrive mid-turn and does not end the turn |
 | `credential_required` | A model switch needs a provider key; the front end collects it, POSTs `/credentials`, and retries |
-| `error` | Something went wrong (a bad command, a failed turn, an unknown session) |
+| `error` | Something went wrong (a bad command, a failed turn, an unknown session): `message`, and for a command that failed its name as `command`. One with a `command` says nothing about a turn, which may have begun since |
 
 Messages from the front end to the server are a prompt, a change to one that waits
 (both [below](#messages-sent-during-a-turn)), a
@@ -226,7 +226,8 @@ event, described next. A model switch rebuilds the agent in place, so it
 changes mid-session without losing the conversation or the REPLs' state. The
 commands other than `set_approval` go through the queue, and wait there for a
 running turn to end; the approval mode is read at each tool call, so
-`set_approval` is taken at once.
+`set_approval` is taken at once. A cancel stops a `compact` that is under way; the
+other commands go on, and their answer follows.
 
 The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a

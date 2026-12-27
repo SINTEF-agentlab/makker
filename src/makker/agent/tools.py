@@ -239,7 +239,6 @@ async def _repl_reply(
     # The kernel's own buffers bound what can arrive (see makker.kernel).
     if julia:
         text = _julia_hints(text)
-    # Said once, by the call that made it: where the packages it adds go.
     text += _said_once(repl)
     if result.error:
         raise ToolException(text)
@@ -260,13 +259,15 @@ def _julia_hints(text: str) -> str:
 
 
 def _said_once(repl: Any) -> str:
-    """What making the REPL's environment had to say, as the end of a reply;
-    nothing after the first time."""
-    note = getattr(repl, "env_note", None)
-    if not note:
-        return ""
-    repl.env_note = None
-    return f"\n\n[harness] {note}"
+    """What the REPL has to say beside the call's own result, as the end of a
+    reply, and only the first time: what making its environment did, and that a
+    stopped call ended in a restart."""
+    said = ""
+    for holder, name in ((repl, "env_note"), (getattr(repl, "kernel", None), "lost_note")):
+        if note := getattr(holder, name, None):
+            setattr(holder, name, None)
+            said += f"\n\n[harness] {note}"
+    return said
 
 
 async def _fresh(repl: Any, language: str) -> str | None:

@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xvfb libgl1 libgl1-mesa-dri mesa-utils \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /usr/local/bin/uv
 
 # Julia via juliaup, pinned to the same channel CI uses.
 RUN curl -fsSL https://install.julialang.org | sh -s -- -y --default-channel 1.13

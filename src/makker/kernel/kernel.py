@@ -136,6 +136,9 @@ class Kernel:
         self._cancel_preserved_state = True
         self._generation = 0
         self._last_restart: KernelRestart | None = None
+        # What a restart that ended a stopped call has to say, read once by
+        # whoever reports it: nobody asked for that restart.
+        self.lost_note: str | None = None
         self._restart_callbacks: list[RestartCallback] = []
         # What the callbacks are doing to set the fresh process up; other evals wait.
         self._setups: list[asyncio.Future[object]] = []
@@ -224,6 +227,7 @@ class Kernel:
         """Record why the fresh process replaced the last one, and tell the callbacks."""
         restart = KernelRestart(time.time(), reason)
         self._last_restart = restart
+        self.lost_note = None
         token = _SETTING_UP.set(True)
         try:
             for callback in list(self._restart_callbacks):
@@ -342,9 +346,12 @@ class Kernel:
             except asyncio.CancelledError:
                 # The caller was cancelled mid-eval. Interrupt the eval and wait
                 # for its one result frame so the session stays usable, rather
-                # than restarting. Shielded so the cancellation can't abort the
-                # recovery itself.
-                await asyncio.shield(self._recover_from_cancel(pending))
+                # than restarting. Shielded, and waited for to its end, so that no
+                # further cancellation cuts the recovery itself short.
+                recovery = asyncio.ensure_future(self._recover_from_cancel(pending))
+                while not recovery.done():
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.shield(recovery)
                 raise
             finally:
                 conn.end_eval(pending)
@@ -383,35 +390,55 @@ class Kernel:
         cannot be relied on to do: SIGINT lands in whichever task is current on
         the eval's thread, and while the eval waits, that can be any other task
         running there (see server.jl). An eval still going after
-        ``_INTERRUPT_SIGNAL_DELAY`` is computing, which only the signal reaches.
-        If the signal can't be sent, the eval ignores both, or the process dies,
-        fall back to a restart (the only case where REPL state is lost): a
-        running solve we can't interrupt must not be left to keep going.
+        ``_INTERRUPT_SIGNAL_DELAY`` is computing, which only the signal reaches,
+        unless the server says it has interrupted it: then it is cleaning up.
+        One that goes on all the same has caught the interrupt, as a loop does that
+        tries each case, and is interrupted once more. If the signal can't be sent,
+        the eval ignores that too, or the process dies, fall back to a restart (the
+        only case where REPL state is lost): a running solve we can't interrupt must
+        not be left to keep going.
         """
-        conn = self._conn
-        if not pending.future.done() and conn is not None:
-            with contextlib.suppress(Exception):
-                await conn.send_interrupt(pending)
-            await asyncio.wait({pending.future}, timeout=_INTERRUPT_SIGNAL_DELAY)
-        # `and` short-circuits, so interrupt() is only attempted while the eval is
-        # still running; a False return (no soft interrupt available) means restart.
-        if not pending.future.done() and not await self.interrupt():
-            await self._restart_after_cancel("a cancelled evaluation could not be interrupted")
-            return
-        try:
-            async with asyncio.timeout(_INTERRUPT_DRAIN_TIMEOUT):
-                await pending.future
+        for _ in range(2):  # code that caught the first one and went on gets another
+            if not await self._interrupt_eval(pending):
+                await self._restart_after_cancel("a cancelled evaluation could not be interrupted")
+                return
+            await asyncio.wait({pending.future}, timeout=_INTERRUPT_DRAIN_TIMEOUT)
+            if pending.future.done():
+                break
+        if pending.future.done() and pending.future.exception() is None:
             self._cancel_preserved_state = True
-        except Exception:
+        else:
             await self._restart_after_cancel(
                 "a cancelled evaluation did not stop within "
-                f"{_INTERRUPT_DRAIN_TIMEOUT:g} s of being interrupted"
+                f"{_INTERRUPT_DRAIN_TIMEOUT:g} s of being interrupted, twice"
             )
+
+    async def _interrupt_eval(self, pending: PendingEval) -> bool:
+        """Interrupt a running eval, in the two steps above. ``False`` when neither
+        the server nor a signal could reach it."""
+        conn = self._conn
+        if not pending.future.done() and conn is not None:
+            pending.interrupted = asyncio.get_running_loop().create_future()
+            with contextlib.suppress(Exception):
+                await conn.send_interrupt(pending)
+            await asyncio.wait(
+                {pending.future, pending.interrupted},
+                timeout=_INTERRUPT_SIGNAL_DELAY,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        # `or` short-circuits, so interrupt() is only attempted while the eval is
+        # still running and the server has not reached it.
+        reached = pending.future.done() or pending.interrupted.done()
+        return reached or await self.interrupt()
 
     async def _restart_after_cancel(self, reason: str) -> None:
         self._cancel_preserved_state = False
         with contextlib.suppress(Exception):
             await self.restart(reason)
+            self.lost_note = (
+                f"{self.language} was restarted, since a call that was stopped would not "
+                "end. The variables and loaded packages it held are gone."
+            )
 
     @property
     def cancel_preserved_state(self) -> bool:
@@ -493,9 +520,16 @@ class Kernel:
                 env=env,
                 **spawn_kwargs(),
             )
-        except FileNotFoundError as exc:
+        except OSError as exc:
             await self._teardown(graceful=False)  # close the listener / stderr log we opened
-            raise self._startup_error(f"`{command}` is not on PATH", log=False) from exc
+            cwd = self._config.cwd
+            if cwd is not None and not Path(cwd).is_dir():
+                why = f"the folder {cwd} does not exist"
+            elif isinstance(exc, FileNotFoundError):
+                why = f"`{command}` is not on PATH"
+            else:
+                why = str(exc)
+            raise self._startup_error(why, log=False) from exc
         # What the kernel's code starts (a simulator, a pool's workers, the
         # processes Julia compiles in) ends with it, and with this process too.
         self._tree = Tree(self._proc.pid)

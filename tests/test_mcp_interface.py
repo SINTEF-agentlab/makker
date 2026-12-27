@@ -34,7 +34,7 @@ from makker.plugins import listing
 from makker.session import Session
 from makker.session_host import SessionHost
 from makker.trace.schema import ARTIFACT, TOOL_CALL, TOOL_RESULT
-from makker.user_config import UserConfig, write_user_config
+from makker.user_config import update_user_config
 
 
 def _runtime(tmp_path: Path, kernel: FakeJulia | None = None, **launch: Any) -> McpRuntime:
@@ -356,7 +356,7 @@ async def test_a_folder_without_a_simulator_is_served(tmp_path, monkeypatch) -> 
     from makker.julia import requirements
 
     monkeypatch.setattr(requirements, "julia_on_machine", lambda: False)
-    write_user_config(UserConfig(job_cores=3))
+    update_user_config(job_cores=3)
     workspace = tmp_path / "ws"
     workspace.mkdir()
     plugin = _plugin_folder(tmp_path / "tides")
@@ -504,7 +504,7 @@ async def test_the_plugin_that_named_the_server_is_on_in_the_folder(tmp_path, mo
     # A user who installed a simulator's plugin in their agent works with that
     # simulator: the folder's session has it without an `add_plugin` call.
     from makker.interfaces.mcp.cli import _named_plugin
-    from makker.plugins.folder import BUNDLED_DIR
+    from makker.plugins.finding import BUNDLED_DIR
     from makker.workspace import load_workspace_config
 
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
@@ -527,16 +527,17 @@ async def test_the_plugin_that_named_the_server_is_on_in_the_folder(tmp_path, mo
     assert "## OPM Flow" in guides
 
 
-def test_the_plugin_that_named_the_server_is_agreed_to_as_when_named_at_a_launch(
+def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_server(
     tmp_path,
 ) -> None:
-    # Naming a plugin is the user's yes to what it brings, as `--plugin` is: one
-    # that came with the project gets its Julia environment.
+    # A cloned project can carry a folder with a known plugin's name: it goes on the
+    # list, as with `--plugin`, but naming it is no yes to what it brings. Its path is.
+    from makker.plugins import finding
     from makker.plugins import folder as plugin_folder
 
     runtime = _runtime(tmp_path)
     workspace = runtime.launch.workspace
-    root = plugin_folder.project_plugins_dir(workspace) / "darcy"
+    root = finding.project_plugins_dir(workspace) / "darcy"
     (root / "julia_env").mkdir(parents=True)
     (root / "julia_env" / "Project.toml").write_text("[deps]\n", encoding="utf-8")
     (root / "plugin.toml").write_text(
@@ -544,13 +545,16 @@ def test_the_plugin_that_named_the_server_is_agreed_to_as_when_named_at_a_launch
     )
 
     def darcy() -> plugin_folder.PluginFolder:
-        (folder,) = plugin_folder.load(["darcy"], workspace).folders
+        (folder,) = finding.load(["darcy"], workspace).folders
         return folder
 
     assert darcy().held_back
     runtime.launch = Launch(workspace=workspace, plugin="darcy")
     runtime._use_named_plugin()
     assert listing.project_list(workspace) == ("darcy",)
+    assert darcy().held_back
+    listing.save_project(workspace, ())
+    listing.put_on(workspace, [str(root)])
     assert not darcy().held_back and darcy().julia_env is not None
 
 
@@ -751,3 +755,18 @@ async def test_a_page_server_that_cannot_start_is_tried_again(monkeypatch) -> No
         assert (await pages.base_url()).endswith(pages.prefix)
     finally:
         await pages.aclose()
+
+
+async def test_a_kill_ends_a_build_and_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    from makker.interfaces.mcp import server
+
+    done: list[str] = []
+
+    class _Runtime:
+        async def aclose(self) -> None:
+            done.append("session closed")
+
+    monkeypatch.setattr("makker.julia.run.stop_running", lambda: done.append("build ended"))
+    monkeypatch.setattr(server.os, "_exit", lambda code: done.append(f"exit {code}"))
+    await server._terminate(_Runtime())
+    assert done == ["build ended", "session closed", "exit 0"]

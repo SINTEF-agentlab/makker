@@ -53,12 +53,16 @@ def _save(figure, folder):
 
 
 def show(*args, **kwargs):
-    """Hand the open figures to Makker and close them."""
+    """Hand the open figures to Makker and close them; stopped in the middle,
+    also those not drawn yet, which the next call would draw otherwise."""
     folder = os.environ.get("MAKKER_FIGURES")
     for manager in Gcf.get_all_fig_managers():
         try:
             if folder:
                 _save(manager.canvas.figure, folder)
+        except KeyboardInterrupt:
+            Gcf.destroy_all()
+            raise
         finally:
             if folder:
                 Gcf.destroy(manager)

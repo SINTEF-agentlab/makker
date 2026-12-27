@@ -35,6 +35,7 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore", LangChainBetaWarning)
     from langchain.mcp import as_langchain_tool
 
+import anyio
 import httpx2
 from fastmcp import Client
 from fastmcp.client.auth import OAuth
@@ -42,6 +43,7 @@ from fastmcp.client.auth.oauth import TokenStorageAdapter
 from fastmcp.client.transports import SSETransport, StdioTransport, StreamableHttpTransport
 from mcp import types as mcp_types
 from mcp.shared.auth import OAuthMetadata
+from mcp.shared.exceptions import ConnectionClosedError
 
 from makker import __version__
 from makker.agent.pictures import agent_path, model_image_block, save_picture, saved_note
@@ -66,10 +68,11 @@ from makker.paths import workspace_root
 from makker.plugins.base import Plugin
 from makker.session import Session
 
-# FastMCP gives its own logger a terminal handler on import, and the MCP SDK's
-# sign-in code logs its failures; either would write over the TUI. What a server
-# says goes to its log file instead (``_log_to``).
-for _quiet in ("fastmcp", "mcp.client.auth"):
+# FastMCP gives its own logger a terminal handler on import, and the MCP SDK's client
+# logs a failed sign-in or a line that is no message (a server printing to stdout), with
+# its traceback; either would write over the TUI. What a server says goes to its log file
+# instead (``_log_to``).
+for _quiet in ("fastmcp", "mcp.client"):
     _log = logging.getLogger(_quiet)
     _log.handlers.clear()
     _log.addHandler(logging.NullHandler())
@@ -219,7 +222,7 @@ class McpHub:
                 async with asyncio.timeout(self._budget):
                     await stack.enter_async_context(client)
                     wanted = tool_filter(config)
-                    calls = _LiveProgress(client, config.get("auth"))
+                    calls = _LiveClient(client, server, config.get("auth"), log_file, self._budget)
                     server.tools = [
                         (t.name, await as_langchain_tool(t, calls))
                         for t in await client.list_tools()
@@ -270,10 +273,11 @@ class McpHub:
         """One layer per connected server: its tools, and its instructions."""
         layers = []
         for server in self._servers:
-            if server.status.state != CONNECTED:
-                continue
+            if server.status.state != CONNECTED and not server.tools:
+                continue  # one that stopped keeps its tools: the next call starts it
             name = server.entry.name
-            factories = tuple(_factory(base, name, tool) for tool, base in server.tools)
+            tools = [tool for tool, _ in server.tools]
+            factories = tuple(_factory(base, name, tool, tools) for tool, base in server.tools)
             fragment = ""
             if server.instructions:
                 text = server.instructions
@@ -284,8 +288,10 @@ class McpHub:
         return layers
 
 
-def _factory(base: StructuredTool, server: str, tool: str) -> Callable[[Session], BaseTool]:
-    return lambda session: bind_tool(base, server, tool, session)
+def _factory(
+    base: StructuredTool, server: str, tool: str, tools: Sequence[str]
+) -> Callable[[Session], BaseTool]:
+    return lambda session: bind_tool(base, server, tool, session, tools)
 
 
 def _schema_tokens(tools: Sequence[tuple[str, StructuredTool]]) -> int:
@@ -297,18 +303,38 @@ def _schema_tokens(tools: Sequence[tuple[str, StructuredTool]]) -> int:
     return text // 4
 
 
-class _LiveProgress:
-    """The client as ``as_langchain_tool`` calls it, with each call's progress shown
-    as that call's live output (a server reports it as it works)."""
+# How the MCP client says that the server is gone.
+_GONE = (ConnectionClosedError, anyio.ClosedResourceError, anyio.BrokenResourceError)
 
-    def __init__(self, client: Client, auth: Any = None) -> None:
+
+class _LiveClient:
+    """The client as ``as_langchain_tool`` calls it: a call's progress is shown as that
+    call's live output (a server reports it as it works), and a server that stopped is
+    started again by the next call. The call it stopped in is not repeated: it may have
+    done part of its work."""
+
+    def __init__(
+        self, client: Client, server: _Server, auth: Any, log_file: Path | None, budget: float
+    ) -> None:
         self._client = client
+        self._server = server
         self._auth = auth
+        self._log_file = log_file
+        self._budget = budget
+        self._opening = asyncio.Lock()
+        # Its status before it stopped, while it is stopped.
+        self._before: ServerStatus | None = None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
-    async def __aenter__(self) -> _LiveProgress:
+    async def __aenter__(self) -> _LiveClient:
+        async with self._opening:
+            if self._before is not None:
+                await self._client.close()
+                async with asyncio.timeout(self._budget):
+                    await self._client.__aenter__()  # held open until the session ends
+                self._server.status, self._before = self._before, None
         await self._client.__aenter__()
         return self
 
@@ -321,11 +347,17 @@ class _LiveProgress:
             kwargs.setdefault("progress_handler", _progress_to(writer))
         try:
             return await self._client.call_tool(name, arguments, **kwargs)
-        except Exception:
+        except Exception as exc:
             # Turned away mid-session (a sign-in that ran out): say what to run.
             if refused := getattr(self._auth, "refused", None):
                 raise RuntimeError(refused) from None
-            raise
+            if not isinstance(exc, _GONE):
+                raise
+            why = f"the server stopped ({_reason(exc, self._log_file)})"
+            if self._before is None:
+                self._before = self._server.status
+                self._server.status = _replace(self._before, state=FAILED, detail=why)
+            raise RuntimeError(f"{why}; the next call starts it again") from exc
 
 
 def _progress_to(writer: Callable[[str], None]) -> Callable[..., Any]:
@@ -585,8 +617,10 @@ class McpTool(StructuredTool):
             _CALL_ID.reset(token)
 
 
-def bind_tool(base: StructuredTool, server: str, tool: str, session: Session) -> BaseTool:
-    """``base`` (from ``as_langchain_tool``) as the tool the model calls.
+def bind_tool(
+    base: StructuredTool, server: str, tool: str, session: Session, tools: Sequence[str] = ()
+) -> BaseTool:
+    """``base`` (from ``as_langchain_tool``) as the tool the model calls, one of ``tools``.
 
     Named ``mcp__<server>__<tool>``. Its result is shaped for every model and
     surface: text alone is a string, so it can be moved out of the context like
@@ -612,7 +646,7 @@ def bind_tool(base: StructuredTool, server: str, tool: str, session: Session) ->
         return content, artifact
 
     return McpTool(
-        name=mcp_tool_name(server, tool),
+        name=mcp_tool_name(server, tool, tools),
         description=base.description,
         args_schema=base.args_schema,
         coroutine=call,

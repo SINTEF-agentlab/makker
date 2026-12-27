@@ -70,7 +70,7 @@ export function Canvas() {
   const [redrawn, setRedrawn] = useState<{ key: string; id: string } | null>(null);
   const showChat = () => isNarrow() && closeCanvas();
   const regenerate = (id: string) => {
-    if (controller.regenerate(id)) setRedrawn({ key: loadKey(id, tokenOf(id)), id });
+    if (controller.plots.regenerate(id)) setRedrawn({ key: loadKey(id, tokenOf(id)), id });
     else showChat();
   };
   const redrawing = redrawn !== null && redrawn.key === loadKey(redrawn.id, tokenOf(redrawn.id));
@@ -118,7 +118,7 @@ export function Canvas() {
       if (frac > 0) writeStored("local", CANVAS_W_KEY, String(frac));
       // The split changed the stage: refresh the server's panel-size hint so
       // the next plot (or regenerate) is fitted to the panel as it is now.
-      controller.sendCanvasHint();
+      controller.plots.sendCanvasHint();
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up);
@@ -204,7 +204,7 @@ export function Canvas() {
             <button
               className="icon-btn"
               title="Open in its own window"
-              onClick={() => active && controller.popout(active.id)}
+              onClick={() => active && controller.plots.popout(active.id)}
             >
               <PopoutIcon />
             </button>

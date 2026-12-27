@@ -265,6 +265,42 @@ def test_a_call_that_names_its_environment_is_not_plain() -> None:
     assert plain_invocations("python3.12 run.py") == []
 
 
+@pytest.mark.parametrize(
+    ("command", "found"),
+    [
+        ("time julia run.jl", ["julia"]),
+        ("JULIA_NUM_THREADS=4 julia run.jl", ["julia"]),
+        ("env -i A=1 timeout 60 julia run.jl", ["julia"]),
+        ("cd study\njulia run.jl", ["julia"]),
+        ("if true; then julia run.jl; fi", ["julia"]),
+        ("(julia run.jl)", ["julia"]),
+        ("x=$(julia run.jl)", ["julia"]),
+        ('grep -E "python|julia" notes.md', []),
+        ("echo 'first; julia second'", []),
+        ("cat > run.sh <<'EOF'\njulia run.jl\nEOF\nls", []),
+        ("cat > run.sh <<EOF && julia run.jl\ntext\nEOF", ["julia"]),
+        ("echo it's; julia run.jl", ["julia"]),
+        ('out="$(julia run.jl)"', ["julia"]),
+        ('echo "it\'s $(cat "a b.txt" | julia) now"', ["julia"]),
+        ('echo "`julia run.jl`"', ["julia"]),
+        ('echo "$(basename "$(julia run.jl)")"', ["julia"]),
+        ("echo '$(julia run.jl)'", []),
+        ('echo "$(date) julia `date` julia"', []),
+        (r'echo "\$(julia)"', []),
+        ("command julia run.jl", ["julia"]),
+        ("command -v julia", []),
+        ("if command -v julia >/dev/null; then echo yes; fi", []),
+        ("command -p -V julia && julia run.jl", ["julia"]),
+        ("which julia || type julia", []),
+    ],
+)
+def test_an_interpreter_is_found_where_a_program_is_named(command: str, found: list[str]) -> None:
+    from makker.agent.backend import interpreter_invocation, plain_invocations
+
+    assert plain_invocations(command) == found
+    assert interpreter_invocation(command, ("julia",)) == ("julia" if found else None)
+
+
 def test_execute_refuses_an_interpreter_wherever_it_is_in_the_command(tmp_path) -> None:
     """One the session does not keep out of the shell hides none that it does."""
     julia_kept_out = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)

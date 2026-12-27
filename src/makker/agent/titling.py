@@ -10,6 +10,7 @@ feature can never make naming worse.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -33,9 +34,9 @@ async def generate_session_title(model_id: str | None, conversation: str) -> str
     if not model_id or not conversation.strip():
         return None
     try:
-        from makker.models import plain_chat_model
+        from makker.agent.builder import chat_model
 
-        model = plain_chat_model(model_id)
+        model = await asyncio.to_thread(chat_model, model_id)
         resp = await model.ainvoke(
             [
                 {"role": "system", "content": _SYSTEM},

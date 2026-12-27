@@ -8,7 +8,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../controller";
+import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../slash";
 import { useController, useSel } from "../context";
 import { ApprovalModeControl } from "./ApprovalMode";
 import { ContextMeter } from "./Context";
@@ -186,6 +186,9 @@ export function Composer() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // A word being composed (Japanese, Chinese) has its own Enter and arrows. Safari
+    // has ended it by the time of the Enter that does, and marks that key with 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       // With the context view open, Escape closes that and the turn runs on.
       if (busy && !contextOpen) return controller.stop();

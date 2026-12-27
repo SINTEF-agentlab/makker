@@ -604,7 +604,10 @@ async def test_clear_command_restores_welcome_card(session: Session) -> None:
         assert list(app.query(ToolBlock)) == []
 
 
-async def test_tui_recalls_history_with_ctrl_up_and_down(session: Session) -> None:
+@pytest.mark.parametrize(
+    ("previous", "following"), [("ctrl+up", "ctrl+down"), ("ctrl+p", "ctrl+n")]
+)
+async def test_tui_recalls_history(session: Session, previous: str, following: str) -> None:
     from makker.lab.fakes import echo_agent
 
     app = TUIApp(agent=echo_agent(), session=session)
@@ -615,22 +618,22 @@ async def test_tui_recalls_history_with_ctrl_up_and_down(session: Session) -> No
 
         await pilot.press(*list("draft"))
         prompt = app.query_one("#prompt", PromptTextArea)
-        prompt.post_message(PromptTextArea.HistoryPrevious("draft"))
+        await pilot.press(previous)
         await pilot.pause()
 
         guide = app.query_one("#prompt-guide", PromptGuide)
         assert prompt.value == "second"
         assert guide.message.startswith("History 2/2")
 
-        prompt.post_message(PromptTextArea.HistoryPrevious(prompt.value))
+        await pilot.press(previous)
         await pilot.pause()
         assert prompt.value == "first"
 
-        prompt.post_message(PromptTextArea.HistoryNext())
+        await pilot.press(following)
         await pilot.pause()
         assert prompt.value == "second"
 
-        prompt.post_message(PromptTextArea.HistoryNext())
+        await pilot.press(following)
         await pilot.pause()
         assert prompt.value == "draft"
 
@@ -1499,7 +1502,8 @@ async def test_context_command_reports_usage(session: Session) -> None:
         assert app.query_one("#status", StatusBar)._context_label == "ctx 8%"
 
 
-async def test_compact_command_handles_stub_agent(session: Session) -> None:
+async def test_compact_command_handles_stub_agent(session: Session, monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
     app = TUIApp(agent=_stub_agent(), session=session, model_label="openai:gpt-5.4-mini")
     async with app.run_test() as pilot:
         await wait_until_ready(app)
@@ -1560,25 +1564,53 @@ async def test_memory_edit_opens_editor_with_suspend(session: Session, monkeypat
 def test_resolve_editor_prefers_env_then_platform(monkeypatch) -> None:
     import shutil
 
-    from makker.interfaces.tui.app import _resolve_editor
+    from makker.interfaces.tui.command_handlers import _resolve_editor
 
     monkeypatch.setenv("VISUAL", "code --wait")
     monkeypatch.setenv("EDITOR", "vim")
-    assert _resolve_editor() == "code --wait"
+    assert _resolve_editor() == ["code", "--wait"]
 
     monkeypatch.delenv("VISUAL", raising=False)
-    assert _resolve_editor() == "vim"
+    assert _resolve_editor() == ["vim"]
 
     monkeypatch.delenv("EDITOR", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/nano" if name == "nano" else None)
-    import sys
-
-    if sys.platform != "win32":
-        assert _resolve_editor() == "nano"
-
+    assert _resolve_editor() == ["nano"]
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    if sys.platform != "win32":
-        assert _resolve_editor() is None
+    assert _resolve_editor() is None
+
+    # A program whose path has a space, as Windows and macOS have them.
+    monkeypatch.setenv("EDITOR", "/Apps/My Editor/edit")
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    assert _resolve_editor() == ["/Apps/My Editor/edit"]
+
+
+async def test_an_unexpected_error_is_shown_and_the_app_goes_on(
+    session: Session, monkeypatch
+) -> None:
+    """Textual ends the app, and with it both REPLs, on an error nothing caught."""
+    import contextlib
+
+    async def full(**_change: str) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setenv("EDITOR", "no-such-editor-here")
+    app = TUIApp(agent=_stub_agent(), session=session)
+    async with app.run_test() as pilot:
+        await wait_until_ready(app)
+        monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
+        monkeypatch.setattr(app._host, "change_plugins", full)
+        monkeypatch.setattr(app, "_command_context", lambda _arg: full())
+        await app._handle_command("/plugins add darcy")  # in the background
+        await app._handle_command("/context")  # in the handler of the message itself
+        await app._handle_command("/memory edit")
+        await pilot.pause()
+
+        blocks = list(app.query(MessageBlock))
+        errors = [b.content_text for b in blocks if b.border_title == "Error"]
+        assert errors == ["No space left on device"] * 2
+        assert any("could not start `no-such-editor-here`" in b.content_text for b in blocks)
+        assert app.is_running
 
 
 async def test_approval_state_clears_once_decided(session: Session) -> None:
@@ -1639,6 +1671,8 @@ async def test_typed_reply_marks_tool_block_rejected(session: Session) -> None:
         await submit_prompt(pilot, "approve")
         blocks = list(app.query(ToolBlock))
         assert blocks and blocks[0].status == "approval"
+        cancelled = await app._add_tool_block("execute", tool_call_id="an-earlier-turns")
+        await cancelled.set_cancelled("turn cancelled")
 
         # Typing while approval is pending declines the action with the text as
         # the reason ("No, and tell the agent what to do differently").
@@ -1648,6 +1682,7 @@ async def test_typed_reply_marks_tool_block_rejected(session: Session) -> None:
         await pilot.pause()
 
         assert blocks[0].status == "rejected"
+        assert cancelled.status == "cancelled"  # it was not waiting for this answer
         shown = blocks[0].line_content().plain
         assert shown.endswith("declined: use the chen cell, write to [/tmp] and keep arr[i]")
 
@@ -1659,6 +1694,7 @@ async def test_compact_updates_context_figure_immediately(session: Session, monk
     from makker.interfaces.tui.widgets import StatusBar
     from makker.trace.schema import CONTEXT_COMPACTION, MODEL_USAGE, compaction_payload
 
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
     _record_model(session, 200_000)
     session.trace.append(MODEL_USAGE, {"input_tokens": 30_000, "output_tokens": 1_000})
     app = TUIApp(agent=_stub_agent(), session=session, model_label="openai:gpt-5.4-mini")

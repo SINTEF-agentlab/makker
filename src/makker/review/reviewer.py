@@ -73,10 +73,10 @@ async def review_transcript(
     """
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    from makker.models import plain_chat_model
+    from makker.agent.builder import chat_model
     from makker.review.grounding import ungrounded_writes
 
-    model = plain_chat_model(model_id)
+    model = chat_model(model_id)
     user = build_user_message(_clip(transcript), plugins=plugins, ground_truth=ground_truth)
     reply = await model.ainvoke([SystemMessage(content=SYSTEM), HumanMessage(content=user)])
     data = _extract_json(_coerce_text(reply.content))

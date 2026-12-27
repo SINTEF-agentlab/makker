@@ -72,6 +72,7 @@ def test_parsing_matches_deepagents(tmp_path: Path) -> None:
     _skill(first, "no-frontmatter", "# Just a body\n")
     _skill(first, "bad-yaml", "---\nname: bad-yaml\ndescription: Use when: x\n---\n")
     _skill(first, "quoted", '---\nname: quoted\ndescription: "Use when: x"\n---\n')
+    _skill(first, "no-such-day", _good("no-such-day", "x\nmade: 2026-13-45"))
     _skill(first, "not-mapping", "---\n- a\n- b\n---\n")
     _skill(first, "no-description", "---\nname: no-description\n---\n")
     _skill(first, "long", _good("long", "x" * 1100))
@@ -94,6 +95,7 @@ def test_parsing_matches_deepagents(tmp_path: Path) -> None:
         "other-name",
         "Upper",
         "quoted",
+        "no-such-day",
         "long",
         "crlf",
         "shadowed",
@@ -231,6 +233,27 @@ def test_install_takes_a_folder_a_zip_or_a_lone_skill_file(tmp_path: Path) -> No
     assert sorted(p.name for p in dest.iterdir()) == ["from-folder", "lone-file", "zipped"]
     with pytest.raises(SkillInstallError, match="already in"):
         install_skills(src / "from-folder", dest)
+
+
+def test_an_install_that_fails_half_way_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair, dest = tmp_path / "pair", tmp_path / "skills"
+    for name in ("one", "two"):
+        _skill(pair, name, _good(name))
+    copy = skills_mod.shutil.copytree
+
+    def full_disk(source: Path, to: Path, **kwargs: Any) -> Any:
+        copy(source, to, **kwargs)
+        if source.name == "two":
+            raise OSError("no space left")
+
+    monkeypatch.setattr(skills_mod.shutil, "copytree", full_disk)
+    with pytest.raises(SkillInstallError, match="no space left"):
+        install_skills(pair, dest)
+    assert list(dest.iterdir()) == []
+    monkeypatch.undo()
+    assert [skill.name for skill in install_skills(pair, dest)] == ["one", "two"]
 
 
 def test_install_refuses_two_skills_of_one_name_before_copying_any(tmp_path: Path) -> None:

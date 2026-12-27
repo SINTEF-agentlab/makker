@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 import sys
 from pathlib import Path
@@ -9,13 +10,14 @@ from venv import create as make_venv
 
 import pytest
 
+from _config import write_config
 from makker.agent.pictures import saved_note
 from makker.agent.tools import make_reset_python_tool, make_run_python_tool, session_tools
 from makker.lab.fakes import FakeJulia
 from makker.python.env import ensure_python_env, env_python, python_env_dir
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
-from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+from makker.workspace import load_workspace_config
 
 
 def _this_python(made: bool = False):
@@ -227,6 +229,28 @@ async def test_figures_reach_the_user_whatever_backend_the_code_picks(tmp_path: 
         await repl.aclose()
 
 
+@pytest.mark.usefixtures("matplotlib_ready")
+async def test_a_stop_while_figures_are_drawn_leaves_none_of_them_open(tmp_path: Path) -> None:
+    prepare, _ = _this_python()
+    repl = PythonRepl(tmp_path, prepare=prepare, figures_dir=tmp_path / "figures")
+    slow = (
+        "import time\nimport matplotlib.pyplot as plt\nfrom matplotlib.figure import Figure\n"
+        "save = Figure.savefig\nFigure.savefig = lambda *_, **__: time.sleep(60)\n"
+        "for i in range(3):\n    plt.figure(); plt.plot([i])"
+    )
+    try:
+        await repl.eval("import matplotlib.pyplot")
+        call = asyncio.create_task(repl.eval(slow))
+        await asyncio.sleep(1)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert (await repl.eval("Figure.savefig = save\nplt.get_fignums()")).output == "[]"
+        assert repl.take_figures() == []
+    finally:
+        await repl.aclose()
+
+
 async def test_run_python_explains_an_environment_that_cannot_be_made(tmp_path: Path) -> None:
     def prepare(workspace: Path) -> tuple[Path, bool]:
         raise RuntimeError("`uv` is not on PATH")
@@ -248,11 +272,11 @@ def test_the_python_tools_are_offered_only_with_a_python_repl(tmp_path: Path) ->
 
 def test_workspace_config_carries_the_python_setting(tmp_path: Path) -> None:
     assert load_workspace_config(tmp_path).python is None
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",), python=True), workspace=tmp_path)
+    write_config(tmp_path, plugins=("battmo",), python={"enabled": True})
     loaded = load_workspace_config(tmp_path)
     assert loaded.python is True and loaded.plugins == ("battmo",)
     # Unset stays unwritten, so other rewrites of the file do not invent it.
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("battmo",))
     assert "[python]" not in (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
 
 
@@ -461,3 +485,31 @@ async def test_run_python_says_why_python_could_not_be_set_up(tmp_path: Path) ->
     assert reply.startswith("ERROR: Python could not be set up for this project")
     # Not the advice for a session that crashed: a reset does not bring uv.
     assert "reset_python" not in reply
+
+
+async def test_the_next_call_says_that_a_stopped_one_ended_in_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise all the agent sees is that its variables are not defined."""
+    import asyncio
+
+    from makker.kernel import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "_INTERRUPT_DRAIN_TIMEOUT", 0.5)
+    repl = PythonRepl(tmp_path, prepare=lambda _: (Path(sys.executable), None))
+    run = make_run_python_tool(_session(tmp_path, repl))
+    stubborn = (
+        "while True:\n    try:\n        time.sleep(60)\n    except KeyboardInterrupt:\n        pass"
+    )
+    try:
+        await _call(run, code="import time\nkept = 1")
+        stopped = asyncio.create_task(_call(run, code=stubborn))
+        await asyncio.sleep(0.4)
+        stopped.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+        reply = await _call(run, code="kept")
+        assert "NameError" in reply and "Python was restarted" in reply
+        assert "restarted" not in await _call(run, code="1 + 1")
+    finally:
+        await repl.aclose()

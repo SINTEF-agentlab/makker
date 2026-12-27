@@ -79,6 +79,11 @@ export class FakeSocket {
   receive(msg: unknown): void {
     this.onmessage?.({ data: JSON.stringify(msg) });
   }
+
+  drop(): void {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
+  }
 }
 
 /** The first message of a session nothing runs in. */

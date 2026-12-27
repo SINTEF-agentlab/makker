@@ -12,10 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from _config import write_config
 from makker import sysimage
 from makker.interfaces.cli import doctor
 from makker.interfaces.cli.doctor import FAIL, PASS, _check_sysimage, _Report
-from makker.workspace import WorkspaceConfig, write_workspace_config
+from makker.workspace import WorkspaceConfig
 
 
 def _install_image(ws: Path) -> Path:
@@ -76,8 +77,6 @@ def test_doctor_actually_runs_the_check(
     found = JuliaCheck(found=True, path="/bin/julia", version=(1, 12, 3), version_str="1.12.3")
     monkeypatch.setattr(doctor, "check_julia", lambda: found)
     monkeypatch.setattr(doctor, "_check_julia_runs", lambda report, project: None)
-    write_workspace_config(
-        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=workspace
-    )
+    write_config(workspace, plugins=("jutuldarcy",), julia={"sysimage": True})
     doctor.run(argparse.Namespace(plugins=None, model=None, workspace=workspace, state_home=None))
     assert "System image" in capsys.readouterr().out

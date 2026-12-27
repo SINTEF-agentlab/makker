@@ -21,6 +21,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -202,9 +204,21 @@ def tilde(path: Path | str) -> str:
         return str(path)
 
 
-def write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
-    """Write ``data`` whole or not at all: a reader never sees half of it.
+def write_text(path: Path, text: str) -> None:
+    """Write ``text`` whole or not at all: a reader never sees half of it, and two
+    writers do not mix. A link stays a link, and the file keeps its permissions.
     Standard library only: the job runner uses it."""
-    partial = path.with_name(path.name + ".tmp")
-    partial.write_text(json.dumps(data, indent=indent) + "\n", encoding="utf-8")
-    os.replace(partial, path)
+    path = path.resolve()
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        partial.write_text(text, encoding="utf-8")
+        if path.exists():
+            shutil.copymode(path, partial)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
+    """Write ``data`` as ``write_text`` does."""
+    write_text(path, json.dumps(data, indent=indent) + "\n")

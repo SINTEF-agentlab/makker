@@ -600,9 +600,7 @@ export const api = {
   uploadFile: async (id: string, file: File): Promise<{ path: string }> => {
     const fd = new FormData();
     fd.append("file", file);
-    const resp = await request(`/sessions/${id}/upload`, { method: "POST", body: fd });
-    if (!resp.ok) throw new Error(await resp.text().catch(() => resp.statusText));
-    return (await resp.json()) as { path: string };
+    return parseJSON(await request(`/sessions/${id}/upload`, { method: "POST", body: fd }));
   },
 
   transcriptUrl: (id: string, fmt: "html" | "md") =>

@@ -17,17 +17,19 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import re
 import shutil
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import tomli_w
 
+from makker import settings_files
 from makker.paths import workspace_root
+from makker.settings_files import SettingsFileError
 
 WORKSPACE_DIRNAME = ".makker"
 WORKSPACE_CONFIG_FILENAME = "config.toml"
@@ -241,10 +243,6 @@ def resolve_julia_project(workspace: Path | None = None) -> Path:
 # Workspace config TOML schema.
 
 
-class WorkspaceConfigError(ValueError):
-    """A config, the project's or the user's, that cannot be read: the file and the reason."""
-
-
 @dataclass(frozen=True)
 class PluginConfig:
     """A plugin's settings in the workspace config (``[plugin.<name>]``)."""
@@ -323,24 +321,14 @@ def agree_to_checkout(workspace: Path, name: str) -> None:
 def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     """Read ``.makker/config.toml`` if present; else return an empty config."""
 
-    path = workspace_config_path(workspace)
-    if not path.exists():
-        return WorkspaceConfig()
-
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, ValueError) as exc:
-        raise WorkspaceConfigError(f"{path} cannot be read: {exc}") from exc
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
-        hint = "; a Windows path goes between single quotes" if "\\" in text else ""
-        raise WorkspaceConfigError(f"{path} is not valid TOML: {exc}{hint}") from exc
+    folder = workspace or workspace_root()
+    path = workspace_config_path(folder)
+    data = settings_files.read(path)
 
     def table(key: str) -> dict[str, Any]:
         value = data.get(key, {})
         if not isinstance(value, dict):
-            raise WorkspaceConfigError(f"{path}: `{key}` is not a table (`[{key}]`)")
+            raise SettingsFileError(f"{path}: `{key}` is not a table (`[{key}]`)")
         return value
 
     listed = data.get("plugins")
@@ -351,7 +339,8 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
         plugins = (sim_name, *plugins)
     programs = data.get("executables")
     executables = (
-        {str(k): str(v) for k, v in programs.items() if isinstance(v, str)}
+        # A relative path is the project folder's, whatever folder the process is in.
+        {k: str(folder / Path(v).expanduser()) for k, v in programs.items() if isinstance(v, str)}
         if isinstance(programs, dict)
         else {}
     )
@@ -380,64 +369,25 @@ def load_workspace_config(workspace: Path | None = None) -> WorkspaceConfig:
     )
 
 
-def toml_basic_string(value: str) -> str:
-    """Quote ``value`` as a TOML basic string with escapes applied.
-
-    Required so Windows paths like ``C:\\Users\\...`` round-trip through
-    ``config.toml`` — an unescaped backslash followed by ``U`` is parsed
-    as a unicode escape and raises ``TOMLDecodeError`` on load.
-    """
-
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
-def write_workspace_config(
-    config: WorkspaceConfig,
-    *,
+def change_workspace_config(
     workspace: Path | None = None,
-) -> Path:
-    """Persist ``config`` to ``.makker/config.toml``. Returns the path."""
-
-    path = workspace_config_path(workspace)
+) -> AbstractContextManager[MutableMapping[str, Any]]:
+    """The contents of ``.makker/config.toml``, to change (``settings_files.change``)."""
     ensure_workspace_dir(workspace)
+    return settings_files.change(workspace_config_path(workspace))
 
-    lines: list[str] = []
 
-    def table(header: str, *rows: str) -> None:
-        if lines:
-            lines.append("")
-        lines.extend((f"[{header}]", *rows))
-
-    # A top-level key must precede any table.
-    if config.model:
-        lines.append(f"model = {toml_basic_string(config.model)}")
-    entries = list(config.plugins)
-    if entries or config.plugins_chosen:
-        lines.append(f"plugins = [{', '.join(toml_basic_string(e) for e in entries)}]")
-
-    # Unset stays unwritten: only a folder that has made a choice about the system
-    # image carries the key, so rewriting this file for another reason (recording
-    # the plugin list, say) can neither invent a setting nor drop an existing one.
-    if config.sysimage is not None:
-        table("julia", f"sysimage = {str(config.sysimage).lower()}")
-    if config.python is not None:
-        table("python", f"enabled = {str(config.python).lower()}")
-    if config.executables:
-        programs = sorted(config.executables.items())
-        table(
-            "executables",
-            *(f"{toml_basic_string(k)} = {toml_basic_string(v)}" for k, v in programs),
-        )
-    for name, settings in sorted(config.plugin_settings.items()):
-        if settings.source_path is not None:
-            # A name with a dot or a space in it is one key only between quotes.
-            key = name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else toml_basic_string(name)
-            table(f"plugin.{key}", f"source_path = {toml_basic_string(str(settings.source_path))}")
-
-    body = "\n".join(lines)
-    path.write_text(body + "\n" if body else "", encoding="utf-8")
-    return path
+def update_workspace_config(workspace: Path, **changes: Any) -> None:
+    """Change the project's ``model``, ``python`` or ``sysimage`` and leave the rest
+    as the file has it. ``None`` goes back to the default."""
+    tables = {"python": ("python", "enabled"), "sysimage": ("julia", "sysimage")}
+    with change_workspace_config(workspace) as data:
+        for name, value in changes.items():
+            table, key = tables.get(name, ("", name))
+            holder = data.setdefault(table, {}) if table else data
+            settings_files.put(holder, key, value)
+            if table:
+                settings_files.put(data, table, holder)
 
 
 # ---------------------------------------------------------------------------
@@ -447,7 +397,7 @@ def write_workspace_config(
 def add_listed_packages(template_path: Path, env_dir: Path, held: Mapping[str, Path]) -> list[str]:
     """List in the environment in ``env_dir`` the packages the ``Project.toml``
     in ``template_path`` lists and it does not, with the bounds it has none
-    for (a plugin's own floor); a bound the environment has is kept.
+    for (a plugin's own floor); one it has is kept, for the caller to narrow.
 
     ``held`` says where the machine holds the packages Makker ships
     (``julia.prepared``): one of those is named at that place.

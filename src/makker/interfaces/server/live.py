@@ -41,10 +41,10 @@ _ROUTE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:--pop\d+)?")
 def _fit_target(stage: list[int], authored: Any) -> list[int]:
     """The size a re-fit resizes a live figure to, for a ``stage``-sized panel.
 
-    The Python twin of the serve-time fit in ``jl._fig_size_block``, whose one
-    rule is stated in full there: aspect clamped near the authored shape
-    (letterbox rather than distort), fitted inside the panel at full text size,
-    then grown so neither dimension falls below the squash floor. The two
+    The Python twin of the serve-time fit, ``fit_target`` in the Makker package's
+    ``web_plots.jl``, whose one rule is stated in full there: aspect clamped near
+    the authored shape (letterbox rather than distort), fitted inside the panel at
+    full text size, then grown so neither dimension falls below the squash floor. The two
     fractions are read from that module so the twins cannot drift apart.
     Anchoring to the authored size, not the current one, makes refitting
     idempotent. Without a recorded authored size the stage itself is target.
@@ -316,7 +316,7 @@ async def live_plot_proxy(
     port-forwarded setup (an SSH tunnel, VS Code/Cursor remote, Docker) only
     this app server's own port is known to whatever is forwarding connections,
     so the raw port is a permanent, unfixable connection-refused. Bonito's
-    ``proxy_url`` (set in ``plot_julia_src.web_server_start``) already writes
+    ``proxy_url`` (set in ``plot_julia._start_live_server``) already writes
     every URL it hands the browser as ``/live/<session_id>/...``, so this route
     only needs to strip that prefix and forward to the real port.
     """
@@ -353,7 +353,8 @@ async def live_plot_proxy(
 
     hop_by_hop = {"host", "content-length", "connection"}
     headers = [(k, v) for k, v in request.headers.items() if k.lower() not in hop_by_hop]
-    async with httpx.AsyncClient() as client:
+    # The plot server is on this computer: no proxy from the environment, here or below.
+    async with httpx.AsyncClient(trust_env=False) as client:
         try:
             upstream = await client.request(
                 request.method,
@@ -427,6 +428,7 @@ async def live_plot_ws_proxy(
             upstream_url,
             max_size=None,
             ping_interval=None,
+            proxy=None,
             open_timeout=_LIVE_WS_OPEN_TIMEOUT,
         ) as upstream:
             await websocket.accept(subprotocol=websocket.headers.get("sec-websocket-protocol"))

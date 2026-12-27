@@ -232,7 +232,25 @@ def test_the_link_swaps_the_token_for_a_cookie(base_path, target) -> None:
         assert client.get("/thing").text == "ok"
     # The cookie opens WebSockets too, the live views' included. (The test client
     # opens them at another host, so it doesn't attach the saved cookie itself.)
+    assert _connects(client, cookie=page.headers["set-cookie"].split(";")[0]) is True
+    # So does one from before its name said which token it holds.
     assert _connects(client, cookie=f"makker-token={TOKEN}") is True
+
+
+def test_two_servers_on_one_host_name_keep_their_own_cookies() -> None:
+    # Browsers share cookies between ports: a laptop's server and a tunnel to a cluster's.
+    app = Starlette(routes=[Route("/thing", _ok)])
+    servers = {
+        token: TestClient(TokenGuard(app, token=token), base_url=SERVER) for token in ("one", "two")
+    }
+    shared: dict[str, str] = {}
+    for token, client in servers.items():
+        client.get("/thing", params={"token": token}, headers=HTML)
+        shared.update(client.cookies)
+    for client in servers.values():
+        client.cookies.clear()
+        cookie = "; ".join(f"{name}={value}" for name, value in shared.items())
+        assert client.get("/thing", headers={"cookie": cookie}).status_code == 200
 
 
 def test_the_server_token_is_private_and_stays_the_same(monkeypatch) -> None:

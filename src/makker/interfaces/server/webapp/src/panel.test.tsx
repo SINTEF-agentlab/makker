@@ -174,9 +174,9 @@ describe("the overview", () => {
 
   it("leads each row to where its thing is", () => {
     const { controller, store } = panel();
-    const plugins = vi.spyOn(controller, "openPlugins").mockImplementation(() => {});
-    const mcp = vi.spyOn(controller, "openMcp").mockImplementation(() => {});
-    const skills = vi.spyOn(controller, "openSkills").mockImplementation(() => {});
+    const plugins = vi.spyOn(controller.setup, "openPlugins").mockImplementation(() => {});
+    const mcp = vi.spyOn(controller.setup, "openMcp").mockImplementation(() => {});
+    const skills = vi.spyOn(controller.setup, "openSkills").mockImplementation(() => {});
     fireEvent.click(within(part("Environment")).getByRole("button", { name: /FlowSim/ }));
     expect(plugins).toHaveBeenCalled();
     fireEvent.click(within(part("Environment")).getByRole("button", { name: /2 MCP servers/ }));
@@ -340,7 +340,7 @@ describe("the overview", () => {
     vi.useFakeTimers();
     try {
       const { controller, store } = panel();
-      const read = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+      const read = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
       const running = { ...tool("run_python", { code: "1" }), status: "running" } as ThreadItem;
       act(() => store.setState({ items: [running], busy: true }));
       const python = within(part("Environment")).getByText("Python").closest(".panel-row") as HTMLElement;

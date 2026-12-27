@@ -399,9 +399,10 @@ def bundled_skill_names() -> set[str]:
     """The names of the skills that come with Makker and the plugins it ships."""
     from makker.agent.skills import scan_skills
     from makker.paths import SHARED_SKILLS_DIR
+    from makker.plugins import finding
     from makker.plugins import folder as plugin_folder
 
-    shipped = plugin_folder.available().values()
+    shipped = finding.available().values()
     folders = [
         SHARED_SKILLS_DIR,
         *(

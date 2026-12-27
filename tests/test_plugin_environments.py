@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from makker.plugins import environments
+from makker.plugins import environments, finding, requirements
 from makker.plugins import folder as plugin_folder
 from makker.plugins.base import Plugin
 
@@ -49,7 +49,7 @@ def test_get_returns_the_plugin_with_its_environment() -> None:
 
 
 def test_a_plugin_without_an_environment_is_none() -> None:
-    assert "opm" in plugin_folder.available()
+    assert "opm" in finding.available()
     assert environments.find("opm") is None
     assert "opm" not in environments.names()
     with pytest.raises(KeyError, match="does-not-exist"):
@@ -77,7 +77,7 @@ def test_a_folder_of_your_own_has_its_environment_once_you_agree(tmp_path: Path)
     workspace = tmp_path / "project"
     by_path = _folder(tmp_path, "mysim")
     theirs = _folder(workspace / ".makker" / "plugins", "theirs", package="Theirs")
-    mine = _folder(plugin_folder.user_plugins_dir(), "mine", package="Mine")
+    mine = _folder(finding.user_plugins_dir(), "mine", package="Mine")
 
     # One the user put in their own folder is theirs to use.
     assert environments.get("mine").julia.env == mine / "julia_env"
@@ -85,11 +85,11 @@ def test_a_folder_of_your_own_has_its_environment_once_you_agree(tmp_path: Path)
     # making it compiles its packages, which runs their code.
     assert environments.find(str(by_path), workspace) is None
     assert "theirs" not in environments.names(workspace)
-    [problem] = plugin_folder.find("theirs", workspace).problems
+    [problem] = finding.find("theirs", workspace).problems
     assert problem.endswith("`makker plugins trust theirs` agrees to it")
     # The agent is told too, among what it needs.
-    held = plugin_folder.find("theirs", workspace)
-    needs = plugin_folder.plugin(held, plugin_folder.requirements(held, workspace)).needs
+    held = finding.find("theirs", workspace)
+    needs = plugin_folder.plugin(held, requirements.check(held, workspace)).needs
     assert needs == (
         "Julia packages: missing (used once the user agrees: `makker plugins trust theirs`)",
     )
@@ -165,7 +165,7 @@ def test_a_link_back_up_a_packages_folder_is_followed_no_further(
     tmp_path: Path, monkeypatch
 ) -> None:
     theirs = _with_a_package_beside(tmp_path)
-    before = plugin_folder._environment_digest(theirs)
+    before = finding._environment_digest(theirs)
     try:
         (theirs / "Warm" / "src" / "up").symlink_to(theirs / "Warm", True)
     except OSError:
@@ -174,7 +174,7 @@ def test_a_link_back_up_a_packages_folder_is_followed_no_further(
     read_bytes = Path.read_bytes
     monkeypatch.setattr(Path, "read_bytes", lambda self: read.append(self.name) or read_bytes(self))
     # Each folder is read once, however the links lead back to it, and the link counts.
-    assert plugin_folder._environment_digest(theirs) != before
+    assert finding._environment_digest(theirs) != before
     assert sorted(read) == ["Project.toml", "Warm.jl"]
 
 
@@ -182,18 +182,18 @@ def test_the_history_of_a_package_named_by_a_path_is_not_read(tmp_path: Path) ->
     theirs = _with_a_package_beside(tmp_path)
     (theirs / "Warm" / ".git" / "objects").mkdir(parents=True)
     (theirs / "Warm" / ".git" / "objects" / "ab").write_bytes(b"1")
-    agreed_to = plugin_folder._environment_digest(theirs)
+    agreed_to = finding._environment_digest(theirs)
     # Julia compiles the files of a checkout, not what it has recorded of them.
     (theirs / "Warm" / ".git" / "objects" / "ab").write_bytes(b"2")
-    assert plugin_folder._environment_digest(theirs) == agreed_to
+    assert finding._environment_digest(theirs) == agreed_to
     (theirs / "Warm" / "src" / "Warm.jl").write_text("module Warm; f() = 1; end\n")
-    assert plugin_folder._environment_digest(theirs) != agreed_to
+    assert finding._environment_digest(theirs) != agreed_to
 
 
 def test_an_installed_package_can_ship_one(tmp_path: Path, monkeypatch) -> None:
     _publish(monkeypatch, _folder(tmp_path, "mysim"))
     assert "mysim" in environments.names()
-    assert plugin_folder.available()["mysim"].trusted
+    assert finding.available()["mysim"].trusted
 
 
 def test_an_installed_one_replaces_a_shipped_one_of_the_same_name(

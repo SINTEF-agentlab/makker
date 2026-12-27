@@ -216,6 +216,23 @@ def test_the_pictures_a_reply_links_are_kept_once(tmp_path: Path) -> None:
     keep_linked_pictures(session, f"![again]({own})")
     assert len(_artifacts(session)) == 2
 
+    # Spaces stand in <>, and parentheses come in pairs.
+    _png(tmp_path / "fit (2).png")
+    _png(tmp_path / "fit(3).png")
+    keep_linked_pictures(session, 'See ![a](<fit (2).png>) and ![b](fit(3).png "Fit").')
+    assert [a["caption"] for a in _artifacts(session)[2:]] == ["a", "b"]
+
+
+def test_the_model_sees_a_transparent_picture_on_white(tmp_path: Path) -> None:
+    import base64
+    import io
+
+    from PIL import Image
+
+    Image.new("RGBA", (4, 4), (0, 0, 0, 0)).save(tmp_path / "clear.png")
+    sent = Image.open(io.BytesIO(base64.b64decode(pictures.model_image(tmp_path / "clear.png"))))
+    assert sent.getpixel((0, 0)) == (255, 255, 255)
+
 
 async def test_a_turn_keeps_the_pictures_its_reply_links(tmp_path: Path) -> None:
     from makker.agent.builder import build_agent

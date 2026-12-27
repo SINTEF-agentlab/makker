@@ -91,11 +91,6 @@ def _stream_of(host: SessionHost) -> _SessionStream:
 
 # What a turn sends that the conversation shows, kept for a socket that attaches
 # before the turn ends. The rest answers the socket that asked, or ends the turn.
-def _measuring_note(model_id: str) -> str:
-    name = model_id.partition(":")[2] or model_id
-    return f"Measuring what context size {name} can run with on this machine…"
-
-
 _TURN_CONTENT = frozenset(
     {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user"}
 )
@@ -114,6 +109,11 @@ _AT_REST = {
 # How long a decision waits for the agent to be rebuilt around a change of its
 # plugins or MCP servers (moments: what takes long is made beside the turns).
 REBUILD_WAIT_S = 30.0
+
+
+def _measuring_note(model_id: str) -> str:
+    name = model_id.partition(":")[2] or model_id
+    return f"Measuring what context size {name} can run with on this machine…"
 
 
 class _SessionStream:
@@ -184,6 +184,8 @@ class _SessionStream:
         self._returning = False
         # What a command that waited answered while no page was there, for the next.
         self._missed: list[dict[str, Any]] = []
+        # The compaction under way: a model call that can take minutes, so Stop ends it.
+        self._compaction: asyncio.Task[Any] | None = None
 
     async def handle(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
@@ -270,12 +272,16 @@ class _SessionStream:
             changed = self._host.set_host_context(context)
         except Exception as exc:
             await self._send(
-                protocol.error_to_wire(f"could not apply the application's selection: {exc}"),
+                protocol.error_to_wire(
+                    f"could not apply the application's selection: {exc}", "host_context"
+                ),
             )
             return
         if changed:
             await self._send(
-                protocol.notice_to_wire("The application's selection changed; the agent was told."),
+                protocol.notice_to_wire(
+                    "The application's selection changed; the agent was told.", "host_context"
+                ),
             )
 
     async def _handle_command(self, message: dict[str, Any]) -> None:
@@ -286,6 +292,7 @@ class _SessionStream:
         """
         command = str(message.get("command") or "")
         arg = str(message.get("arg") or "")
+
         # The approval mode is read at each tool call, so it changes under a
         # running turn too. The rest rebuild the agent, rewrite the conversation
         # or restart a REPL, none of which may happen under a turn or a rebuild:
@@ -305,18 +312,22 @@ class _SessionStream:
 
     async def _run_command(self, command: str, arg: str) -> bool:
         """Carry out a command and answer it; whether it could be done."""
+
+        # Each answer names its command, for a page that has begun a turn since.
+        async def note(text: str) -> None:
+            await self._send(protocol.notice_to_wire(text, command))
+
+        async def refuse(reason: str) -> bool:
+            await self._send(protocol.error_to_wire(reason, command))
+            return False
+
         try:
             if command == "set_model":
                 arg = arg or self._host.model or ""
                 # A model switch under a paused approval would rebuild the agent
                 # out from under the pending interrupt (the TUI refuses this too).
                 if self._pending or await self._host.pending_interrupts():
-                    await self._send(
-                        protocol.error_to_wire(
-                            "answer the pending approval before switching models"
-                        ),
-                    )
-                    return False
+                    return await refuse("answer the pending approval before switching models")
                 # Mirror the TUI: a model whose key is missing prompts for it
                 # instead of failing the switch. The UI saves the key, then retries.
                 from makker.credentials import missing_credential
@@ -330,8 +341,7 @@ class _SessionStream:
                 # fail opaquely on the next turn instead.
                 problem = missing_provider_error(arg)
                 if problem is not None:
-                    await self._send(protocol.error_to_wire(problem))
-                    return False
+                    return await refuse(problem)
                 env_var = missing_credential(arg)
                 if env_var is not None:
                     info = provider_info(arg)
@@ -347,14 +357,11 @@ class _SessionStream:
                 # here with a reason, not opaquely on the next turn.
                 problem = await local_model_error(arg)
                 if problem is not None:
-                    await self._send(protocol.error_to_wire(problem))
-                    return False
+                    return await refuse(problem)
                 # A local model not used here before is loaded to see what fits
                 # this machine. The rebuild would do that on the event loop and
                 # stop every session meanwhile, so it is done first, off it.
-                await self._host.measure_model(
-                    arg, on_wait=lambda: self._send(protocol.notice_to_wire(_measuring_note(arg)))
-                )
+                await self._host.measure_model(arg, on_wait=lambda: note(_measuring_note(arg)))
                 switched = arg != self._host.model
                 self._host.reconfigure(model=arg)
                 # Saved like the terminal's switch: the next session here starts on it.
@@ -374,31 +381,31 @@ class _SessionStream:
                 # instead of waiting for a decision that is a foregone conclusion.
                 await self._auto_resolve_pending()
             elif command == "add_dir":
-                await self._send(protocol.notice_to_wire(self._host.add_dir(arg)))
+                await note(self._host.add_dir(arg))
             elif command == "restart_repl":
-                await self._send(protocol.notice_to_wire(await self._host.restart_repl(arg)))
+                await note(await self._host.restart_repl(arg))
             elif command == "compact":
-                # Compacting rewrites the conversation, which drops the paused
-                # call along with the decision about to be given for it.
-                if self._pending or await self._host.pending_interrupts():
-                    await self._send(
-                        protocol.error_to_wire("answer the pending approval before compacting"),
-                    )
+                self._compaction = asyncio.ensure_future(self._host.compact())
+                try:
+                    text, _result = await self._compaction
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise  # the session closes
+                    await note("Compaction stopped.")
                     return False
-                note, _result = await self._host.compact()
-                await self._send(protocol.notice_to_wire(note))
+                finally:
+                    self._compaction = None
+                await note(text)
                 await self._send_context()
             else:
-                await self._send(protocol.error_to_wire(f"unknown command {command!r}"))
-                return False
+                return await refuse(f"unknown command {command!r}")
         except HostBusy as exc:
             # Not a failure to retry: a note of what is in the way, as a sentence.
             said = str(exc)
-            await self._send(protocol.notice_to_wire(f"{said[:1].upper()}{said[1:]}."))
+            await note(f"{said[:1].upper()}{said[1:]}.")
             return False
         except Exception as exc:  # surface a bad model/mode, keep the session alive
-            await self._send(protocol.error_to_wire(f"could not apply {command}: {exc}"))
-            return False
+            return await refuse(f"could not apply {command}: {exc}")
         return True
 
     async def _start_prompt(
@@ -472,6 +479,8 @@ class _SessionStream:
             if self._under_way():
                 return
             await self._flush_host_context()
+            if self._host.rebuilding:  # it began meanwhile
+                continue
             if self._under_way() or (item := self._queue.next()) is None:
                 return
             if item.run is None:
@@ -562,7 +571,10 @@ class _SessionStream:
         # An optional target size the client measured (the stage on a regenerate,
         # the popup window on a popout): the replay re-fits the figure to it.
         size = _sane_size(message.get("width"), message.get("height"))
-        self._spawn_task(self._replot_turn(record, target, size))
+        try:
+            self._spawn_task(self._replot_turn(record, target, size))
+        except HostBusy as exc:  # a rebuild began while the approvals were read
+            await self._send(protocol.error_to_wire(str(exc)))
 
     async def _replot_turn(self, record: str, target: str, size: list[int] | None) -> None:
         """Run a replay so that it always ends its turn, whatever happens.
@@ -740,11 +752,11 @@ class _SessionStream:
             note_live_routes(self._host.session, result.output)
 
     def _turn_runs(self) -> bool:
-        return self._host.busy or (self._turn is not None and not self._turn.done())
+        return self._turn is not None and not self._turn.done()
 
     def _busy(self) -> bool:
         """A turn runs, or a command that waited for one is being carried out."""
-        return self._turn_runs() or self._queue.busy
+        return self._turn_runs() or self._host.busy or self._queue.busy
 
     def _under_way(self) -> bool:
         """Whether a turn runs, or has stopped at an approval and goes on after it."""
@@ -928,10 +940,12 @@ class _SessionStream:
         self._spawn_task(self._run_turn(factory), prompt=prompt)
 
     def _spawn_task(self, coro, *, prompt: str | None = None) -> None:
+        """Run ``coro`` as the session's turn. Raises ``HostBusy`` when the host takes
+        none now, for the caller to answer: the page waits for the turn's end."""
         task = asyncio.create_task(coro)
         if not self._host.claim_turn(task):
             task.cancel()
-            return
+            raise HostBusy(CHANGING)
         self._turn = task
         self._returning = False
         task.add_done_callback(lambda _task: self._queue_task(self._go_on()))
@@ -1178,8 +1192,9 @@ class _SessionStream:
         sent after a stop but what they send again: that may be before the turn
         has ended, and then waits for it.
 
-        A turn stopped at an approval ends too, with the approval unanswered. A
-        command under way goes on, and its end is the answer.
+        A turn stopped at an approval ends too, with the approval unanswered, and so
+        does a compaction. Any other command under way goes on. The answer is how the
+        command ended.
         """
         await self._hand_back()
         if not await self._stop() and not self._queue.busy:
@@ -1194,6 +1209,9 @@ class _SessionStream:
             # meanwhile would cut short.
             if not task.cancelling():
                 task.cancel()
+            return True
+        if self._compaction is not None:
+            self._compaction.cancel()
             return True
         if self._queue.busy or not self._pending:
             return False
@@ -1231,7 +1249,7 @@ def _log_prompt(session_id: str, text: str) -> None:
 async def _safe_send(websocket: WebSocket, message: dict[str, Any]) -> bool:
     """Send a JSON message; ``False`` for a socket that is already closing."""
     try:
-        await websocket.send_json(message)
+        await websocket.send_text(protocol.wire_json(message))
     except Exception:
         return False
     return True

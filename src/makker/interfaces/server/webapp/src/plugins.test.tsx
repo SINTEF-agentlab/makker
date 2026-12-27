@@ -153,7 +153,7 @@ describe("the Plugins dialog", () => {
     const { store, controller } = open();
     vi.spyOn(api, "changePlugin").mockRejectedValue(new ApiError(409, "answer the pending approval first"));
     act(() => store.setState({ pluginsOpen: false }));
-    await act(async () => void (await controller.changePlugin("currents", true)));
+    await act(async () => void (await controller.setup.changePlugin("currents", true)));
     expect(store.getState().items).toContainEqual(
       expect.objectContaining({ kind: "sys-note", text: "Answer the pending approval first" }),
     );
@@ -195,7 +195,7 @@ describe("a plugin folder", () => {
     const { controller } = open();
     vi.spyOn(api, "folders").mockResolvedValue({ folders: [], home: "/home/me" });
     const change = vi
-      .spyOn(controller, "changePlugin")
+      .spyOn(controller.setup, "changePlugin")
       .mockResolvedValueOnce({ text: "No plugin in that folder." })
       .mockResolvedValueOnce(null);
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -345,13 +345,13 @@ describe("the session's plugins in the top bar", () => {
       fireEvent.click(button());
       fireEvent.click(screen.getByRole("menuitem", { name: "Tides" }));
       // Read before the server took it up: the page's own change stands.
-      await act(() => controller.refreshPlugins());
+      await act(() => controller.setup.refreshPlugins());
       expect(button().textContent).toBe("Removing Tides…");
 
       // A reconnect lays the chat down anew, and its list says what is under way.
       act(() => store.getState().handle({ type: "snapshot", messages: [], turn: [], busy: false, model: null }));
       read.mockResolvedValue({ ...listing, changing: { name: "tides", on: false } });
-      await act(() => controller.refreshPlugins());
+      await act(() => controller.setup.refreshPlugins());
       expect(button().textContent).toBe("Removing Tides…");
       fireEvent.click(button());
       expect(screen.getByRole("menuitem", { name: "Currents" })).toBeDisabled();
@@ -359,12 +359,12 @@ describe("the session's plugins in the top bar", () => {
       // One no request of this page's waits for is read again until it ends.
       act(() => store.getState().setSession("s3", ""));
       read.mockResolvedValue({ ...listing, changing: { name: "currents", on: true } });
-      await act(() => controller.refreshPlugins());
+      await act(() => controller.setup.refreshPlugins());
       expect(button().textContent).toBe("Preparing Currents…");
       // The list shows it on before the change has ended: it is still being added.
       const added = listing.plugins.map((p) => (p.name === "currents" ? { ...p, on: true } : p));
       read.mockResolvedValue({ ...listing, plugins: added, changing: { name: "currents", on: true } });
-      await act(() => controller.refreshPlugins());
+      await act(() => controller.setup.refreshPlugins());
       expect(button().textContent).toBe("Preparing Currents…");
       read.mockResolvedValue({ ...listing, changing: null });
       await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));

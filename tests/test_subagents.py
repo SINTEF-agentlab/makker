@@ -20,17 +20,18 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
+from makker.agent import rate_limit
 from makker.agent.approval import ApprovalPolicy, build_resume_payload
 from makker.agent.builder import build_agent
 from makker.agent.subagent_repls import SubagentRepls
 from makker.agent.subagents import MAIN_AGENT_ONLY
-from makker.agent.turns import TurnRunner, TurnSubagentEvent, TurnToolEvent
+from makker.agent.turns import TurnNote, TurnRunner, TurnSubagentEvent, TurnToolEvent
 from makker.interfaces.server.replay import replay_events
 from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
 from makker.lab.fakes import FakeJulia
 from makker.plugins.base import Plugin
-from makker.python.session import PythonRepl
+from makker.python.repl import PythonRepl
 from makker.session import Session
 from makker.trace import schema
 from makker.trace.subagents import by_task, with_subagents
@@ -226,6 +227,39 @@ async def test_a_subagent_that_fails_is_reported_and_the_turn_goes_on(session) -
     assert "the model broke" in result.messages[-1].text
     ended = [e for e in seen if isinstance(e, TurnToolEvent) and e.event in ("finished", "error")]
     assert [e.event for e in ended] == ["error"]
+
+
+async def test_a_subagent_waits_out_a_rate_limit_and_reports_whole(session, monkeypatch) -> None:
+    """The user hears of the wait, and the agent never gets the end of a cut-off report."""
+    monkeypatch.setattr(rate_limit, "_WAITS", (0.0,))
+    refused = RuntimeError("too many requests")
+    refused.status_code = 429
+    replies = iter(
+        [
+            refused,
+            AIMessage("The report beg", response_metadata={"finish_reason": "length"}),
+            AIMessage("The report"),
+        ]
+    )
+
+    def reply(asked: str, results: list[str]) -> AIMessage:
+        if asked == "go":
+            return AIMessage(results[0]) if results else calls(task("t1", "Look"))
+        said = next(replies)
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    runner, _ = make_runner(session, reply)
+    notes: list[str] = []
+
+    def note(message: Any) -> None:
+        if isinstance(message, TurnNote):
+            notes.append(message.text)
+
+    result = await runner.run_prompt("go", on_message=note)
+    assert notes == ["The provider's rate limit is reached. Trying again in 0 s."]
+    assert result.messages[-1].text == "The report"
 
 
 async def test_stopping_the_turn_stops_its_subagents(session) -> None:

@@ -4,6 +4,7 @@ and an installed application's branding for the welcome screen.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +66,7 @@ def list_models(defaults: DefaultsDep, workspace: str | None = None) -> dict[str
 
     # Every model the provider data lists, newest first per provider. Read from
     # the bundled data with no model instantiation, so it is fast at page load.
-    models = [info.to_wire() for infos in discover_models().values() for info in infos]
+    models = [info.to_wire() for infos in discover_models(ask=False).values() for info in infos]
     # The model a new session starts on. The UI seeds its model from this, so it
     # must match what new sessions use.
     return {
@@ -82,12 +83,11 @@ def list_models(defaults: DefaultsDep, workspace: str | None = None) -> dict[str
 async def list_live_models() -> dict[str, Any]:
     """The full catalog refreshed from provider APIs and the Ollama daemon, for
     the "More models" list. Slower than ``/models``, so the page asks lazily."""
-    import asyncio
-
     from makker.models import discover_available_models, discover_ollama_models
 
-    cloud = await asyncio.to_thread(discover_available_models)
-    local = await discover_ollama_models()
+    cloud, local = await asyncio.gather(
+        asyncio.to_thread(discover_available_models), discover_ollama_models()
+    )
     models = [info for infos in cloud.values() for info in infos] + local
     return {"models": [info.to_wire() for info in models]}
 
@@ -102,8 +102,11 @@ async def model_menu(current: str | None = None) -> dict[str, Any]:
     from makker.recent_models import load_recent_models
 
     load_user_credentials()
-    models = [info for infos in discover_models().values() for info in infos]
-    models += await discover_ollama_models()
+    # A model server of the user's can take seconds to answer, or not to.
+    listed, local = await asyncio.gather(
+        asyncio.to_thread(discover_models), discover_ollama_models()
+    )
+    models = [info for infos in listed.values() for info in infos] + local
     sections = short_list(
         models, current=current, pinned=load_pinned(), recent=load_recent_models()
     )
@@ -322,7 +325,6 @@ def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
     save its key."""
     from makker.credentials import store_credential
     from makker.endpoints import endpoints, save_endpoint
-    from makker.models import discover_models
 
     _this_computer(request)
     name, key = req.name.strip(), req.key.strip()
@@ -338,7 +340,6 @@ def save_provider(req: ProviderRequest, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if key:
         store_credential(endpoint.key_env_var, key)
-    discover_models.cache_clear()
     return {"name": endpoint.name, "env_var": endpoint.key_env_var}
 
 
@@ -347,7 +348,7 @@ def delete_provider(name: str, request: Request) -> dict[str, Any]:
     """Take an endpoint out of ``providers.toml``, and forget its key."""
     from makker.credentials import remove_credential
     from makker.endpoints import endpoints, remove_endpoint
-    from makker.models import discover_models, provider_key_vars
+    from makker.models import provider_key_vars
 
     _this_computer(request)
     endpoint = endpoints().get(name)
@@ -356,7 +357,6 @@ def delete_provider(name: str, request: Request) -> dict[str, Any]:
     # A built-in provider can read the same variable (an endpoint named "google").
     if endpoint is not None and endpoint.key_env_var not in provider_key_vars():
         remove_credential(endpoint.key_env_var)
-    discover_models.cache_clear()
     return {"name": name}
 
 
@@ -433,13 +433,12 @@ def _welcome(workspace: Path | None) -> dict[str, Any]:
     from itertools import zip_longest
 
     from makker.paths import workspace_root
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.plugins import finding, listing
 
     ws = workspace or workspace_root()
     # The list a new session starts with: where the folder has none, the plugin
     # whose package its own Julia project uses.
-    folders = plugin_folder.load(listing.project_list(ws), ws).folders
+    folders = finding.load(listing.project_list(ws), ws).folders
     brought = {name for folder in folders for name in folder.brings}
     named = [(f.label, f.example_prompts) for f in folders if f.name not in brought]
     *first, last = [title for title, _ in named] or [""]

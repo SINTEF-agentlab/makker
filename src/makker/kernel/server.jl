@@ -9,6 +9,7 @@
 #
 #   Julia -> parent:  RDY <token> 0              handshake
 #                     OUT <stdout|stderr> <n>    live output bytes
+#                     INT <id> 0                 eval <id> has been interrupted
 #                     RES <id> <ok|err|int> <n>  one result per eval
 #   parent -> Julia:  EXE <id> <n>               code to evaluate
 #                     INT <id> 0                 interrupt eval <id>, if it runs
@@ -35,8 +36,10 @@
 # a live plot server's handler, a timer. That task dies of the exception, and
 # the eval never sees it. So the parent first sends INT, and the interrupter,
 # a task on the root's thread, wakes the waiting eval with the exception
-# itself. A computing eval holds the thread, so the interrupter only runs once
-# the eval yields; for that case the parent follows up with SIGINT.
+# itself, and tells the parent, which then sends no signal: a second exception
+# would cut short the cleanup the first one began. A computing eval holds the
+# thread, so the interrupter only runs once the eval yields; for that case the
+# parent, told nothing, follows up with SIGINT.
 
 using Sockets
 
@@ -143,16 +146,19 @@ end
 # the eval does not reach (the parent's SIGINT goes to the whole process group
 # for that reason). Interrupt them too, so an interrupted ensemble stops instead
 # of running on. Only where that is a signal: on Windows, Distributed
-# terminates the worker instead.
+# terminates the worker instead. Whether no worker is left out.
 const DISTRIBUTED = Base.PkgId(Base.UUID("8ba89e20-285c-5b6f-9357-94700520ee1b"), "Distributed")
 
 function interrupt_workers()
-    Sys.iswindows() && return
     dist = get(Base.loaded_modules, DISTRIBUTED, nothing)
-    dist === nothing && return
+    dist === nothing && return true
     try
-        Base.invokelatest(dist.nprocs) > 1 && Base.invokelatest(dist.interrupt)
+        Base.invokelatest(dist.nprocs) > 1 || return true
+        Sys.iswindows() && return false
+        Base.invokelatest(dist.interrupt)
+        return true
     catch
+        return false
     end
 end
 
@@ -319,7 +325,7 @@ function main()
                     ready === nothing && break
                     if ready
                         schedule(root, InterruptException(); error = true)
-                        interrupt_workers()
+                        interrupt_workers() && sendframe("INT", (id,), UInt8[])
                         break
                     end
                     yield()

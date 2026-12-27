@@ -11,7 +11,7 @@ import { fmtNum, formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { languageOf, type Language } from "../highlight";
 import { Code, Markdown } from "../markdown";
-import { SLASH_COMMANDS, callableSkills, skillCalls } from "../controller";
+import { SLASH_COMMANDS, callableSkills, skillCalls } from "../slash";
 import {
   failedCount,
   groupDuration,
@@ -27,36 +27,10 @@ import {
 } from "../steps";
 import { argPreview, asObject, summarizeArgs } from "../toolPolicy";
 import { KIND_LABEL, type ViewKind } from "../store";
+import { CopyablePre } from "./CopyablePre";
 import { Thumbs } from "./Pictures";
 
 // --- shared building blocks -------------------------------------------------
-
-function CopyablePre({ className, children }: { className: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLPreElement>(null);
-  const btn = useRef<HTMLButtonElement>(null);
-  return (
-    <pre ref={ref} className={className} style={{ position: "relative" }}>
-      {children}
-      <button
-        ref={btn}
-        type="button"
-        className="copy-btn"
-        onClick={(e) => {
-          e.stopPropagation();
-          const code = ref.current?.querySelector("code") ?? ref.current;
-          navigator.clipboard.writeText(code?.textContent ?? "").then(() => {
-            if (btn.current) {
-              btn.current.textContent = "Copied";
-              setTimeout(() => btn.current && (btn.current.textContent = "Copy"), 1200);
-            }
-          });
-        }}
-      >
-        Copy
-      </button>
-    </pre>
-  );
-}
 
 export function CodeBlock({ text, language }: { text: string; language?: Language }) {
   return (

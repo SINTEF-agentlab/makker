@@ -31,10 +31,12 @@
 # Interrupts: on INT the reader signals the main thread itself, which reaches an
 # eval that computes and one that waits in a system call alike. The parent
 # follows up with SIGINT (CTRL_BREAK on Windows) to the process group, which also
-# reaches the processes the eval started. Either way the handler below raises
-# KeyboardInterrupt only while an eval is running, so a late signal cannot tear
-# a result from its output or end the loop. Python takes an interrupt between
-# bytecodes: a long call inside C code is not stopped until it returns.
+# reaches the processes the eval started. Whichever comes first, the handler below
+# raises KeyboardInterrupt, only while an eval is running, so a late signal cannot
+# tear a result from its output or end the loop, and only once for each INT, so the
+# second does not cut short the cleanup the first began. Python takes an interrupt between
+# bytecodes: a long call inside C code is not stopped until it returns. CTRL_BREAK does
+# not wake a wait (`time.sleep`), which an INT does.
 
 import ast
 import builtins
@@ -69,9 +71,9 @@ PAYLOAD_CAP = 512 * 1024
 # A line that installs packages the way a notebook does: `%pip install x` or
 # `!pip install x` (also `uv pip`). It becomes a call, so the rest of the code
 # stays plain Python.
-PIP_LINE = re.compile(r"^([ \t]*)[%!][ \t]*(?:uv[ \t]+)?pip3?[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+PIP_LINE = re.compile(r"([ \t]*)[%!][ \t]*(?:uv[ \t]+)?pip3?[ \t]+(.+?)[ \t]*$")
 # And one that runs a script in the session, as a notebook's `%run file.py` does.
-RUN_LINE = re.compile(r"^([ \t]*)%run[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+RUN_LINE = re.compile(r"([ \t]*)%run[ \t]+(.+?)[ \t]*$")
 # Said with a syntax error on any other such line, which is not Python.
 MAGIC_HINT = (
     "\nThis REPL runs plain Python. Of the notebook lines that start with % or !, "
@@ -89,6 +91,7 @@ AFTER_EVAL = []
 
 class State:
     accept = False  # whether an interrupt may be raised in the main thread now
+    raised = False  # whether one was, in the code that runs now
     current = None  # the id of the eval that is running
     cancelled = None  # the id of an eval interrupted before it started
 
@@ -98,7 +101,8 @@ LOCK = threading.Lock()  # guards `current` and `cancelled` between the reader a
 
 
 def on_interrupt(signum, frame):
-    if STATE.accept:
+    if STATE.accept and not STATE.raised:
+        STATE.raised = True
         raise KeyboardInterrupt
 
 
@@ -207,6 +211,25 @@ def pip(args):
         raise RuntimeError(f"pip {' '.join(argv[:1])} failed (exit code {code})")
 
 
+def parse(code, filename):
+    """`code` as Python, and its syntax tree. A `%pip` or `%run` line becomes a
+    call where Python stops at it, so one inside a string stays text."""
+    lines = code.split("\n")
+    while True:
+        try:
+            source = "\n".join(lines)
+            return source, ast.parse(source, filename, "exec")
+        except SyntaxError as exc:
+            at = (exc.lineno or 0) - 1
+            line = lines[at] if 0 <= at < len(lines) else ""
+            for pattern, call in ((PIP_LINE, "__pip__"), (RUN_LINE, "__run__")):
+                if match := pattern.match(line):
+                    lines[at] = f"{match[1]}{call}({match[2]!r})"
+                    break
+            else:
+                raise
+
+
 class Session:
     """The persistent namespace, and how a piece of code runs in it."""
 
@@ -228,9 +251,7 @@ class Session:
         # Registered so a traceback can quote the lines of code that was never a
         # file (an entry with no mtime is left alone by `linecache.checkcache`).
         linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
-        source = PIP_LINE.sub(lambda m: f"{m.group(1)}__pip__({m.group(2)!r})", code)
-        source = RUN_LINE.sub(lambda m: f"{m.group(1)}__run__({m.group(2)!r})", source)
-        tree = ast.parse(source, filename, "exec")
+        source, tree = parse(code, filename)
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr) and not ends_with_semicolon(source):
             last = ast.Expression(tree.body.pop().value)
@@ -270,6 +291,17 @@ class Session:
         return result
 
 
+def after_eval(session):
+    value, session.value = session.value, None
+    for hook in list(AFTER_EVAL):
+        try:
+            hook(value)
+        except KeyboardInterrupt:
+            raise
+        except BaseException:
+            traceback.print_exc()  # into this eval's output
+
+
 def evaluate(session, eval_id, code):
     """Run one eval; return (status, payload). Interrupts are let in only here."""
     try:
@@ -278,8 +310,14 @@ def evaluate(session, eval_id, code):
                 return "int", ""  # an INT that came before its eval started
             STATE.current = eval_id
         try:
-            STATE.accept = True
-            return "ok", session.run(code)
+            STATE.raised, STATE.accept = False, True
+            try:
+                return "ok", session.run(code)
+            finally:
+                # The hooks are part of the eval, so an interrupt reaches them,
+                # also the signal that follows one that stopped the code.
+                STATE.raised = False
+                after_eval(session)
         finally:
             STATE.accept = False
     except KeyboardInterrupt:
@@ -328,6 +366,7 @@ def main():
                 elif parts[0] == b"INT":
                     with LOCK:
                         if STATE.current == eval_id:
+                            STATE.raised = False  # the parent asks again when one was caught
                             interrupt_main_thread()
                         else:
                             STATE.cancelled = eval_id  # not started yet, or finished
@@ -472,13 +511,6 @@ def main():
             STATE.current = None
         # The code may have installed a handler of its own and left it.
         signal.signal(signal.SIGINT, on_interrupt)
-        value, session.value = session.value, None
-        for hook in list(AFTER_EVAL):
-            try:
-                hook(value)
-            except BaseException:
-                traceback.print_exc()  # into this eval's output
-        del value
         drain()
         sendframe("RES", (eval_id, status), cap_payload(payload))
 

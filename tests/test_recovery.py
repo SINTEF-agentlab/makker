@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from makker.agent.builder import build_agent
 from makker.agent.recovery import _recover
-from makker.agent.turns import TurnNote, TurnRunner, ended_without_reply
+from makker.agent.turns import (
+    TurnNote,
+    TurnRunner,
+    ended_without_reply,
+    final_assistant_text,
+)
 from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
 from makker.session import Session
 from makker.trace.schema import NO_REPLY_NOTE, TURN_NO_REPLY
@@ -36,6 +42,20 @@ def test_recover_feeds_errors_back_and_jumps() -> None:
     assert error.tool_call_id == "call_bad_1"
     assert error.status == "error"
     assert "could not be parsed" in str(error.content)
+
+
+@pytest.mark.parametrize(
+    "ended", [{"normalized_finish_reason": "length"}, {"finish_reason": "length"}]
+)
+def test_a_reply_cut_off_at_the_output_limit_goes_on_in_smaller_steps(ended: dict) -> None:
+    half_a_call = _invalid_message().model_copy(update={"response_metadata": ended})
+    [error] = _recover({"messages": [half_a_call]})["messages"]
+    assert isinstance(error, ToolMessage) and "smaller steps" in str(error.content)
+
+    [nudge] = _recover({"messages": [AIMessage(content="Half a", response_metadata=ended)]})[
+        "messages"
+    ]
+    assert isinstance(nudge, HumanMessage) and "cut off" in str(nudge.content)
 
 
 def test_recover_ignores_valid_calls_and_plain_replies() -> None:
@@ -138,6 +158,22 @@ async def test_agent_recovers_from_empty_turn(tmp_path: Path) -> None:
     session.finalize()
 
 
+async def test_a_reply_that_went_on_after_the_output_limit_is_read_whole(tmp_path: Path) -> None:
+    session = Session.create(julia=FakeJulia(), state_root=tmp_path)
+    cut_off = {"finish_reason": "length"}
+    earlier = scripted_final("An earlier answer.")
+    parts = [AIMessage(content=text, response_metadata=cut_off) for text in ("The first, ", "")]
+    model = make_scripted_model([earlier, *parts, scripted_final("and the second half.")])
+
+    agent, _ = build_agent(session, model=model)
+    runner = TurnRunner(agent, thread_id=session.session_id, trace=session.trace)
+    await runner.run_prompt("one thing")
+    result = await runner.run_prompt("another")
+
+    assert final_assistant_text(result.messages) == "The first, and the second half."
+    session.finalize()
+
+
 async def test_a_turn_that_ends_with_no_reply_says_so(tmp_path: Path) -> None:
     """End to end: reasoning-only replies outlast the nudges, the turn ends, and says so."""
     session = Session.create(julia=FakeJulia(), state_root=tmp_path)
@@ -164,6 +200,8 @@ def test_what_counts_as_ending_without_a_reply() -> None:
     assert ended_without_reply([go, AIMessage(content="  \n")])
     assert ended_without_reply([go, AIMessage(content=[{"type": "reasoning", "reasoning": "x"}])])
     assert ended_without_reply([go, _invalid_message()])  # its recovery ran out
+    beside_text = AIMessage(content="I write the file.", invalid_tool_calls=[_INVALID])
+    assert ended_without_reply([go, beside_text])
     assert not ended_without_reply([go, AIMessage(content="done")])
     assert not ended_without_reply([go, AIMessage(content=[{"type": "text", "text": "done"}])])
     call = {"name": "ls", "args": {}, "id": "c1", "type": "tool_call"}

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
-from makker.agent import plot_julia_src as jl_src
+import pytest
+
+from makker.agent import plot_julia_src as jl
 from makker.agent.job_tools import make_job_tools
 from makker.agent.plot_julia import (
-    WEB_BACKENDS,
     make_close_julia_plots_tool,
     make_plot_julia_tool,
     make_recapture_tool,
@@ -19,6 +21,9 @@ from makker.julia.warmup import WarmPackage, load_statement
 from makker.lab.fakes import FakeJulia
 from makker.session import Session
 from makker.trace import TraceLog
+
+# What the session's plot server reports as it starts.
+STARTED = "__MAKKER_PLOT__ port=51000\n__MAKKER_PLOT__ secret=s3cret\n"
 
 
 def _session(tmp_path: Path, julia: FakeJulia) -> Session:
@@ -37,38 +42,25 @@ async def test_web_surface_serves_plot_live(tmp_path: Path) -> None:
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            # The server prints its bound port on a tagged line; a later log line
-            # carries other digits (an address) that a "last run of digits" parse
-            # would wrongly pick, so this guards the tagged-line parse.
-            return EvalResult(
-                output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret\n"
-                "[ Info: listening on :9999"
-            )
-        if "Bonito.route!" in code:  # the live render: Cairo saves the poster PNG
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED + "[ Info: listening on :9999")
+        if "MakkerWebPlots.live(" in code:  # the live render: Cairo saves the poster PNG
             (session.output_dir / "artifacts" / "pres.png").write_bytes(b"PNG")
         return EvalResult(output="")  # render "succeeds"
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
+    session.base_path = "/restricted/"
     tool = make_plot_julia_tool(session, surface="web")
 
     result = await _call(tool, {"code": "lines(1:3, 1:3)", "caption": "field", "slot": "pres"})
 
     assert "live" in result
-    assert any("Bonito.Server" in c for c in seen)  # the session server started
-    assert any("Bonito.route!" in c for c in seen)  # the figure was routed live
-    # The live render carries a static-export fallback for a GL-only scene Cairo
-    # can't render, so the figure still has a durable record (not a dead PNG).
-    assert any("Bonito.export_static" in c for c in seen)
-
-    # The display capture activates WGL before construction and absorbs ordinary
-    # display() calls without a GL window or an extra browser tab.
-    render = next(c for c in seen if "Bonito.route!" in c)
-    assert "GLMakie.activate!" not in render.replace("WGLMakie.", "WebBackend.")
-    assert render.index("start_web_capture()") < render.index("lines(1:3, 1:3)")
-    assert "stop_web_capture" in render
+    # The session's server started, and every URL it gives goes through Makker's own.
+    start = next(c for c in seen if "MakkerWebPlots.start_server" in c)
+    assert f'proxy_url = "/restricted/live/{session.session_id}/"' in start
+    render = next(c for c in seen if "MakkerWebPlots.live(" in c)
+    # A page to export to, where CairoMakie cannot draw the scene.
+    assert 'pres.png"' in render and 'pres.html"' in render
 
     log = TraceLog(session.state_dir / "trace.sqlite")
     try:
@@ -97,31 +89,31 @@ async def test_plot_setup_heals_after_a_kernel_reset(tmp_path: Path) -> None:
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
-        if jl_src.PLOT_STATE_MARKER in code:
+        if code == jl.plot_state_probe(web=True):
             state = "false,false" if kernel_reset else "true,true"
-            return EvalResult(output=f"{jl_src.PLOT_STATE_MARKER}={state}")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+            return EvalResult(output=f"__MAKKER_PLOT__ state={state}")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3)", "slot": "a"})
-    starts = sum("Bonito.Server" in c for c in seen)
-    imports = sum(c.strip() == WEB_BACKENDS for c in seen)
+    starts = sum("MakkerWebPlots.start_server" in c for c in seen)
+    imports = sum(c.strip() == jl.WEB_BACKENDS for c in seen)
     assert starts == 1 and imports == 1
 
     # A healthy kernel: the probe answers true and nothing is redone.
     await _call(tool, {"code": "lines(1:3)", "slot": "b"})
-    assert sum("Bonito.Server" in c for c in seen) == 1
-    assert sum(c.strip() == WEB_BACKENDS for c in seen) == 1
+    assert sum("MakkerWebPlots.start_server" in c for c in seen) == 1
+    assert sum(c.strip() == jl.WEB_BACKENDS for c in seen) == 1
 
     # The kernel resets: the next plot reloads the backend and restarts the server.
     kernel_reset = True
     await _call(tool, {"code": "lines(1:3)", "slot": "c"})
-    assert sum("Bonito.Server" in c for c in seen) == 2
-    assert sum(c.strip() == WEB_BACKENDS for c in seen) == 2
+    assert sum("MakkerWebPlots.start_server" in c for c in seen) == 2
+    assert sum(c.strip() == jl.WEB_BACKENDS for c in seen) == 2
     assert session.web_plot_port == 51000
 
 
@@ -133,8 +125,8 @@ async def test_web_plot_without_size_fits_the_panel_hint(tmp_path: Path) -> None
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
@@ -142,16 +134,13 @@ async def test_web_plot_without_size_fits_the_panel_hint(tmp_path: Path) -> None
     tool = make_plot_julia_tool(session, surface="web")
 
     await _call(tool, {"code": "lines(1:3)", "slot": "a"})
-    routed = next(c for c in seen if "Bonito.route!" in c)
-    assert "local _pw, _ph = 800, 920" in routed
-    aspect = jl_src.FIT_ASPECT_FRACTION
-    assert f"clamp(_pw / _ph, (_w0 / _h0) * {aspect}, (_w0 / _h0) / ({aspect}))" in routed
+    routed = next(c for c in seen if "MakkerWebPlots.live(" in c)
+    assert "fit = (800, 920)" in routed and "size =" not in routed
 
     seen.clear()
     await _call(tool, {"code": "lines(1:3)", "slot": "b", "size": [640, 480]})
-    routed = next(c for c in seen if "Bonito.route!" in c)
-    assert "resize!(_fig, 640, 480)" in routed
-    assert "_pw" not in routed
+    routed = next(c for c in seen if "MakkerWebPlots.live(" in c)
+    assert "size = (640, 480)" in routed and "fit =" not in routed
 
 
 async def test_unslotted_plot_replays_onto_its_original_route(tmp_path: Path) -> None:
@@ -162,8 +151,8 @@ async def test_unslotted_plot_replays_onto_its_original_route(tmp_path: Path) ->
     from makker.agent.plot_julia import replot_web
 
     async def fake_eval(code: str) -> EvalResult:
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
@@ -173,9 +162,9 @@ async def test_unslotted_plot_replays_onto_its_original_route(tmp_path: Path) ->
     from makker.trace import schema
 
     artifact = next(e for e in session.trace.iter_events() if e.kind == schema.ARTIFACT)
-    routed = next(c for c in session.julia.calls if "Bonito.route!" in c)
+    routed = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
     stem = str(artifact.payload["path"]).rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    assert f'raw"/s3cret/viz/{stem}"' in routed
+    assert f'route = "/s3cret/viz/{stem}"' in routed
 
     session.julia.calls.clear()
     err, url, _size = await replot_web(session, artifact.payload)
@@ -185,16 +174,16 @@ async def test_unslotted_plot_replays_onto_its_original_route(tmp_path: Path) ->
 
 async def test_web_plot_ignores_a_degenerate_panel_hint(tmp_path: Path) -> None:
     async def fake_eval(code: str) -> EvalResult:
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
     session.web_canvas_hint = (40, 8000)  # nonsense measurement
     tool = make_plot_julia_tool(session, surface="web")
     await _call(tool, {"code": "lines(1:3)", "slot": "a"})
-    routed = next(c for c in session.julia.calls if "Bonito.route!" in c)
-    assert "resize!" not in routed
+    routed = next(c for c in session.julia.calls if "MakkerWebPlots.live(" in c)
+    assert "fit =" not in routed
 
 
 async def test_web_surface_live_gl_only_records_html_export(tmp_path: Path) -> None:
@@ -202,10 +191,8 @@ async def test_web_surface_live_gl_only_records_html_export(tmp_path: Path) -> N
     # durable record must then be the static HTML export, not a dead PNG path that
     # would 404 on resume. The live URL is still attached (the live view worked).
     async def fake_eval(code: str) -> EvalResult:
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")  # render "succeeds" but writes no poster PNG
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
@@ -230,9 +217,7 @@ async def test_web_surface_static_fallback_when_server_down(tmp_path: Path) -> N
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
+        if "MakkerWebPlots.start_server" in code:
             return EvalResult(output="", error="could not bind port")
         return EvalResult(output="")
 
@@ -242,7 +227,7 @@ async def test_web_surface_static_fallback_when_server_down(tmp_path: Path) -> N
     result = await _call(tool, {"code": "lines(1:3, 1:3)", "caption": "field", "slot": "pres"})
 
     assert ".html" in result
-    assert any("Bonito.export_static" in c and "resize_to = :parent" in c for c in seen)
+    assert any("MakkerWebPlots.static(" in c for c in seen)
 
     log = TraceLog(session.state_dir / "trace.sqlite")
     try:
@@ -255,33 +240,9 @@ async def test_web_surface_static_fallback_when_server_down(tmp_path: Path) -> N
         log.close()
 
 
-async def test_web_render_restores_display_capture_before_serving(tmp_path: Path) -> None:
-    # Web capture must end before the Bonito route is installed. It must not close
-    # desktop GL screens that the same Julia session may already be using.
-    seen: list[str] = []
-
-    async def fake_eval(code: str) -> EvalResult:
-        seen.append(code)
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
-        return EvalResult(output="")
-
-    session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
-    tool = make_plot_julia_tool(session, surface="web")
-
-    await _call(tool, {"code": "plot_reservoir(case)", "slot": "setup"})
-
-    render = next(c for c in seen if "Bonito.route!" in c)
-    assert "GLMakie.closeall()" not in render
-    assert render.index("plot_reservoir(case)") < render.index("stop_web_capture")
-    assert render.index("stop_web_capture") < render.index("Bonito.route!")
-
-
 async def test_web_surface_reports_missing_backend(tmp_path: Path) -> None:
     async def fake_eval(code: str) -> EvalResult:
-        if code.strip() == WEB_BACKENDS:
+        if code.strip() == jl.WEB_BACKENDS:
             return EvalResult(output="", error="ArgumentError: Package WGLMakie not found")
         return EvalResult(output="")
 
@@ -298,16 +259,19 @@ async def test_tui_surface_still_uses_glmakie(tmp_path: Path) -> None:
 
     await _call(tool, {"code": "lines(1:3, 1:3)"})
     assert any(c.strip() == "using GLMakie" for c in seen)
-    assert not any("Bonito.export_static" in c for c in seen)
+    assert any("MakkerPlots.draw(" in c for c in seen)
 
 
 def _recording(tmp_path: Path) -> tuple[Session, list[str]]:
-    """A session whose Julia records each snippet it is given and answers emptily."""
+    """A session whose Julia records each snippet it is given, answers emptily, and
+    saves the pictures it is asked for."""
 
     seen: list[str] = []
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
+        if "snapshot(" in code or "recapture(" in code:
+            Path(re.search(r'"([^"]+\.png)"', code)[1]).write_bytes(b"PNG")
         return EvalResult(output="")
 
     return _session(tmp_path, FakeJulia(eval_handler=fake_eval)), seen
@@ -330,17 +294,16 @@ async def test_recapture_on_web_snapshots_the_live_view(tmp_path: Path) -> None:
     """
 
     session, seen = _recording(tmp_path)
+    session.web_plot_secret = "s3cret"
     tool = make_recapture_tool(session, surface="web")
 
     result = await _recapture(tool, {"slot": "pres", "view": False})
     assert "recaptured view" in result
-
-    call = next(c for c in seen if "colorbuffer" in c)
-    assert "/viz/pres" in call  # the slot's live route, not a window key
-    assert "current_screens" in call  # captured from the figure's connected screen
-    assert "PNGFiles.save" in call
-    # The GLMakie registry lookup is what produced the bogus "no window" error.
-    assert "MakkerPlots.recapture" not in call
+    assert "MakkerWebPlots.snapshot(" in seen[-1]
+    assert 'route = "/s3cret/viz/pres"' in seen[-1]  # the slot's live route
+    # Without a slot: the figure served last, which Julia knows.
+    await _recapture(tool, {"view": False})
+    assert "MakkerWebPlots.snapshot(" in seen[-1] and "route =" not in seen[-1]
 
     log = TraceLog(session.state_dir / "trace.sqlite")
     try:
@@ -352,88 +315,24 @@ async def test_recapture_on_web_snapshots_the_live_view(tmp_path: Path) -> None:
         log.close()
 
 
-async def test_recapture_on_web_without_a_slot_takes_the_most_recent_plot(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("output", "reply"),
+    [
+        ("__MAKKER_PLOT__ refused=bring it up in the canvas.\n", "bring it up in the canvas."),
+        # Nothing is served, or Julia started anew and has not plotted.
+        ("", "no live plots in this session to recapture; make one with plot_julia first."),
+    ],
+)
+async def test_a_view_that_cannot_be_read_is_said_and_not_recorded(
+    tmp_path: Path, output: str, reply: str
 ) -> None:
-    """An unslotted plot's route is a random id, so recency has to be tracked."""
-
-    session, seen = _recording(tmp_path)
-    tool = make_recapture_tool(session, surface="web")
-
-    await _recapture(tool, {"view": False})
-    call = next(c for c in seen if "colorbuffer" in c)
-    assert "last(_order)" in call
-
-
-async def test_live_plot_records_its_route_as_most_recent(tmp_path: Path) -> None:
-    """Serving a plot must put its route last, so an unslotted recapture finds it."""
-
-    seen: list[str] = []
-
     async def fake_eval(code: str) -> EvalResult:
-        seen.append(code)
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
-        if "Bonito.route!" in code:
-            (session.output_dir / "artifacts" / "pres.png").write_bytes(b"PNG")
-        return EvalResult(output="")
-
-    session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
-    tool = make_plot_julia_tool(session, surface="web")
-
-    await _call(tool, {"code": "lines(1:3, 1:3)", "slot": "pres"})
-
-    start = next(c for c in seen if "Bonito.Server" in c)
-    assert "__MAKKER_WEB_ORDER__ = String[]" in start
-    render = next(c for c in seen if "Bonito.route!" in c)
-    # Re-plotting a slot reuses its route, so the earlier entry is dropped rather
-    # than leaving the same route listed twice.
-    assert 'filter!(!=(raw"/s3cret/viz/pres"), _order)' in render
-    assert 'push!(_order, raw"/s3cret/viz/pres")' in render
-
-
-async def test_web_recapture_reports_a_view_it_cannot_read(tmp_path: Path) -> None:
-    """A hidden plot must report, not throw.
-
-    Only the view the canvas currently shows is rendered by the browser; any other
-    answers the snapshot request with nothing, and decoding that empty reply throws
-    from deep inside the backend. Letting it escape puts a Julia backtrace where an
-    instruction belongs, since the user just has to select that plot's tab.
-    """
-
-    session, seen = _recording(tmp_path)
-    tool = make_recapture_tool(session, surface="web")
-
-    await _recapture(tool, {"slot": "pres", "view": False})
-    call = next(c for c in seen if "colorbuffer" in c)
-
-    # The read is guarded and an empty frame is caught before it reaches the decoder.
-    assert "try" in call and "catch" in call
-    assert "isempty(_img)" in call
-    # Both ways of not being readable say the same actionable thing.
-    assert call.count("has not been drawn in the canvas") == 2
-    assert "select its tab there once" in call
-    # Printed, not raised, so no Julia backtrace rides along with the instruction.
-    assert "error(" not in call
-    assert f'println("{jl_src.WEB_RECAPTURE_REFUSED}"' in call
-
-
-async def test_web_recapture_refusal_is_reported_without_a_backtrace(tmp_path: Path) -> None:
-    """The refusal reaches the model as its instruction and nothing else."""
-
-    async def fake_eval(code: str) -> EvalResult:
-        if "colorbuffer" in code:
-            return EvalResult(output=f"{jl_src.WEB_RECAPTURE_REFUSED}bring it up in the canvas.")
-        return EvalResult(output="")
+        return EvalResult(output=output)
 
     session = _session(tmp_path, FakeJulia(eval_handler=fake_eval))
     tool = make_recapture_tool(session, surface="web")
-
-    result = await _recapture(tool, {"slot": "pres", "view": False})
-    assert result == "ERROR: bring it up in the canvas."
-    assert jl_src.WEB_RECAPTURE_REFUSED not in result
+    assert await _recapture(tool, {"slot": "pres", "view": False}) == f"ERROR: {reply}"
+    assert not [e for e in session.trace.iter_events() if e.kind == "artifact"]
 
 
 async def test_a_plot_that_does_not_finish_answers_still_running(tmp_path: Path) -> None:
@@ -442,11 +341,9 @@ async def test_a_plot_that_does_not_finish_answers_still_running(tmp_path: Path)
     finish = asyncio.Event()
 
     async def fake_eval(code: str) -> EvalResult:
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret\n")
-        if "Bonito.route!" in code:
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
+        if "MakkerWebPlots.live(" in code:
             await finish.wait()
             (session.output_dir / "artifacts" / "view.png").write_bytes(b"PNG")
         return EvalResult(output="")
@@ -485,14 +382,11 @@ async def test_close_julia_plots_on_web_releases_the_live_route(tmp_path: Path) 
     await tool.ainvoke(
         {"type": "tool_call", "name": "close_julia_plots", "id": "c1", "args": {"slot": "pres"}}
     )
-    call = seen[-1]
-    assert "delete_route!" in call and "/viz/pres" in call
-    assert "__MAKKER_WEB_FIGS__" in call  # dropped from the registry, not just unrouted
-    assert "MakkerPlots.close_windows" not in call
+    assert 'MakkerWebPlots.close_plots("/' in seen[-1] and "/viz/pres" in seen[-1]
 
-    # Closing everything sweeps the registry rather than naming one route.
+    # Closing everything names no route.
     await tool.ainvoke({"type": "tool_call", "name": "close_julia_plots", "id": "c2", "args": {}})
-    assert "keys(Main.__MAKKER_WEB_FIGS__)" in seen[-1]
+    assert "MakkerWebPlots.close_plots(;" in seen[-1]
 
 
 async def test_close_julia_plots_on_tui_still_closes_native_windows(tmp_path: Path) -> None:
@@ -510,8 +404,7 @@ async def test_recapture_on_tui_still_uses_the_native_window(tmp_path: Path) -> 
     tool = make_recapture_tool(session)  # default surface = tui
 
     await _recapture(tool, {"slot": "pres", "view": False})
-    assert any("MakkerPlots.recapture" in c for c in seen)
-    assert not any("colorbuffer" in c for c in seen)
+    assert 'MakkerPlots.recapture(; key = "pres"' in seen[-1]
 
 
 async def test_web_surface_loads_the_warm_package_before_it_serves(tmp_path: Path) -> None:
@@ -522,10 +415,8 @@ async def test_web_surface_loads_the_warm_package_before_it_serves(tmp_path: Pat
 
     async def fake_eval(code: str) -> EvalResult:
         seen.append(code)
-        if "CairoMakie.Makie === WGLMakie.Makie" in code:
-            return EvalResult(output="MAKKER_MAKIE_MATCH")
-        if "Bonito.Server" in code:
-            return EvalResult(output="__MAKKER_WEB_PORT__=51000\n__MAKKER_WEB_SECRET__=s3cret")
+        if "MakkerWebPlots.start_server" in code:
+            return EvalResult(output=STARTED)
         return EvalResult(output="")
 
     session = Session.create(julia=FakeJulia(eval_handler=fake_eval), state_root=tmp_path)
@@ -536,5 +427,5 @@ async def test_web_surface_loads_the_warm_package_before_it_serves(tmp_path: Pat
 
     expected = load_statement("MakkerFakeSim")
     load = next(i for i, c in enumerate(seen) if c.strip() == expected)
-    serve = next(i for i, c in enumerate(seen) if "Bonito.route!" in c)
+    serve = next(i for i, c in enumerate(seen) if "MakkerWebPlots.live(" in c)
     assert load < serve

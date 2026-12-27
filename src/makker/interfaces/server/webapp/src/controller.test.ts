@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, api } from "./api";
 import { framePool } from "./canvas/framePool";
-import { Controller, preparePopoutDocument } from "./controller";
+import { Controller } from "./controller";
+import { preparePopoutDocument } from "./plots";
 import { createSessionStore } from "./store";
 import { FakeSocket, IDLE } from "./test/util";
 
@@ -90,10 +91,10 @@ describe("an overview left on", () => {
     vi.spyOn(controller, "refreshHistory").mockResolvedValue();
 
     try {
-      controller.fitPanel(false);
+      controller.overview.fitPanel(false);
       await controller.init();
       expect(store.getState().panelOpen).toBe(false);
-      controller.fitPanel(true);
+      controller.overview.fitPanel(true);
       expect(store.getState().panelOpen).toBe(true);
     } finally {
       vi.restoreAllMocks();
@@ -130,7 +131,7 @@ describe("session startup failures", () => {
       .mockRejectedValue(new ApiError(409, "The system image is stale."));
     const store = createSessionStore();
     const controller = new Controller(store);
-    vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
+    vi.spyOn(controller.plots, "sendCanvasHint").mockImplementation(() => undefined);
 
     await controller.startSession();
     const returned = vi.fn();
@@ -157,6 +158,7 @@ describe("session lifecycle", () => {
     vi.spyOn(api, "version").mockResolvedValue({ makker: null, update: null });
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -164,17 +166,29 @@ describe("session lifecycle", () => {
   function setup() {
     const store = createSessionStore();
     const controller = new Controller(store);
-    vi.spyOn(controller, "sendCanvasHint").mockImplementation(() => undefined);
+    vi.spyOn(controller.plots, "sendCanvasHint").mockImplementation(() => undefined);
     return { store, controller };
   }
 
+  /** A page on session "s1", its socket open. */
+  async function connected() {
+    vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+    const page = setup();
+    await page.controller.startSession();
+    const socket = FakeSocket.all[0];
+    socket.connect();
+    socket.receive(IDLE);
+    return { ...page, socket };
+  }
+
+  const missingKey = new ApiError(400, {
+    error: "credential_required",
+    provider: "openai",
+    label: "OpenAI",
+    env_var: "OPENAI_API_KEY",
+  });
+
   it("starts on another model chosen while the first waits for a key", async () => {
-    const missingKey = new ApiError(400, {
-      error: "credential_required",
-      provider: "openai",
-      label: "OpenAI",
-      env_var: "OPENAI_API_KEY",
-    });
     const create = vi
       .spyOn(api, "createSession")
       .mockRejectedValueOnce(missingKey)
@@ -418,7 +432,7 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive({ ...IDLE, warming: true });
-    const refresh = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    const refresh = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
     socket.receive({ type: "warm" });
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.receive({ type: "tool", event: "finished", name: "reset_julia" });
@@ -443,9 +457,9 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive(IDLE);
-    const plugins = vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
-    const skills = vi.spyOn(controller, "refreshSkills").mockResolvedValue();
-    const mcp = vi.spyOn(controller, "refreshMcp").mockResolvedValue();
+    const plugins = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
+    const skills = vi.spyOn(controller.setup, "refreshSkills").mockResolvedValue();
+    const mcp = vi.spyOn(controller.setup, "refreshMcp").mockResolvedValue();
     store.setState({ mcp: { servers: [], off: false, problem: null, files: { user: "", project: "" } } });
 
     socket.receive({ type: "plugins_changed" });
@@ -459,7 +473,7 @@ describe("session lifecycle", () => {
     const socket = FakeSocket.all[0];
     socket.connect();
     socket.receive(IDLE);
-    vi.spyOn(controller, "refreshPlugins").mockResolvedValue(true);
+    vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
 
     controller.restartRepl("Julia");
     expect(socket.sent.at(-1)).toEqual({ type: "command", command: "restart_repl", arg: "julia" });
@@ -590,6 +604,92 @@ describe("session lifecycle", () => {
     expect(store.getState().model).toBe("anthropic:z");
   });
 
+  it("gives back what a lost connection kept, and goes on once the server answers", async () => {
+    vi.useFakeTimers();
+    const { store, controller, socket } = await connected();
+    const resume = vi.spyOn(api, "resumeSession").mockRejectedValue(new TypeError("Failed to fetch"));
+    const returned = vi.fn();
+    controller.setComposerSink(null, returned);
+    const notes = () => store.getState().items.filter((it) => it.kind === "sys-note");
+
+    socket.drop();
+    controller.send("Run the model");
+    await vi.runAllTimersAsync();
+    expect(store.getState()).toMatchObject({ reconnecting: false, busy: false, meta: "" });
+    expect(returned.mock.calls).toEqual([[{ text: "Run the model", pastes: [] }]]);
+    expect(notes()).toHaveLength(1);
+
+    // Still away when the tab is looked at: tried again, and not said again.
+    const tries = resume.mock.calls.length;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.runAllTimersAsync();
+    expect(resume.mock.calls.length).toBeGreaterThan(tries);
+    expect(notes()).toHaveLength(1);
+
+    controller.send("Run the model");
+    resume.mockResolvedValue({ session_id: "s1", kernel_restarted: false });
+    await vi.runAllTimersAsync();
+    window.dispatchEvent(new Event("online"));
+    await vi.runAllTimersAsync();
+    const back = FakeSocket.all.at(-1)!;
+    back.connect();
+    back.receive(IDLE);
+    expect(back.sent).toMatchObject([{ type: "prompt", text: "Run the model" }]);
+    expect(FakeSocket.all).toHaveLength(2); // one socket, however many events asked
+  });
+
+  it("says that it is not connected rather than drop a decision", async () => {
+    const { store, controller, socket } = await connected();
+    vi.spyOn(api, "resumeSession").mockReturnValue(new Promise(() => {}));
+    const card = { type: "interrupt", actions: [{ name: "execute" }], allowlist: [] };
+    socket.receive({ ...card, interrupt_id: "a", allowed_decisions: ["approve", "reject"] });
+    socket.drop();
+    controller.sendDecision("approve");
+    expect(controller.send("no, use the other file")).toBe(false); // the draft stays
+    const said = store.getState().items.filter((it) => it.kind === "sys-note");
+    expect(said.map(({ text }) => text)).toEqual(
+      Array(2).fill("Not connected to the session. Try again in a moment."),
+    );
+    expect(store.getState().pending).not.toBeNull();
+    expect(store.getState().busy).toBe(false);
+  });
+
+  it("says why a file was not taken in the server's own words", async () => {
+    const { store, controller } = await connected();
+    const refusal = JSON.stringify({ detail: "upload too large (max 100 MB)" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(refusal, { status: 413 })));
+    await controller.upload(new File(["x"], "big.csv"));
+    expect(store.getState().items.at(-1)).toMatchObject({ text: "Upload too large (max 100 MB)" });
+  });
+
+  it("asks for the key a reopened chat's model lacks, and goes on once it is saved", async () => {
+    const { store, controller, socket } = await connected();
+    const resume = vi.spyOn(api, "resumeSession").mockRejectedValueOnce(missingKey);
+
+    await controller.resume("old");
+    expect(store.getState().apiKeys).toMatchObject({ open: true, required: { provider: "openai" } });
+    expect(store.getState().sessionId).toBe("s1");
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+
+    resume.mockResolvedValueOnce({ session_id: "old", kernel_restarted: false });
+    controller.closeKeys(true);
+    await vi.waitFor(() => expect(store.getState().sessionId).toBe("old"));
+
+    // The same for the open chat, when its connection dropped. Another model will do.
+    resume.mockClear().mockRejectedValueOnce(missingKey);
+    const reopened = FakeSocket.all.at(-1)!;
+    reopened.connect();
+    reopened.receive(IDLE);
+    reopened.drop();
+    await vi.waitFor(() => expect(store.getState().apiKeys.open).toBe(true));
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(store.getState().reconnecting).toBe(false);
+    resume.mockResolvedValueOnce({ session_id: "old", kernel_restarted: true });
+    controller.useAnotherModel();
+    controller.setModel("lab:small");
+    expect(resume).toHaveBeenLastCalledWith("old", expect.objectContaining({ model: "lab:small" }));
+  });
+
   it("lets a past chat clicked while a new one starts win", async () => {
     let created!: (value: { session_id: string }) => void;
     vi.spyOn(api, "createSession").mockReturnValue(new Promise((r) => (created = r)));
@@ -605,6 +705,89 @@ describe("session lifecycle", () => {
     expect(FakeSocket.all.map((s) => s.url)).toEqual([
       expect.stringContaining("/sessions/old/stream"),
     ]);
+  });
+
+  it("starts a new chat when the past one clicked while one was starting is refused", async () => {
+    let refuse!: () => void;
+    const create = vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "new" });
+    vi.spyOn(api, "resumeSession").mockReturnValue(
+      new Promise((_, reject) => (refuse = () => reject(new TypeError("no")))),
+    );
+    const { store, controller } = setup();
+
+    const resumed = controller.resume("old");
+    controller.send("Run the model");
+    expect(create).not.toHaveBeenCalled(); // not while the other may still open
+    refuse();
+    await resumed;
+    await vi.waitFor(() => expect(store.getState().sessionId).toBe("new"));
+    const socket = FakeSocket.all.at(-1)!;
+    socket.connect();
+    socket.receive(IDLE);
+    expect(socket.sent).toContainEqual(expect.objectContaining({ text: "Run the model" }));
+  });
+
+  /** A page on "s1" whose other chats open or are refused when the test says so. */
+  async function choosing() {
+    const page = await connected();
+    const answers = new Map<string, (opens: boolean) => void>();
+    vi.spyOn(api, "resumeSession").mockImplementation(
+      (id) =>
+        new Promise((resolve, reject) => {
+          answers.set(id, (opens) =>
+            opens ? resolve({ session_id: id, kernel_restarted: false }) : reject(new TypeError("no")),
+          );
+        }),
+    );
+    const returned: string[] = [];
+    page.controller.setComposerSink(null, (draft) => returned.push(draft.text));
+    return { ...page, answers, returned };
+  }
+
+  it.each([true, false])(
+    "gives up a chat that still opens when a new one is started (it opens: %s)",
+    async (opens) => {
+      const { store, controller, answers } = await choosing();
+      vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "new" });
+      const old = controller.resume("old");
+      await controller.newChat();
+      const fresh = FakeSocket.all.at(-1)!;
+      fresh.connect();
+      fresh.receive(IDLE);
+      answers.get("old")!(opens);
+      await old;
+      controller.send("Run the model");
+      expect(FakeSocket.all.at(-1)).toBe(fresh);
+      expect(fresh.sent).toContainEqual(expect.objectContaining({ text: "Run the model" }));
+      expect(store.getState()).toMatchObject({ sessionId: "new", busy: true });
+      expect(store.getState().items.filter((it) => it.kind === "sys-note")).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["is left for the other", true, "a", ["For s1"]],
+    ["is gone back to when the other is refused", false, "s1", []],
+  ])("a chat that lost its connection while another opens %s", async (_what, opens, ends, back) => {
+    const { store, controller, socket, answers, returned } = await choosing();
+    const first = controller.resume("b");
+    const second = controller.resume("a");
+    socket.drop();
+    controller.send("For s1");
+    expect(store.getState().reconnecting).toBe(false);
+    answers.get("b")!(false); // given up for the other: it changes nothing
+    await first;
+    expect([...answers.keys()]).toEqual(["b", "a"]);
+    answers.get("a")!(opens);
+    await second;
+    if (!opens) await vi.waitFor(() => answers.get("s1")!(true));
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    const now = FakeSocket.all.at(-1)!;
+    expect(now.url).toContain(`/sessions/${ends}/`);
+    now.connect();
+    now.receive(IDLE);
+    expect(returned).toEqual(back);
+    const sent = now.sent.filter((m) => m.type === "prompt").map((m) => m.text);
+    expect(sent).toEqual(opens ? [] : ["For s1"]);
   });
 });
 

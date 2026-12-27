@@ -111,8 +111,8 @@ precompilation. Start from a shipped plugin's and adapt the workload:
   sibling, which is what lets a session load it by loading this one.
 - A `_warm()` function running the smallest representative solve and the
   plotters your skills teach. Build each figure under GLMakie and save it
-  through GLMakie and CairoMakie, and build it once more with WGLMakie active:
-  GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
+  through GLMakie and CairoMakie, and build it once more with WGLMakie active
+  (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
   figures, CairoMakie draws their still pictures, and none of these is warm
   from another.
 - A `@compile_workload` whose whole body is `try _warm() catch end`.

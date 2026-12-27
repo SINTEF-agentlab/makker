@@ -19,12 +19,15 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from makker.paths import state_home, write_json
+from makker import settings_files
+from makker.paths import state_home
+from makker.settings_files import SettingsFileError
 
 USER_FILE = "mcp.json"
 PROJECT_FILE = ".mcp.json"
@@ -56,8 +59,8 @@ TOOL_PREFIX = "mcp__"
 TOOLS_SHARE = 5
 
 
-class McpConfigError(ValueError):
-    """A config file or entry Makker cannot use, with the reason."""
+class McpConfigError(SettingsFileError):
+    """A server entry Makker cannot use, with the reason."""
 
 
 @dataclass(frozen=True)
@@ -204,28 +207,21 @@ def project_config_file(workspace: Path) -> Path:
     return workspace / PROJECT_FILE
 
 
+def config_file(project: Path | None) -> Path:
+    """The file of the folder ``project``, or without one the user's own."""
+    return user_config_file() if project is None else project_config_file(project)
+
+
 def read_servers(path: Path) -> dict[str, dict[str, Any]]:
     """The ``mcpServers`` of a config file (empty when the file does not exist).
 
     A file with servers at its top level and no ``mcpServers`` key is read too,
     as FastMCP and some READMEs write it.
     """
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        return {}
-    except OSError as exc:
-        raise McpConfigError(f"cannot read {path}: {exc}") from exc
-    except UnicodeDecodeError as exc:
-        raise McpConfigError(f"{path} is not UTF-8 text: {exc}") from exc
-    if not text.strip():
-        return {}
-    try:
-        data = json.loads(text)
-    except ValueError as exc:
-        raise McpConfigError(f"{path} is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise McpConfigError(f"{path} must hold a JSON object")
+    return _listed(path, settings_files.read(path))
+
+
+def _listed(path: Path, data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     servers = data.get("mcpServers")
     if servers is None and any(
         isinstance(v, dict) and ("command" in v or "url" in v) for v in data.values()
@@ -238,19 +234,13 @@ def read_servers(path: Path) -> dict[str, dict[str, Any]]:
     return {str(name): entry for name, entry in servers.items() if isinstance(entry, dict)}
 
 
-def _write_servers(path: Path, servers: Mapping[str, Mapping[str, Any]]) -> None:
-    """Write ``servers`` back, keeping whatever else the file holds."""
-    data: dict[str, Any] = {}
-    if path.exists():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
-        except ValueError as exc:
-            raise McpConfigError(f"{path} is not valid JSON: {exc}") from exc
-        if isinstance(loaded, dict):
-            data = loaded
-    data["mcpServers"] = dict(servers)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, data, indent=2)
+@contextmanager
+def _changing(path: Path) -> Iterator[dict[str, dict[str, Any]]]:
+    """The servers a config file lists, to change; whatever else it holds stays."""
+    with settings_files.change(path) as data:
+        servers = _listed(path, data)
+        yield servers
+        data["mcpServers"] = servers
 
 
 def disabled_servers() -> frozenset[str]:
@@ -272,7 +262,7 @@ def load_servers(
     ``project=False`` leaves out what the folder brings: its ``.mcp.json`` and
     the servers of its plugins. ``extra`` entries stand in for the plugins'
     servers, which come after the user file and before the folder's ``.mcp.json``.
-    Raises ``McpConfigError`` for a file that cannot be read, or, given
+    Raises ``SettingsFileError`` for a file that cannot be read, or, given
     ``problems``, adds why to it and goes on without that file. An entry that is
     malformed is still listed, and fails when it is started.
     """
@@ -286,7 +276,7 @@ def load_servers(
             if origin == ORIGIN_LAUNCH and not path.exists():
                 raise McpConfigError(f"no such MCP config file: {path}")
             servers = read_servers(path)
-        except McpConfigError as exc:
+        except SettingsFileError as exc:
             if problems is None:
                 raise
             problems.append(str(exc))
@@ -326,7 +316,8 @@ def serves_makker(config: Mapping[str, Any]) -> bool:
 
 
 def _plugin_servers(workspace: Path) -> list[ServerEntry]:
-    from makker.plugins.folder import project_plugins, server_entries
+    from makker.plugins.finding import project_plugins
+    from makker.plugins.folder import server_entries
 
     return [
         entry
@@ -353,61 +344,57 @@ def trust_server(workspace: Path, entry: ServerEntry, trusted: bool = True) -> N
     set_trusted(workspace, trust_item(entry.name), entry.digest if trusted else None)
 
 
-def add_server(name: str, config: Mapping[str, Any], *, path: Path | None = None) -> Path:
-    """Add or replace a server in the user file (or ``path``). Returns the file."""
+def add_server(name: str, config: Mapping[str, Any], *, project: Path | None = None) -> Path:
+    """Add or replace a server in the user file, or in the folder ``project``'s own,
+    where it is trusted as it is now: a change by anyone else asks again. Returns the
+    file."""
     check_name(name)
     problems = entry_problems(config)
     if problems:
         raise McpConfigError("; ".join(problems))
-    target = path or user_config_file()
-    servers = read_servers(target)
-    if servers.get(name) != dict(config):
-        _forget_allow(name, target)
-    servers[name] = dict(config)
-    _write_servers(target, servers)
+    target = config_file(project)
+    with _changing(target) as servers:
+        if servers.get(name) != dict(config):
+            _forget_allow(name, target)
+        servers[name] = dict(config)
+    if project is not None:
+        trust_server(project, ServerEntry(name, config))
     return target
 
 
-def remove_server(name: str, *, path: Path | None = None) -> bool:
-    """Remove a server from the user file (or ``path``). False when it was not there."""
-    target = path or user_config_file()
-    servers = read_servers(target)
-    if name not in servers:
+def remove_server(name: str, *, project: Path | None = None) -> bool:
+    """Remove a server from the user file, or from the folder ``project``'s own. False
+    when it was not there."""
+    target = config_file(project)
+    if name not in read_servers(target):
         return False
-    del servers[name]
-    _write_servers(target, servers)
+    with _changing(target) as servers:
+        servers.pop(name, None)
     _forget_allow(name, target)
     return True
 
 
 def _forget_allow(name: str, target: Path) -> None:
     """A lasting allow is for the program the user's entry names: it goes with it."""
-    from makker.user_config import load_user_config
-
-    if target == user_config_file() and name in load_user_config().allowed_mcp_servers:
+    if target == user_config_file():
         set_server_allowed(name, False)
 
 
 def set_server_enabled(name: str, enabled: bool) -> None:
     """Turn a server on or off, wherever it is configured, in the user config."""
-    from makker.user_config import editing_user_config, write_user_config
-
-    with editing_user_config() as config:
-        off = [n for n in config.disabled_mcp_servers if n != name]
-        if not enabled:
-            off.append(name)
-        write_user_config(replace(config, disabled_mcp_servers=tuple(sorted(off))))
+    _put_name("disabled_mcp_servers", name, not enabled)
 
 
 def set_server_allowed(name: str, allowed: bool) -> None:
     """Let a server's tools run without asking in every session, or ask again."""
-    from makker.user_config import editing_user_config, write_user_config
+    _put_name("allowed_mcp_servers", name, allowed)
 
-    with editing_user_config() as config:
-        names = [n for n in config.allowed_mcp_servers if n != name]
-        if allowed:
-            names.append(name)
-        write_user_config(replace(config, allowed_mcp_servers=tuple(sorted(names))))
+
+def _put_name(key: str, name: str, listed: bool) -> None:
+    from makker.user_config import change_user_config
+
+    with change_user_config() as data:
+        settings_files.put_name(data, key, name, listed)
 
 
 # ---------------------------------------------------------------------------
@@ -425,6 +412,12 @@ def transport_of(config: Mapping[str, Any]) -> str:
     if isinstance(url, str):
         return "sse" if re.search(r"/sse(/|\?|&|$)", url.split("://", 1)[-1]) else "http"
     return "stdio"
+
+
+def target_of(config: Mapping[str, Any]) -> str:
+    """What an entry starts or reaches, in one line: its command, or its URL."""
+    command = [config.get("command", ""), *(config.get("args") or ())]
+    return str(config.get("url") or " ".join(map(str, command)))
 
 
 def check_name(name: str) -> None:
@@ -545,11 +538,14 @@ def safe_server_name(name: str) -> str:
     return re.sub(r"_{2,}", "_", _UNSAFE.sub("_", name)).strip("_")[:32]
 
 
-def mcp_tool_name(server: str, tool: str) -> str:
-    """The name the model calls a server's tool by."""
+def mcp_tool_name(server: str, tool: str, others: Collection[str] = ()) -> str:
+    """The name the model calls a server's tool by, unlike that of any of the server's
+    ``others``."""
     prefix = f"{TOOL_PREFIX}{safe_server_name(server)}__"
-    name = prefix + _UNSAFE.sub("_", tool)
-    if len(name) <= _TOOL_NAME_MAX:
+    safe = _UNSAFE.sub("_", tool)
+    name = prefix + safe
+    taken = safe != tool and any(_UNSAFE.sub("_", o) == safe for o in others if o != tool)
+    if len(name) <= _TOOL_NAME_MAX and not taken:
         return name
     digest = hashlib.sha256(tool.encode()).hexdigest()[:8]
     return name[: _TOOL_NAME_MAX - len(digest) - 1] + "_" + digest

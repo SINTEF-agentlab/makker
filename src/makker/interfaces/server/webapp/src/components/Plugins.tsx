@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 
 import type { PluginInfo } from "../api";
 import { useController, useSel } from "../context";
-import type { Refusal } from "../controller";
+import type { Refusal } from "../setup";
 import { Empty, Group, ListDialog, ListHead, Row } from "./Listing";
 import { AskAgent } from "./messages";
 import { FolderDialog } from "./Projects";
@@ -62,7 +62,7 @@ export function Plugins() {
     // A refusal that came while it was closed was said in the conversation.
     setError(null);
     let current = true;
-    void controller.refreshPlugins().then((read) => current && setUnread(!read));
+    void controller.setup.refreshPlugins().then((read) => current && setUnread(!read));
     return () => {
       current = false;
     };
@@ -78,11 +78,11 @@ export function Plugins() {
   }, [open, chosen, listing]);
 
   if (!open) return null;
-  const close = () => controller.closePlugins();
+  const close = () => controller.setup.closePlugins();
 
   const change = async (plugin: PluginInfo, on: boolean) => {
     setError(null);
-    setError(await controller.changePlugin(plugin.name, on, true));
+    setError(await controller.setup.changePlugin(plugin.name, on, true));
   };
 
   const groups = GROUPS.map(([title, belongs]) => ({
@@ -132,7 +132,7 @@ export function Plugins() {
             title="Add a plugin folder"
             action="Add"
             from=""
-            onSubmit={(folder) => controller.changePlugin(folder, true, true)}
+            onSubmit={(folder) => controller.setup.changePlugin(folder, true, true)}
             onClose={() => setAdding(false)}
           />,
           document.body,
@@ -157,7 +157,7 @@ function PluginRow({
 }) {
   const controller = useController();
   const setPath = (program: string) => {
-    controller.closePlugins();
+    controller.setup.closePlugins();
     controller.openSettings({ page: "compute", program });
   };
   const slow = useSel((s) => s.pluginChangeSlow);

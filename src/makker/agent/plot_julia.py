@@ -17,13 +17,15 @@ widgets (a timestep slider, a field selector) run their Julia callbacks and upda
 the view; if the server can't start, a self-contained static HTML export is
 embedded instead (camera control still works, the widgets do not).
 
-This module is the orchestration: it loads the backend, runs the generated Julia
-(see ``plot_julia_src``), records the artifact, and builds the model-facing reply.
+This module is the orchestration: it loads the backend, calls the ``Makker`` Julia
+package that draws and serves the figure (through ``plot_julia_src``), records the
+artifact, and builds the model-facing reply.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import secrets
 import socket
@@ -38,6 +40,7 @@ from makker.agent import plot_julia_src as jl
 from makker.agent.job_tools import bounded, julia_busy
 from makker.agent.pictures import model_image_block
 from makker.agent.tool_output import error_reply_tool
+from makker.julia.session import EvalResult
 from makker.paths import workspace_root
 from makker.session import Session
 from makker.surfaces import renders_in_browser
@@ -112,10 +115,6 @@ async def _load_agent_runtime(session: Session) -> str | None:
     return None
 
 
-# What the web surface loads before its first figure.
-WEB_BACKENDS = "import CairoMakie, WGLMakie, Bonito; using WGLMakie"
-
-
 async def _load_web_plot_backend(session: Session) -> str | None:
     """Load the web plotting backends once: WGLMakie + Bonito, plus GLMakie.
 
@@ -134,7 +133,7 @@ async def _load_web_plot_backend(session: Session) -> str | None:
 
     # `using` binds Makie's names into Main as the native path's `using GLMakie` does,
     # so plot code works whether or not the session's warm-up got that far.
-    loaded = await session.julia.eval(WEB_BACKENDS)
+    loaded = await session.julia.eval(jl.WEB_BACKENDS)
     if loaded.error:
         return (
             "ERROR: interactive web plots need WGLMakie + Bonito in this session's Julia "
@@ -143,26 +142,18 @@ async def _load_web_plot_backend(session: Session) -> str | None:
         )
     # For packages whose plotters use GLMakie extensions.
     await session.julia.eval(jl.IMPORT_GLMAKIE)
-    # Both guards patch over upstream bugs, once per session and before any figure is
-    # built. Each reports whether it took: when the method it replaces moves upstream it
-    # stops applying silently, and the only symptom is a mouse button that no longer works
-    # in the browser.
-    prefer = await session.julia.eval(jl.PREFER_OPEN_SCREEN_GUARD)
-    if f"{jl.SCREEN_PREFERENCE_MARKER}=ok" not in (prefer.output or ""):
-        print(
-            "warning: could not make screen resolution prefer an open screen; clicking "
-            "a plot (selecting a cell) may not respond "
-            f"({_truncate(prefer.output or prefer.error, 200)})",
-            file=sys.stderr,
-        )
-    guard = await session.julia.eval(jl.PICK_EMPTY_BUFFER_GUARD)
-    if f"{jl.PICK_GUARD_MARKER}=ok" not in (guard.output or ""):
-        print(
-            "warning: could not guard WGLMakie's pick against an empty buffer; a plot "
-            "whose plotter picks on click may not respond to that mouse button "
-            f"({_truncate(guard.output or guard.error, 200)})",
-            file=sys.stderr,
-        )
+    # Two methods of Makie's are replaced, once per session and before any figure is
+    # built. When one moves upstream its replacement stops applying silently, and the
+    # only symptom is a mouse button that no longer works in the browser.
+    repaired = await session.julia.eval(jl.call("MakkerWebPlots.repair_picking!"))
+    for name in ("open_screen", "pick"):
+        outcome = jl.reported(repaired.output, name)
+        if outcome != "ok":
+            print(
+                f"warning: Makie's {name!r} method could not be replaced; clicking in a "
+                f"live plot may not respond ({_truncate(outcome or repaired.error, 200)})",
+                file=sys.stderr,
+            )
     return None
 
 
@@ -178,24 +169,25 @@ async def _start_live_server(session: Session) -> str | None:
 
     Records the port the ``/live/...`` proxy dials and the secret the figure
     routes carry, both as the server reports them: an existing server keeps its
-    own (see ``jl.web_server_start``).
+    own. Every URL it hands the browser begins with ``proxy_url``: the ``/live/...``
+    reverse proxy, behind ``base_path`` where an SSO wrapper serves the UI, so that
+    the browser needs no way to the port itself (an SSH, VS Code or Docker port
+    forward only knows about the app's own).
     """
     started = await session.julia.eval(
-        jl.web_server_start(
+        jl.call(
+            "MakkerWebPlots.start_server",
             _free_port(),
-            session.session_id,
+            proxy_url=f"{(session.base_path or '').rstrip('/')}/live/{session.session_id}/",
             secret=secrets.token_urlsafe(18),
-            base_path=session.base_path,
         )
     )
-    # The server prints both on uniquely-tagged lines; read those rather than
-    # scanning for digits (a startup log line could carry others).
-    port = re.search(r"__MAKKER_WEB_PORT__=(\d+)", started.output or "")
-    secret = re.search(r"__MAKKER_WEB_SECRET__=([\w-]+)", started.output or "")
+    port = jl.reported(started.output, "port")
+    secret = jl.reported(started.output, "secret")
     if started.error or port is None or secret is None:
         return started.error or "the server did not report a port"
-    session.web_plot_port = int(port.group(1))
-    session.web_plot_secret = secret.group(1)
+    session.web_plot_port = int(port)
+    session.web_plot_secret = secret
     return None
 
 
@@ -217,132 +209,131 @@ def _reply(summary: str, png_path: Path, view: bool) -> str | list[dict[str, Any
 def _finalize(
     session: Session,
     *,
-    abs_path: Path,
-    rel_path: str,
+    path: str,
+    summary: str,
     caption: str,
-    tool_call_id: str,
-    size: list[int] | None,
-    dpi: int | None,
     slot: str | None,
-    source_code: str,
     view: bool,
-    lead: str,
-    extra_parts: list[str],
     kind: str = "plot",
+    **payload: Any,
 ) -> str | list[dict[str, Any]]:
-    """Record the PNG artifact and build the reply (text, or text plus image when view).
-
-    Shared by plot_julia and recapture_julia_plot. The PNG artifact is always recorded
-    for the transcript and report; the live Makie window or the TUI's open-artifact
-    action is how the user actually sees it.
+    """Record a figure's artifact at ``path`` and build the reply (text, or text plus the
+    picture when ``view``).
 
     ``kind`` routes the browser: ``"plot"`` pins a canvas view, anything else
-    (a recapture's ``"snapshot"``) shows inline.
+    (a recapture's ``"snapshot"``) shows inline. The picture is the artifact, or the
+    ``poster`` of a page.
     """
-
     session.trace.append(
         ARTIFACT,
         artifact_payload(
-            path=rel_path,
-            mime="image/png",
-            caption=caption or slot or rel_path.rsplit("/", 1)[-1],
-            tool_call_id=tool_call_id,
-            format="png",
-            kind=kind,
-            size_px=size,
-            dpi=dpi,
+            path=path,
+            caption=caption or slot or path.rsplit("/", 1)[-1],
             slot=slot,
-            source_code=source_code,
+            kind=kind,
+            **payload,
         ),
     )
-    try:
-        shown = abs_path.relative_to(session.workspace or workspace_root()).as_posix()
-    except ValueError:
-        shown = abs_path.as_posix()
-    summary = "; ".join(p for p in [f"{lead} {shown}", *extra_parts] if p)
-    return _reply(summary, abs_path, view)
+    return _reply(summary, session.output_dir / (payload.get("poster") or path), view)
+
+
+def _saved(session: Session, lead: str, path: str, *parts: str) -> str:
+    """The reply's line for a picture saved at ``path``, as the project names it."""
+    shown = session.output_dir / path
+    with contextlib.suppress(ValueError):
+        shown = shown.relative_to(session.workspace or workspace_root())
+    return "; ".join([f"{lead} {shown.as_posix()}", *parts])
+
+
+async def _draw_in_browser(
+    session: Session,
+    code: str,
+    plot_id: str,
+    *,
+    live: bool,
+    route_suffix: str = "",
+    **options: Any,
+) -> tuple[EvalResult, str | None]:
+    """Run plotting code for the web surface: the result, and the figure's live URL.
+
+    Without a server to serve it ``live``, the figure is exported as a page that stands
+    alone. The URL is a site-relative path, not the ``127.0.0.1:<port>`` Bonito listens
+    on: the browser reaches the figure through this app server's ``/live/...`` proxy
+    (``interfaces/server/live.py``), on the one port that whatever forwards the
+    connection (an SSH tunnel, VS Code or Cursor remote, Docker) already knows about.
+    """
+    stem = session.output_dir / "artifacts" / plot_id
+    options |= {"png": Path(f"{stem}.png"), "html": Path(f"{stem}.html")}
+    url = None
+    if live:
+        route = jl.viz_route(f"{plot_id}{route_suffix}", session.web_plot_secret or "")
+        url = f"/live/{session.session_id}{route}"
+        options["route"] = route
+    function = "MakkerWebPlots.live" if live else "MakkerWebPlots.static"
+    result = await session.julia.eval(jl.call(function, code, **options))
+    note_live_routes(session, result.output)
+    return result, url
 
 
 def _finalize_web(
     session: Session,
+    plot_id: str,
+    result: EvalResult,
     *,
-    png_abs: Path,
-    png_rel: str,
-    html_rel: str,
-    caption: str,
-    tool_call_id: str | None,
+    live_url: str | None,
     slot: str | None,
-    source_code: str,
     view: bool,
-    live_url: str | None = None,
-    size_px: list[int] | None = None,
-    authored_px: list[int] | None = None,
+    **payload: Any,
 ) -> str | list[dict[str, Any]]:
-    """Record the interactive plot artifact and build the reply.
+    """Record the interactive plot, which the browser embeds, and build the reply.
 
-    The artifact becomes the browser ``viz``: when ``live_url`` is set the figure
-    is served live from the session's Bonito server (its widgets work) and the
-    durable record is the PNG; otherwise the self-contained HTML export is the
-    record and what's embedded. The PNG is also the poster/thumbnail and ``view``.
+    What lasts is the PNG of a figure served live, and otherwise the page it was
+    exported as: a figure without a server always has one, and a live one has it where
+    CairoMakie could not draw the scene, so that no record names a file that is not
+    there. The PNG, when there is one, is also the poster and what ``view`` returns.
     """
-
-    # A PNG is saved when some rasteriser can render the figure offscreen; it is the
-    # poster/thumbnail and the durable record. A scene none of them can draw yields
-    # none, and the interactive view still carries the figure.
-    has_poster = png_abs.exists()
-    # The durable record: a live plot's PNG poster when one was rendered, else the
-    # static HTML export (a non-live plot always exports one; the live path exports a
-    # WebGL fallback only when no rasteriser could render the scene). Recording the PNG
-    # when none was written would leave a dead path that 404s on resume.
-    if live_url and has_poster:
-        rec_path, mime, fmt = png_rel, "image/png", "png"
-    else:
-        rec_path, mime, fmt = html_rel, "text/html", "html"
-    session.trace.append(
-        ARTIFACT,
-        artifact_payload(
-            path=rec_path,
-            mime=mime,
-            caption=caption or slot or rec_path.rsplit("/", 1)[-1],
-            tool_call_id=tool_call_id,
-            format=fmt,
-            kind="plot",
-            size_px=size_px,
-            authored_px=authored_px,
-            poster=png_rel if has_poster else None,
-            slot=slot,
-            live_url=live_url,
-            source_code=source_code,
-        ),
-    )
+    png = f"artifacts/{plot_id}.png"
+    poster = png if (session.output_dir / png).exists() else None
+    picture = bool(live_url and poster)
+    path = png if picture else f"artifacts/{plot_id}.html"
     summary = "served a live interactive plot" if live_url else "rendered an interactive plot"
-    summary += f" ({rec_path})"
-    if slot:
-        summary += f"; slot={slot}"
-    return _reply(summary, png_abs, view and has_poster)
+    summary += f" ({path})" + (f"; slot={slot}" if slot else "")
+    return _finalize(
+        session,
+        path=path,
+        summary=summary,
+        mime="image/png" if picture else "text/html",
+        format="png" if picture else "html",
+        slot=slot,
+        view=view and poster is not None,
+        poster=poster,
+        live_url=live_url,
+        size_px=_parse_size(result.output, "size"),
+        authored_px=_parse_size(result.output, "authored"),
+        **payload,
+    )
 
 
 def note_live_routes(session: Session, output: str | None) -> None:
-    """Keep the routes the kernel reported it still serves (``LIVE_ROUTES_MARKER``)."""
-    match = re.search(rf"{jl.LIVE_ROUTES_MARKER}=(.*)", output or "")
-    if match is not None:
-        session.live_routes = set(match.group(1).split())
+    """Keep the routes the kernel reported it still serves: a replay offers a live view
+    only of a figure that still exists; the rest show their posters."""
+    routes = jl.reported(output, "live_routes")
+    if routes is not None:
+        session.live_routes = set(routes.split())
 
 
-def _parse_size(output: str | None, marker: str = jl.FIG_SIZE_MARKER) -> list[int] | None:
-    """A figure pixel size read back from a tagged echo line: the resulting
-    size by default, or the authored size via ``jl.FIG_AUTHORED_MARKER``."""
-    match = re.search(rf"{marker}=(\d+)x(\d+)", output or "")
-    if match is None:
-        return None
-    return [int(match.group(1)), int(match.group(2))]
+def _parse_size(output: str | None, name: str) -> list[int] | None:
+    """A figure's reported pixel size: the ``size`` it has, or the ``authored`` one its
+    code built it at."""
+    size = jl.reported(output, name)
+    return [int(n) for n in size.split("x")] if size else None
 
 
 def _panel_fit(session: Session) -> list[int] | None:
     """The browser canvas panel's size from the client's hint, or ``None``
     without a plausible one (no client yet, or a degenerate measurement),
     which leaves the figure's authored size untouched. The fit rule itself
-    lives in the generated Julia; see ``jl._fig_size_block``.
+    is ``fit_target`` in ``web_plots.jl``.
     """
     hint = session.web_canvas_hint
     if not hint:
@@ -389,7 +380,8 @@ async def refit_web(
 
     The cheap sibling of ``replot_web`` for a view whose frame changed size:
     no code re-runs and the figure's state (camera, widget values) is kept.
-    See ``jl.resize_web_fig_call`` for why this direction is the robust one.
+    A resize in the browser relies on the served page telling Julia, which is
+    measurably unreliable; one here is pushed to every view that is connected.
     Bounded by ``REFIT_TIMEOUT_S``: cosmetic work must never wedge a session.
 
     The re-fit waits for the kernel to be idle and only then starts, so that
@@ -402,7 +394,7 @@ async def refit_web(
     """
 
     route = jl.viz_route(route_id, session.web_plot_secret or "")
-    call = jl.resize_web_fig_call(route, *size, authored=authored)
+    call = jl.call_if_loaded("MakkerWebPlots.refit", route, size, authored or size)
     view = (id(session), route_id)
     mine = _latest_refit[view] = object()
     try:
@@ -419,7 +411,7 @@ async def refit_web(
             del _latest_refit[view]
     if result.error:
         return f"the resize failed: {_truncate(result.error, 200)}", None
-    echoed = _parse_size(result.output)
+    echoed = _parse_size(result.output, "size")
     if echoed is None:
         return "no live figure on that route", None
     return None, echoed
@@ -468,48 +460,35 @@ async def replot_web(
         return f"the session's live plot server is unavailable ({reason})", None, None
 
     plot_id = _plot_id_of(payload)
-    route = jl.viz_route(f"{plot_id}{route_suffix}", session.web_plot_secret or "")
-    live_url = f"/live/{session.session_id}{route}"
-    png_rel = f"artifacts/{plot_id}.png"
-    png_abs = session.output_dir / png_rel
-    html_rel = png_rel[:-4] + ".html"
-
-    result = await session.julia.eval(
-        jl.web_live_call(
-            user_code=code,
-            png_path=png_abs,
-            html_path=session.output_dir / html_rel,
-            route=route,
-            fit=fit_to if fit_to is not None else _panel_fit(session),
-            poster=record,
-        )
+    result, live_url = await _draw_in_browser(
+        session,
+        code,
+        plot_id,
+        live=True,
+        route_suffix=route_suffix,
+        fit=fit_to if fit_to is not None else _panel_fit(session),
+        poster=record,
     )
-    note_live_routes(session, result.output)
     if result.error:
         return f"the plot code failed when re-run: {_truncate(result.error, 300)}", None, None
-    size_px = _parse_size(result.output)
     if record:
         _finalize_web(
             session,
-            png_abs=png_abs,
-            png_rel=png_rel,
-            html_rel=html_rel,
+            plot_id,
+            result,
             live_url=live_url,
             caption=str(payload.get("caption") or ""),
-            tool_call_id=None,
             slot=payload.get("slot"),
             source_code=code,
             view=False,
-            size_px=size_px,
-            authored_px=_parse_size(result.output, jl.FIG_AUTHORED_MARKER),
         )
-    return None, live_url, size_px
+    return None, live_url, _parse_size(result.output, "size")
 
 
 def make_plot_julia_tool(session: Session, *, surface: str | None = None):
     web = renders_in_browser(surface or session.surface)
     backend_loaded = False  # one-shot memo: the backend loads once per session
-    live_base: str | None = None  # the session's Bonito base URL once it's serving
+    live = False  # whether the session's Bonito server is up
     warned_no_live = False  # so a persistent server failure warns once, not per plot
 
     async def ensure_ready() -> str | None:
@@ -521,17 +500,16 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         picked port was grabbed in the race before Bonito bound it) doesn't disable
         live serving for the rest of the session; until it succeeds, plots render
         via the static export (a warning, not an error)."""
-        nonlocal backend_loaded, live_base, warned_no_live
+        nonlocal backend_loaded, live, warned_no_live
         if backend_loaded:
             # The memos outlive the kernel: a reset (`reset_julia`) silently
             # clears the backend and the Bonito server while the Python session
             # keeps both flags, so probe and redo whatever the kernel lost.
             probe = await session.julia.eval(jl.plot_state_probe(web))
-            flags = re.search(rf"{jl.PLOT_STATE_MARKER}=(\w+),(\w+)", probe.output or "")
-            if flags is None or flags.group(1) != "true":
-                backend_loaded = False
-            if flags is None or flags.group(2) != "true":
-                live_base = None
+            loaded, _, serving = (jl.reported(probe.output, "state") or "").partition(",")
+            backend_loaded = loaded == "true"
+            if serving != "true":
+                live = False
                 session.forget_live_plots()
         if not backend_loaded:
             loader = _load_web_plot_backend if web else _load_plot_backend
@@ -539,24 +517,16 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
             if err is not None:
                 return err  # don't latch: a fixable load failure can be retried
             backend_loaded = True
-        if web and live_base is None:
+        if web and not live:
             reason = await _start_live_server(session)
-            if reason is not None:
-                if not warned_no_live:
-                    warned_no_live = True
-                    print(
-                        f"warning: live plot serving unavailable ({_truncate(reason, 200)}); "
-                        "falling back to static interactive exports.",
-                        file=sys.stderr,
-                    )
-            else:
-                # A site-relative path, not the raw ``127.0.0.1:<port>`` Bonito
-                # actually listens on: the browser reaches it through this app
-                # server's ``/live/...`` reverse proxy (see interfaces/server/live.py),
-                # which is the one port whatever forwarded this session's connection
-                # (an SSH tunnel, VS Code/Cursor remote, Docker) already knows about.
-                # ``session.web_plot_port`` is what tells that proxy where to send it.
-                live_base = f"/live/{session.session_id}"
+            live = reason is None
+            if reason is not None and not warned_no_live:
+                warned_no_live = True
+                print(
+                    f"warning: live plot serving unavailable ({_truncate(reason, 200)}); "
+                    "falling back to static interactive exports.",
+                    file=sys.stderr,
+                )
         return None
 
     @error_reply_tool
@@ -622,63 +592,37 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
         # and only the same route revives the browser view in place.
         plot_id = safe_slot or f"plot-{uuid.uuid4().hex[:12]}"
         rel_path = f"artifacts/{plot_id}.png"
-
         abs_path = session.output_dir / rel_path
         abs_path.parent.mkdir(parents=True, exist_ok=True)
+        about = {
+            "caption": caption,
+            "tool_call_id": tool_call_id,
+            "slot": safe_slot,
+            "source_code": code,
+            "view": view,
+        }
 
         if web:
-            html_rel = rel_path[:-4] + ".html"
-            html_abs = session.output_dir / html_rel
             # Without an explicit size, fit the figure to the browser panel (the
             # client keeps the session's hint fresh): full-size text at the
             # panel's own size, width floored against squashing a wide layout.
             fit = _panel_fit(session) if size is None else None
-            # Serve live (in-figure widgets work) when the session's Bonito server
-            # is up; otherwise fall back to a self-contained static export.
-            if live_base:
-                route = jl.viz_route(plot_id, session.web_plot_secret or "")
-                call = jl.web_live_call(
-                    user_code=code,
-                    png_path=abs_path,
-                    html_path=html_abs,
-                    route=route,
-                    size=size,
-                    fit=fit,
-                )
-                live_url = f"{live_base}{route}"
-            else:
-                call = jl.web_render_call(
-                    user_code=code, png_path=abs_path, html_path=html_abs, size=size, fit=fit
-                )
-                live_url = None
-            result = await session.julia.eval(call)
-            note_live_routes(session, result.output)
+            result, live_url = await _draw_in_browser(
+                session, code, plot_id, live=live, size=size, fit=fit
+            )
             if result.error:
                 return f"ERROR: {result.error}"
-            return _finalize_web(
-                session,
-                png_abs=abs_path,
-                png_rel=rel_path,
-                html_rel=html_rel,
-                live_url=live_url,
-                caption=caption,
-                tool_call_id=tool_call_id,
-                slot=safe_slot,
-                source_code=code,
-                view=view,
-                size_px=_parse_size(result.output),
-                authored_px=_parse_size(result.output, jl.FIG_AUTHORED_MARKER),
-            )
+            return _finalize_web(session, plot_id, result, live_url=live_url, **about)
 
         open_window = window and session.open_windows
         result = await session.julia.eval(
-            jl.render_call(
-                user_code=code,
-                abs_path=abs_path,
+            jl.call(
+                "MakkerPlots.draw",
+                code,
+                path=abs_path,
                 size=size,
                 dpi=dpi,
-                open_window=open_window,
-                window_key=safe_slot or plot_id,
+                window=plot_id if open_window else None,
             )
         )
         if result.error:
@@ -689,23 +633,19 @@ def make_plot_julia_tool(session: Session, *, surface: str | None = None):
             extra.append(f"slot={safe_slot}")
         if size is not None:
             extra.append(f"size={size[0]}x{size[1]}")
-        if open_window and jl.NO_SCREEN_MARKER in result.output:
+        if open_window and jl.reported(result.output, "no_screen"):
             extra.append("no window: GLMakie cannot open a screen here")
         elif open_window:
             extra.append("opened window")
         return _finalize(
             session,
-            abs_path=abs_path,
-            rel_path=rel_path,
-            caption=caption,
-            tool_call_id=tool_call_id,
-            size=size,
+            path=rel_path,
+            summary=_saved(session, "saved plot to", rel_path, *extra),
+            mime="image/png",
+            format="png",
+            size_px=size,
             dpi=dpi,
-            slot=safe_slot,
-            source_code=code,
-            view=view,
-            lead="saved plot to",
-            extra_parts=extra,
+            **about,
         )
 
     return plot_julia
@@ -741,36 +681,35 @@ def make_recapture_tool(session: Session, *, surface: str | None = None):
         if web:
             # The browser owns the current view, so the snapshot comes from the plot's
             # connected live session.
-            call = jl.web_recapture_call(
-                slot=safe_slot or "", png_path=abs_path, secret=session.web_plot_secret or ""
-            )
+            route = jl.viz_route(safe_slot, session.web_plot_secret or "") if safe_slot else None
+            call = jl.call_if_loaded("MakkerWebPlots.snapshot", abs_path, route=route)
         else:
-            call = jl.recapture_call(key=safe_slot or "", png_path=abs_path)
+            call = jl.call("MakkerPlots.recapture", key=safe_slot, path=abs_path)
         result = await session.julia.eval(call)
         if result.error:
             return f"ERROR: {result.error}"
-        if jl.WEB_RECAPTURE_REFUSED in result.output:
-            return f"ERROR: {result.output.split(jl.WEB_RECAPTURE_REFUSED, 1)[1].strip()}"
+        if refused := jl.reported(result.output, "refused"):
+            return f"ERROR: {refused}"
+        if not abs_path.exists():
+            return (
+                "ERROR: no live plots in this session to recapture; make one with plot_julia first."
+            )
 
-        extra: list[str] = []
-        if safe_slot:
-            extra.append(f"plot={safe_slot}" if web else f"window={safe_slot}")
+        extra = [f"plot={safe_slot}" if web else f"window={safe_slot}"] if safe_slot else []
         return _finalize(
             session,
-            abs_path=abs_path,
-            rel_path=rel_path,
+            path=rel_path,
+            summary=_saved(session, "recaptured view to", rel_path, *extra),
+            mime="image/png",
+            format="png",
+            kind="snapshot",
             caption=caption,
             tool_call_id=tool_call_id,
-            size=None,
-            dpi=None,
             slot=None,
             source_code=f"recapture_julia_plot(slot={slot!r})"
             if slot
             else "recapture_julia_plot()",
             view=view,
-            lead="recaptured view to",
-            extra_parts=extra,
-            kind="snapshot",
         )
 
     return recapture_julia_plot
@@ -792,7 +731,7 @@ def make_close_julia_plots_tool(session: Session, *, surface: str | None = None)
         if web:
             call = jl.close_web_plots_call(safe_slot or "", session.web_plot_secret or "")
         else:
-            call = jl.close_windows_call(safe_slot or "")
+            call = jl.call("MakkerPlots.close_windows", safe_slot or "")
         result = await session.julia.eval(call)
         note_live_routes(session, result.output)
         if result.error:

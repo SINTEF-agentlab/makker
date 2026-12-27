@@ -7,9 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from _config import write_config
 from makker.workspace import (
-    PluginConfig,
-    WorkspaceConfig,
     add_listed_packages,
     env_declares_warm_packages,
     load_workspace_config,
@@ -17,18 +16,12 @@ from makker.workspace import (
     project_deps,
     resolve_julia_project,
     workspace_julia_env,
-    write_workspace_config,
 )
 
 
-def test_load_and_write_workspace_config_round_trip(tmp_path: Path) -> None:
-    config = WorkspaceConfig(
-        plugins=("jutuldarcy",),
-        plugin_settings={"jutuldarcy": PluginConfig(source_path=tmp_path / "src")},
-    )
-    write_workspace_config(config, workspace=tmp_path)
-    path = tmp_path / ".makker" / "config.toml"
-    assert "[plugin.jutuldarcy]" in path.read_text(encoding="utf-8")
+def test_load_workspace_config(tmp_path: Path) -> None:
+    checkout = {"jutuldarcy": {"source_path": str(tmp_path / "src")}}
+    path = write_config(tmp_path, plugins=("jutuldarcy",), plugin=checkout)
     loaded = load_workspace_config(tmp_path)
     assert loaded.plugins == ("jutuldarcy",)
     assert loaded.plugin_settings["jutuldarcy"].source_path == (tmp_path / "src").resolve()
@@ -50,8 +43,6 @@ def test_a_plugin_named_with_a_dot_or_a_space_keeps_its_settings(tmp_path: Path)
         f'[plugin."my plugin"]\nsource_path = "{tmp_path.as_posix()}"\n',
         encoding="utf-8",
     )
-    # What any command that saves the list does.
-    write_workspace_config(load_workspace_config(tmp_path), workspace=tmp_path)
     loaded = load_workspace_config(tmp_path)
     assert loaded.plugin_settings["my.plugin"].source_path == tmp_path
     assert loaded.plugin_settings["my plugin"].source_path == tmp_path
@@ -69,58 +60,18 @@ def test_a_config_that_cannot_be_read_names_the_file_in_a_line(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], written: str, said: str
 ) -> None:
     from makker.interfaces.cli.main import main
-    from makker.workspace import WorkspaceConfigError
+    from makker.settings_files import SettingsFileError
 
     path = tmp_path / ".makker" / "config.toml"
     path.parent.mkdir()
     path.write_text(written, encoding="utf-8")
-    with pytest.raises(WorkspaceConfigError, match=said) as raised:
+    with pytest.raises(SettingsFileError, match=said) as raised:
         load_workspace_config(tmp_path)
     assert str(path) in str(raised.value)
 
     # A command says it in a line, and stops.
     assert main(["plugins", "list", "--workspace", str(tmp_path)]) == 2
     assert capsys.readouterr().err == f"error: {raised.value}.\n"
-
-
-def test_workspace_config_persists_model(tmp_path: Path) -> None:
-    write_workspace_config(
-        WorkspaceConfig(plugins=("battmo",), model="anthropic:claude-sonnet-4-6"),
-        workspace=tmp_path,
-    )
-    text = (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
-    assert text == 'model = "anthropic:claude-sonnet-4-6"\nplugins = ["battmo"]\n'
-
-    loaded = load_workspace_config(tmp_path)
-    assert loaded.model == "anthropic:claude-sonnet-4-6"
-    assert loaded.plugins == ("battmo",)
-
-
-def test_workspace_config_persists_the_sysimage_choice(tmp_path: Path) -> None:
-    """A rewrite for any other reason must not silently drop the choice.
-
-    Turning the system image on is a folder-level decision that outlives the
-    command that made it, and several commands rewrite this file in passing.
-    """
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",), sysimage=True), workspace=tmp_path)
-    assert load_workspace_config(tmp_path).sysimage is True
-
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",), sysimage=False), workspace=tmp_path)
-    assert load_workspace_config(tmp_path).sysimage is False
-
-
-def test_workspace_config_without_a_sysimage_choice_omits_the_key(tmp_path: Path) -> None:
-    """Unset has to stay unset: it is what lets the flag and the env fill in."""
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",)), workspace=tmp_path)
-    assert "sysimage" not in (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
-    assert load_workspace_config(tmp_path).sysimage is None
-
-
-def test_workspace_config_without_model_omits_key(tmp_path: Path) -> None:
-    write_workspace_config(WorkspaceConfig(plugins=("battmo",)), workspace=tmp_path)
-    text = (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
-    assert "model" not in text
-    assert load_workspace_config(tmp_path).model is None
 
 
 def test_resolve_julia_project_prefers_julia_env_without_root_project(tmp_path: Path) -> None:
@@ -244,9 +195,9 @@ def test_env_declares_warm_packages_detects_the_makker_prefix(tmp_path: Path) ->
 
 
 def test_workspace_folder_keeps_itself_out_of_git(tmp_path: Path) -> None:
-    from makker.workspace import ensure_workspace_dir, write_workspace_config
+    from makker.workspace import ensure_workspace_dir
 
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy",)), workspace=tmp_path)
+    write_config(tmp_path, plugins=("jutuldarcy",))
     gitignore = tmp_path / ".makker" / ".gitignore"
     assert gitignore.read_text(encoding="utf-8") == "*\n"
 
@@ -257,22 +208,18 @@ def test_workspace_folder_keeps_itself_out_of_git(tmp_path: Path) -> None:
 
 
 def test_workspace_config_lists_plugins_and_reads_the_older_key(tmp_path: Path) -> None:
-
-    write_workspace_config(
-        WorkspaceConfig(
-            plugins=("jutuldarcy", "opm", "~/plugins/viewer"),
-            executables={"flow": "/opt/opm/bin/flow"},
-        ),
-        workspace=tmp_path,
-    )
-    path = tmp_path / ".makker" / "config.toml"
-    assert path.read_text(encoding="utf-8") == (
-        'plugins = ["jutuldarcy", "opm", "~/plugins/viewer"]\n\n'
-        '[executables]\n"flow" = "/opt/opm/bin/flow"\n'
+    flow = str(tmp_path / "opm" / "bin" / "flow")
+    path = write_config(
+        tmp_path,
+        plugins=("jutuldarcy", "opm", "~/plugins/viewer"),
+        executables={"flow": flow},
     )
     loaded = load_workspace_config(tmp_path)
     assert loaded.plugins == ("jutuldarcy", "opm", "~/plugins/viewer")
-    assert loaded.executables == {"flow": "/opt/opm/bin/flow"}
+    assert loaded.executables == {"flow": flow}
+    # A relative path is the project folder's.
+    write_config(tmp_path, executables={"flow": "build/flow"})
+    assert load_workspace_config(tmp_path).executables == {"flow": str(tmp_path / "build/flow")}
 
     # A config written before the list names its one simulator under [workspace].
     path.write_text('[workspace]\nsimulator = "battmo"\n', encoding="utf-8")

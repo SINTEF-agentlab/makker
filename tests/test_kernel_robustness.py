@@ -32,7 +32,8 @@ async def test_eval_output_buffer_keeps_head_and_tail() -> None:
 
 async def test_build_result_notes_omitted_output() -> None:
     kernel = JuliaKernel(KernelConfig())
-    pending = PendingEval(exec_id=1, future=asyncio.get_running_loop().create_future())
+    loop = asyncio.get_running_loop()
+    pending = PendingEval(1, loop.create_future(), loop.create_future())
     pending.out += b"the tail survived"
     pending.omitted["stdout"] = 12345
 

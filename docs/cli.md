@@ -150,8 +150,8 @@ writes the path to your user config, for every project; a project's own
 
 A plugin folder that came with the project (in `.makker/plugins/`, or named by
 its path in the config) is used without its Julia environment and its MCP
-servers until you agree. `add` is that yes, and `trust` gives it for one
-already listed. A checkout the config names for a plugin's package
+servers until you agree. `trust` is that yes, and so is adding it by its path;
+adding it by name is not, since it can carry the name of a plugin you know. A checkout the config names for a plugin's package
 (`source_path`) waits for `trust <name>` alone; adding the plugin does not
 agree to it. See [plugins](plugins.md#julia-packages-of-its-own).
 

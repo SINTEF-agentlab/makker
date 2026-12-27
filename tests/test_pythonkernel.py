@@ -49,6 +49,14 @@ async def test_startup_error_for_a_missing_python() -> None:
     assert message.startswith("Python failed to start") and "no-such-python-xyz" in message
 
 
+async def test_startup_error_for_a_folder_that_is_gone(tmp_path: Path) -> None:
+    kernel = PythonKernel(PythonKernelConfig(cwd=tmp_path / "gone"))
+    with pytest.raises(KernelStartupError) as excinfo:
+        await kernel.__aenter__()
+    message = str(excinfo.value)
+    assert f"the folder {tmp_path / 'gone'} does not exist" in message and "PATH" not in message
+
+
 async def test_startup_error_quotes_what_python_said(tmp_path: Path) -> None:
     log = tmp_path / "python.log"
     config = PythonKernelConfig(extra_args=("-c", "raise SystemExit('boom at start')"))
@@ -231,6 +239,37 @@ async def test_a_cancelled_computation_is_interrupted_and_keeps_state() -> None:
         assert (await k.eval("n > 0")).value_repr == "True"
 
 
+async def test_a_cancelled_eval_finishes_its_cleanup() -> None:
+    """Also when it is cancelled again meanwhile: the session is not restarted."""
+    slow = (
+        "log = []\ntry:\n    time.sleep(60)\nfinally:\n"
+        "    log.append('in'); time.sleep(1); log.append('out')"
+    )
+    async with PythonKernel() as k:
+        await k.eval("import time")
+        task = asyncio.create_task(k.eval(slow))
+        await asyncio.sleep(0.4)
+        task.cancel()
+        await asyncio.sleep(0.3)
+        assert await _cancel(task) < 5
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("log")).value_repr == "['in', 'out']"
+
+
+@pytest.mark.parametrize("last", ["1", "time.sleep(60)"])
+async def test_an_interrupt_reaches_a_hook_that_takes_long(last: str) -> None:
+    """A figure that is slow to draw, also after the code itself was stopped."""
+    async with PythonKernel() as k:
+        # It computes, as drawing does: a signal ends no wait on Windows.
+        await k.eval("import time\nslow = False\ndef draw(value):\n    while slow: pass")
+        await k.eval("__after_eval__.append(draw)")
+        task = asyncio.create_task(k.eval(f"slow = True\n{last}"))
+        await asyncio.sleep(0.4)
+        assert await _cancel(task) < 5
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("slow = False\n21 * 2")).output == "42"
+
+
 async def test_a_kernel_closed_while_a_cancelled_eval_recovers_starts_no_process_again() -> None:
     k = PythonKernel()
     await k.__aenter__()
@@ -318,6 +357,25 @@ async def test_ending_a_kernel_ends_the_programs_its_code_started(tmp_path: Path
     last = beat.stat().st_mtime_ns
     await asyncio.sleep(0.5)
     assert beat.stat().st_mtime_ns == last, f"the child ran on after the {how}"
+
+
+async def test_code_that_catches_one_interrupt_and_goes_on_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from makker.kernel import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "_INTERRUPT_DRAIN_TIMEOUT", 1.0)
+    async with PythonKernel() as k:
+        cases = (
+            # Python 3.12 takes no interrupt in a loop right after an `except` block.
+            "import time\ntry:\n    time.sleep(60)\n"
+            "except KeyboardInterrupt:\n    pass\nkept = 5\nwhile True: pass"
+        )
+        task = asyncio.create_task(k.eval(cases))
+        await asyncio.sleep(0.4)
+        await _cancel(task)
+        assert k.cancel_preserved_state and k.generation == 1
+        assert (await k.eval("kept")).value_repr == "5"
 
 
 async def test_an_eval_that_ignores_interrupts_forces_a_restart(
@@ -485,6 +543,16 @@ async def test_a_run_line_reads_quotes_and_backslashes_the_same_on_every_system(
     async with PythonKernel(PythonKernelConfig(cwd=tmp_path)) as k:
         r = await k.eval('%run "my script.py" "two words" C:\\data\\x.csv')
         assert r.error is None and r.stdout == r"['two words', 'C:\\data\\x.csv']"
+
+
+async def test_a_notebook_line_inside_a_string_is_text(tmp_path: Path) -> None:
+    (tmp_path / "one.py").write_text("one = 1\n", encoding="utf-8")
+    text = "%pip install tides\n  %run other.py\n!pip install x"
+    async with PythonKernel(PythonKernelConfig(cwd=tmp_path)) as k:
+        assert (await k.eval(f'cell = """{text}"""\ncell')).value_repr == repr(text)
+        # Also in code that has such a line itself, in a block or not.
+        r = await k.eval(f'if True:\n    %run one.py\nhelp = """{text}"""\n%run one.py\none, help')
+        assert (r.error, r.value_repr) == (None, repr((1, text)))
 
 
 async def test_another_magic_line_says_what_works_here() -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from _config import write_config
 from makker import sysimage, sysimage_build
 from makker.julia.requirements import JuliaCheck
 from makker.sysimage_build import (
@@ -490,10 +491,10 @@ def test_the_command_turns_the_folder_on_after_a_build(
 ) -> None:
     """Building one and then not using it is the failure the design exists to stop."""
     from makker.interfaces.cli import sysimage as cmd
-    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config
 
     env = write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
-    write_workspace_config(WorkspaceConfig(plugins=("jutuldarcy",)), workspace=workspace)
+    write_config(workspace, plugins=("jutuldarcy",))
     monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: env)
     monkeypatch.setattr("makker.julia.requirements.require_julia", lambda *a, **k: None)
 
@@ -507,12 +508,10 @@ def test_the_command_turns_the_folder_off_when_the_image_goes(
 ) -> None:
     """Or the next launch refuses over an image the user just deleted on purpose."""
     from makker.interfaces.cli import sysimage as cmd
-    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config
 
     write_project(workspace / ".makker" / "julia-env", {"JutulDarcy": "a"})
-    write_workspace_config(
-        WorkspaceConfig(plugins=("jutuldarcy",), sysimage=True), workspace=workspace
-    )
+    write_config(workspace, plugins=("jutuldarcy",), julia={"sysimage": True})
 
     assert cmd.run(cmd.build_parser().parse_args(["clear"])) == 0
     assert load_workspace_config(workspace).sysimage is False
@@ -522,9 +521,9 @@ def test_failed_clear_keeps_the_folder_using_its_image(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from makker.interfaces.cli import sysimage as cmd
-    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config
 
-    write_workspace_config(WorkspaceConfig(sysimage=True), workspace=workspace)
+    write_config(workspace, julia={"sysimage": True})
 
     def locked(_workspace: Path) -> bool:
         raise PermissionError("image is in use")
@@ -792,12 +791,11 @@ def test_a_build_keeps_what_the_config_was_given_while_it_ran(
 ) -> None:
     from makker.interfaces.cli import sysimage as cmd
     from makker.plugins import listing
-    from makker.workspace import WorkspaceConfig, load_workspace_config, write_workspace_config
+    from makker.workspace import load_workspace_config
 
     ws = tmp_path / "ws"
     ws.mkdir()
-    config = WorkspaceConfig(plugins=("jutuldarcy",))
-    write_workspace_config(config, workspace=ws)
+    write_config(ws, plugins=("jutuldarcy",))
     monkeypatch.setattr(cmd, "prepare_environment", lambda *a, **k: ws)
     monkeypatch.setattr("makker.plugins.base.discover_plugins", lambda: [])
 
@@ -807,7 +805,7 @@ def test_a_build_keeps_what_the_config_was_given_while_it_ran(
 
     monkeypatch.setattr(sysimage_build, "build", build)
 
-    assert cmd.build_for_workspace(ws, config.plugins, config)
+    assert cmd.build_for_workspace(ws, ("jutuldarcy",), load_workspace_config(ws))
     after = load_workspace_config(ws)
     assert after.plugins == ("jutuldarcy", "fimbul") and after.sysimage is True
 

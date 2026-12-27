@@ -82,6 +82,10 @@ GitHub Actions workflows:
   uploads to PyPI, in two jobs: npm packages run in the first, and only the second
   can upload. The tag is the only source of the version.
 
+`dependabot.yml` opens one PR a month with the newest versions of the actions.
+`release.yml` names them by commit, and CI does not run it: read what changed in
+`upload-artifact` and `download-artifact` before merging one.
+
 ## Local git hooks
 
 One-time per clone: `uv run pre-commit install`. Commits then run Ruff format
@@ -97,6 +101,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/workspace.py`: workspace config
   (`.makker/config.toml`: `plugins`, `[plugin.<name>]`, an older
   `[simulator.<name>]` read), the paths of a project's Julia environment.
+- `src/makker/settings_files.py`: how every settings file (TOML or JSON) is read
+  and changed: in place, comments kept, one change at a time
+  (`file_lock.py`), and `SettingsFileError` for one that cannot be read.
 - `src/makker/session.py`: `Session`, the unit of work for one
   invocation.
 - `src/makker/message_queue.py`: `Session.queue`, what the user sends while a
@@ -118,11 +125,15 @@ and check on staged `.py` files. To verify the whole tree like CI:
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
-  `added_dirs.py`, which records `/add-dir` folders);
+  `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
+  after a reply that was cut off or left a tool call broken, and `rate_limit.py`
+  waits out a provider's rate limit;
   `src/makker/tool_labels.py` holds the one friendly name per tool shared by the TUI,
   approval prompt, and transcript, and what a run of calls did ("Read 4
-  files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). The Julia-side plot capture lives in the
-  `julia_runtime/Makker` package, with `controls.jl`, which lists and sets a
+  files, ran Julia"; the web UI keeps a copy in `webapp/src/steps.ts`). What `plot_julia` does in Julia lives in the
+  `julia_runtime/Makker` package (`plots.jl` draws for the terminal, `web_plots.jl` sizes,
+  serves and saves a figure for the browser), and `plot_julia_src.py` writes the calls to
+  it; `controls.jl` there lists and sets a
   figure's sliders, menus, buttons and 3D camera for the agent; `julia_runtime/figures.jl`, which the
   session's Julia includes at its start, saves a still picture of what
   `run_julia` code displays or ends with. The full system prompt is assembled in
@@ -137,8 +148,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
   agent's own work unless it unwraps them. Front ends get them through
   `agent/turns.py` (`TurnSubagentEvent`).
 - `src/makker/agent/subagent_repls.py`: the REPLs of the subagents at work, each
-  subagent's own, made in `session_host.py` at their first use and ended with its
-  `task` call. `session.julia` and `session.python` give whoever asks its own, so
+  subagent's own, made at their first use (`session_julia.py` starts the Julia ones)
+  and ended with its `task` call. `session.julia` and `session.python` give whoever asks its own, so
   a tool that runs in a subagent must read them from the session at each call, not
   keep them. `julia/threads.py` says how many may have Julia at once.
 - `src/makker/agent/skills.py`: where skills come from (bundled, then the
@@ -166,8 +177,8 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/skills/`: the skills every session has, whatever its plugins.
 - `src/makker/julia/`: the `JuliaSession` Protocol (`session.py`), the
   Julia toolchain checks (`requirements.py`), the `Pkg` steps behind an
-  environment (`env_setup.py`), the warm-up package (`warmup.py`), and
-  `run.py`, through which every one-shot `julia` runs (version probe, `Pkg`
+  environment (`env_setup.py`), the warm-up package (`warmup.py`),
+  the cores and memory Makker may use (`machine.py`), and `run.py`, through which every one-shot `julia` runs (version probe, `Pkg`
   steps, image build). `fetch.py` is Makker's own Julia, which `makker setup`
   downloads for a machine without one (the version and its checksums are
   listed there) and which then comes first on the process's PATH.
@@ -188,7 +199,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   SIGINT interrupt, and `lazy.py`, one started on its first call (what both
   REPLs are). Splittable into a standalone package.
 - `src/makker/python/`: the Python REPL beside the Julia one: the project's
-  `.makker/python-env` (`env.py`) and the session on it (`session.py`).
+  `.makker/python-env` (`env.py`) and the REPL on it (`repl.py`).
   `src/makker/python_runtime/` is on that session's import path, not Makker's:
   `makker_figures.py`, the matplotlib backend that hands a session's figures
   over (it runs in the project's Python, so standard library and matplotlib
@@ -204,9 +215,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   Plugins standard's `plugin.json` and `mcp.json`, or Claude Code's layout),
   with a `plugin.toml` for what Makker adds; what each needs, its skills, its
   MCP servers, the plugins it brings along, and for one with a `julia_env/` a
-  Julia environment of its own. `folder.load` reads a list of them one way,
-  and holds back the environment of a folder that came with the project until
-  the user agrees (`trust.py`). `environments.py` finds the plugins with an
+  Julia environment of its own. `finding.py` looks folders up by name, reads a
+  list of them one way, and holds back the environment of a folder that came
+  with the project until the user agrees (`trust.py`). `requirements.py` checks
+  what each needs. `environments.py` finds the plugins with an
   environment, each as the `Plugin` the Julia code works with. `base.py` has
   that class, one layer of a session (tools, skills, subagents, prompt text),
   and what installed packages publish under the `makker.plugins` entry point:
@@ -228,8 +240,11 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/session_host.py`: the one session bootstrap and turn-policy
   loop behind every front end. `SessionHost.start(plugins=[...])` takes
   `Plugin` objects an application makes in Python, beside the installed ones
-  and the project's list.
-- `src/makker/interfaces/`: `cli`, the Textual `tui`, and the `server`
+  and the project's list. `src/makker/session_julia.py` is how the session's
+  Julia, and a subagent's, comes up each time its REPL asks: environment, process
+  and warm-up.
+- `src/makker/interfaces/`: `cli`, the Textual `tui` (`app.py`, with its slash
+  commands in `command_handlers.py` and `/model` in `model_switch.py`), and the `server`
   (FastAPI REST + per-session WebSocket). In `server/`, `app.py` has
   `create_app`, which composes the routers, the access guards (`access.py`) and
   the UI mount; `routes/` holds the REST routers by group (sessions, models, settings,
@@ -377,9 +392,10 @@ The contacts:
 `langchain.mcp` is in beta and FastMCP's client moves fast.
 `agent/mcp_tools.py` builds each tool with `langchain.mcp.as_langchain_tool`,
 reads a failed call's text from `_MCPToolError.tool_content`, hands it
-a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`,
-and signs in through FastMCP's `OAuth`, its `TokenStorageAdapter` and
-`key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`
+a client wrapper whose `call_tool` adds FastMCP's per-call `progress_handler`
+and which starts a stopped server again at the next call (told by the SDK's
+`ConnectionClosedError`), and signs in through FastMCP's `OAuth`, its
+`TokenStorageAdapter` and `key_value`'s `FileTreeStore`. A session's `OAuth` overrides `async_auth_flow`
 (cut short at the first refusal, before the SDK's discovery and client
 registration), `_initialize` (the authorization server's metadata, the SDK's
 `OAuthContext.oauth_metadata`, which `makker mcp login` stores beside the
@@ -416,6 +432,11 @@ sampling, which iPhones cannot read: a figure there has no text. `float_textures
 wraps WebGL's `texStorage`/`texSubImage`, in the order three.js calls them. Where the
 device lacks `OES_texture_float_linear` it keeps them as 16-bit floats, and data that
 16 bits cannot tell apart as 32-bit ones without smoothing.
+
+A click reaches a live figure that picks on it because `repair_picking!`
+(`julia_runtime/Makker/src/web_plots.jl`) replaces `Makie.getscreen` and
+`WGLMakie`'s `pick` once per session. A replacement that no longer applies is
+printed as a warning, and `tests/integration/web_plots.jl` fails.
 
 A film recorded while WGLMakie is active is drawn by CairoMakie:
 `julia_runtime/Makker/src/plots.jl` adds `Makie.VideoStream` methods for each

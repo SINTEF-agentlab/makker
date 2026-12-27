@@ -169,9 +169,9 @@ Making an environment compiles its packages, which runs their code. A plugin
 Makker ships, one an installed package ships and one in your own plugins
 folder are yours to use. One that came with a project, in its
 `.makker/plugins/` or named by path in its config, is used without its Julia
-packages until you agree: adding it is the yes (`makker plugins add`, or
-its switch in the web UI), and `makker plugins trust <name or folder>` says it
-for one the project already lists. The yes is for the files of `julia_env/`,
+packages until you agree: with `makker plugins trust <name or folder>`, by adding
+it by its path (`makker plugins add <folder>`), or with its switch in the web
+UI. Adding it by name is no yes: it can carry the name of a plugin you know. The yes is for the files of `julia_env/`,
 the packages it names by a path and the `[julia]` table as they are: a change
 to any of them asks again. A checkout of a plugin's package that the project's
 config names (`source_path`) waits for `makker plugins trust <name>` alone:

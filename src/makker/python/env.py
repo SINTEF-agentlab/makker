@@ -76,7 +76,7 @@ def ensure_python_env(
     tell the model about it: where it is and which packages it starts with.
     Seeded with pip, so code that calls ``python -m pip`` itself works too.
     """
-    from makker.julia.env_setup import file_lock
+    from makker.file_lock import file_lock
 
     python = env_python(python_env_dir(workspace))
     if python.exists():

@@ -280,7 +280,7 @@ def _home_of(folder: Path, ws: Path) -> tuple[list[str], bool]:
     adding it: the plugin it comes with, else the folder's, else the eval's default."""
     from makker.eval.solver import DEFAULT_PLUGINS
     from makker.paths import SHARED_SKILLS_DIR
-    from makker.plugins.folder import available
+    from makker.plugins.finding import available
 
     for name, plugin in available(ws).items():
         if any(folder.is_relative_to(d.resolve()) for d in plugin.skill_dirs):
@@ -292,7 +292,8 @@ def _home_of(folder: Path, ws: Path) -> tuple[list[str], bool]:
 def _anywhere(entries: list[str], ws: Path) -> list[str]:
     """``entries`` as a session in another folder finds them: the test runs in a
     scratch folder, where the project's own plugins and a relative path are not."""
-    from makker.plugins.folder import ORIGIN_PATH, ORIGIN_PROJECT, PluginError, find
+    from makker.plugins.finding import find
+    from makker.plugins.folder import ORIGIN_PATH, ORIGIN_PROJECT, PluginError
 
     found = []
     for entry in entries:

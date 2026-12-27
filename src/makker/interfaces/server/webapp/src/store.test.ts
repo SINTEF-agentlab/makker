@@ -429,6 +429,22 @@ describe("turn end / error / notice", () => {
     expect(state().busy).toBe(false);
     expect(byKind("sys-note")[0].text).toBe("Compacted.");
   });
+
+  it("a command's late answer leaves a turn begun since alone, unless the page waits for it", () => {
+    state().startTurn("hello");
+    state().handle({ type: "text", text: "Working " });
+    state().handle({ type: "error", message: "no such model", command: "set_model" });
+    state().handle({ type: "notice", text: "Added /data.", command: "add_dir" });
+    state().handle({ type: "text", text: "on it" });
+    expect(state().busy).toBe(true);
+    expect(byKind("assistant").map((it) => it.text)).toEqual(["Working on it"]);
+    expect(byKind("error")[0].retry).toBeNull(); // the prompt did not fail
+    expect(byKind("sys-note")[0].text).toBe("Added /data.");
+
+    state().handle({ type: "error", message: "no model", command: "compact" });
+    expect(state().busy).toBe(false);
+    expect(byKind("error")[1].retry).toBeNull();
+  });
 });
 
 describe("ui history_changed is internal (no thread item)", () => {

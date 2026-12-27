@@ -9,6 +9,7 @@ surface; no front end should show less than another.
 from __future__ import annotations
 
 import difflib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from makker.agent.approval import (
     review_config_map,
 )
 from makker.paths import resolve_agent_path
-from makker.preview import fenced_block, truncate_preview
+from makker.preview import TRUNCATED, fenced_block, inline_code, truncate_preview
 from makker.tool_labels import tool_label
 
 # The decision helpers live in agent.approval; re-exported for card call sites.
@@ -96,7 +97,7 @@ def _render_card_body(
     # (the file for an edit) and the action itself (the command, the diff).
     target = _tool_target(tool_name, tool_args)
     if target is not None:
-        lines.append(_inline_code(target))
+        lines.append(inline_code(target))
         lines.append("")
 
     lines.extend(_tool_sections(tool_name, tool_args, workspace_root=workspace_root))
@@ -129,8 +130,7 @@ def _tool_sections(tool_name: str, tool_args: dict[str, Any], *, workspace_root:
         return []
 
     rendered_args = "\n".join(
-        f"- {_inline_code(str(key))}: {_inline_code(repr(value))}"
-        for key, value in tool_args.items()
+        f"- {inline_code(str(key))}: {inline_code(repr(value))}" for key, value in tool_args.items()
     )
     return ["#### Arguments", "", rendered_args]
 
@@ -228,43 +228,62 @@ def _apply_edit_preview(
     return updated, occurrences, None
 
 
-def compute_unified_diff(before: str, after: str, display_path: str) -> str | None:
-    """Compute a unified diff for approval previews."""
+# The most lines of each side a preview compares: far more than it shows, and few
+# enough that a large file with one line repeated many times is no work.
+_MAX_COMPARED = 2_000
+_CONTEXT = 3
+_HUNK = re.compile(r"@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@")
 
-    diff_lines = list(
-        difflib.unified_diff(
-            before.splitlines(),
-            after.splitlines(),
-            fromfile=f"{display_path} (before)",
-            tofile=f"{display_path} (after)",
-            lineterm="",
-            n=3,
-        )
-    )
-    if not diff_lines:
+
+def compute_unified_diff(before: str, after: str, display_path: str) -> str | None:
+    """A unified diff for approval previews: from the first change, up to a limit."""
+
+    old, new = before.splitlines(), after.splitlines()
+    shared = min(len(old), len(new))
+    start = next((i for i in range(shared) if old[i] != new[i]), shared)
+    if start == len(old) == len(new):
         return None
-    return "\n".join(diff_lines)
+    same = next((i for i in range(shared - start) if old[-1 - i] != new[-1 - i]), shared - start)
+    first = max(0, start - _CONTEXT)
+    old, new = (lines[first : len(lines) - max(0, same - _CONTEXT)] for lines in (old, new))
+    diff = difflib.unified_diff(
+        old[:_MAX_COMPARED],
+        new[:_MAX_COMPARED],
+        fromfile=f"{display_path} (before)",
+        tofile=f"{display_path} (after)",
+        lineterm="",
+        n=_CONTEXT,
+    )
+
+    def in_file(hunk: re.Match[str]) -> str:
+        """The hunk's header, with its line numbers in the whole file."""
+        a, a_count, b, b_count = hunk.groups(default="")
+        return f"@@ -{int(a) + first}{a_count} +{int(b) + first}{b_count} @@"
+
+    text = "\n".join(_HUNK.sub(in_file, line) if _HUNK.match(line) else line for line in diff)
+    return text + TRUNCATED if max(len(old), len(new)) > _MAX_COMPARED else text
 
 
 def _plugin_sections(name: str, workspace_root: Path) -> list[str]:
     """What the plugin is and what it starts, which is what the approval is for."""
-    from makker.plugins import folder as plugin_folder
-    from makker.plugins import listing
+    from makker.mcp_servers import target_of
+    from makker.plugins import finding, listing
+    from makker.plugins.folder import JULIA_ENV
 
     entry = listing.entry_for(name, workspace_root)
     offer = next((o for o in listing.offers(workspace_root, (entry,)) if o.name == entry), None)
     if offer is None:
-        return [f"There is no plugin named {_inline_code(name)}."]
-    lines = [f"**{offer.label}**" + (f": {offer.description}" if offer.description else "")]
-    folder = plugin_folder.find(entry, workspace_root)
-    lines += ["", f"From {_inline_code(str(folder.path))}."]
-    if (folder.path / plugin_folder.JULIA_ENV / "Project.toml").is_file():
+        return [f"There is no plugin named {inline_code(name)}."]
+    folder = finding.find(entry, workspace_root)
+    lines = [f"{inline_code(offer.label)}, from {inline_code(str(folder.path))}.", ""]
+    if (folder.path / JULIA_ENV / "Project.toml").is_file():
         lines.append("Its Julia packages are installed in the project, and compiled.")
     for server, config in folder.servers.items():
-        command = " ".join([str(config.get("command", "")), *map(str, config.get("args") or ())])
         lines.append(
-            f"Starts the MCP server {server}: {_inline_code(str(config.get('url') or command))}"
+            f"Starts the MCP server {inline_code(server)}: {inline_code(target_of(config))}"
         )
+    if offer.description:
+        lines += ["", f"It says of itself: {inline_code(offer.description)}"]
     return lines
 
 
@@ -286,10 +305,6 @@ def _guess_language(path_str: str) -> str:
     if suffix in {".json", ".toml", ".yaml", ".yml", ".txt"}:
         return suffix.lstrip(".") or "text"
     return "text"
-
-
-def _inline_code(text: str) -> str:
-    return f"`{text.replace('`', '\\`')}`"
 
 
 def _safe_read(path: Path | None) -> str | None:

@@ -26,6 +26,7 @@ from makker.interfaces.cli._helpers import (
 from makker.julia.requirements import check_julia, min_version_str
 from makker.models import key_env_var, provider_info, provider_of
 from makker.paths import workspace_root
+from makker.settings_files import SettingsFileError
 from makker.workspace import (
     WorkspaceConfig,
     anew,
@@ -86,7 +87,10 @@ def run(args: argparse.Namespace) -> int:
 
     report = _Report()
     print(f"makker doctor - workspace: {ws}\n")
-    _check_model_and_key(report, args.model or _resolve_model_id(config))
+    try:
+        _check_model_and_key(report, args.model or _resolve_model_id(config))
+    except SettingsFileError as exc:
+        report.line(FAIL, "user config", str(exc), "fix the file")
     julia = _check_julia(report, ws, wanted)
     _check_plugins(report, ws, entries, config, julia=julia is not None)
     project = None
@@ -115,16 +119,16 @@ def _check_plugins(
     without it and the agent is told what is missing.
     """
     from makker.julia import prepared
-    from makker.plugins import folder as plugin_folder
+    from makker.plugins import finding, requirements
 
     if not entries:
         report.line(PASS, "Plugins", "none (a general session)")
-    loaded = plugin_folder.load(entries, ws)
+    loaded = finding.load(entries, ws)
     for problem in loaded.problems:
         report.line(WARN, "Plugins", problem, "`makker plugins` lists what can be added")
     own = prepared.apart(ws)
     for folder in loaded.folders:
-        needs = plugin_folder.requirements(folder, ws, config.executables, julia=julia)
+        needs = requirements.check(folder, ws, config.executables, julia=julia)
         missing = [need for need in needs if not need.ready and not need.optional]
         if not missing:
             where = f"its Julia packages in {own[folder.name]}" if folder.name in own else ""
@@ -169,11 +173,11 @@ def _check_mcp_servers(report: _Report, ws: Path) -> None:
 
     A session starts without a server that fails, so it never stops Makker.
     """
-    from makker.mcp_servers import CONNECTED, OFF, McpConfigError, load_servers
+    from makker.mcp_servers import CONNECTED, OFF, load_servers
 
     try:
         entries = load_servers(ws)
-    except McpConfigError as exc:
+    except SettingsFileError as exc:
         report.line(WARN, "MCP servers", str(exc), "fix the file, or `makker mcp remove <name>`")
         return
     if not any(entry.enabled for entry in entries):

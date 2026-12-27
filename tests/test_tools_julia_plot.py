@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -63,12 +64,8 @@ def _write_artifact(path: str) -> None:
 
 
 def _extract_path(code: str) -> str | None:
-    for line in code.splitlines():
-        if "path = raw" in line:
-            start = line.index('raw"') + 4
-            end = line.rindex('"')
-            return line[start:end]
-    return None
+    path = re.search(r'path = "([^"]+)"', code)
+    return path[1] if path else None
 
 
 def _make_plot_eval_handler(
@@ -88,7 +85,7 @@ def _make_plot_eval_handler(
             return EvalResult(output="", error="libGL error: failed to load driver")
         if stripped == "using Makker":  # loads the precompiled capture helpers
             return EvalResult(output="")
-        if "MakkerPlots.capture" in code:
+        if "MakkerPlots.draw(" in code:
             if not accept_figure:
                 return EvalResult(
                     output="",
@@ -291,10 +288,8 @@ async def test_plot_julia_opens_window_when_session_can(tmp_path: Path) -> None:
     )
 
     assert "opened window" in result
-    render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "activate_native!(visible = true)" in render
-    assert "open_window = _jap_window" in render
-    assert 'window_key = raw"reservoir"' in render
+    render = next(c for c in seen if "MakkerPlots.draw(" in c)
+    assert 'window = "reservoir"' in render
 
 
 async def test_plot_julia_window_false_suppresses(tmp_path: Path) -> None:
@@ -308,8 +303,8 @@ async def test_plot_julia_window_false_suppresses(tmp_path: Path) -> None:
         tool, {"code": "plot_reservoir(model)", "window": False}, tool_call_id="call_no_win"
     )
     assert "opened window" not in result
-    render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "activate_native!(visible = false)" in render
+    render = next(c for c in seen if "MakkerPlots.draw(" in c)
+    assert "window =" not in render
 
 
 async def test_plot_julia_no_window_when_headless(tmp_path: Path) -> None:
@@ -322,10 +317,8 @@ async def test_plot_julia_no_window_when_headless(tmp_path: Path) -> None:
     tool = make_plot_julia_tool(plot_session)
     result = await _plot_call(tool, {"code": "plot_reservoir(model)"}, tool_call_id="call_headless")
     assert "opened window" not in result
-    render = next(c for c in seen if "MakkerPlots.capture" in c)
-    assert "activate_native!(visible = false)" in render
-    # The code runs in Main a statement at a time, as at the prompt.
-    assert 'Core.eval(Main, Meta.parseall("plot_reservoir(model)"))' in render
+    render = next(c for c in seen if "MakkerPlots.draw(" in c)
+    assert '"plot_reservoir(model)"' in render and "window =" not in render
 
 
 async def test_recapture_returns_image_by_default(tmp_path: Path) -> None:
@@ -365,7 +358,7 @@ async def test_recapture_targets_window_slot(tmp_path: Path) -> None:
         }
     )
     call = next(c for c in seen if "MakkerPlots.recapture" in c)
-    assert 'key = raw"reservoir"' in call
+    assert 'key = "reservoir"' in call
 
 
 async def test_recapture_never_resizes_the_window_it_is_reading(tmp_path: Path) -> None:
@@ -405,7 +398,7 @@ async def test_close_julia_plots(tmp_path: Path) -> None:
         }
     )
     assert "reservoir" in str(getattr(one, "content", one))
-    assert any('close_windows(raw"reservoir")' in c for c in seen)
+    assert any('close_windows("reservoir"' in c for c in seen)
     allw = await tool.ainvoke(
         {"type": "tool_call", "name": "close_julia_plots", "id": "cl2", "args": {}}
     )

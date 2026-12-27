@@ -159,24 +159,24 @@ describe("jobs while the panel is hidden", () => {
     vi.spyOn(api, "jobs").mockResolvedValue(listing);
     vi.spyOn(api, "mcp").mockResolvedValue(null);
     act(() => store.setState({ sessionId: "s1" }));
-    act(() => controller.setPanel(true));
-    act(() => controller.fitPanel(false));
+    act(() => controller.overview.setPanel(true));
+    act(() => controller.overview.fitPanel(false));
     expect(store.getState().panelOpen).toBe(false);
     expect(localStorage.getItem("makker.panel")).toBe("open"); // still wanted
-    act(() => controller.fitPanel(true));
+    act(() => controller.overview.fitPanel(true));
     expect(store.getState()).toMatchObject({ panelOpen: true, panelOver: false });
 
     // Turned on where there is no room, it lies over the chat until there is.
-    act(() => controller.fitPanel(false));
-    act(() => controller.setPanel(true));
+    act(() => controller.overview.fitPanel(false));
+    act(() => controller.overview.setPanel(true));
     expect(store.getState()).toMatchObject({ panelOpen: true, panelOver: true });
-    act(() => controller.fitPanel(true));
+    act(() => controller.overview.fitPanel(true));
     expect(store.getState()).toMatchObject({ panelOpen: true, panelOver: false });
 
     // Turned off while it stood aside, it stays off when the room comes back.
-    act(() => controller.fitPanel(false));
-    act(() => controller.setPanel(false));
-    act(() => controller.fitPanel(true));
+    act(() => controller.overview.fitPanel(false));
+    act(() => controller.overview.setPanel(false));
+    act(() => controller.overview.fitPanel(true));
     expect(store.getState().panelOpen).toBe(false);
   });
 
@@ -188,7 +188,7 @@ describe("jobs while the panel is hidden", () => {
       .spyOn(api, "jobs")
       .mockResolvedValueOnce(listing)
       .mockResolvedValue({ enabled: true, jobs: [job("job-1", "done")] });
-    await act(() => controller.refreshJobs());
+    await act(() => controller.overview.refreshJobs());
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(read).toHaveBeenCalledTimes(2);
     await act(() => vi.advanceTimersByTimeAsync(20000));
@@ -204,7 +204,7 @@ describe("jobs while the panel is hidden", () => {
       .mockResolvedValueOnce(listing)
       .mockResolvedValueOnce(null)
       .mockResolvedValue(listing);
-    await act(() => controller.refreshJobs());
+    await act(() => controller.overview.refreshJobs());
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(read).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("button", { name: "Overview" }).textContent).toBe("3");
@@ -217,7 +217,7 @@ describe("jobs while the panel is hidden", () => {
     const { store, controller } = renderWithStore(<PanelToggle />);
     act(() => store.setState({ sessionId: "s1" }));
     const read = vi.spyOn(api, "jobs").mockResolvedValueOnce(listing).mockResolvedValue(null);
-    await act(() => controller.refreshJobs());
+    await act(() => controller.overview.refreshJobs());
     await act(() => vi.advanceTimersByTimeAsync(60000));
     expect(store.getState().jobs).toBeNull();
     expect(read).toHaveBeenCalledTimes(5);

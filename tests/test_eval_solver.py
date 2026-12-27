@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -76,3 +77,25 @@ def test_a_sample_written_before_plugins_runs_with_the_simulator_it_names() -> N
     assert sample_plugins({"simulator": "battmo"}, ("jutuldarcy",)) == ["battmo"]
     assert sample_plugins({"plugins": [], "simulator": "battmo"}, ("jutuldarcy",)) == []
     assert sample_plugins({}, ("jutuldarcy",)) == ("jutuldarcy",)
+
+
+async def test_a_sample_has_a_folder_of_its_own_in_the_shared_temp_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from makker.eval import solver
+
+    async def run(**kwargs: Any) -> Any:
+        raise RuntimeError(kwargs["scratch"])
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(solver, "get_model", lambda: "m")
+    monkeypatch.setattr(solver, "makker_model", lambda _name: "m")
+    monkeypatch.setattr(solver, "_run_makker_session", run)
+    (tmp_path / "makker-eval").mkdir(mode=0o500)  # as another user's: not to be written in
+    state = SimpleNamespace(metadata={}, input_text="p", store=None)
+    with pytest.raises(RuntimeError) as made:
+        await solver.makker_solver()(state, None)  # type: ignore[arg-type]
+    scratch = made.value.args[0]
+    assert scratch.is_dir() and scratch.is_relative_to(tmp_path)

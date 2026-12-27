@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import replace
 from pathlib import Path
 
 from makker.models import ModelInfo, ProviderInfo, providers, resolve_model
@@ -94,14 +93,11 @@ def load_pinned() -> list[str]:
 
 def set_pinned(model_id: str, pinned: bool) -> list[str]:
     """Pin or unpin ``model_id`` in the user config; returns the pinned list."""
-    from makker.user_config import editing_user_config, write_user_config
+    from makker.settings_files import put_name
+    from makker.user_config import change_user_config
 
-    with editing_user_config() as config:
-        current = [m for m in config.pinned_models if m != model_id]
-        if pinned:
-            current.append(model_id)
-        write_user_config(replace(config, pinned_models=tuple(current)))
-    return current
+    with change_user_config() as data:
+        return put_name(data, "pinned_models", model_id, pinned)
 
 
 def remember_model(model_id: str, *, scope: str = "workspace", workspace: Path) -> str:
@@ -115,15 +111,15 @@ def remember_model(model_id: str, *, scope: str = "workspace", workspace: Path) 
             update_user_config(model=model_id)
             return "user config"
         from makker.user_config import load_user_config
-        from makker.workspace import load_workspace_config, write_workspace_config
+        from makker.workspace import load_workspace_config, update_workspace_config
 
-        config = load_workspace_config(workspace)
         # What sessions here start on already is no choice to save: a folder without
         # one of its own goes on following the user's default.
         if model_id != resolve_model(
-            workspace_model=config.model, user_model=load_user_config().model
+            workspace_model=load_workspace_config(workspace).model,
+            user_model=load_user_config().model,
         ):
-            write_workspace_config(replace(config, model=model_id), workspace=workspace)
+            update_workspace_config(workspace, model=model_id)
         return "this workspace"
     except OSError:
         return "this session only (could not write config)"
