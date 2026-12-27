@@ -51,9 +51,9 @@ function release() {
 /** A copy of what an app may keep, and the app started on it. */
 function computer(t) {
   const folder = mkdtempSync(join(tmpdir(), "makker-update-"));
-  let app;
+  let started;
   t.after(() => {
-    app?.process().kill("SIGKILL"); // where the test failed
+    started?.kill("SIGKILL"); // where the test failed
     rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   const data = join(folder, "data");
@@ -62,7 +62,7 @@ function computer(t) {
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   };
   const start = async (executablePath) => {
-    app = await _electron.launch({
+    const app = await _electron.launch({
       chromiumSandbox: true,
       executablePath,
       args: [`--user-data-dir=${data}`],
@@ -75,6 +75,7 @@ function computer(t) {
         PATH: process.env.PATH.split(delimiter).filter((path) => !/julia/i.test(path)).join(delimiter),
       },
     });
+    started = app.process();
     return app;
   };
   return { folder, log, start };
