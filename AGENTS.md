@@ -52,8 +52,8 @@ GitHub Actions workflows:
 - `ci.yml`: every PR and push to `main`. `lint` (ruff); `test` across Linux/Windows/macOS
   on Python 3.12, plus Linux on 3.14, the newest Python `uv tool install` tends
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
-  `web-ui` (`npm ci`, typecheck, tests, then builds the package and serves the web
-  UI in it).
+  `web-ui` (`npm ci`, typecheck, tests, then builds the package, serves the web
+  UI in it, and runs the `pages` eval suite on a scripted model, with that UI in Chrome).
 - `simulators.yml`: runs JuliaKernel (Linux and Windows on Julia 1.13), with
   live figures beside running code (`tests/test_live_figures.py`, on a stand-in for
   Makie) and whole eval samples on scripted models

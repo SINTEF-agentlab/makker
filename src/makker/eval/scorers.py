@@ -33,6 +33,7 @@ from inspect_ai.solver import TaskState
 from makker.eval import answer
 from makker.eval.solver import (
     STORE_OUTPUT_DIR,
+    STORE_PAGES,
     STORE_SKILLS_USED,
     STORE_TRACE_DB,
     STORE_WORKSPACE,
@@ -672,6 +673,30 @@ def workspace_file_exists(pattern: str, *, min_size: int = 1) -> Scorer:
                 if matches
                 else f"no non-empty workspace file matched {pattern!r}"
             ),
+        )
+
+    return score
+
+
+@scorer(metrics=[accuracy()])
+def page_value_close(expected: float, rel_tol: float, *, check: str) -> Scorer:
+    """Pass when the sample's ``page_checks`` script ``check`` returned a number within
+    ``rel_tol`` of ``expected``, on a page that reported no error.
+
+    The grade of a page the agent made or changed: what it does when it is used, with
+    values the prompt did not give.
+    """
+
+    async def score(state: TaskState, target: Target) -> Score:
+        said = (state.store.get(STORE_PAGES) or {}).get(check) or {"refused": "it was not run"}
+        value = answer.number(said.get("value"))
+        wrong = said.get("refused") or said.get("error") or said.get("reported")
+        close = value is not None and math.isclose(value, expected, rel_tol=rel_tol)
+        return Score(
+            value=CORRECT if close and not wrong else INCORRECT,
+            answer=str(said.get("value")),
+            explanation=f"{check}: the page gave {said.get('value')!r}, expected {expected:g}"
+            + (f"; {wrong}" if wrong else ""),
         )
 
     return score

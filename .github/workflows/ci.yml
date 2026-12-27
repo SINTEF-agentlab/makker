@@ -65,6 +65,11 @@ jobs:
         working-directory: .
         run: uv run --locked --python 3.12 pytest tests/test_web_serving.py
 
+      # The eval samples that have it open in Chrome, on a scripted model.
+      - name: Use a page in it
+        working-directory: .
+        run: uv run --locked --python 3.12 pytest tests/integration/test_eval_pages.py -v
+
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
