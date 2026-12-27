@@ -4,7 +4,7 @@
 // up where there is none.
 
 import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -90,6 +90,13 @@ class Place {
     this.sites.setPermissionCheckHandler(() => false);
     // Some sites turn away what does not call itself a browser.
     this.sites.setUserAgent(this.sites.getUserAgent().replace(/ (makker|electron)[^ ]*/gi, ""));
+    // The dialog a download opens is named after its address where nothing else is said.
+    for (const its of [this.session, this.sites]) {
+      its.on("will-download", (_event, item) => {
+        const name = item.getFilename();
+        item.setSaveDialogOptions({ title: `Save ${name}`, defaultPath: join(app.getPath("downloads"), name) });
+      });
+    }
   }
 
   #follow() {
@@ -391,6 +398,12 @@ function appMenu() {
   ]);
 }
 
+/** Whether opening a file would run it. */
+function runs(path) {
+  const kinds = process.env.PATHEXT ?? ".app;.command;.desktop;.jar;.sh;.terminal;.tool";
+  return kinds.toLowerCase().split(";").includes(extname(path).toLowerCase());
+}
+
 function answerPages() {
   // Not from a pop-out.
   const placeIn = (event) => [...places.values()].find(({ win }) => win?.webContents === event.sender);
@@ -405,6 +418,11 @@ function answerPages() {
       buttonLabel: action,
     });
     return filePaths[0] ?? null;
+  });
+  ipcMain.on("open-file", async (event, path) => {
+    if (!placeIn(event) || placeIn(event).machine) return;
+    // One that would run, or that no app opens, is shown in its folder.
+    if (runs(path) || (await shell.openPath(path))) shell.showItemInFolder(path);
   });
   ipcMain.on("theme", (event, theme) => {
     if (placeIn(event)) nativeTheme.themeSource = theme;

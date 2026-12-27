@@ -1297,6 +1297,19 @@ def test_a_file_a_reply_links_to_is_served_as_text(tmp_path: Path) -> None:
             "data.bin is not a text file.",
         )
 
+        # Any file can be kept as it is, and the desktop app asks where it lies.
+        def of(what: str, path: str):
+            return client.get(f"/sessions/{sid}/{what}", params={"path": path})
+
+        kept = of("download", "data.bin")
+        assert kept.content == b"\xff\xfe\x00"
+        assert kept.headers["content-disposition"] == 'attachment; filename="data.bin"'
+        assert "attachment" in of("download", str(page)).headers["content-disposition"]
+        assert of("where", "src/fit model.py").json() == {
+            "path": str(tmp_path / "src" / "fit model.py")
+        }
+        assert of("download", "src").status_code == of("where", "missing.csv").status_code == 404
+
 
 def test_the_file_tree_lists_one_folder_of_the_project(tmp_path: Path) -> None:
     import os

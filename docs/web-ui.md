@@ -52,7 +52,9 @@ A picture the agent links in its reply shows in the reply, also one it saved to 
 file itself. A link to a file the agent names (a script it wrote, a result, a
 picture) opens that file in the canvas: a picture as a picture, Markdown as a
 reply shows it (with a button for its source), and other text as a step shows
-code, Python and Julia in colour. A web address opens in a new browser tab.
+code, Python and Julia in colour. A web address opens in a new browser tab. The
+download button above a file, picture or page saves it as it is, also one the canvas
+cannot show, such as a spreadsheet or a results file.
 
 The agent sees the pages it shows here and can use them: it clicks through a page it
 made to check it, with a pointer that shows where it is. The page stays yours to use

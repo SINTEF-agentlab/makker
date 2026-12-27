@@ -9,6 +9,7 @@ import { MoreModels } from "./components/Models";
 import { Sidebar } from "./components/Sidebar";
 import { SIDEBAR_W_KEY, SidebarGrip } from "./components/SidebarGrip";
 import { Thread } from "./components/Thread";
+import type { Desktop } from "./desktop";
 import type { ServerMessage } from "./protocol";
 import { renderWithStore, settingsListing } from "./test/util";
 
@@ -762,6 +763,27 @@ describe("canvas interaction", () => {
     drive(store, { type: "viz", url: "/plot.html", kind: "plot", slot: "fig", title: "My figure" });
     fireEvent.click(screen.getByRole("button", { name: "Remove My figure" }));
     expect(store.getState().viewOrder).toEqual([]);
+  });
+
+  it("gives a file to keep, and opens it in its own app in the desktop app", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, text: async () => "", json: async () => ({ path: "/p/a b.csv" }) })));
+    const openFile = vi.fn();
+    const { store } = renderWithStore(<Canvas />);
+    act(() => store.getState().setSession("s1", ""));
+    act(() => store.getState().openFile("/sessions/s1/file?path=a%20b.csv", "a b.csv"));
+    expect(screen.getByTitle("Download")).toHaveAttribute("href", "/sessions/s1/download?path=a%20b.csv");
+    expect(screen.getByTitle("Open in its own window")).toBeInTheDocument();
+    window.makkerDesktop = { openFile } as unknown as Desktop;
+    act(() => store.getState().openFile("/sessions/s1/artifacts/fit.png", "fit.png"));
+    expect(screen.getByTitle("Download")).toHaveAttribute("href", "/sessions/s1/download?path=artifacts%2Ffit.png");
+    await act(async () => fireEvent.click(screen.getByTitle("Open in its own app")));
+    expect(openFile).toHaveBeenCalledWith("/p/a b.csv");
+    // A live figure is no file: there is its still to keep, and a window for it.
+    drive(store, { type: "viz", url: "/live/fig", kind: "plot", slot: "fig", title: "Fig", live: true, poster: "/sessions/s1/artifacts/still.png" });
+    expect(screen.getByTitle("Download")).toHaveAttribute("href", "/sessions/s1/download?path=artifacts%2Fstill.png");
+    expect(screen.getByTitle("Open in its own window")).toBeInTheDocument();
+    delete window.makkerDesktop;
+    vi.unstubAllGlobals();
   });
 
   it("a viz chip opens the canvas to that view", () => {

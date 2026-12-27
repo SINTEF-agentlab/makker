@@ -2,7 +2,7 @@
 // the one a terminal has. MAKKER_APP names a packaged app to run in place of this code.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -143,6 +143,34 @@ test("opens its own pages in windows, and links in the browser", async () => {
   assert.deepEqual(await app.evaluate(() => opened), ["https://example.org/", "https://example.com/"]);
   assert.equal(await windows(), 1);
   assert.match(await inPage("location.href"), /^http:\/\/127/);
+});
+
+test("opens a file in the app the system has for it, and runs none", async () => {
+  await app.evaluate(({ shell }) => {
+    globalThis.files = [];
+    shell.openPath = async (path) => (files.push(`open ${path}`), path.endsWith(".odd") ? "no app" : "");
+    shell.showItemInFolder = (path) => files.push(`show ${path}`);
+  });
+  const runs = process.platform === "win32" ? "/p/fit.BAT" : "/p/fit.command";
+  for (const path of ["/p/rates.csv", runs, "/p/a.odd"]) await inPage(`makkerDesktop.openFile("${path}")`);
+  while ((await app.evaluate(() => files.length)) < 4);
+  assert.deepEqual(await app.evaluate(() => files), [
+    "open /p/rates.csv", `show ${runs}`, "open /p/a.odd", "show /p/a.odd",
+  ]);
+});
+
+test("saves a file where the user says", async () => {
+  await app.evaluate(({ session }, path) => {
+    session.defaultSession.once("will-download", (_event, item) => {
+      globalThis.asked = item.getSaveDialogOptions().title;
+      item.setSavePath(path); // as the dialog does
+      item.once("done", (_done, state) => (globalThis.saved = state));
+    });
+  }, join(folder, "kept"));
+  await inPage(`Object.assign(document.createElement("a"), { href: "/", download: "page.html" }).click()`);
+  while (!(await app.evaluate(() => globalThis.saved)));
+  assert.deepEqual(await app.evaluate(() => [asked, saved]), ["Save page.html", "completed"]);
+  assert.match(readFileSync(join(folder, "kept"), "utf8"), /<title>Makker/);
 });
 
 /** Have the window use a page, as the server does for the agent. */

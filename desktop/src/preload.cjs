@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("makkerDesktop", {
    *  null when it was closed. */
   ...(!machine && {
     pickFolder: (ask, action, from) => ipcRenderer.invoke("pick-folder", ask, action, from),
+    openFile: (path) => ipcRenderer.send("open-file", path),
   }),
   /** Tells of a newer app that the user has to install, as `{ version, url }`. */
   onNewer: (show) => {

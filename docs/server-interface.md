@@ -125,6 +125,8 @@ second is refused while the first is open.
 | `GET` | `/sessions/{id}/artifacts/{path}` | Fetch a file the session produced |
 | `GET` | `/sessions/{id}/picture?path=` | A picture or a film a reply links to (`![…](out/plot.png)`), by the path the agent wrote: under the workspace, or a full path. The session's kept copy once the file is gone |
 | `GET` | `/sessions/{id}/file?path=` | A file a reply links to (`[the script](src/fit.py)`), by the path the agent wrote, as plain text of up to 2 MB. A page the agent wrote is read, not run |
+| `GET` | `/sessions/{id}/download?path=` | The same file as it is, of any kind and size, for the user to keep |
+| `GET` | `/sessions/{id}/where?path=` | Its full `path` on the server's machine, for the desktop app to open it |
 | `GET` | `/sessions/{id}/files?dir=` | One folder of the project for the file tree, by its path under the project folder (none for the folder itself): `entries` of `name`, `dir` and `changed` (written since the session started), folders first, up to 500, and `more` for how many were left out. Hidden entries are not listed, and nothing outside the project folder but what a link in it leads to |
 | `GET` | `/sessions/{id}/transcript` | The transcript as a download (`?format=html` or `md`), or with `?view=true` as a page to read |
 | `GET` | `/sessions/{id}/archive` | The session as one zip: its transcript as HTML and Markdown, and what it made |

@@ -52,6 +52,16 @@ function servedPath(url: string): string {
   return named === undefined ? url.split(/[?#]/)[0] : decoded(named);
 }
 
+/** The file a view shows, by the path the session knows it by: of a live figure, its
+ *  still. Null for a view of something else. */
+export function fileOf(view: View): string | null {
+  if (view.file) return view.file;
+  const url = (view.live ? view.poster : view.url) ?? "";
+  const kept = /\/sessions\/[^/]+\/(artifacts\/[^?#]+)/.exec(url)?.[1];
+  if (kept) return decoded(kept);
+  return /\/sessions\/[^/]+\/(file|picture)\?/.test(url) ? servedPath(url) : null;
+}
+
 function withToken(url: string, token: number): string {
   if (token <= 0) return url;
   return url + (url.includes("?") ? "&" : "?") + "_=" + token;

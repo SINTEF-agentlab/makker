@@ -607,6 +607,11 @@ export const api = {
     return parseJSON(await request(`/sessions/${id}/upload`, { method: "POST", body: fd }));
   },
 
+  /** A file of the session as it is, by the path the agent names it. */
+  downloadUrl: (id: string, path: string) => withBase(`/sessions/${id}/download?path=${encodeURIComponent(path)}`),
+  /** Where that file is on the server's machine. */
+  where: (id: string, path: string) =>
+    getJSON<{ path: string } | null>(`/sessions/${id}/where?path=${encodeURIComponent(path)}`, null),
   transcriptUrl: (id: string, fmt: "html" | "md") =>
     withBase(`/sessions/${id}/transcript?format=${fmt}`),
   /** The transcript as a page to read in the canvas, as it stands now. */

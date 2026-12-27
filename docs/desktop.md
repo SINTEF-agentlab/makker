@@ -37,7 +37,7 @@ Settings under Privacy & Security and give your password. On Windows, choose
 - Quitting while an agent or a job works asks first, and the computer does not go
   to sleep meanwhile.
 - A figure popped out of the canvas is a window of its own. Links open in your
-  browser.
+  browser, and a file in the app your computer has for it.
 - Websites open beside the chat, for you and for the agent.
 
 ## Websites beside the chat

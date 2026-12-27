@@ -17,6 +17,8 @@ export interface Desktop {
    *  when the dialog was closed. It knows the folders of this computer only, so there is
    *  none on another machine. */
   pickFolder?(ask: string, action: string, from: string): Promise<string | null>;
+  /** Opens a file of this computer in the app the system has for it. */
+  openFile?(path: string): void;
   /** Told of a newer app where it cannot install itself. */
   onNewer(show: (app: NewerApp) => void): void;
   /** Told of a link to open beside the chat: one that only the other machine reaches. */
