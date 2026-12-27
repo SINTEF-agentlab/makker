@@ -179,7 +179,7 @@ def test_the_window_stays_open_only_when_makker_fails(
     tmp_path, monkeypatch, capsys, code, stays
 ) -> None:
     plan_file = tmp_path / "plan.json"
-    plan_file.write_text("{}", encoding="utf-8")
+    plan_file.write_text('{"relaunch": {}}', encoding="utf-8")
     server = SimpleNamespace(wait=lambda: code)
     monkeypatch.setattr(update_helper, "finish_update", lambda _plan: server)
     monkeypatch.setattr(update_helper.signal, "signal", lambda *_args: None)  # pytest's own

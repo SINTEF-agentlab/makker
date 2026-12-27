@@ -10,7 +10,8 @@ upgrade replaces), and exits. This script then:
    of the folder's Julia environment), stopping at the first that fails;
 3. records the outcome, which the restarted server reports to the page;
 4. starts Makker again with its original arguments, in this window, and stays
-   to say so if it stops with an error.
+   to say so if it stops with an error. Where an application starts Makker
+   (``relaunch`` is null) that is left to it, once this script has ended.
 
 Everything it shows also goes to the plan's log file. It uses only the standard
 library, since it runs outside Makker's environment, and nothing in it is
@@ -40,6 +41,8 @@ def main(argv: list[str]) -> int:
     with open(argv[1], encoding="utf-8") as f:
         plan = json.load(f)
     server = finish_update(plan)
+    if plan["relaunch"] is None:
+        return 0
     if server is None:
         _pause()
         return 1
@@ -53,7 +56,8 @@ def main(argv: list[str]) -> int:
 
 
 def finish_update(plan: dict[str, Any]) -> subprocess.Popen | None:
-    """Do the plan, then start Makker again. ``None`` if it could not start."""
+    """Do the plan, then start Makker again. ``None`` if it could not start, or
+    is not to be started from here."""
     with open(plan["log"], "w", encoding="utf-8") as log:
 
         def say(line: str) -> None:
@@ -62,7 +66,9 @@ def finish_update(plan: dict[str, Any]) -> subprocess.Popen | None:
             with contextlib.suppress(OSError, ValueError):  # no console to show it in
                 print(line, flush=True)
 
-        say("Updating Makker. Keep this window open: Makker starts here again after.")
+        relaunch = plan["relaunch"]
+        if relaunch is not None:
+            say("Updating Makker. Keep this window open: Makker starts here again after.")
         try:
             deadline = time.monotonic() + plan["timeout"]
             if not wait_for_exit(plan["wait_for"], deadline):
@@ -80,7 +86,8 @@ def finish_update(plan: dict[str, Any]) -> subprocess.Popen | None:
         if error:
             say(error)
 
-        relaunch = plan["relaunch"]
+        if relaunch is None:
+            return None
         say("Starting Makker again...")
         try:
             return subprocess.Popen(

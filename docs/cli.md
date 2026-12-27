@@ -67,6 +67,7 @@ for another project opened in the window.
 | `--port <n>` | Port to bind (default `8742`) |
 | `--base-path <prefix>` | The URL prefix the browser sees the server under, behind a reverse proxy (default: none) |
 | `--no-browser` | Don't open the browser; only print the link |
+| `--until-stdin-closes` | Stop when standard input closes, for [a program that runs the server](server-interface.md#started-by-an-application) |
 | `--allowed-origin <origin>` | Let pages from another origin use the server (repeatable). Only its own pages may by default; see [who may use it](server-interface.md#who-may-use-it) |
 
 `--sim <name>`, the earlier name of `--plugin`, still works on every command

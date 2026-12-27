@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -293,6 +295,46 @@ def test_the_separate_window_can_be_forced_for_testing(
     assert plan["relaunch"]["argv"] == [sys.executable, "-m", "makker", "web"]
 
 
+def test_an_application_starts_the_updated_server_itself(
+    tmp_path, uv_tool, monkeypatch, helper
+) -> None:
+    monkeypatch.setattr(updates, "_on_windows", lambda: True)
+    updater = Updater(tmp_path, local=True, owned=True)
+    updater.bind_server(lambda: None)
+    _start_and_wait(updater, _Manager(), install=True, sysimage=None)
+    [plan] = helper
+    assert plan["relaunch"] is None
+    assert not updater.status()["separate_window"]
+
+
+def test_the_helper_runs_out_of_sight_for_an_application(tmp_path) -> None:
+    """The real helper: its output on this process's standard error, no restart."""
+    log, outcome = tmp_path / "update.log", tmp_path / "outcome.json"
+    step = {"argv": [sys.executable, "-c", "print('upgraded')"], "shown": "up", "error": "no"}
+    plan = {
+        "wait_for": [],
+        "free": [],
+        "timeout": 5,
+        "cwd": str(tmp_path),
+        "steps": [step],
+        "relaunch": None,
+        "log": str(log),
+        "outcome": str(outcome),
+    }
+    code = (
+        "import json, sys; from makker.interfaces.server.updates import start_helper; "
+        "start_helper(json.loads(sys.argv[1])); sys.exit(75)"
+    )
+    # Ends when the helper does, not when the server has: it holds standard error.
+    done = subprocess.run(
+        [sys.executable, "-c", code, json.dumps(plan)], capture_output=True, text=True
+    )
+    assert done.returncode == 75
+    assert "upgraded" in done.stderr
+    assert "Starting Makker again" not in done.stderr
+    assert json.loads(outcome.read_text(encoding="utf-8")) == {"state": "done", "error": None}
+
+
 def test_a_helper_that_cannot_start_leaves_the_server_running(
     tmp_path, uv_tool, monkeypatch
 ) -> None:
@@ -387,6 +429,14 @@ def _app(updater: Updater, manager: SessionManager | None = None):
 
     manager = manager or SessionManager(host_factory=unused_factory)
     return create_app(manager, updater=updater)
+
+
+def test_an_update_counts_as_work_that_a_stop_would_end(tmp_path) -> None:
+    updater = _updater(tmp_path)
+    with TestClient(_app(updater)) as client:
+        assert client.get("/sessions").json()["busy"] is False
+        updater._job = updates.UpdateJob(install=True)
+        assert client.get("/sessions").json()["busy"] is True
 
 
 def test_update_endpoint_refuses_other_sites(tmp_path) -> None:
@@ -519,6 +569,15 @@ def test_the_server_exits_once_a_helper_has_the_update(web_run, capsys) -> None:
     assert web.run(_web_args()) == 0
     assert not calls.restarted  # the helper starts the new server
     assert "separate window" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("how", ["ask_restart", "hand_off"])
+def test_an_application_is_told_to_start_the_server_again(web_run, monkeypatch, how) -> None:
+    web, calls = web_run
+    monkeypatch.setattr(web, "_stop_with_stdin", lambda _stop: None)
+    setattr(calls, how, True)
+    assert web.run(_web_args(until_stdin_closes=True)) == web.RESTART_EXIT
+    assert not calls.restarted
 
 
 def test_ctrl_c_stops_the_server_cleanly(web_run) -> None:

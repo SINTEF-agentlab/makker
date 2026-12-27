@@ -8,11 +8,13 @@ install, so there is nothing extra to add.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import sys
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from makker import __version__
@@ -23,6 +25,12 @@ from makker.interfaces.cli._helpers import (
     named_plugins,
     put_named_plugins,
 )
+
+# How Makker exits under --until-stdin-closes when it is to be started again, on a new
+# version. Its standard error stays open until the update is over.
+RESTART_EXIT = 75
+# The longest a server goes on once its standard input has closed.
+_STOP_SECONDS = 30
 
 
 def _origin(value: str) -> str:
@@ -49,6 +57,31 @@ def _can_open_browser() -> bool:
         and not (os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
         and has_display()
     )
+
+
+def _stop_with_stdin(stop: Callable[[], None]) -> None:
+    """Call ``stop`` once standard input closes, which it also does when the
+    program at its other end dies.
+
+    The pipe is taken away from file descriptor 0 first, so that no command or
+    REPL started from here waits on it.
+    """
+    pipe = os.dup(0)
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+
+    def wait() -> None:
+        with contextlib.suppress(OSError):
+            while os.read(pipe, 1024):
+                pass
+        stop()
+        # Nobody is left to press Ctrl+C at one that hangs: the sessions have closed
+        # long before this, and what remains is a slow answer from the network.
+        time.sleep(_STOP_SECONDS)
+        os._exit(1)
+
+    threading.Thread(target=wait, name="stdin", daemon=True).start()
 
 
 def _open_when_serving(server: Any, url: str) -> None:
@@ -119,6 +152,15 @@ def build_parser(prog: str = "makker web") -> argparse.ArgumentParser:
         "--no-browser",
         action="store_true",
         help="Don't open the UI in a browser at start; just print its link.",
+    )
+    parser.add_argument(
+        "--until-stdin-closes",
+        action="store_true",
+        help=(
+            "Stop when standard input closes: for an application that starts Makker and "
+            "shows the UI itself, as the desktop app does. After an update Makker exits "
+            f"with code {RESTART_EXIT}, for that application to start it again."
+        ),
     )
     # The same per-session knobs the TUI/run take; here they set the default for
     # every session this server creates (each is one folder bound to one env).
@@ -216,13 +258,14 @@ def run(args: argparse.Namespace) -> int:
         link = f"{normalize_base_path(args.base_path)}/?token={token} at your proxy's address"
     else:
         link = url
-    print(f"Open {link}", file=sys.stderr)
+    if not args.until_stdin_closes:  # that application has the token, and may keep a log
+        print(f"Open {link}", file=sys.stderr)
     if note := ui_note():
         print(f"note: {note}", file=sys.stderr)
     # Serving this computer only: no reverse proxy in front (that would set
     # --base-path), and bound to a loopback address.
     local = is_loopback_host(args.host) and not args.base_path
-    updater = Updater(ws, local=local)
+    updater = Updater(ws, local=local, owned=args.until_stdin_closes)
     if restarted:
         updater.report_last_update()
     app = create_app(
@@ -246,8 +289,10 @@ def run(args: argparse.Namespace) -> int:
         uvicorn.Config(app, host=args.host, port=args.port, timeout_graceful_shutdown=5)
     )
     updater.bind_server(lambda: setattr(server, "should_exit", True))
+    if args.until_stdin_closes:
+        _stop_with_stdin(lambda: setattr(server, "should_exit", True))
     # A restart after an update keeps the page that is already open.
-    if local and not restarted and not args.no_browser and _can_open_browser():
+    elif local and not restarted and not args.no_browser and _can_open_browser():
         _open_when_serving(server, url)
     if hasattr(signal, "SIGHUP"):
         # A closed terminal shuts down like SIGTERM (which uvicorn handles), so
@@ -262,6 +307,8 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if not server.started:  # the port was taken, say; uvicorn said why
         return 1
+    if updater.owned and (updater.restart_requested or updater.handed_off):
+        return RESTART_EXIT
     if updater.restart_requested:
         restart_server()
     if updater.handed_off:

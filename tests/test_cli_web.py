@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
 from types import SimpleNamespace
 
 import pytest
@@ -50,8 +56,6 @@ def test_the_browser_opens_once_the_server_takes_connections(monkeypatch) -> Non
     assert urls == ["http://127.0.0.1:8742/?token=t"]
 
     # A server that stops before it serves opens nothing.
-    import time
-
     gone = SimpleNamespace(started=False, should_exit=False)
     web._open_when_serving(gone, "http://127.0.0.1:8743/?token=t")
     gone.should_exit = True
@@ -59,3 +63,34 @@ def test_the_browser_opens_once_the_server_takes_connections(monkeypatch) -> Non
     gone.started = True  # too late: the wait has ended
     time.sleep(0.3)
     assert urls == ["http://127.0.0.1:8742/?token=t"]
+
+
+def test_the_server_stops_with_the_application_that_started_it(tmp_path) -> None:
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    server = subprocess.Popen(
+        [sys.executable, "-m", "makker", "--until-stdin-closes", "--port", str(port)],
+        cwd=tmp_path,
+        env={**os.environ, "XDG_DATA_HOME": str(tmp_path), "MAKKER_SERVER_TOKEN": "t"},
+        stdin=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        sessions = urllib.request.Request(
+            f"http://127.0.0.1:{port}/sessions", headers={"Authorization": "Bearer t"}
+        )
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                answer = urllib.request.urlopen(sessions, timeout=5).read()
+                break
+            except OSError:
+                assert server.poll() is None and time.monotonic() < deadline
+                time.sleep(0.1)
+        assert answer == b'{"sessions":[],"busy":false}'
+        # However the application ends, its end of the pipe closes.
+        server.stdin.close()
+        assert server.wait(timeout=30) == 0
+    finally:
+        server.kill()

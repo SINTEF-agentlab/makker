@@ -516,6 +516,25 @@ rewrites `Host` should pass the original on in `X-Forwarded-Host`; otherwise
 allow its public origin with `--allowed-origin`. The server log names any origin
 it refuses, with the flag to allow it.
 
+### Started by an application
+
+An application can run the server for itself, as the desktop app does:
+
+```sh
+MAKKER_SERVER_TOKEN=<token> makker --port <n> --until-stdin-closes
+```
+
+- Give it a pipe as standard input and keep that open. The server closes its sessions
+  and stops when the pipe closes, which also happens when the application crashes, on
+  every system. When the application quits, let it wait for the server's exit: on
+  Windows a runtime may end its children with itself, as Node does.
+- It is serving when `GET /sessions` answers. `busy` there says whether an agent, a job
+  or an update is working.
+- Exit code 75 means an update started in the UI is done with the server and wants it
+  started again. Do that when its standard error has closed too, with the same port and
+  token and `MAKKER_RESTARTED_AFTER_UPDATE=1`. The page waits, and reloads by itself.
+- A Makker from before this option refuses it and exits with code 2.
+
 ## The example app
 
 The repository includes a small, runnable example in `examples/demo-app/` that
