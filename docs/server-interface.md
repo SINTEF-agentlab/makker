@@ -113,7 +113,7 @@ second is refused while the first is open.
 | `GET` | `/sessions` | List live session ids |
 | `GET` | `/sessions/history` | List resumable sessions on disk (title, time, the `plugins` each started with): the server's own folder's, or with `?workspace=` a project's |
 | `GET` | `/projects` | The folders with sessions: the server's own first (`launch`), then the others, the one used last first. Each has `path` and `name` |
-| `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists. The home folder is refused |
+| `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists, or with `"create": true` to one that does not and is made. The home folder is refused |
 | `DELETE` | `/projects?path=` | Take a folder off the list. Its sessions and files stay |
 | `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git`, `.env`, `.env.*` and `.mcp.json` |
 | `GET` | `/folders?prefix=` | The folders a path typed so far can go on to, for a path field: `/data/re` gives the folders of `/data` whose names start with `re` |

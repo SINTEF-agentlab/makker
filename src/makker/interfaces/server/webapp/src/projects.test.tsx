@@ -608,6 +608,76 @@ describe("Open folder", () => {
     expect(add).toHaveBeenLastCalledWith("/work/new", true);
   });
 
+  describe("New folder", () => {
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    const pathField = () => screen.getByRole("textbox", { name: "Folder path" }) as HTMLInputElement;
+    const nameField = () =>
+      screen.queryByRole("textbox", { name: "New folder name" }) as HTMLInputElement | null;
+
+    beforeEach(() => {
+      vi.spyOn(api, "folders").mockResolvedValue({ folders: ["/work/other"], home: "" });
+    });
+
+    it("makes a named folder in the one shown, and opens it", async () => {
+      const onClose = vi.fn();
+      const { controller } = renderWithStore(<OpenFolder from="/work/" onClose={onClose} />);
+      const add = vi.spyOn(controller, "addProject").mockResolvedValue(null);
+
+      fireEvent.click(button("New folder"));
+      expect(document.activeElement).toBe(nameField());
+      expect(button("Create").disabled).toBe(true);
+      fireEvent.change(nameField()!, { target: { value: "co2 study " } });
+      fireEvent.click(button("Create"));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(add.mock.calls).toEqual([["/work/co2 study", true]]);
+    });
+
+    it("takes the start of a name from the path, but goes into a folder that is there", async () => {
+      renderWithStore(<OpenFolder from="/work/co2" onClose={() => {}} />);
+      await screen.findByRole("option", { name: "other" });
+      fireEvent.click(button("New folder"));
+      expect([pathField().value, nameField()!.value]).toEqual(["/work/", "co2"]);
+
+      fireEvent.change(pathField(), { target: { value: "/work/other" } });
+      fireEvent.click(button("New folder"));
+      expect([pathField().value, nameField()!.value]).toEqual(["/work/other/", ""]);
+    });
+
+    it("is left by Escape, the button, or going to another folder, with the dialog open", async () => {
+      const onClose = vi.fn();
+      renderWithStore(<OpenFolder from="/work/" onClose={onClose} />);
+      const leave = [
+        () => fireEvent.keyDown(nameField()!, { key: "Escape" }),
+        () => fireEvent.click(button("New folder")),
+        () => fireEvent.click(screen.getByRole("option", { name: "other" })),
+      ];
+      await screen.findByRole("option", { name: "other" });
+      for (const act of leave) {
+        fireEvent.click(button("New folder"));
+        expect(nameField()).toBeTruthy();
+        act();
+        expect(nameField()).toBeNull();
+        expect(button("Open").disabled).toBe(false);
+      }
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("says when the name is taken, and takes another", async () => {
+      const { controller } = renderWithStore(<OpenFolder from="/work/" onClose={() => {}} />);
+      vi.spyOn(controller, "addProject").mockResolvedValue({
+        text: "/work/other is already there.",
+        missing: false,
+      });
+      fireEvent.click(button("New folder"));
+      fireEvent.change(nameField()!, { target: { value: "other" } });
+      fireEvent.click(button("Create"));
+      expect(await screen.findByText("/work/other is already there.")).toBeTruthy();
+      fireEvent.change(nameField()!, { target: { value: "other2" } });
+      expect(screen.queryByText("/work/other is already there.")).toBeNull();
+      expect(button("Create").disabled).toBe(false);
+    });
+  });
+
   it("makes the folder only when told to, and opens it", async () => {
     server([here]);
     const { controller } = await start();

@@ -238,8 +238,9 @@ def test_open_folder_makes_a_missing_folder_when_asked(folders: tuple[Path, Path
     opened = client.post("/projects", json={"path": str(new), "create": True})
     assert opened.json() == {"path": str(new), "name": "co2-study", "launch": False}
     assert new.is_dir()
-    # A folder that is there already is opened as it is.
-    assert client.post("/projects", json={"path": str(other), "create": True}).status_code == 200
+    # Not a new folder: the user is told rather than put in one with other files.
+    taken = client.post("/projects", json={"path": str(other), "create": True})
+    assert (taken.status_code, taken.json()["detail"]) == (409, f"{other} is already there.")
     assert client.post("/projects", json={"path": "co2", "create": True}).status_code == 400
     assert not Path("co2").exists()
 

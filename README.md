@@ -60,8 +60,8 @@ installs the same and needs no terminal.
 makker
 ```
 
-Makker opens in your browser and asks for a folder to work in; **Open folder**
-makes a new one. Started in a folder, it works there. Ask for what you want to
+Makker opens in your browser and asks for a folder to work in; **New folder**
+there makes one. Started in a folder, it works there. Ask for what you want to
 find out: the agent adds the plugins the task needs, or you choose them first
 with `makker plugins add jutuldarcy`. `makker tui` works in the terminal
 instead, and `makker run "<prompt>"` runs one turn from a script, both in the

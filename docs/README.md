@@ -40,8 +40,8 @@ Then start it:
 makker
 ```
 
-Makker opens in your browser and asks for a folder to work in; **Open folder**
-makes a new one. Started in a folder, it works there. Ask for what you want to
+Makker opens in your browser and asks for a folder to work in; **New folder**
+there makes one. Started in a folder, it works there. Ask for what you want to
 find out, and the agent adds the plugins the task needs.
 [Installation and usage](usage.md) has the rest: the terminal UI, models and
 keys, and what the install changes.
