@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import warnings
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextvars import ContextVar
@@ -41,6 +42,7 @@ from fastmcp import Client
 from fastmcp.client.auth import OAuth
 from fastmcp.client.auth.oauth import TokenStorageAdapter
 from fastmcp.client.transports import SSETransport, StdioTransport, StreamableHttpTransport
+from mcp import MCPError
 from mcp import types as mcp_types
 from mcp.shared.auth import OAuthMetadata
 from mcp.shared.exceptions import ConnectionClosedError
@@ -372,6 +374,19 @@ def _replace(status: ServerStatus, **changes: Any) -> ServerStatus:
     return replace(status, **changes)
 
 
+# What a program needs to find the user's desktop on Linux: a server that shows a
+# window, or uses those of others.
+_DESKTOP = (
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "DBUS_SESSION_BUS_ADDRESS",
+)
+
+
 def _transport(entry: ServerEntry, config: Mapping[str, Any], log_file: Path | None) -> Transport:
     """The FastMCP transport for an expanded entry."""
     if "url" in config:
@@ -384,7 +399,8 @@ def _transport(entry: ServerEntry, config: Mapping[str, Any], log_file: Path | N
         if transport_of(config) == "sse":
             return SSETransport(url, headers=headers, auth=auth)
         return StreamableHttpTransport(url, headers=headers, auth=auth)
-    env = {str(k): str(v) for k, v in (config.get("env") or {}).items()}
+    env = {name: os.environ[name] for name in _DESKTOP if name in os.environ}
+    env |= {str(k): str(v) for k, v in (config.get("env") or {}).items()}
     return StdioTransport(
         command=str(config["command"]),
         args=[str(a) for a in config.get("args") or ()],
@@ -661,6 +677,9 @@ def _tool_error(error: ToolException) -> str:
     blocks = getattr(error, "tool_content", None)
     if blocks:
         text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+        # A call the server refused (a wrong argument, say): LangChain names the code only.
+        if isinstance(error.__cause__, MCPError) and (why := error.__cause__.error.message):
+            text = f"{text} {why}".strip()
         if text:
             return text
     return str(error) or "The tool failed and said nothing more."

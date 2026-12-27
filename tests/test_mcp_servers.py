@@ -305,6 +305,8 @@ async def test_results_are_shaped_for_every_model_and_surface(tmp_path: Path) ->
 
         failed = await _call(tools["mcp__fixture__broken"], {})
         assert failed.status == "error" and "broken" in failed.content
+        refused = await _call(tools["mcp__fixture__refuses"], {})
+        assert refused.status == "error" and "unknown field: colour" in refused.content
 
         numbers = await _call(tools["mcp__fixture__numbers"], {})
         assert json.loads(numbers.content) == {"one": 1, "two": 2}
@@ -557,8 +559,12 @@ async def test_a_program_that_fails_fails_alone_and_says_why(tmp_path: Path) -> 
         await hub.aclose()
 
 
-async def test_a_program_runs_in_the_workspace_and_stops_with_the_session(tmp_path: Path) -> None:
+async def test_a_program_runs_in_the_workspace_and_stops_with_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from makker.agent.mcp_tools import McpHub
+
+    monkeypatch.setenv("DISPLAY", ":7")
 
     hub = McpHub([_stdio("fixture", SEEN="yes")], workspace=tmp_path, log_dir=tmp_path / "logs")
     await hub.ready()
@@ -567,7 +573,9 @@ async def test_a_program_runs_in_the_workspace_and_stops_with_the_session(tmp_pa
     try:
         assert Path((await _call(tools["mcp__fixture__workdir"], {})).content) == tmp_path
         assert (await _call(tools["mcp__fixture__env"], {"name": "SEEN"})).content == "yes"
-        # The environment it gets is the basics and its own entries, not Makker's keys.
+        # The environment it gets is the basics, the way to the user's desktop and its own
+        # entries, not Makker's keys.
+        assert (await _call(tools["mcp__fixture__env"], {"name": "DISPLAY"})).content == ":7"
         os.environ["MAKKER_TEST_SECRET"] = "x"
         assert (
             await _call(tools["mcp__fixture__env"], {"name": "MAKKER_TEST_SECRET"})
