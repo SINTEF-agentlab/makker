@@ -22,6 +22,7 @@ import {
   type UserSettings,
 } from "./api";
 import { framePool } from "./canvas/framePool";
+import { Pages } from "./canvas/pages";
 import { copyText } from "./clipboard";
 import { draftOf, messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
 import { hostApiUrl, hostContext } from "./hostContext";
@@ -107,6 +108,7 @@ export class Controller {
   readonly setup: Setup;
   readonly overview: Overview;
   readonly updates: Updates;
+  private readonly pages: Pages;
   private notifyAsked = false;
   private promptHistory: Draft[] = [];
   private historyPos = -1;
@@ -173,6 +175,7 @@ export class Controller {
       () => this.sendHeld(),
     );
     this.plots = new Plots(store, this.transport, () => this.connected());
+    this.pages = new Pages(store, (msg) => this.transport.send(msg));
     this.setup = new Setup(store, (text) => this.composerSink?.(text));
     this.overview = new Overview(store, this.setup);
     this.updates = new Updates(store, {
@@ -507,6 +510,7 @@ export class Controller {
     if (msg.type === "snapshot") {
       // The session's own model, which a reattach keeps whatever this page last chose.
       if (msg.model && msg.model !== this.s.model) this.s.setModel(msg.model);
+      this.pages.announce();
       if (this.arrivalNote) this.s.addSysNote(this.arrivalNote);
       this.arrivalNote = null;
       for (const missed of msg.missed ?? []) this.effects(missed);
@@ -526,7 +530,10 @@ export class Controller {
       // Another one than before is saved as the project's.
       if (msg.model !== this.s.model) this.startModel = msg.model;
       this.s.setModel(msg.model);
+    } else if (msg.type === "page") {
+      void this.pages.answer(msg);
     } else if (msg.type === "turn_end") {
+      this.pages.stop();
       this.refreshHistory();
       // The agent may have written a skill this turn, started a job, or a REPL.
       void this.setup.refreshSkills();

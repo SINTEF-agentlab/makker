@@ -25,9 +25,9 @@ export function Approval() {
   if (!pending) return null;
   const names = pending.actions.map((a) => a.label || a.name).join(", ");
   const canAlwaysAllow = pending.allowed.includes("approve") && pending.allowlist.length > 0;
-  // What "always allow" covers: file edits, or one MCP server (`mcp:<server>`).
+  // What "always allow" covers: file edits, an MCP server (`mcp:<server>`) or a site.
   const allowWhat = pending.allowlist
-    .map((c) => (c === "file_edits" ? "edits" : c.replace(/^mcp:/, "")))
+    .map((c) => (c === "file_edits" ? "edits" : c.replace(/^(mcp|site):/, "")))
     .join(", ");
 
   return (

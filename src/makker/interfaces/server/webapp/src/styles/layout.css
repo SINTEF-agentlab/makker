@@ -871,8 +871,45 @@ button.works-with[aria-expanded="true"] {
   background: transparent;
 }
 /* While the grip drags, frames must not swallow the pointer. */
-body.canvas-resizing iframe {
+body.canvas-resizing :is(iframe, webview) {
   pointer-events: none;
+}
+/* A website in the desktop app, under a bar of its own. */
+.canvas-stage.site.active {
+  display: flex;
+  flex-direction: column;
+}
+.site-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
+  padding: 0.3rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+}
+.site-bar input {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0.3rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.site-page {
+  flex: 1;
+  position: relative;
+  background: #fff;
+}
+.site-page webview {
+  position: absolute;
+  inset: 0;
+}
+.site-page .canvas-empty {
+  background: var(--bg);
 }
 /* A file: its text as a reply or a step shows text, filling the panel. */
 .canvas-file {

@@ -64,7 +64,8 @@ export class FakeSocket {
   }
 
   send(data: string): void {
-    this.sent.push(JSON.parse(data));
+    const msg = JSON.parse(data);
+    if (msg.type !== "pages") this.sent.push(msg); // said on every connection
   }
 
   close(): void {

@@ -121,7 +121,8 @@ async def test_a_page_is_copied_where_it_is_served_closed_off(tmp_path: Path) ->
     reply = await _show(session, path=str(page), caption="The surface")
 
     assert reply.content == (
-        "Shown to the user: surface plot.html. A page is not given to you to look at."
+        "Shown to the user: surface plot.html. It is not given to you to look at: "
+        "no window that can show it has this chat open."
     )
     (shown,) = _artifacts(session)
     assert shown["mime"] == "text/html" and shown["kind"] == "page"

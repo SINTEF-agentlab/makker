@@ -216,7 +216,8 @@ describe("IframePanel live readiness", () => {
     });
     const frame = page.container.querySelector("iframe")!;
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("srcdoc")).toBe(text);
+    expect(frame.getAttribute("srcdoc")).toMatch(/^<script>.*<\/script>/s); // for the agent
+    expect(frame.getAttribute("srcdoc")!.endsWith(text)).toBe(true);
     expect(frame.hasAttribute("src")).toBe(false);
 
     const report = renderWithStore(

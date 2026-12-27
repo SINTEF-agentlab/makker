@@ -120,6 +120,10 @@ def _tool_sections(tool_name: str, tool_args: dict[str, Any], *, workspace_root:
     if tool_name == "edit_file":
         return _edit_file_sections(tool_args, workspace_root=workspace_root)
 
+    if tool_name == "use_page":
+        script = str(tool_args.get("script") or "")
+        return [fenced_block(truncate_preview(script), language="js")] if script else []
+
     if tool_name == "add_plugin":
         lines = _plugin_sections(str(tool_args.get("name") or ""), workspace_root)
         if tool_args.get("restart"):
@@ -291,6 +295,8 @@ def _tool_target(tool_name: str, tool_args: dict[str, Any]) -> str | None:
     if tool_name in {"write_file", "edit_file", "read_file"}:
         value = tool_args.get("file_path") or tool_args.get("path")
         return str(value) if value else None
+    if tool_name == "use_page":
+        return str(tool_args.get("page") or "")
     return None
 
 

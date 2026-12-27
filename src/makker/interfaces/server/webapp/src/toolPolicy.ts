@@ -42,7 +42,7 @@ export function toolNote(name: string | null | undefined, args: Args | null | un
 
 /** Args worth showing on the line, in priority order. */
 const PREVIEW_KEYS = [
-  "title", "caption", "description", "code", "command", "pattern", "query", "file_path", "path", "slot",
+  "title", "caption", "description", "code", "command", "pattern", "query", "file_path", "path", "page", "slot",
 ];
 
 /** A path as its last two segments: enough to tell files apart, short enough for a line. */
@@ -59,7 +59,8 @@ export function argPreview(args: Args | null | undefined): string {
     const v = args[key];
     if (!v) continue;
     const line = String(v).split("\n").find((l) => l.trim()) ?? "";
-    if (key === "file_path" || key === "path") return shortPath(line);
+    if (key === "page" && /^https?:/i.test(line)) return line;
+    if (/path$|^page$/.test(key)) return shortPath(line);
     // A task may be written as a list: its first line without the mark.
     return key === "description" ? line.trim().replace(/^[-*#]+\s+/, "") : line.trim();
   }

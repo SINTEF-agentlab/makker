@@ -1101,6 +1101,38 @@ def _stream(ws: _FakeWS, host: Any) -> Any:
     return stream
 
 
+async def test_the_window_is_asked_to_use_a_page(tmp_path: Path, monkeypatch) -> None:
+    session = Session.create(julia=None, state_root=tmp_path)
+    ws = _FakeWS()
+    st = _stream(ws, SimpleNamespace(busy=False, session=session))
+    assert session.ask_window is None  # until the window says it can
+    await st.handle({"type": "pages"})
+    ask = session.ask_window
+    assert ask is not None
+
+    async def asked(request: dict) -> tuple[asyncio.Task, dict]:
+        task = asyncio.ensure_future(ask(request))
+        while not ws.sent:
+            await asyncio.sleep(0)
+        return task, ws.sent.pop()
+
+    task, page = await asked({"file": "/p/a.html", "script": "return 1"})
+    assert page == {"type": "page", "id": page["id"], "file": "/p/a.html", "script": "return 1"}
+    await st.handle({"type": "page_answer", "id": page["id"] - 1, "value": "late"})
+    await st.handle({"type": "page_answer", "id": page["id"], "value": "1"})
+    assert (await task)["value"] == "1"
+
+    # One that takes too long, then one whose window is closed meanwhile.
+    monkeypatch.setattr("makker.interfaces.server.stream.PAGE_WAIT_S", 0.01)
+    assert "did not answer" in (await (await asked({"url": "https://example.org"}))[0])["refused"]
+    monkeypatch.undo()
+    task, _ = await asked({"file": "/p/a.html"})
+    st.detach(ws)
+    assert (await task) == {"refused": "the window was closed"}
+    assert session.ask_window is None
+    assert await ask({"file": "/p/a.html"}) is None
+
+
 async def test_stream_delta_renders_terminal_output_and_trailing_flushes() -> None:
     # Streamed tool output is rendered the way the TUI renders it: the accumulated
     # raw stream is replayed through the terminal emulator (a progress bar's carriage

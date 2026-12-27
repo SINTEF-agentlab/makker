@@ -133,6 +133,7 @@ const DID: Record<string, [one: string, many: string]> = {
   recapture_plot: ["Captured a plot", "Captured {n} plots"],
   close_plots: ["Closed plots", "Closed plots {n} times"],
   show: ["Showed a file", "Showed {n} files"],
+  use_page: ["Used a page", "Used a page {n} times"],
   execute: ["Ran a command", "Ran {n} commands"],
   write_file: ["Wrote a file", "Wrote {n} files"],
   edit_file: ["Edited a file", "Made {n} edits"],

@@ -82,7 +82,17 @@ export function KindIcon({ kind }: { kind: ViewKind }) {
   if (kind === "files") return <FolderIcon />;
   if (kind === "subagent") return <SubagentIcon />;
   if (kind === "repl") return <ReplIcon />;
+  if (kind === "site") return <SiteIcon />;
   return <PlotIcon />;
+}
+
+export function SiteIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c5 5.5 5 12.5 0 18c-5-5.5-5-12.5 0-18" />
+    </svg>
+  );
 }
 
 export function SidebarIcon() {

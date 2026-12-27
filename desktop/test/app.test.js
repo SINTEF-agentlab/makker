@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -15,6 +16,8 @@ const folder = mkdtempSync(join(tmpdir(), "makker-app-"));
 const { MAKKER_APP } = process.env;
 let app;
 let page;
+let stream; // the server's end of the chat's connection
+let answered; // what a `page` sent on it led to
 
 /** Run `code` in the window's page without Playwright, which loses a page that crashed
  *  and waits for a navigation that was refused. */
@@ -43,6 +46,7 @@ const launch = (name, env) =>
       SHELL: "/bin/sh",
       XDG_DATA_HOME: join(folder, "data"),
       MAKKER_NO_UPDATE_CHECK: "1",
+      OPENAI_API_KEY: "none", // a chat opens with one, and none here says anything
       // Without Julia, whose packages Makker would compile behind the window.
       PATH: process.env.PATH.split(delimiter).filter((path) => !/julia/i.test(path)).join(delimiter),
       ...env,
@@ -52,10 +56,21 @@ const launch = (name, env) =>
 before(async () => {
   app = await launch("app");
   page = await app.firstWindow();
+  // First: on a first start the UI asks for a folder by itself.
   await app.evaluate(({ dialog, shell }) => {
     globalThis.opened = [];
     shell.openExternal = async (url) => opened.push(url);
     dialog.showOpenDialog = async () => ({ filePaths: [globalThis.folder] });
+  });
+  await page.routeWebSocket(/\/stream$/, (route) => {
+    const server = route.connectToServer();
+    server.onMessage((message) => route.send(message));
+    route.onMessage((message) => {
+      const { type, id, ...answer } = JSON.parse(message);
+      if (type === "page_answer") answered(answer);
+      else server.send(message);
+      if (type === "pages") stream = route; // the chat is open
+    });
   });
 });
 
@@ -128,6 +143,81 @@ test("opens its own pages in windows, and links in the browser", async () => {
   assert.deepEqual(await app.evaluate(() => opened), ["https://example.org/", "https://example.com/"]);
   assert.equal(await windows(), 1);
   assert.match(await inPage("location.href"), /^http:\/\/127/);
+});
+
+/** Have the window use a page, as the server does for the agent. */
+function use(request) {
+  stream.send(JSON.stringify({ type: "page", id: 1, script: "", ...request }));
+  return new Promise((done) => (answered = done));
+}
+const PICTURE = /^data:image\/png;base64,.{1000}/;
+
+test("lets the agent use a page it made", async () => {
+  const html = `<title>Rate</title><input id="rate" type="range" value="20" oninput="out.textContent = value">
+    <b id="out"></b><button onclick="out.textContent = 'reset'">↺ Reset</button><script>drawLegend()</script>`;
+  const file = "/project/rate.html";
+  while (!stream) await new Promise((done) => setTimeout(done, 100));
+  stream.send(
+    JSON.stringify({ type: "viz", kind: "page", title: "Rate", file, url: `data:text/html,${encodeURIComponent(html)}` }),
+  );
+
+  const looked = await use({ file });
+  assert.match(looked.picture, PICTURE);
+  assert.match(looked.reported.join(), /drawLegend is not defined/);
+
+  const set = await use({ file, script: `await set("#rate", 70); return [out.textContent, document.title]` });
+  assert.deepEqual([set.value, set.reported], ['["70","Rate"]', []]);
+  assert.equal((await use({ file, script: `await click("Reset"); return out.textContent` })).value, "reset");
+  // What a browser does itself for a real mouse or key, wherever the user is typing.
+  await inPage(`document.querySelector("textarea").focus()`);
+  const byHand = `await key("ArrowRight"); const seen = [out.textContent]; await key("Home"); seen.push(out.textContent);
+    await drag("#rate", "Reset"); seen.push(out.textContent); return seen`;
+  assert.equal((await use({ file, script: `await set("#rate", 70); ${byHand}` })).value, '["71","0","100"]');
+  assert.match((await use({ file, script: `await click("Send")` })).error, /nothing on the page is "Send"/);
+  assert.match((await use({ file: "/project/other.html" })).refused, /not open/);
+});
+
+test("has websites in the side panel, for the agent and closed off", async () => {
+  const pages = {
+    "/": `<title>Wells</title><form onsubmit="event.preventDefault(); out.textContent = new URLSearchParams(new FormData(this))">
+      <label>Name <input name="name"></label><button>Send</button></form><b id="out"></b>
+      <a href="/next">Next</a> <a href="/next" target="_blank">Window</a>`,
+    "/next": "<title>Second</title><h1>Second</h1>",
+    // Leaves for another site by itself, which takes its time to answer.
+    "/leaves": `<title>Leaves</title><script>setTimeout(() => (location = "/away"), 300)</script>`,
+  };
+  let ran = 0; // scripts of the agent's on the other site
+  const server = createServer(({ url, headers }, reply) => {
+    const away = url === "/away" && { location: `http://localhost:${server.address().port}/next` };
+    const there = headers.host.startsWith("localhost");
+    if (there && url === "/ran") ran += 1;
+    reply.writeHead(away ? 302 : 200, { "content-type": "text/html", ...away });
+    setTimeout(() => reply.end(pages[url]), there ? 1000 : 0);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const site = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const url = `${site}/`;
+    const sent = await use({ url, script: `await set("Name", "P-1"); await click("Send"); return out.textContent` });
+    assert.equal(sent.value, "name=P-1");
+    assert.match(sent.picture, PICTURE);
+    // It has nothing of the app, and may ask for nothing.
+    const reach = `[typeof makkerDesktop, typeof require, (await navigator.permissions.query({ name: "geolocation" })).state]`;
+    assert.equal((await use({ url, script: `return ${reach}` })).value, '["undefined","undefined","denied"]');
+    // Where it goes, the next script finds it, in the same tab.
+    assert.equal((await use({ url, script: `await click("Next")` })).at, `${site}/next`);
+    assert.equal((await use({ url, script: "return document.title" })).value, "Second");
+    await use({ url, script: `history.back(); await wait(500)` });
+    assert.equal((await use({ url, script: `await click("Window"); await wait(500)` })).at, `${site}/next`);
+    assert.equal(await page.locator(".tab", { hasText: "Second" }).count(), 1);
+    // The user agreed to the one site, not to where it leads.
+    assert.match((await use({ url: `${site}/away`, script: "return 1" })).error, /gone on to another site/);
+    await use({ url: `${site}/leaves` });
+    for (let i = 0; i < 4; i++) await use({ url: `${site}/leaves`, script: `await fetch("/ran")` });
+    assert.equal(ran, 0);
+  } finally {
+    server.close();
+  }
 });
 
 test("says when its page crashed, and opens it again", async () => {

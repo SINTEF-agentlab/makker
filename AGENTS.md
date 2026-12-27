@@ -178,7 +178,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `plot_julia`); `agent/show.py` is the `show` tool, which does the same for a
   picture or a film any program wrote to a file, and pins an HTML page in the
   web UI's side panel, served closed off (`docs/pictures.md` is the contract). `pictures.py` also shows the figures a `run_python` call made
-  and keeps a copy of the pictures a reply links.
+  and keeps a copy of the pictures a reply links. `agent/pages.py` is the `use_page`
+  tool: the window that has the chat open runs a script on a page of the side panel
+  (`Session.ask_window`, set by `server/stream.py`; the page's half is
+  `webapp/src/canvas/pages.ts`), a website only in the desktop app.
 - `src/makker/eval/skill_tests.py`: a skill's own tests, the Agent Skills
   files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
   tasks, and runs with a skill and without (`makker skills test`,
@@ -277,8 +280,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
   a child, `makker web --until-stdin-closes` (`cli/web.py`): it stops when the app's end
   of the pipe closes, and exits with code 75 to be started again after an update. What a
   page can ask of the app is `window.makkerDesktop` (`src/preload.cjs`, read by
-  `webapp/src/desktop.ts`). It knows nothing else of Makker: what the web UI can do is
-  done there, for the browser too.
+  `webapp/src/desktop.ts`). It also allows the web UI a `<webview>` for websites
+  (`canvas/SitePanel.tsx`), in a session of their own with no permissions. It knows
+  nothing else of Makker: what the web UI can do is done there, for the browser too.
 - `src/makker/interfaces/mcp/`: `makker mcp serve`, the session's tools for another
   agent over MCP. `server.py` is the protocol side; `runtime.py` the session,
   and the calls that outlast a client's time limit; `pages.py` the port behind

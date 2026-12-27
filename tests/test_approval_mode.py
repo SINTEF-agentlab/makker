@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from makker.agent.approval import (
@@ -82,6 +83,45 @@ def test_always_allow_is_offered_only_for_workspace_edits(tmp_path: Path) -> Non
     assert offer(edit, {"name": "execute", "args": {"command": "ls"}}) == frozenset()
     assert offer({"name": "write_file", "args": {"file_path": "/etc/hosts"}}) == frozenset()
     assert offer() == frozenset()
+
+
+def test_websites_ask_by_site_and_pages_of_ones_own_never(tmp_path: Path) -> None:
+    policy = ApprovalPolicy("workspace", workspace=tmp_path)
+
+    def use(page: str) -> dict:
+        return {"name": "use_page", "args": {"page": page, "script": "return 1"}}
+
+    def asks(page: str) -> bool:
+        return policy.needs_approval("use_page", use(page)["args"])
+
+    assert not asks("plots/rate.html")
+    for own in ("http://localhost:8050", "http://127.0.0.1:8051/run", "http://[::1]:8050"):
+        assert not asks(own)  # a program on this computer, such as one the agent started
+    assert asks("https://example.org/a") and asks("http://localhost.example.org")
+    one = {"action_requests": [use("https://example.org/a"), use("https://EXAMPLE.org/b")]}
+    assert policy.always_allow_offer(one) == {"site:example.org"}
+    two = {"action_requests": [use("https://example.org/a"), use("https://example.com")]}
+    assert policy.always_allow_offer(two) == frozenset()
+
+    policy.allow("site:example.org")
+    assert not asks("https://example.org/b")
+    assert asks("https://example.org:8443/")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "https://a.org\\@b.org/",
+        "https://a.org@b.org/",
+        "https:/a.org",
+        "https:///a.org/",
+        "http://[a",
+    ],
+)
+def test_an_address_a_browser_may_read_another_way_is_not_used(page: str, tmp_path: Path) -> None:
+    from makker.paths import site_of
+
+    assert site_of(page) is None
 
 
 def test_the_gate_answers_once_per_tool_call(tmp_path: Path) -> None:

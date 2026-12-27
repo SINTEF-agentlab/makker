@@ -19,6 +19,7 @@ from typing import Annotated, Any
 
 from langchain_core.tools import BaseTool, InjectedToolCallId, ToolException, tool
 
+from makker.agent.pages import make_use_page_tool
 from makker.agent.pictures import model_image_block, saved_note, show_figures
 from makker.agent.plot_julia import (
     make_close_julia_plots_tool,
@@ -683,6 +684,8 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
             else []
         ),
         make_show_tool(session),
+        # Where there is a window to have the page open in.
+        *([make_use_page_tool(session)] if surface == "web" else []),
         make_record_attempt_tool(session),
         make_write_report_tool(session, surface=surface),
         *jobs,

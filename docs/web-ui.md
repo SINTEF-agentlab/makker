@@ -54,6 +54,11 @@ picture) opens that file in the canvas: a picture as a picture, Markdown as a
 reply shows it (with a button for its source), and other text as a step shows
 code, Python and Julia in colour. A web address opens in a new browser tab.
 
+The agent sees the pages it shows here and can use them: it clicks through a page it
+made to check it, with a pointer that shows where it is. The page stays yours to use
+meanwhile. In the [desktop app](desktop.md#websites-beside-the-chat) it can do the same
+on websites.
+
 A click on the project in the overview opens its folder as a tree in the canvas. A
 folder lists what is in it when you open it, a click on a file opens it as a
 link to it does, and a dot marks what was written since the session started.

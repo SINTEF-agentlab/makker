@@ -23,6 +23,7 @@ import type {
 } from "./api";
 import { withBase } from "./basePath";
 import { framePool } from "./canvas/framePool";
+import { siteOf } from "./desktop";
 import type {
   ContextMeter,
   ContextReport,
@@ -39,12 +40,13 @@ import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | "repl" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "site" | "image" | "file" | "files" | "subagent" | "repl" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
   report: "Report",
   page: "Page",
+  site: "Browser",
   image: "Image",
   file: "File",
   files: "Files",
@@ -89,6 +91,8 @@ export interface View {
   closed?: boolean;
   /** The file a page was copied from, in full: a link to it opens this view. */
   file?: string | null;
+  /** Where a website is now; `url` is what was asked for. */
+  at?: string;
   /** The `task` call whose subagent the view follows, or whose REPL it shows. */
   task?: string;
   /** The REPL it shows, by name. */
@@ -424,6 +428,11 @@ export interface SessionActions {
   openFile: (url: string, title: string) => void;
   /** Open the project folder's file tree in the side panel. */
   openFiles: () => void;
+  /** Have a website in the side panel, in the tab that has the site already if one
+   *  does, and give the view. Without an address: the browser, for the user's own. */
+  openSite: (url?: string) => string;
+  /** A website's tab went somewhere. */
+  siteAt: (id: string, at: string, title: string) => void;
   /** Open what a subagent does in the side panel, by the id of its `task` call. */
   openSubagent: (task: string) => void;
   /** Open what ran in a REPL in the side panel: "Julia" or "Python", the agent's or
@@ -503,9 +512,12 @@ const initialState: SessionState = {
   settings: null,
 };
 
-function viewIdOf(msg: { slot?: string | null; url: string }): string {
-  return msg.slot ? `slot:${msg.slot}` : `url:${msg.url}`;
+/** A page shown again takes the place of what was shown of it before. */
+function viewIdOf(msg: { slot?: string | null; file?: string | null; url: string }): string {
+  if (msg.slot) return `slot:${msg.slot}`;
+  return msg.file ? `file:${msg.file}` : `url:${msg.url}`;
 }
+
 
 /** The view of this session that shows the file a link names: a plot by its
  *  still, a report by itself, a page by the file it was copied from. A file of
@@ -665,7 +677,7 @@ export function createSessionStore() {
       if (chip) finalizeAssistant();
       const id = viewIdOf(msg);
       const kind: ViewKind = msg.kind || "plot";
-      const title = msg.title || (KIND_LABEL[kind] ?? "View");
+      const title = msg.title || msg.file?.split(/[\\/]/).pop() || (KIND_LABEL[kind] ?? "View");
       if (msg.poster && msg.tool_call_id) {
         addPicture({ url: msg.poster, title, toolCallId: msg.tool_call_id, task: msg.task, viewId: id });
       }
@@ -1159,6 +1171,21 @@ export function createSessionStore() {
         const url = withBase(`/sessions/${sid}/files`);
         upsertView({ id: "files", url, title: "Files", kind: "files", nonce: 0 }, false);
         get().openView("files");
+      },
+
+      openSite: (url = "") => {
+        const tabs = get().viewOrder.map((id) => get().views[id]).filter((v) => v.kind === "site");
+        const tab = url ? tabs.find((v) => siteOf(v.at || v.url) === siteOf(url)) : tabs.at(-1);
+        const id = tab?.id ?? `site:${nextId()}`;
+        if (!tab) upsertView({ id, url, title: KIND_LABEL.site, kind: "site", nonce: 0 }, false);
+        else if (url) upsertView({ ...tab, url }, false);
+        get().openView(id, !!url);
+        return id;
+      },
+
+      siteAt: (id, at, title) => {
+        const view = get().views[id];
+        if (view) upsertView({ ...view, at, title: title || KIND_LABEL.site }, false);
       },
 
       openSubagent: (task) => {

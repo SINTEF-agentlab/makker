@@ -1,4 +1,4 @@
-"""Human-in-the-loop approval for the workspace file and shell tools, and MCP tools.
+"""Human-in-the-loop approval for the workspace file and shell tools, web pages, and MCP tools.
 
 Every gated tool sits in the graph's ``interrupt_on`` map with a ``when`` check
 that asks the session's :class:`ApprovalPolicy` whether this one call needs a
@@ -13,6 +13,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from copy import deepcopy
 from enum import StrEnum
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from makker.mcp_servers import safe_server_name, server_of, split_tool_name
-from makker.paths import resolve_in_workspace, write_json
+from makker.paths import resolve_in_workspace, site_of, write_json
 from makker.preview import task_title
 from makker.trace.messages import content_to_str
 from makker.trace.subagents import current_task
@@ -37,6 +38,7 @@ _APPROVAL_TOOLS: dict[str, str] = {
     "edit_file": "Edit a file.",
     "delete": "Delete a file or directory (directories go recursively).",
     "add_plugin": "Add a plugin to this session and to the project.",
+    "use_page": "Use a web page.",
 }
 
 # The only calls "accept edits" and "always allow" wave through, and only when
@@ -44,11 +46,15 @@ _APPROVAL_TOOLS: dict[str, str] = {
 # get their own prompt outside auto mode.
 _EDIT_TOOLS = frozenset({"write_file", "edit_file"})
 
-# What a session can "always allow": file edits in the workspace, and the tools
-# of one MCP server (``mcp:<server>``). An MCP server is someone else's program,
-# so its tools ask outside auto mode, and the server is the unit a person trusts.
+_THIS_COMPUTER = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?")
+
+# What a session can "always allow": file edits in the workspace, the tools of one
+# MCP server (``mcp:<server>``), and the pages of one site (``site:<host>``). A server
+# and a site are someone else's, so using one asks outside auto mode, and it is the
+# unit a person trusts.
 ALLOWLIST_FILE_EDITS = "file_edits"
 ALLOWLIST_MCP_PREFIX = "mcp:"
+ALLOWLIST_SITE_PREFIX = "site:"
 
 
 def always_allow_label(categories: Iterable[str]) -> str:
@@ -57,8 +63,8 @@ def always_allow_label(categories: Iterable[str]) -> str:
     for category in sorted(categories):
         if category == ALLOWLIST_FILE_EDITS:
             parts.append("file edits in this workspace")
-        elif category.startswith(ALLOWLIST_MCP_PREFIX):
-            parts.append(category[len(ALLOWLIST_MCP_PREFIX) :])
+        elif category.startswith((ALLOWLIST_MCP_PREFIX, ALLOWLIST_SITE_PREFIX)):
+            parts.append(category.partition(":")[2])
         else:
             parts.append(category.replace("_", " "))
     return ", ".join(parts)
@@ -111,6 +117,13 @@ def _actions(value: Any) -> list[dict[str, Any]]:
     return [action for action in actions if isinstance(action, dict)]
 
 
+def _site(args: Any) -> str | None:
+    """The site a ``use_page`` call is for; none for a page of the user's own, a file or
+    what a program on this computer serves, which the agent's code reaches anyway."""
+    site = site_of(args.get("page")) if isinstance(args, dict) else None
+    return None if site and _THIS_COMPUTER.fullmatch(site) else site
+
+
 def _call_key(call: dict[str, Any]) -> str:
     """What tells one tool call from every other of the turn. Its id alone does not:
     some models number their calls, so two subagents can both make a ``write_file:0``."""
@@ -139,6 +152,7 @@ class ApprovalPolicy:
         # MCP servers whose tools run unasked: the user's lasting choices, and
         # those allowed for this session. By the name in their tool names.
         self._allowed_servers = {safe_server_name(s) for s in allowed_servers}
+        self._allowed_sites: set[str] = set()  # for this session
         # The gate's answers for the turn in progress. Kept in ``store`` (a file
         # beside the session's checkpoints) so that a card left pending when
         # Makker stops is answered, after a restart, as the card that was shown.
@@ -148,8 +162,11 @@ class ApprovalPolicy:
     @property
     def allowlist(self) -> frozenset[str]:
         """The categories this session always allows."""
-        edits = {ALLOWLIST_FILE_EDITS} if self._allow_edits else set()
-        return frozenset(edits | {ALLOWLIST_MCP_PREFIX + s for s in self._allowed_servers})
+        return frozenset(
+            ({ALLOWLIST_FILE_EDITS} if self._allow_edits else set())
+            | {ALLOWLIST_MCP_PREFIX + s for s in self._allowed_servers}
+            | {ALLOWLIST_SITE_PREFIX + s for s in self._allowed_sites}
+        )
 
     def allow(self, category: str) -> None:
         """Always allow ``category`` for the rest of the session."""
@@ -157,6 +174,8 @@ class ApprovalPolicy:
             self._allow_edits = True
         elif category.startswith(ALLOWLIST_MCP_PREFIX):
             self._allowed_servers.add(safe_server_name(category[len(ALLOWLIST_MCP_PREFIX) :]))
+        elif category.startswith(ALLOWLIST_SITE_PREFIX):
+            self._allowed_sites.add(category[len(ALLOWLIST_SITE_PREFIX) :])
 
     def disallow(self, category: str) -> None:
         """Ask again for an MCP server this session allowed."""
@@ -180,6 +199,9 @@ class ApprovalPolicy:
             return False
         if name in _EDIT_TOOLS and (self.mode is ApprovalMode.WORKSPACE or self._allow_edits):
             return not self._in_workspace(args)
+        if name == "use_page":
+            site = _site(args)
+            return site is not None and site not in self._allowed_sites
         return True
 
     def _in_workspace(self, args: Any) -> bool:
@@ -247,16 +269,19 @@ class ApprovalPolicy:
         )
 
     def always_allow_offer(self, value: Any) -> frozenset[str]:
-        """What a card may offer to "always allow": file edits, or one MCP server.
+        """What a card may offer to "always allow": file edits, one MCP server or one site.
 
         File edits only when every action is an edit inside the workspace, so the
         choice never covers a delete, a shell command, or a file elsewhere; a
-        server only when every action is a call to that one server.
+        server or a site only when every action is a call to that one.
         """
         actions = _actions(value)
         servers = {server_of(str(action.get("name") or "")) for action in actions}
         if actions and len(servers) == 1 and None not in servers:
             return frozenset({ALLOWLIST_MCP_PREFIX + str(servers.pop())})
+        sites = {_site(action.get("args")) for action in actions}
+        if {action.get("name") for action in actions} == {"use_page"} and len(sites) == 1:
+            return frozenset({f"{ALLOWLIST_SITE_PREFIX}{sites.pop()}"})
         if actions and all(
             action.get("name") in _EDIT_TOOLS and self._in_workspace(action.get("args"))
             for action in actions

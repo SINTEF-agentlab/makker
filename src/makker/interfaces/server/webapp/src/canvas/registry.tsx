@@ -17,6 +17,8 @@ import { Markdown } from "../markdown";
 import type { View, ViewMode } from "../store";
 import { FilesPanel } from "./files";
 import { framePool } from "./framePool";
+import { framePage, pageOpened, withFrameScript } from "./pages";
+import { SitePanel } from "./SitePanel";
 
 export interface PanelProps {
   view: View;
@@ -412,13 +414,14 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
   const [problem, setProblem] = useState(false);
   const report = useRef(onLoaded);
   report.current = onLoaded;
+  const close = useRef<() => void>(undefined); // the page the agent can use
   useEffect(() => {
     let gone = false;
     fetch(withToken(view.url, reloadToken))
       .then((reply) => (reply.ok ? reply.text() : Promise.reject(new Error(String(reply.status)))))
       .then((text) => {
         if (gone) return;
-        setHtml(text);
+        setHtml(withFrameScript(text));
         setReading((n) => n + 1);
         setProblem(false);
       })
@@ -429,6 +432,7 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
       });
     return () => {
       gone = true;
+      close.current?.();
     };
   }, [view.url, reloadToken]);
   // As a figure's frame: first shown when its tab is, then kept, so the page
@@ -451,7 +455,11 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
           title={view.title}
           sandbox="allow-scripts"
           srcDoc={html}
-          onLoad={onLoaded}
+          onLoad={(e) => {
+            close.current?.();
+            close.current = pageOpened(view.id, view.url, framePage(e.currentTarget));
+            onLoaded();
+          }}
         />
       </div>
     </div>
@@ -526,6 +534,7 @@ export function panelFor(view: View): Panel {
   if (view.kind === "file") return FilePanel;
   if (view.kind === "files") return FilesPanel;
   if (view.kind === "page") return PagePanel;
+  if (view.kind === "site") return SitePanel;
   if (view.kind === "subagent") return SubagentPanel;
   if (view.kind === "repl") return ReplPanel;
   return registry[view.kind] ?? IframePanel;

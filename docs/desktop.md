@@ -38,6 +38,25 @@ Settings under Privacy & Security and give your password. On Windows, choose
   to sleep meanwhile.
 - A figure popped out of the canvas is a window of its own. Links open in your
   browser.
+- Websites open beside the chat, for you and for the agent.
+
+## Websites beside the chat
+
+The agent can open a website in the side panel and use it there: read documentation,
+look something up, fill in a form, or work with a program that serves its interface on
+this computer, such as a dashboard it has just started. You see what it does, and the
+page is yours to use as well.
+
+- It asks each time it uses a website; "always allow" covers that site for the rest of
+  the chat. It does not ask for what runs on this computer (`localhost`), nor in
+  [auto mode](approval.md#modes).
+- **Browser** in the chat's overview opens a page for yourself.
+- These pages are closed off from Makker and from your computer: they get no camera,
+  microphone, location, notifications or files. Their cookies are the app's own, apart
+  from your browser's, and are gone when it quits, so you are signed in nowhere until you
+  sign in there.
+- What a website says reaches the model, as any page it reads. Take care with what you
+  sign in to while the agent works in auto mode.
 
 ## Which Makker it runs
 

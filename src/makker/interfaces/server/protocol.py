@@ -44,6 +44,7 @@ __all__ = [
     "model_to_wire",
     "note_to_wire",
     "notice_to_wire",
+    "page_to_wire",
     "popout_ready_to_wire",
     "queue_to_wire",
     "recorded_to_wire",
@@ -627,6 +628,12 @@ def notice_to_wire(text: str, command: str) -> dict[str, Any]:
     """A server-originated system note: what came of ``command`` (/compact, /add-dir)."""
 
     return {"type": "notice", "text": text, "command": command}
+
+
+def page_to_wire(number: int, request: dict[str, Any]) -> dict[str, Any]:
+    """Have the window use a page: the ``file`` of one it shows, or the ``url`` of one to
+    open, and the ``script`` to run there. It answers with ``page_answer`` and ``id``."""
+    return {"type": "page", "id": number, **request}
 
 
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { JobInfo, PluginInfo, ReplInfo, SkillInfo } from "../api";
 import { useController, useSel } from "../context";
+import { desktop } from "../desktop";
 import { formatElapsed, formatTokens } from "../format";
 import {
   DownloadIcon,
@@ -18,6 +19,7 @@ import {
   RegenerateIcon,
   ReportIcon,
   SessionIcon,
+  SiteIcon,
   SkillsIcon,
 } from "../icons";
 import { counted as howFar, gettingReady } from "../repl";
@@ -202,6 +204,7 @@ function EnvironmentPart() {
   const project = useSel((s) => s.project);
   const sessionId = useSel((s) => s.sessionId);
   const openFiles = useSel((s) => s.openFiles);
+  const openSite = useSel((s) => s.openSite);
   const here = projects.find((p) => p.path === project);
   if (!here && !sessionId) return null;
   return (
@@ -217,6 +220,7 @@ function EnvironmentPart() {
       ) : null}
       {sessionId ? (
         <>
+          {desktop() ? <Row icon={<SiteIcon />} name="Browser" onClick={() => openSite()} /> : null}
           <PluginsRow />
           <ReplRows />
           <McpRow />

@@ -49,6 +49,11 @@ let crashed = false;
 // A newer app that the user has to download: its version and installer.
 let newer = null;
 
+// Websites open in the UI's side panel (webapp/src/canvas/SitePanel.tsx), in a session of
+// their own that is gone with the app.
+const SITES = "sites";
+const isSite = (url) => /^https?:/i.test(url);
+
 const isOurs = (url) => URL.parse(url)?.origin === makker.origin;
 
 /** Open a link in the user's browser. Nothing but the web: a page must not start programs. */
@@ -90,7 +95,16 @@ function createWindow() {
         }
       : { autoHideMenuBar: true, icon: fileURLToPath(new URL("../assets/icon.png", import.meta.url)) }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1b1e" : "#f7f7f5",
-    webPreferences: { preload: fileURLToPath(new URL("preload.cjs", import.meta.url)) },
+    webPreferences: {
+      preload: fileURLToPath(new URL("preload.cjs", import.meta.url)),
+      webviewTag: true,
+    },
+  });
+  win.webContents.on("will-attach-webview", (event, preferences, { src, partition }) => {
+    if (partition !== SITES || !(isSite(src) || src === "about:blank")) return event.preventDefault();
+    // Whatever the UI asked for, a website gets nothing of the app.
+    delete preferences.preload;
+    Object.assign(preferences, { nodeIntegration: false, contextIsolation: true, sandbox: true });
   });
   win.webContents.on("did-finish-load", () => {
     showStatus();
@@ -130,14 +144,20 @@ function mayQuit() {
   return choice === 1;
 }
 
-/** Links lead out of the app, and only Makker's own pages open in it. */
+/** Links lead out of the app, and only Makker's own pages open in it. A website in the
+ *  side panel goes where it likes on the web, and opens nothing else. */
 function guard(contents) {
+  const site = contents.getType() === "webview";
   contents.on("will-navigate", (event) => {
-    if (isOurs(event.url) || event.url === START_PAGE) return;
+    if (site ? isSite(event.url) : isOurs(event.url) || event.url === START_PAGE) return;
     event.preventDefault();
-    openOutside(event.url);
+    if (!site) openOutside(event.url);
   });
   contents.setWindowOpenHandler(({ url }) => {
+    if (site) {
+      if (isSite(url)) void contents.loadURL(url).catch(() => {});
+      return { action: "deny" };
+    }
     // A figure in a window of its own starts empty, and is sent on to its page.
     if (url === "about:blank" || isOurs(url)) return { action: "allow" };
     openOutside(url);
@@ -297,6 +317,11 @@ void app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) =>
     allowed(permission, origin),
   );
+  const sites = session.fromPartition(SITES);
+  sites.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
+  sites.setPermissionCheckHandler(() => false);
+  // Some sites turn away what does not call itself a browser.
+  sites.setUserAgent(sites.getUserAgent().replace(/ (makker|electron)[^ ]*/gi, ""));
   // The cookie of the last start's token, and those before it.
   await session.defaultSession.clearStorageData({ storages: ["cookies"] });
   answerPages();

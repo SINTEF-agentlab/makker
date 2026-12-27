@@ -24,3 +24,6 @@ declare global {
 
 /** The app, or undefined in a browser. */
 export const desktop = (): Desktop | undefined => window.makkerDesktop;
+
+/** The site a web address is on, port and all: the same with `www.` and without. */
+export const siteOf = (url = ""): string | undefined => URL.parse(url)?.host.replace(/^www\./, "");

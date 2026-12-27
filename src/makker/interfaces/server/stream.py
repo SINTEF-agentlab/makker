@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import sys
 import time
 from functools import partial
@@ -115,6 +116,11 @@ _AT_REST = {
     "restart_repl": "Restart {}",
 }
 
+# How long the window may take over a page, its script included.
+PAGE_WAIT_S = 90.0
+# Numbers its answers: no two chats' alike, since a window goes from one to the other.
+_ASKS = itertools.count(1)
+
 # How long a decision waits for the agent to be rebuilt around a change of its
 # plugins or MCP servers (moments: what takes long is made beside the turns).
 REBUILD_WAIT_S = 30.0
@@ -199,6 +205,11 @@ class _SessionStream:
         self._returning = False
         # What a command that waited answered while no page was there, for the next.
         self._missed: list[dict[str, Any]] = []
+        # What the window was last asked to do with a page (``_ask_window``): its number
+        # and its answer. One at a time, for the lock.
+        self._asked = 0
+        self._answer: asyncio.Future[dict[str, Any]] | None = None
+        self._asking = asyncio.Lock()
         # The compaction under way: a model call that can take minutes, so Stop ends it.
         self._compaction: asyncio.Task[Any] | None = None
 
@@ -239,12 +250,38 @@ class _SessionStream:
                 if size is not None:
                     self._host.session.web_canvas_hint = (size[0], size[1])
             self._host.session.trace.append(schema.UI_EVENT, {"payload": payload})
+        elif kind == "pages":
+            # This window has what ``use_page`` needs; another front end may not.
+            self._host.session.ask_window = self._ask_window
+        elif kind == "page_answer":
+            if message.get("id") == self._asked:
+                self._answered(message)
         elif kind == "host_context":
             await self.set_host_context(message.get("context"))
         elif kind == "command":
             await self._handle_command(message)
         else:
             await self._send(protocol.error_to_wire(f"unknown message {kind!r}"))
+
+    async def _ask_window(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        """Have the window use a page, and wait for its answer (``agent/pages.py``).
+        ``None`` when there is no window."""
+        async with self._asking:
+            await self._flush_side_outputs()  # the page may have been shown just now
+            self._asked = next(_ASKS)
+            self._answer = asyncio.get_running_loop().create_future()
+            try:
+                if not await self._send(protocol.page_to_wire(self._asked, request)):
+                    return None
+                return await asyncio.wait_for(self._answer, PAGE_WAIT_S)
+            except TimeoutError:
+                return {"refused": f"it did not answer within {PAGE_WAIT_S:g} seconds"}
+            finally:
+                self._answer = None
+
+    def _answered(self, answer: dict[str, Any]) -> None:
+        if self._answer is not None and not self._answer.done():
+            self._answer.set_result(answer)
 
     async def set_host_context(self, context: Any) -> None:
         """Adopt a selection the host application changed while the session was open.
@@ -828,6 +865,8 @@ class _SessionStream:
         """Stop sending to ``websocket``; a running turn carries on regardless."""
         if self._ws is websocket:
             self._ws = None
+            self._host.session.ask_window = None
+            self._answered({"refused": "the window was closed"})
 
     async def plugins_applied(self) -> None:
         """A change of plugins was applied where no request answers for it: at a

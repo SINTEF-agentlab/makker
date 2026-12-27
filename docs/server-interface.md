@@ -195,6 +195,7 @@ Messages from the server to the front end:
 | `viz` | A view to pin in the side panel: a plot, a report or a page, given as a URL, with a `poster` (its still picture), and the `tool_call_id` and `task` of its call |
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
+| `page` | The agent wants to see or use a page ([below](#pages-the-agent-uses)): an `id`, the page (`file`, the full path of an HTML file it showed, or `url`), and the `script` to run on it, empty for a look |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |
 | `turn_start` | A prompt began a turn, at once or after it waited: its `text`, and the `id` it was sent with |
 | `queue` | What waits for the agent, in order, whenever that changes: `items`, each with `id`, `text`, `after` (it waits for the turn to end, not for the next step), `command` (a command, not a message) and `running` (the command is being carried out) |
@@ -222,6 +223,7 @@ or run a session action (`set_model`, `set_approval`, `add_dir`, `compact`,
 `restart_repl` with `julia` or `python`), a plot replay (`replot`, below), a
 re-fit of a live view (`refit`, below), a popout-window close (`popout_closed`),
 `typing` when someone begins a message (a chat opened again starts its Julia then),
+`pages` and `page_answer` ([below](#pages-the-agent-uses)),
 a change to the host application's selection (`host_context`, see
 [embedding](#embedding-the-host-applications-selection)), and a user-interface
 event, described next. A model switch rebuilds the agent in place, so it
@@ -235,6 +237,22 @@ The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a
 plan as a checklist, a file edit as a diff, and so on. None of that is part of
 the contract; it is how one front end chooses to present the same stream.
+
+### Pages the agent uses
+
+The tool `use_page` works through the window: a front end that can run a script on the
+pages it shows says so with `{"type": "pages"}` after each `snapshot`, and answers each
+`page` within 90 seconds:
+
+```json
+{"type": "page_answer", "id": 3, "value": "42", "picture": "data:image/png;base64,..."}
+```
+
+All but `id` may be left out: `value`, what the script returned, as text; `error`, why it
+stopped; `reported`, a list of the errors the page gave meanwhile; `picture`, the page
+afterwards; `at`, the address a website is at; and `refused`, instead of all these, why the
+page could not be used. A front end that never sends `pages` is not asked, and the agent is
+told that no window can show the page. The bundled UI takes a `url` only in the desktop app.
 
 ### Messages sent during a turn
 
@@ -528,6 +546,8 @@ MAKKER_SERVER_TOKEN=<token> makker --port <n> --until-stdin-closes
   and stops when the pipe closes, which also happens when the application crashes, on
   every system. When the application quits, let it wait for the server's exit: on
   Windows a runtime may end its children with itself, as Node does.
+- With Julia on the machine and its base packages not compiled, it compiles them behind the
+  sessions, so an application can install with `makker setup --no-compile` and open at once.
 - It is serving when `GET /sessions` answers. `busy` there says whether an agent, a job
   or an update is working.
 - Exit code 75 means an update started in the UI is done with the server and wants it
@@ -546,5 +566,3 @@ the web only) are `Plugin` objects made in Python and handed to each session
 session, streaming a reply, a tool call, an embedded interactive plot next to the
 saved image, the user-interface round trip, and an approval round trip. Its
 `README.md` has the command to run it and notes on extending it.
-- With Julia on the machine and its base packages not compiled, it compiles them behind the
-  sessions, so an application can install with `makker setup --no-compile` and open at once.
