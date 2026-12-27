@@ -15,6 +15,7 @@ import {
   type SettingsListing,
 } from "../api";
 import { useController, useSel } from "../context";
+import { desktop } from "../desktop";
 import { capitalize } from "../format";
 import { ChipIcon, FolderIcon, LayersIcon, PlusIcon, SlidersIcon } from "../icons";
 import type { SettingsView } from "../store";
@@ -118,7 +119,7 @@ function General({ settings: { user, file }, save }: PageProps) {
   const mode = MODES.find((m) => m.mode === (user.approval_mode.value ?? user.approval_mode.default));
   return (
     <>
-      <Section title="This browser">
+      <Section title={desktop() ? "This app" : "This browser"}>
         <Line label="Appearance">
           <select
             aria-label="Appearance"
@@ -138,7 +139,7 @@ function General({ settings: { user, file }, save }: PageProps) {
           note={
             notifies === null
               ? "The browser does not allow them for this page"
-              : "When a chat finishes while this page is in the background"
+              : "When a chat finishes while you are elsewhere"
           }
         >
           <Switch

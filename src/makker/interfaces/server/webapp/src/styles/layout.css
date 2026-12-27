@@ -730,7 +730,6 @@ button.works-with[aria-expanded="true"] {
   display: flex;
   gap: 0.25rem;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 .canvas-tabs::-webkit-scrollbar {
   height: 5px;

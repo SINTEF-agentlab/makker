@@ -36,7 +36,8 @@ first Julia call waits for them). Nothing needs administrator rights except the 
 - On a Mac, closing the window leaves Makker working; click the app's icon to have
   the window back. On Windows and Linux the app quits with its window.
 - Quitting while an agent or a job works asks first, and the computer does not go
-  to sleep meanwhile.
+  to sleep meanwhile. A job started to [outlive its chat](jobs.md#when-the-session-ends)
+  runs on.
 - A figure popped out of the canvas is a window of its own. Links open in your
   browser, and a file in the app your computer has for it.
 - Websites open beside the chat, for you and for the agent.
