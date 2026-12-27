@@ -136,7 +136,15 @@ export function Composer() {
   };
 
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = cleanPaste(e.clipboardData.getData("text/plain"));
+    const { files } = e.clipboardData;
+    // Cells copied from a spreadsheet are a picture too: there the text is meant.
+    const [text, html] = ["text/plain", "text/html"].map((kind) => e.clipboardData.getData(kind));
+    if (files.length && !(text && html)) {
+      e.preventDefault();
+      onAttach(files);
+      return;
+    }
+    const pasted = cleanPaste(text);
     if (!isLongPaste(pasted)) return;
     e.preventDefault();
     // It takes the place of what is selected. The browser takes that out where it can,

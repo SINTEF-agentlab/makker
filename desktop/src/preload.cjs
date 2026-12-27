@@ -13,6 +13,8 @@ ipcRenderer.on("newer", (_event, app) => tellOfNewer((newer = app)));
 
 contextBridge.exposeInMainWorld("makkerDesktop", {
   machine,
+  /** Brings the window to the user, also where it is minimised. */
+  reveal: () => ipcRenderer.send("reveal"),
   /** Shows the machines to work on. */
   showPlaces: () => ipcRenderer.send("places"),
   /** The system's folder dialog, which knows this computer only. Resolves to a path, or

@@ -24,6 +24,7 @@ import {
 import { framePool } from "./canvas/framePool";
 import { Pages } from "./canvas/pages";
 import { copyText } from "./clipboard";
+import { desktop } from "./desktop";
 import { draftOf, messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
 import { hostApiUrl, hostContext } from "./hostContext";
 import { Overview } from "./overview";
@@ -1500,7 +1501,8 @@ export class Controller {
   private notifyDone(body: string): void {
     if (document.hidden && this.notifies() && Notification.permission === "granted") {
       try {
-        new Notification("Makker", { body }).onclick = () => window.focus();
+        const app = desktop();
+        new Notification("Makker", { body }).onclick = () => (app ? app.reveal() : window.focus());
       } catch {
         /* best-effort */
       }

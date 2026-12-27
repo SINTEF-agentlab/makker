@@ -92,7 +92,7 @@ describe("a website", () => {
   });
 
   it("is used where the user agreed to, not where it led", async () => {
-    window.makkerDesktop = { machine: null, showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
+    window.makkerDesktop = { machine: null, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
     const id = store.getState().openSite(SITE);
     let at = "https://www.example.org/b";
     // The code runs on the page as it is by then: here on a stand-in for its `location`.
@@ -107,7 +107,7 @@ describe("a website", () => {
   });
 
   it("is not used once the turn was stopped while it loaded", async () => {
-    window.makkerDesktop = { machine: null, showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
+    window.makkerDesktop = { machine: null, reveal: vi.fn(), showPlaces: vi.fn(), onNewer: vi.fn(), onSite: vi.fn() };
     vi.useFakeTimers();
     const evaluate = vi.fn(async () => ({}));
     const answer = ask({ url: SITE, script: "await click('Send')" });

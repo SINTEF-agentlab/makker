@@ -431,6 +431,7 @@ function answerPages() {
     // One that would run, or that no app opens, is shown in its folder.
     if (runs(path) || (await shell.openPath(path))) shell.showItemInFolder(path);
   });
+  ipcMain.on("reveal", (event) => placeIn(event)?.reveal());
   ipcMain.on("theme", (event, theme) => {
     if (placeIn(event)) nativeTheme.themeSource = theme;
   });
