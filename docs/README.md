@@ -31,8 +31,8 @@ with you, and keeps a record of every step.</p>
     powershell -ExecutionPolicy ByPass -c "irm https://sintef-agentlab.github.io/makker/install.ps1 | iex"
     ```
 
-Or download [the desktop app](desktop.md), which installs the same and needs no
-terminal.
+[The desktop app](desktop.md) has Makker in a window of its own. Its installers come
+with the next release; until then you can build it.
 
 Then start it:
 

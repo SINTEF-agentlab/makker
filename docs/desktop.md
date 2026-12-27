@@ -7,27 +7,28 @@ both.
 
 ## Installation
 
-Download it, open it, and it does the rest:
+The installers come with the next release. Until then you can build the app yourself,
+with git, [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[Node.js](https://nodejs.org) 22 or newer:
 
-| System | Installer |
-|---|---|
-| macOS, Apple silicon | [Makker-mac-arm64.dmg](https://github.com/SINTEF-agentlab/makker/releases/latest/download/Makker-mac-arm64.dmg) |
-| macOS, Intel | [Makker-mac-x64.dmg](https://github.com/SINTEF-agentlab/makker/releases/latest/download/Makker-mac-x64.dmg) |
-| Windows | [Makker-win-x64.exe](https://github.com/SINTEF-agentlab/makker/releases/latest/download/Makker-win-x64.exe) |
-| Ubuntu and Debian | [Makker-linux-amd64.deb](https://github.com/SINTEF-agentlab/makker/releases/latest/download/Makker-linux-amd64.deb) |
-| Other Linux | [Makker-linux-x86_64.AppImage](https://github.com/SINTEF-agentlab/makker/releases/latest/download/Makker-linux-x86_64.AppImage) |
+```sh
+git clone https://github.com/SINTEF-agentlab/makker.git
+cd makker
+uv tool install .
+cd desktop
+npm ci
+npm run dist
+```
 
-On a computer without Makker the app offers to set it up. That runs the same
-[install script](usage.md#installation) as the line for a terminal, so the `makker`
-command is there afterwards too. It takes a minute or two and about 1 GB. Makker then
-opens, asks for the key of a model provider, and compiles Julia's base packages while
-you start (a few minutes, once; a first Julia call waits for them). Nothing needs
-administrator rights except the `.deb`.
+The installer is then in `desktop/dist`: open it, and start Makker as any other app. The
+`makker` command is the checkout's from then on, and the
+[install line](usage.md#installation) brings back the released one.
 
-The installers are not signed yet, so the system asks before it opens the app for
-the first time. On macOS, open it once, then choose **Open Anyway** in System
-Settings under Privacy & Security and give your password. On Windows, choose
-**More info** and **Run anyway**.
+On a computer without Makker the app offers to set it up. That runs the same install
+script as the line for a terminal, so the `makker` command is there afterwards too. It
+takes a minute or two and about 1 GB. Makker then opens, asks for the key of a model
+provider, and compiles Julia's base packages while you start (a few minutes, once; a
+first Julia call waits for them). Nothing needs administrator rights except the `.deb`.
 
 ## What it adds to the browser
 
@@ -98,8 +99,9 @@ one but the app. It ends with the app, also when the app crashes.
 Makker and the app are released together and have the same version. When there is a new
 one, the foot of the sidebar offers it, as in the browser. That updates Makker at once;
 the app then fetches its own part in the background and installs it when you quit. The
-`.deb` and, until they are signed, the Mac apps cannot update themselves: there the foot
-of the sidebar offers the download, to install over the old one.
+`.deb` cannot update itself, nor can a Mac app that is not in a folder of yours, such as
+Applications: there the foot of the sidebar offers the download, to install over the old
+one.
 
 ## Uninstalling
 

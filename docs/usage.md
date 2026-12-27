@@ -64,8 +64,7 @@ key` to see what's set), and the web UI and TUI prompt for a missing key on
 their own. Local models through [Ollama](https://ollama.com) need no key.
 `makker doctor` verifies the whole setup and prints a fix per finding.
 
-Prefer an app to a terminal? [The desktop app](desktop.md) installs Makker by
-itself and has the web UI in a window of its own.
+[The desktop app](desktop.md) has the web UI in a window of its own.
 
 Prefer a clone for working on Makker itself? See
 [development](development.md), where you run commands as `uv run makker`.
