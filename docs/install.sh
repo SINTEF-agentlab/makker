@@ -15,7 +15,12 @@ set -eu
 
 if ! command -v uv >/dev/null 2>&1; then
     echo "Installing uv, which installs Makker and the Python it runs on."
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    # Run by the desktop app it may find wget alone, as on a new Ubuntu.
+    if command -v curl >/dev/null 2>&1; then
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+    else
+        wget -qO- https://astral.sh/uv/install.sh | sh
+    fi
     # Where its installer puts it, in the installer's own order.
     if [ -n "${UV_INSTALL_DIR:-}" ]; then
         uv_bin="$UV_INSTALL_DIR"

@@ -43,6 +43,7 @@ beside them.
   `npm run build` writes to `interfaces/server/web_dist`, which git ignores: build
   it in each checkout where you want to see the UI. `hatch_build.py` builds it into
   every wheel and sdist, so end users install with `uv`/`pip` and never need Node.
+- Desktop app (`desktop/`): `npm ci`, then `MAKKER_COMMAND=../.venv/bin/makker npm test`.
 
 ## Continuous integration
 
@@ -77,13 +78,18 @@ GitHub Actions workflows:
   Windows with Makker from the checkout (`MAKKER_PACKAGE`) and `--yes
   --no-julia`. The scripts only install uv and Makker; all else is `makker
   setup` (`interfaces/cli/setup.py`).
+- `desktop.yml`: when `desktop/`, an install script or the server (its web UI too)
+  changes, and weekly. On Linux, Windows and macOS: `npm test` in `desktop/`, the installers, and
+  the packaged app with the Makker of the checkout. `release.yml` calls it too.
 - `docs.yml`: builds the MkDocs site on changes under `docs/`, publishing on
   `main`.
 - `release.yml`: on a published GitHub release tagged `vX.Y.Z`, builds and
   uploads to PyPI, in two jobs: npm packages run in the first, and only the second
-  can upload. The tag is the only source of the version.
+  can upload. After that `desktop.yml` builds the desktop app's installers, and a last
+  job puts them on the release. The tag is the only source of the version.
 
-`dependabot.yml` opens one PR a month with the newest versions of the actions.
+`dependabot.yml` opens one PR a month with the newest versions of the actions, and one
+with those of the desktop app's packages, Electron first of all.
 `release.yml` names them by commit, and CI does not run it: read what changed in
 `upload-artifact` and `download-artifact` before merging one.
 
@@ -266,6 +272,13 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `server/updates.py`
   runs an update started from the browser: `uv tool upgrade`, the env step of
   `makker upgrade`, then a restart of the server into the new version.
+- `desktop/` (repository root): the desktop app, an Electron window on the web UI of the
+  Makker installed on the computer. `src/makker.js` finds or installs that and runs it as
+  a child, `makker web --until-stdin-closes` (`cli/web.py`): it stops when the app's end
+  of the pipe closes, and exits with code 75 to be started again after an update. What a
+  page can ask of the app is `window.makkerDesktop` (`src/preload.cjs`, read by
+  `webapp/src/desktop.ts`). It knows nothing else of Makker: what the web UI can do is
+  done there, for the browser too.
 - `src/makker/interfaces/mcp/`: `makker mcp serve`, the session's tools for another
   agent over MCP. `server.py` is the protocol side; `runtime.py` the session,
   and the calls that outlast a client's time limit; `pages.py` the port behind

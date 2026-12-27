@@ -1,0 +1,26 @@
+{
+  "name": "makker-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "productName": "Makker",
+  "description": "An AI agent for computational science",
+  "author": "SINTEF",
+  "license": "MIT",
+  "homepage": "https://sintef-agentlab.github.io/makker/",
+  "type": "module",
+  "main": "src/main.js",
+  "desktopName": "makker-desktop.desktop",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test --test-concurrency=1 --test-timeout=60000",
+    "dist": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.66.1"
+  }
+}

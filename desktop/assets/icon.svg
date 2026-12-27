@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The mark of docs/images/makker-light.svg, with the margin app icons have on a Mac. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0f4c5c"/>
+  <path d="M210 512 Q306 251 409 512 T615 512 T814 512" stroke="#fb8b24" stroke-width="75" fill="none" stroke-linecap="round"/>
+</svg>

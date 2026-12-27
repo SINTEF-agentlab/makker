@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// Stands in for Makker: serves what the app asks of it, and does what FAKE_MAKKER
+// says at its first start.
+import { createServer } from "node:http";
+
+const as = process.env.MAKKER_RESTARTED_AFTER_UPDATE ? "updated" : (process.env.FAKE_MAKKER ?? "");
+const args = process.argv.slice(2);
+
+if (as === "old") {
+  console.error("makker: error: unrecognized arguments: --until-stdin-closes");
+  process.exit(2);
+}
+if (as === "broken") {
+  console.error("Something is wrong.");
+  process.exit(1);
+}
+process.stdin.resume().on("end", () => process.exit(0));
+createServer((request, answer) => {
+  if (request.url === "/end") process.exit(1);
+  if (request.url === "/update") process.exit(75);
+  const known = `Bearer ${process.env.MAKKER_SERVER_TOKEN}`;
+  if (request.url === "/sessions" && request.headers.authorization !== known) answer.statusCode = 401;
+  answer.setHeader("content-type", request.url === "/sessions" ? "application/json" : "text/html");
+  answer.end(JSON.stringify({ busy: as === "busy", as, cwd: process.cwd(), pid: process.pid }));
+}).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1");

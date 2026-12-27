@@ -51,6 +51,9 @@ installs Makker with it, and runs `makker setup`, which fetches Julia if the
 machine has none, compiles the Julia packages once (a few minutes) and asks
 for the key of a model provider. Nothing needs administrator rights.
 
+Or download [the desktop app](https://sintef-agentlab.github.io/makker/desktop/), which
+installs the same and needs no terminal.
+
 ## Start
 
 ```sh

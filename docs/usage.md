@@ -64,6 +64,9 @@ key` to see what's set), and the web UI and TUI prompt for a missing key on
 their own. Local models through [Ollama](https://ollama.com) need no key.
 `makker doctor` verifies the whole setup and prints a fix per finding.
 
+Prefer an app to a terminal? [The desktop app](desktop.md) installs Makker by
+itself and has the web UI in a window of its own.
+
 Prefer a clone for working on Makker itself? See
 [development](development.md), where you run commands as `uv run makker`.
 
@@ -201,8 +204,8 @@ kept), and it waits while a session is starting, working or has
 when Makker runs on your own computer and was installed with `uv tool
 install`. On Windows, where a running program can't replace its own files,
 Makker closes and the update runs in a new console window. Makker
-then keeps running in that window (Ctrl+C there stops it), and the window's
-output is also saved in `~/.local/share/makker/update/update.log`. If an
+then keeps running in that window (Ctrl+C there stops it). In the desktop app the
+update has no window, and the app starts Makker again. The output is also saved in `~/.local/share/makker/update/update.log`. If an
 update fails, the page shows its output, also after it reloads into the
 restarted Makker. A Julia environment that is behind the new version
 gets an "Update environment" link in the same place, on every system.

@@ -60,6 +60,7 @@ nav:
   - Home: README.md
   - Usage:
       - Installation and usage: usage.md
+      - The desktop app: desktop.md
       - Plugins: plugins.md
       - Skills: skills.md
       - Subagents: subagents.md
