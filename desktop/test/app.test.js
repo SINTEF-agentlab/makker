@@ -36,7 +36,7 @@ async function until(code) {
 /** Start the app with data folders of its own, and a shell with no settings to change that. */
 const launch = (name, env) =>
   _electron.launch({
-    executablePath: MAKKER_APP ?? createRequire(import.meta.url)("electron"),
+    executablePath: MAKKER_APP ? resolve(MAKKER_APP) : createRequire(import.meta.url)("electron"),
     args: [
       ...(MAKKER_APP ? [] : [resolve(import.meta.dirname, "..")]),
       `--user-data-dir=${join(folder, name)}`,
@@ -319,8 +319,10 @@ test("has a window for each machine", { skip: process.platform === "win32" }, as
 
   const { pid } = JSON.parse(await there.innerText("body"));
   await there.close();
+  // It runs on. On Linux it also holds on to the connections it was started beside, for
+  // the end of which Playwright waits.
+  process.kill(pid);
   await both.close();
-  process.kill(pid); // it ran on
 });
 
 test("ends once Makker has", async () => {
