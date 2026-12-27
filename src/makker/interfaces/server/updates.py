@@ -295,7 +295,8 @@ class Updater:
             job.error = f"The update could not start: {exc}"
             job.state = "failed"
             return
-        job.add("Makker continues updating in a separate window, and runs there after.")
+        if not self.owned:
+            job.add("Makker continues updating in a separate window, and runs there after.")
         job.add(f"Its output is also saved in {plan['log']}.")
         job.state = "restarting"
         self.handed_off = True

@@ -151,7 +151,7 @@ export class RemoteMakker extends Makker {
       this._child = null;
       clearInterval(this._poll);
       // ssh's own trouble, killed, or not there to start.
-      const lost = code === 255 || !(code >= 0);
+      const lost = code === 255 || code === null || code < 0;
       if (this.state === "ready" && (answered || lost)) {
         // The page goes on once it is reached again.
         const next = answered ? 0 : tries + 1;

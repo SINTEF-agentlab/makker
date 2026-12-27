@@ -57,6 +57,8 @@ page is yours to use as well.
   microphone, location, notifications or files. Their cookies are the app's own, apart
   from your browser's, and are gone when it quits, so you are signed in nowhere until you
   sign in there.
+- On Ubuntu this takes the app from the `.deb`: the system does not let an AppImage close
+  pages off.
 - What a website says reaches the model, as any page it reads. Take care with what you
   sign in to while the agent works in auto mode.
 

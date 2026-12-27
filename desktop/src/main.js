@@ -38,6 +38,9 @@ const ALLOWED = new Set(["notifications", "clipboard-sanitized-write", "fullscre
 // Websites open in the UI's side panel (webapp/src/canvas/SitePanel.tsx), in a session of
 // their own that is gone with the app.
 const SITES = "sites";
+// An AppImage goes without Chromium's sandbox where the system does not let it have one, as
+// Ubuntu does not. No website opens in it then.
+const SANDBOX = !app.commandLine.hasSwitch("no-sandbox");
 const PRELOAD = fileURLToPath(new URL("preload.cjs", import.meta.url));
 // The install scripts are beside the packaged app, and in docs/ in a checkout.
 const INSTALLER = {
@@ -177,25 +180,16 @@ class Place {
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1b1e" : "#f7f7f5",
       webPreferences: {
         preload: PRELOAD,
-        additionalArguments: this.machine ? [`--machine=${this.machine}`] : [],
+        additionalArguments: [
+          ...(this.machine ? [`--machine=${this.machine}`] : []),
+          ...(SANDBOX ? ["--sites"] : []),
+        ],
         session: this.session,
         webviewTag: true,
       },
     });
     const { win } = this;
     const { webContents } = win;
-    webContents.on("will-attach-webview", (event, preferences, { src, partition }) => {
-      if (partition !== SITES || !(isSite(src) || src === "about:blank")) return event.preventDefault();
-      // Whatever the UI asked for, a website gets nothing of the app.
-      delete preferences.preload;
-      delete preferences.partition;
-      Object.assign(preferences, {
-        session: this.sites,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      });
-    });
     webContents.on("did-finish-load", () => {
       this.showStatus();
       this.showNewer();
@@ -252,7 +246,7 @@ class Place {
       this.crashed = false;
       this.show();
     } else if (["stopped", "unreachable"].includes(state)) void this.makker.start();
-    else if (["missing", "outdated", "failed"].includes(state)) void this.makker.install();
+    else if (["missing", "outdated", "failed", "broken"].includes(state)) void this.makker.install();
   }
 }
 
@@ -260,6 +254,8 @@ class Place {
 const places = new Map();
 const placeOf = (contents) =>
   [...places.values()].find(({ session: own, sites }) => [own, sites].includes(contents.session));
+/** The place whose window this is, and not a pop-out of it. */
+const windowOf = (contents) => [...places.values()].find(({ win }) => win?.webContents === contents);
 
 /** Show the window on `machine`, or on this computer. */
 function go(machine = "") {
@@ -340,7 +336,7 @@ const isLocal = (url) => ["localhost", "127.0.0.1", "[::1]"].includes(URL.parse(
 /** Open a link in the user's browser. Nothing but the web: a page must not start programs.
  *  What another machine serves for itself opens beside the chat, which reaches it. */
 function openOutside(url, place) {
-  if (place?.machine && isSite(url) && isLocal(url)) place.win.webContents.send("site", url);
+  if (SANDBOX && place?.machine && isSite(url) && isLocal(url)) place.win.webContents.send("site", url);
   else if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
 }
 
@@ -350,6 +346,21 @@ function guard(contents) {
   const site = contents.getType() === "webview";
   const isOurs = (url) => placeOf(contents)?.isOurs(url);
   const leave = (url) => openOutside(url, placeOf(contents));
+  contents.on("will-attach-webview", (event, preferences, { src, partition }) => {
+    const place = windowOf(contents);
+    if (!SANDBOX || !place || partition !== SITES || !(isSite(src) || src === "about:blank")) {
+      return event.preventDefault();
+    }
+    // Whatever the UI asked for, a website gets nothing of the app.
+    delete preferences.preload;
+    delete preferences.partition;
+    Object.assign(preferences, {
+      session: place.sites,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    });
+  });
   contents.on("will-navigate", (event) => {
     if (site ? isSite(event.url) : isOurs(event.url) || event.url === START_PAGE) return;
     event.preventDefault();
@@ -405,15 +416,19 @@ function appMenu() {
   ]);
 }
 
+// What a system may run when it is opened, beside what Windows itself lists. A Mac also runs
+// a program whose name has no ending.
+const PROGRAMS =
+  " .app .command .desktop .exe .hta .jar .lnk .msi .ps1 .py .pyw .reg .scr .sh .terminal .tool .url";
+
 /** Whether opening a file would run it. */
 function runs(path) {
-  const kinds = process.env.PATHEXT ?? ".app;.command;.desktop;.jar;.sh;.terminal;.tool";
-  return kinds.toLowerCase().split(";").includes(extname(path).toLowerCase());
+  const kinds = [...PROGRAMS.split(" "), ...(process.env.PATHEXT?.toLowerCase().split(";") ?? [])];
+  return kinds.includes(extname(path).toLowerCase());
 }
 
 function answerPages() {
-  // Not from a pop-out.
-  const placeIn = (event) => [...places.values()].find(({ win }) => win?.webContents === event.sender);
+  const placeIn = (event) => windowOf(event.sender);
   ipcMain.handle("pick-folder", async (event, ask, action, from) => {
     const place = placeIn(event);
     if (!place) return null;

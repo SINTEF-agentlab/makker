@@ -13,6 +13,8 @@ ipcRenderer.on("newer", (_event, app) => tellOfNewer((newer = app)));
 
 contextBridge.exposeInMainWorld("makkerDesktop", {
   machine,
+  /** Whether websites open beside the chat. */
+  sites: process.argv.includes("--sites"),
   /** Brings the window to the user, also where it is minimised. */
   reveal: () => ipcRenderer.send("reveal"),
   /** Shows the machines to work on. */

@@ -108,7 +108,8 @@ export async function freePort(preferred) {
  *  - `starting`, `ready` (serving at `url`), `restarting` (after an update; the
  *    page waits for it by itself)
  *  - `missing`, `outdated`: there is none here, or only ones older than this app needs
- *  - `installing`, `failed` (the install), `stopped` (it could not start, or ended)
+ *  - `installing`, `failed` (the install)
+ *  - `broken` (it ends before it serves; to install it again may help), `stopped`
  *
  *  Emits `state` when that changes, `log` for each line said, and `busy` when an
  *  agent, a job, an update or an install starts or stops working. */
@@ -212,7 +213,8 @@ export class Makker extends EventEmitter {
       // An older Makker refuses the option it does not know. There may be a newer one
       // behind it; one that was asked for by name is the user's to update.
       const old = this.log.some((line) => line.includes("unrecognized arguments"));
-      if (!old || this._env.MAKKER_COMMAND) return this._set("stopped");
+      if (this._env.MAKKER_COMMAND) return this._set("stopped");
+      if (!old) return this._set(this.state === "ready" ? "stopped" : "broken");
       this.#commands.shift();
       if (!this.#commands.length) return this._set("outdated");
       this.log = [];

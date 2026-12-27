@@ -154,17 +154,34 @@ test("opens its own pages in windows, and links in the browser", async () => {
   assert.match(await inPage("location.href"), /^http:\/\/127/);
 });
 
+test("gives no website to a window of its pages", async () => {
+  const popOut = app.waitForEvent("window");
+  const tried = await inPage(`new Promise((done) => {
+    const popOut = window.open("about:blank", "", "webviewTag=yes");
+    const site = popOut.document.createElement("webview");
+    site.src = location.origin;
+    popOut.document.body.append(site);
+    site.addEventListener("did-attach", () => done("attached"));
+    setTimeout(() => done(typeof site.getURL), 2000);
+  })`);
+  const guests = await app.evaluate(({ webContents }) =>
+    webContents.getAllWebContents().filter((its) => its.getType() === "webview").length,
+  );
+  await (await popOut).close();
+  assert.deepEqual([tried, guests], ["function", 0]);
+});
+
 test("opens a file in the app the system has for it, and runs none", async () => {
   await app.evaluate(({ shell }) => {
     globalThis.files = [];
     shell.openPath = async (path) => (files.push(`open ${path}`), path.endsWith(".odd") ? "no app" : "");
     shell.showItemInFolder = (path) => files.push(`show ${path}`);
   });
-  const runs = process.platform === "win32" ? "/p/fit.BAT" : "/p/fit.command";
-  for (const path of ["/p/rates.csv", runs, "/p/a.odd"]) await inPage(`makkerDesktop.openFile("${path}")`);
-  while ((await app.evaluate(() => files.length)) < 4);
+  const runs = ["/p/fit.py", "/p/fit", process.platform === "win32" ? "/p/fit.BAT" : "/p/fit.command"];
+  for (const path of ["/p/rates.csv", ...runs, "/p/a.odd"]) await inPage(`makkerDesktop.openFile("${path}")`);
+  while ((await app.evaluate(() => files.length)) < 6);
   assert.deepEqual(await app.evaluate(() => files), [
-    "open /p/rates.csv", `show ${runs}`, "open /p/a.odd", "show /p/a.odd",
+    "open /p/rates.csv", ...runs.map((path) => `show ${path}`), "open /p/a.odd", "show /p/a.odd",
   ]);
 });
 
@@ -190,7 +207,7 @@ function use(request) {
 const PICTURE = /^data:image\/png;base64,.{1000}/;
 
 test("lets the agent use a page it made", async () => {
-  const html = `<title>Rate</title><input id="rate" type="range" value="20" oninput="out.textContent = value">
+  const html = `<title>Rate</title><a href="#out">Result</a><input id="rate" type="range" value="20" oninput="out.textContent = value">
     <b id="out"></b><button onclick="out.textContent = 'reset'">↺ Reset</button><script>drawLegend()</script>`;
   const file = "/project/rate.html";
   while (!stream) await new Promise((done) => setTimeout(done, 100));
@@ -205,6 +222,8 @@ test("lets the agent use a page it made", async () => {
   const set = await use({ file, script: `await set("#rate", 70); return [out.textContent, document.title]` });
   assert.deepEqual([set.value, set.reported], ['["70","Rate"]', []]);
   assert.equal((await use({ file, script: `await click("Reset"); return out.textContent` })).value, "reset");
+  // A link within the page stays in it.
+  assert.equal((await use({ file, script: `await click("Result"); return location.hash` })).value, "#out");
   // What a browser does itself for a real mouse or key, wherever the user is typing.
   await inPage(`document.querySelector("textarea").focus()`);
   const byHand = `await key("ArrowRight"); const seen = [out.textContent]; await key("Home"); seen.push(out.textContent);
@@ -248,7 +267,11 @@ test("has websites in the side panel, for the agent and closed off", async () =>
     assert.equal((await use({ url, script: `await click("Window"); await wait(500)` })).at, `${site}/next`);
     assert.equal(await page.locator(".tab", { hasText: "Second" }).count(), 1);
     // The user agreed to the one site, not to where it leads.
-    assert.match((await use({ url: `${site}/away`, script: "return 1" })).error, /gone on to another site/);
+    for (const script of ["return 1", ""]) {
+      const { error, picture } = await use({ url: `${site}/away`, script });
+      assert.match(error, /gone on to another site/);
+      assert.equal(picture, undefined);
+    }
     await use({ url: `${site}/leaves` });
     for (let i = 0; i < 4; i++) await use({ url: `${site}/leaves`, script: `await fetch("/ran")` });
     assert.equal(ran, 0);

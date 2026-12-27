@@ -212,11 +212,11 @@ def _background(args: argparse.Namespace) -> int:
     if os.name == "nt":
         print("error: Makker runs in the background on Linux and macOS only.", file=sys.stderr)
         return 2
-    if args.stop:
-        print("Stopped." if background.stop() else "No Makker runs in the background.")
-        return 0
     try:
-        print(json.dumps(background.find_or_start(args.port)), flush=True)
+        if args.stop:
+            print("Stopped." if background.stop() else "No Makker runs in the background.")
+        else:
+            print(json.dumps(background.find_or_start(args.port)), flush=True)
     except (OSError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -314,7 +314,8 @@ def run(args: argparse.Namespace) -> int:
         link = f"{normalize_base_path(args.base_path)}/?token={token} at your proxy's address"
     else:
         link = url
-    if not args.until_stdin_closes:  # that application has the token, and may keep a log
+    # Who else has started it has the token, and may keep a log.
+    if not (args.until_stdin_closes or args.until_idle):
         print(f"Open {link}", file=sys.stderr)
     if note := ui_note():
         print(f"note: {note}", file=sys.stderr)
@@ -347,7 +348,13 @@ def run(args: argparse.Namespace) -> int:
         manager = app.state.manager
         app = UntilIdle(app, manager.any_busy, lambda: setattr(server, "should_exit", True))
     server = uvicorn.Server(
-        uvicorn.Config(app, host=args.host, port=args.port, timeout_graceful_shutdown=5)
+        uvicorn.Config(
+            app,
+            host=args.host,
+            port=args.port,
+            timeout_graceful_shutdown=5,
+            access_log=not args.until_idle,  # it has the page's address, with the token
+        )
     )
     updater.bind_server(lambda: setattr(server, "should_exit", True))
     if args.until_stdin_closes:

@@ -140,6 +140,15 @@ describe("Makker", { skip }, () => {
     await reaches(makker, "ready");
   });
 
+  test("is broken where it ends before it serves", async () => {
+    process.env.HOME = folder;
+    delete process.env.MAKKER_COMMAND;
+    process.env.PATH = [join(script("new/makker", "echo No module. >&2; exit 1"), ".."), "/usr/bin", "/bin"].join(delimiter);
+    await makker.start();
+    await reaches(makker, "broken");
+    assert.deepEqual(makker.log, ["No module."]);
+  });
+
   test("is the user's to update where they named it", async () => {
     process.env.FAKE_MAKKER = "old";
     await makker.start();

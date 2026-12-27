@@ -23,6 +23,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from makker.file_lock import file_lock
 from makker.interfaces.server.access import server_token
 from makker.paths import state_home, write_json
@@ -39,7 +41,9 @@ def _record() -> Path:
     return state_home() / f"server-{socket.gethostname()}.json"
 
 
-def _answers(port: int) -> bool:
+def _answers(port: int) -> bool | None:
+    """Whether this user's Makker is on ``port``; ``None`` when what is there takes too
+    long to say."""
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/sessions", headers={"Authorization": f"Bearer {server_token()}"}
     )
@@ -48,17 +52,26 @@ def _answers(port: int) -> bool:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(request, timeout=5) as reply:
             return "sessions" in json.load(reply)
+    except TimeoutError:
+        return None
     except (OSError, ValueError):
         return False
 
 
 def _running() -> dict[str, Any] | None:
-    """The server that runs in the background here: its process and port."""
+    """The server that runs in the background here: its process and port. One that is too
+    busy to answer is waited for, and then a ``RuntimeError``: another one would hide it,
+    with the work it does."""
     try:
         found = json.loads(_record().read_text(encoding="utf-8"))
-        return found if _answers(found["port"]) else None
+        pid, port = int(found["pid"]), int(found["port"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    deadline = time.monotonic() + _START_S
+    while (answers := _answers(port)) is None and psutil.pid_exists(pid):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Makker runs here (process {pid}), but is too busy to answer.")
+    return found if answers else None
 
 
 def _free_port(preferred: int) -> int:
@@ -86,7 +99,8 @@ def find_or_start(port: int) -> dict[str, Any]:
 def _start(port: int) -> dict[str, Any]:
     log = state_home() / "server.log"
     command = [sys.executable, "-m", "makker", "web", "--port", str(port), "--until-idle"]
-    with log.open("wb") as out:
+    log.unlink(missing_ok=True)
+    with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as out:
         process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
@@ -113,7 +127,7 @@ def stop() -> bool:
             return False
         os.kill(found["pid"], signal.SIGTERM)
         deadline = time.monotonic() + _START_S
-        while _answers(found["port"]) and time.monotonic() < deadline:
+        while _answers(found["port"]) is not False and time.monotonic() < deadline:
             time.sleep(0.2)
         _record().unlink(missing_ok=True)
     return True

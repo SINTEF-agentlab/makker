@@ -222,7 +222,7 @@ test("uses the window of another program", { skip: !WINDOWS && "a program every 
     await until(() => `No Notepad: ${apps}`, open, MINUTE / 2);
     await call("mcp__computer__apps", { select: notepad.pid });
     const view = await call("mcp__computer__computer", {});
-    const actions = [{ type: { point: [200, 200], value: "Blåbær" } }, { shortcut: "save" }];
+    const actions = [{ type: { row: 0, value: "Blåbær" } }, { shortcut: "save" }];
     const did = await call("mcp__computer__computer", { view: Number(view.match(/Current view (\d+)/)?.[1]), actions });
     const saved = () => readFileSync(join(project, "notat.txt"), "utf8") === "Blåbær";
     await until(`Nothing is saved:\n${view}\n${did}`, saved, MINUTE / 4);

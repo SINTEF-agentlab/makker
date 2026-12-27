@@ -86,6 +86,13 @@ describe("Makker on another machine", { skip: process.platform === "win32" && "n
     assert.deepEqual(await once(makker, "state"), ["ready", true]);
     assert.equal(makker.url, url);
     assert.ok(await ask("/"));
+
+    // Once more while it is being reached, as after a sleep in the middle of it.
+    makker.reconnect();
+    while (makker._child) await new Promise((done) => setTimeout(done, 10));
+    while (!makker._child) await new Promise((done) => setTimeout(done, 10));
+    makker.reconnect();
+    assert.deepEqual(await once(makker, "state"), ["ready", true]);
   });
 
   test("tells what stands in the way", async () => {

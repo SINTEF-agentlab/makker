@@ -19,6 +19,11 @@ const HERE = {
   restarting: ["Updating Makker"],
   installing: ["Setting up Makker", "This takes a minute or two."],
   failed: ["Makker could not be set up", "The last lines below say why.", "Try again"],
+  broken: [
+    "Makker could not start",
+    "The last lines below say why. Setting it up again may repair it: your projects and chats stay as they are.",
+    "Set up again",
+  ],
   stopped: ["Makker has stopped", "Your chats are kept. The last lines below may say why.", "Start again"],
   crashed: ["The page has crashed", "Makker still runs, and your chats go on.", "Open again"],
 };
@@ -69,7 +74,7 @@ window.makkerDesktop.onStatus(({ state, lines, machine }) => {
     button.hidden = !action;
     other.textContent = elsewhere;
     other.hidden = !elsewhere;
-    log.hidden = !["installing", "failed", "stopped", "unreachable"].includes(state);
+    log.hidden = !["installing", "failed", "broken", "stopped", "unreachable"].includes(state);
     clearTimeout(slow);
     if (state === "starting") slow = setTimeout(() => (log.hidden = false), SLOW_MS);
   }

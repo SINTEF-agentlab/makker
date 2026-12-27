@@ -11,6 +11,8 @@ export interface NewerApp {
 export interface Desktop {
   /** The other machine that Makker runs on, or null where it runs on this computer. */
   machine: string | null;
+  /** Whether websites open beside the chat: not where the system leaves them no sandbox. */
+  sites: boolean;
   /** Brings the window to the user, also where it is minimised. */
   reveal(): void;
   /** Shows a menu of the machines to work on. */

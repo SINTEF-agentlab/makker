@@ -220,7 +220,7 @@ function EnvironmentPart() {
       ) : null}
       {sessionId ? (
         <>
-          {desktop() ? <Row icon={<SiteIcon />} name="Browser" onClick={() => openSite()} /> : null}
+          {desktop()?.sites ? <Row icon={<SiteIcon />} name="Browser" onClick={() => openSite()} /> : null}
           <PluginsRow />
           <ReplRows />
           <McpRow />

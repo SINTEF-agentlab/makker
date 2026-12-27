@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from makker.interfaces.server import background
+from makker.paths import write_json
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux and macOS only")
@@ -38,12 +39,25 @@ def test_one_server_runs_on_and_is_found_again(tmp_path: Path) -> None:
             with urllib.request.urlopen(request, timeout=10) as reply:
                 return reply.status
 
-        assert ask(first["token"]) == 200
+        # Who may read the log may not have the token.
+        log = tmp_path / "makker" / "server.log"
+        assert ask(first["token"]) == 200 and first["token"] not in log.read_text()
+        assert log.stat().st_mode & 0o077 == 0
         with pytest.raises(urllib.error.HTTPError, match="401"):
             ask("another")
     finally:
         assert makker("--stop") == "Stopped.\n"
     assert makker("--stop") == "No Makker runs in the background.\n"
+
+
+def test_one_too_busy_to_answer_is_not_taken_for_gone(monkeypatch) -> None:
+    monkeypatch.setattr(background, "_START_S", 0)
+    write_json(background._record(), {"pid": os.getpid(), "port": 1})
+    monkeypatch.setattr(background, "_answers", lambda _port: None)
+    with pytest.raises(RuntimeError, match="too busy"):
+        background.find_or_start(1)
+    monkeypatch.setattr(background, "_answers", lambda _port: False)
+    assert background._running() is None
 
 
 async def test_it_ends_once_nobody_uses_it_and_nothing_runs(monkeypatch) -> None:
