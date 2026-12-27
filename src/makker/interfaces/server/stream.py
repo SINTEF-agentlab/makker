@@ -23,9 +23,14 @@ from makker.interfaces.server import protocol
 from makker.interfaces.server.deps import ManagerDep
 from makker.interfaces.server.live import _authored_of, _fit_target, _sane_size
 from makker.interfaces.server.manager import SessionManager
-from makker.interfaces.server.replay import artifact_wire_events, replay_events
+from makker.interfaces.server.replay import (
+    artifact_wire_events,
+    recorded_setups,
+    replay_events,
+)
 from makker.interfaces.server.urls import public_url
 from makker.preview import TOOL_STREAM_RENDER_INTERVAL, TOOL_STREAM_TAIL_CAP
+from makker.progress import Setup
 from makker.session import CHANGING, HostBusy
 from makker.trace import schema
 
@@ -88,13 +93,15 @@ def _stream_of(host: SessionHost) -> _SessionStream:
     if host.turn_stream is None:
         host.turn_stream = _SessionStream(host)
         host.on_plugins_applied = host.turn_stream.plugins_applied
+        host.on_repl_restarted = host.turn_stream.repl_restarted
+        host.on_repl_setup = host.turn_stream.repl_setup
     return host.turn_stream
 
 
 # What a turn sends that the conversation shows, kept for a socket that attaches
 # before the turn ends. The rest answers the socket that asked, or ends the turn.
 _TURN_CONTENT = frozenset(
-    {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user"}
+    {"text", "reasoning", "tool", "subagent", "viz", "artifact", "ui", "user", "repl_start"}
 )
 
 # What a command answers that a snapshot does not show anyway.
@@ -111,6 +118,10 @@ _AT_REST = {
 # How long a decision waits for the agent to be rebuilt around a change of its
 # plugins or MCP servers (moments: what takes long is made beside the turns).
 REBUILD_WAIT_S = 30.0
+
+# How often the page hears how a REPL comes along that gets ready. One that is ready
+# before is not told of until then.
+SETUP_INTERVAL_S = 0.5
 
 
 def _measuring_note(model_id: str) -> str:
@@ -173,8 +184,10 @@ class _SessionStream:
         self._deferred_host_context: tuple[dict[str, Any] | None] | None = None
         # In-flight refit evals (see ``_refit``): held so they aren't collected.
         self._refits: set[asyncio.Task[None]] = set()
-        # Waits for the Julia warm-up a snapshot reported; see ``_tell_when_warm``.
-        self._warm_watch: asyncio.Task[None] | None = None
+        # The task that says how the REPLs come along that get ready now, and what it
+        # last said of each: its step, how far that was, and the lines of its log.
+        self._setups_told: asyncio.Task[None] | None = None
+        self._setup_said: dict[Setup, tuple[str, int, int]] = {}
         # What the user sent while a turn ran, and the tasks that send it to the
         # page and take it up once the turn has ended.
         self._queue = host.session.queue
@@ -802,8 +815,6 @@ class _SessionStream:
         self._queue_unsent = False  # the snapshot has it, and what was missed
         self._missed = []
         await _safe_send(websocket, snapshot)
-        if snapshot["warming"] and (self._warm_watch is None or self._warm_watch.done()):
-            self._warm_watch = asyncio.create_task(self._tell_when_warm())
         # Read back from the graph state when this stream has none in hand: the
         # session was resumed from disk, or paused before this server started.
         if not self._pending and not self._busy():
@@ -818,29 +829,50 @@ class _SessionStream:
         if self._ws is websocket:
             self._ws = None
 
-    def _warming(self) -> bool:
-        task = self._host.warmup_task
-        return task is not None and not task.done()
-
-    def _building(self) -> bool:
-        """Whether the warm-up is at Julia's packages being compiled."""
-        waits = getattr(self._host.session.julia, "waits_for", None)
-        return self._warming() and bool(waits and waits())
-
-    async def _tell_when_warm(self) -> None:
-        """Send ``warm`` once Julia's warm-up has ended, however it ended.
-
-        A Julia restart cancels the warm-up and starts another, which is waited
-        for in turn.
-        """
-        while self._warming():
-            await asyncio.wait([self._host.warmup_task])
-        await self._send(protocol.warm_to_wire())
-
     async def plugins_applied(self) -> None:
         """A change of plugins was applied where no request answers for it: at a
         turn's end, or once a stopped turn has ended."""
         await self._send(protocol.plugins_changed_to_wire())
+
+    def repl_restarted(self, name: str, task: str | None) -> None:
+        """A REPL was started again, by whoever and whenever: in a turn or after it.
+        ``task`` is the call its subagent works for, if it is a subagent's."""
+        wire = protocol.repl_start_to_wire(name)
+        self._queue_task(
+            self._send(wire if task is None else protocol.subagent_to_wire(task, wire))
+        )
+
+    def repl_setup(self, name: str, task: str | None, setup: Setup, over: bool) -> None:
+        """A REPL gets ready, and says many lines at once: the page hears of it at
+        intervals, and of its end at once."""
+        if over:
+            wire = self._setup_wire(name, task, setup)
+            self._setup_said.pop(setup, None)
+            self._queue_task(self._send(wire))
+        elif self._setups_told is None or self._setups_told.done():
+            self._setups_told = asyncio.create_task(self._tell_setups())
+
+    async def _tell_setups(self) -> None:
+        while self._host.setups:
+            await asyncio.sleep(SETUP_INTERVAL_S)
+            for setup, (name, task) in list(self._host.setups.items()):
+                # One that has ended meanwhile is told of by its end.
+                if setup.took is None and (wire := self._setup_wire(name, task, setup)):
+                    await self._send(wire)
+
+    def _setup_wire(
+        self, name: str, task: str | None, setup: Setup, *, whole: bool = False
+    ) -> dict[str, Any] | None:
+        """What is new of a REPL getting ready, or the ``whole`` of it; ``None`` where
+        nothing is."""
+        nothing = ("", 0, 0)
+        said = nothing if whole else self._setup_said.get(setup, nothing)
+        log = setup.log[said[2] :]
+        now = (setup.step, setup.done, said[2] + len(log))
+        if now == said and setup.took is None:
+            return None
+        self._setup_said[setup] = now
+        return protocol.repl_setup_to_wire(name, task, setup, log)
 
     def _snapshot(self) -> dict[str, Any]:
         """The session as a newly attached socket should show it.
@@ -854,6 +886,9 @@ class _SessionStream:
         session = self._host.session
         busy = self._turn_runs()
         events = session.trace.iter_events()
+        setups = recorded_setups(events)
+        for setup, (name, task) in self._host.setups.items():
+            setups.append(self._setup_wire(name, task, setup, whole=True))
         if busy:
             events = [event for event in events if event.id <= self._turn_start_id]
         live = session.web_plot_port is not None
@@ -874,8 +909,7 @@ class _SessionStream:
             approval_mode=self._host.approval_mode,
             context=context_meter(session.trace),
             started_at=self._turn_started_at if busy else None,
-            warming=self._warming(),
-            building=self._building(),
+            setups=setups,
             queue=self._queue.items,
             missed=self._missed,
         )
@@ -913,11 +947,11 @@ class _SessionStream:
                     log[i] = dict(message)
                     return
         entry = dict(message)
-        if kind == "tool":
+        if kind in ("tool", "repl_start"):
             # A live step is timed by the page as it arrives; one the page reads
             # later has to say when it happened.
             entry.setdefault("at", time.time() * 1000)
-        elif kind == "subagent" and message["message"].get("type") == "tool":
+        elif kind == "subagent" and message["message"].get("type") in ("tool", "repl_start"):
             entry["message"] = {"at": time.time() * 1000, **message["message"]}
         log.append(entry)
 

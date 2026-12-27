@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from makker.julia.prepared import Made, apart, project_env
+from makker.julia.progress import STARTING
 from makker.kernel.lazy import LazyKernel
 from makker.kernel.result import OnChunk, OutputChunk
+from makker.progress import aside
 
 
 class JuliaRepl(LazyKernel):
@@ -80,19 +82,17 @@ class JuliaRepl(LazyKernel):
                 failed, self._failed = self._failed, None
                 raise failed
             if self._kernel is None:
-                # Off the event loop: on a machine where the packages are not
-                # prepared yet, this is where they are compiled. Shielded: a
-                # thread is not stopped by the call that waits for it.
-                self._preparing = asyncio.ensure_future(
-                    asyncio.to_thread(self._prepare, self._workspace)
-                )
-                # Looked at, so one that fails behind a closed session is not reported.
-                self._preparing.add_done_callback(lambda f: f.cancelled() or f.exception())
-                made = self.made = await asyncio.shield(self._preparing)
-                self.env_note = made.note
-                where = self._where(made)
-                self._kernel = await self._start(where)
-                self.env_dir = where  # once Julia runs on it: jobs follow
+                with self.progress.follow():
+                    await self.prepared()  # what a stopped call left going
+                    self.progress.step(STARTING)
+                    # Where the packages are not prepared yet, they are compiled here.
+                    self._preparing = aside(self._prepare, self._workspace)
+                    made = self.made = await asyncio.shield(self._preparing)
+                    self.env_note = made.note
+                    where = self._where(made)
+                    self.progress.step(STARTING)
+                    self._runs(await self._start(where))
+                    self.env_dir = where  # once Julia runs on it: jobs follow
             return self._kernel
 
     def _where(self, made: Made) -> Path:

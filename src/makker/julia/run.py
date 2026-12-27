@@ -12,6 +12,7 @@ import contextlib
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,19 +34,33 @@ _running: set[Tree] = set()
 
 
 def _run(
-    argv: list[str], *, capture_output: bool, timeout: float | None, **popen: Any
+    argv: list[str],
+    *,
+    capture_output: bool,
+    timeout: float | None,
+    heard: Callable[[str], None] | None = None,
+    **popen: Any,
 ) -> subprocess.CompletedProcess[str]:
     """``subprocess.run``, with the process where :func:`stop_running` finds it."""
     pipe = subprocess.PIPE if capture_output else None
+    errors = pipe if heard is None else subprocess.STDOUT
     # In a tree of its own, so that ending the run ends what it started: Julia
     # behind a display wrapper, the processes Julia compiles in. One of those
     # left running keeps the captured output open, and with it the thread that
     # waits here. On Windows what is left of it ends with the run.
-    with subprocess.Popen(argv, stdout=pipe, stderr=pipe, **spawn_kwargs(), **popen) as proc:
+    with subprocess.Popen(argv, stdout=pipe, stderr=errors, **spawn_kwargs(), **popen) as proc:
         tree = Tree(proc.pid)
         _running.add(tree)
         try:
-            out, err = proc.communicate(timeout=timeout)
+            if heard is None:
+                out, err = proc.communicate(timeout=timeout)
+            else:
+                lines = []
+                for line in proc.stdout:
+                    lines.append(line)
+                    heard(line)
+                out, err = "".join(lines), ""
+                proc.wait()
         except BaseException:  # the time is up, or Ctrl-C: nobody waits for it now
             _end(tree, kill=True)
             raise
@@ -82,13 +97,16 @@ def run_julia(
     capture: bool = True,
     timeout: float | None = None,
     display: bool = False,
+    heard: Callable[[str], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``julia [--project] --startup-file=no *args`` and wait for it.
 
     Never interactive (stdin is closed) and under the precompile ceiling, which
     any Julia it spawns inherits. ``capture=False`` streams the output instead, for
     steps long enough to need it. ``display`` wraps a GL workload in ``xvfb-run``
-    on headless Linux. A nonzero exit is returned; :func:`failure` words it.
+    on headless Linux. ``heard`` gets each line of the captured output as it comes,
+    errors among it; such a run has no ``timeout``. A nonzero exit is returned;
+    :func:`failure` words it.
     """
 
     executable = use_own() or shutil.which("julia")
@@ -110,6 +128,7 @@ def run_julia(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            heard=heard,
             env=julia_environment(),
         )
     except subprocess.TimeoutExpired as exc:

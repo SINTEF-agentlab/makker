@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from makker.progress import Progress
 
 from .result import EvalResult, OnChunk
 
@@ -26,6 +29,10 @@ class LazyKernel:
         # What the call that made the environment has to say, read once by
         # whoever reports it.
         self.env_note: str | None = None
+        # Told each time what the REPL held is gone while the session goes on,
+        # whoever or whatever started it again. Set before the first call.
+        self.on_fresh: Callable[[], None] | None = None
+        self.progress = Progress()  # what the making and the start are at
 
     @property
     def kernel(self) -> Any:
@@ -35,6 +42,12 @@ class LazyKernel:
     async def _started(self, on_chunk: OnChunk | None = None) -> Any:
         raise NotImplementedError
 
+    def _runs(self, kernel: Any) -> None:
+        """Take ``kernel`` as the running one."""
+        self._kernel = kernel
+        if (on_fresh := self.on_fresh) is not None:
+            kernel.on_restart(lambda _restart: on_fresh())
+
     def _runs_on(self) -> Path:
         """What a started kernel runs on, for ``use`` to return."""
         raise NotImplementedError
@@ -43,7 +56,10 @@ class LazyKernel:
         """Start again on ``choice`` (``None``: the project's). What the kernel
         held is lost. Where it cannot be started on it, it is left on the one it
         was on, for the next call to start. What it runs on."""
+        held = self._kernel is not None
         await self.aclose()
+        if held and self.on_fresh is not None:
+            self.on_fresh()
         before, self.chosen = self.chosen, choice
         try:
             await self._started()

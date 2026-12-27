@@ -425,15 +425,18 @@ describe("session lifecycle", () => {
     expect(store.getState().items).toHaveLength(shown); // the control shows it; no note
   });
 
-  it("reads the REPLs again once Julia is warm, or the agent starts one on another environment", async () => {
+  it("reads the REPLs again once one got ready, or the agent starts one on another environment", async () => {
     vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
     const { controller } = setup();
     await controller.startSession();
     const socket = FakeSocket.all[0];
     socket.connect();
-    socket.receive({ ...IDLE, warming: true });
+    socket.receive(IDLE);
     const refresh = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
-    socket.receive({ type: "warm" });
+    const ready = { type: "repl_setup", name: "Julia", task: null, at: 1, ran: 1, step: "", done: 0, total: 0, log: "" };
+    socket.receive({ ...ready, status: "running" });
+    expect(refresh).not.toHaveBeenCalled();
+    socket.receive({ ...ready, status: "done" });
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.receive({ type: "tool", event: "finished", name: "reset_julia" });
     expect(refresh).toHaveBeenCalledTimes(2);

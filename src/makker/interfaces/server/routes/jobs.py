@@ -25,8 +25,11 @@ def _job(jobs: Any, job_id: str) -> Job:
     return job
 
 
-def _entry(job: Job) -> dict[str, Any]:
+def _entry(session: Any, job: Job) -> dict[str, Any]:
     ran = job.started and job.state != "queued"  # one that waits has no time yet
+    # The agent's REPL it is a call in: a subagent has its own.
+    on = next((call.repl for call in session.jobs.eval_jobs() if call.id == job.id), None)
+    repls = (("Julia", session.julia), ("Python", session.python))
     return {
         "id": job.id,
         "kind": job.kind,
@@ -35,6 +38,7 @@ def _entry(job: Job) -> dict[str, Any]:
         "state": job.state,
         "elapsed": duration(job.seconds()) if ran else "",
         "cores": job.cores,
+        "repl": next((name for name, repl in repls if on is not None and repl is on), None),
     }
 
 
@@ -42,27 +46,30 @@ def _entry(job: Job) -> dict[str, Any]:
 @router.get("/sessions/{session_id}/jobs")
 async def list_jobs(session_id: str, manager: ManagerDep) -> dict[str, Any]:
     """The session's jobs, newest first."""
-    jobs = require_host(manager, session_id).session.jobs
-    if jobs is None:
+    session = require_host(manager, session_id).session
+    if session.jobs is None:
         return {"enabled": False, "jobs": []}
-    return {"enabled": True, "jobs": [_entry(job) for job in reversed(jobs.list())]}
+    return {
+        "enabled": True,
+        "jobs": [_entry(session, job) for job in reversed(session.jobs.list())],
+    }
 
 
 @router.get("/sessions/{session_id}/jobs/{job_id}")
 async def show_job(session_id: str, job_id: str, manager: ManagerDep) -> dict[str, Any]:
     """One job with the end of its output."""
-    jobs = require_host(manager, session_id).session.jobs
-    job = _job(jobs, job_id)
-    live = next((e.output() for e in jobs.eval_jobs() if e.id == job_id), None)
-    return {**_entry(job), "output": tail(job) if live is None else live}
+    session = require_host(manager, session_id).session
+    job = _job(session.jobs, job_id)
+    live = next((e.output() for e in session.jobs.eval_jobs() if e.id == job_id), None)
+    return {**_entry(session, job), "output": tail(job) if live is None else live}
 
 
 @router.post("/sessions/{session_id}/jobs/{job_id}/stop")
 async def stop_job(session_id: str, job_id: str, manager: ManagerDep) -> dict[str, Any]:
     """Stop a command that runs or waits its turn; 409 for a call in the session,
     which its chat stops."""
-    jobs = require_host(manager, session_id).session.jobs
-    job = _job(jobs, job_id)
+    session = require_host(manager, session_id).session
+    job = _job(session.jobs, job_id)
     if job.kind != "process":
         raise HTTPException(status_code=409, detail="Stop this one from its chat.")
-    return _entry(jobs.stop(job_id) or job)
+    return _entry(session, session.jobs.stop(job_id) or job)

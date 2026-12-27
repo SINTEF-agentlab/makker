@@ -29,6 +29,7 @@ import type {
   InterruptAction,
   QueuedItem,
   ReplayMessage,
+  ReplSetupMessage,
   ServerMessage,
 } from "./protocol";
 import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
@@ -38,7 +39,7 @@ import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "image" | "file" | "files" | "subagent" | "repl" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
@@ -48,6 +49,7 @@ export const KIND_LABEL: Record<string, string> = {
   file: "File",
   files: "Files",
   subagent: "Subagent",
+  repl: "REPL",
 };
 
 /** How a live figure sits in the panel. "scale": rendered at its own design
@@ -87,8 +89,10 @@ export interface View {
   closed?: boolean;
   /** The file a page was copied from, in full: a link to it opens this view. */
   file?: string | null;
-  /** The `task` call whose subagent the view follows. */
+  /** The `task` call whose subagent the view follows, or whose REPL it shows. */
   task?: string;
+  /** The REPL it shows, by name. */
+  repl?: string;
 }
 
 /** A picture of the chat: an image a tool call made, or a plot's still. The
@@ -136,6 +140,8 @@ export type ThreadItem =
   | { kind: "artifact-video"; id: string; url: string; title: string }
   | { kind: "artifact-file"; id: string; url: string; caption: string }
   | { kind: "sys-note"; id: string; text: string; level?: "warn"; ask?: string }
+  // Not shown in the thread: where a REPL (or with no name every one) began anew.
+  | { kind: "repl-start"; id: string; name: string | null; at: number }
   | { kind: "ui-note"; id: string; action: string; payload: Record<string, unknown> }
   // `retry` is the prompt of the turn that failed, when it can be sent again.
   | { kind: "error"; id: string; message: string; retry: string | null }
@@ -264,6 +270,29 @@ export interface ApiKeysModal {
   required: CredentialPrompt | null;
 }
 
+/** One time a REPL got ready, or one that does now: the agent's, or with `task` the one
+ *  of the subagent that works for that call. */
+export interface ReplSetup extends Omit<ReplSetupMessage, "type" | "ran"> {
+  /** On this page's clock, as a call's are. */
+  startedAt: number;
+  endedAt?: number;
+}
+
+/** `setups` with what a message says of one. It began at `startedAt`, or as long ago
+ *  as it has run. */
+function withSetup(setups: ReplSetup[], msg: ReplSetupMessage, startedAt = Date.now() - msg.ran): ReplSetup[] {
+  const { type: _, ran, ...said } = msg;
+  const known = setups.find((s) => s.at === msg.at && s.name === msg.name && s.task === msg.task);
+  const began = known?.startedAt ?? startedAt;
+  const setup: ReplSetup = {
+    ...said,
+    log: (known?.log ?? "") + msg.log,
+    startedAt: began,
+    endedAt: msg.status === "running" ? undefined : began + ran,
+  };
+  return known ? setups.map((s) => (s === known ? setup : s)) : [...setups, setup];
+}
+
 export interface SessionState {
   // identity / config
   sessionId: string | null;
@@ -285,9 +314,6 @@ export interface SessionState {
   meta: string;
   // status
   busy: boolean;
-  warming: boolean;
-  // the warm-up starts with Julia's packages being compiled, which takes minutes
-  building: boolean;
   working: boolean;
   // when the running turn started, for the clock on the status line
   turnStartedAt: number | null;
@@ -299,6 +325,8 @@ export interface SessionState {
   items: ThreadItem[];
   /** What each subagent said and did, by the id of the `task` call it works for. */
   subagents: Record<string, ThreadItem[]>;
+  // each time a REPL got ready, or does now
+  setups: ReplSetup[];
   liveAssistantId: string | null;
   liveReasoningId: string | null;
   // bumped to force the conversation to scroll to the bottom (e.g. on a sent message)
@@ -398,6 +426,9 @@ export interface SessionActions {
   openFiles: () => void;
   /** Open what a subagent does in the side panel, by the id of its `task` call. */
   openSubagent: (task: string) => void;
+  /** Open what ran in a REPL in the side panel: "Julia" or "Python", the agent's or
+   *  that of the subagent that works for the call `task`. */
+  openRepl: (name: string, task?: string) => void;
   /** Show a picture in the viewer, or close it with null. */
   view: (url: string | null) => void;
   /** Move a picture from the viewer to the side panel: a plot's own view while
@@ -428,14 +459,13 @@ const initialState: SessionState = {
   pinned: [],
   meta: "",
   busy: false,
-  warming: false,
-  building: false,
   working: false,
   turnStartedAt: null,
   stoppingSince: null,
   reconnecting: false,
   items: [],
   subagents: {},
+  setups: [],
   liveAssistantId: null,
   liveReasoningId: null,
   views: {},
@@ -591,15 +621,24 @@ export function createSessionStore() {
       });
     };
 
+    const replStart = ({ name, at }: Extract<ServerMessage, { type: "repl_start" }>): ThreadItem => ({
+      kind: "repl-start",
+      id: nextId(),
+      name,
+      at: at ?? Date.now(),
+    });
+
     const onSubagent = ({ task, message }: Extract<ServerMessage, { type: "subagent" }>) =>
       set((s) => {
         const did = s.subagents[task] ?? [];
         const items: ThreadItem[] =
           message.type === "tool"
             ? withTool(did, message, nextId, task)
-            : message.type === "reasoning"
-              ? [...did, { kind: "reasoning", id: nextId(), text: message.text, live: false }]
-              : [...did, { kind: "assistant", id: nextId(), text: message.text }];
+            : message.type === "repl_start"
+              ? [...did, replStart(message)]
+              : message.type === "reasoning"
+                ? [...did, { kind: "reasoning", id: nextId(), text: message.text, live: false }]
+                : [...did, { kind: "assistant", id: nextId(), text: message.text }];
         return { subagents: { ...s.subagents, [task]: items } };
       });
 
@@ -808,6 +847,21 @@ export function createSessionStore() {
       }));
     };
 
+    const onReplStart = (msg: Extract<ServerMessage, { type: "repl_start" }>) =>
+      set((s) => ({ items: [...s.items, replStart(msg)] }));
+
+    const onReplSetup = (msg: ReplSetupMessage) =>
+      set((s) => {
+        const setups = withSetup(s.setups, msg);
+        // It runs now, which the list says once it is read again. Where packages were only
+        // prepared, as for a plugin, it was not started.
+        const started = /^Starting /m.test(setups.find((it) => it.at === msg.at && it.name === msg.name)?.log ?? "");
+        const runs = msg.status === "done" && !msg.task && started;
+        if (!runs || !s.plugins) return { setups };
+        const repls = s.plugins.repls?.map((r) => (r.name === msg.name ? { ...r, running: true } : r));
+        return { setups, plugins: { ...s.plugins, repls } };
+      });
+
     const onNotice = (text: string) => {
       // A command the page waited for (/compact, a REPL's restart) has finished.
       set((s) => ({
@@ -827,8 +881,11 @@ export function createSessionStore() {
       set({
         sessionId,
         meta,
-        warming: !!msg.warming,
-        building: !!msg.building,
+        // Those that ended go by the server's clock, as the calls of the record do.
+        setups: (msg.setups ?? []).reduce<ReplSetup[]>(
+          (all, m) => withSetup(all, m, m.status === "running" ? undefined : m.at),
+          [],
+        ),
         context: msg.context ?? null,
         approvalMode: msg.approval_mode ?? null,
         queue: msg.queue ?? [],
@@ -841,10 +898,10 @@ export function createSessionStore() {
       // clock and its steps' durations carry on from where they were.
       const skew = msg.now != null ? Date.now() - msg.now : 0;
       if (msg.started_at != null) set({ turnStartedAt: msg.started_at + skew });
-      const moved = (m: ToolMessage) => (m.at != null ? { ...m, at: m.at + skew } : m);
+      const moved = <M extends { at?: number }>(m: M): M => (m.at != null ? { ...m, at: m.at + skew } : m);
       for (const m of msg.turn) {
-        if (m.type === "tool") get().handle(moved(m));
-        else if (m.type === "subagent" && m.message.type === "tool") {
+        if (m.type === "tool" || m.type === "repl_start") get().handle(moved(m));
+        else if (m.type === "subagent" && (m.message.type === "tool" || m.message.type === "repl_start")) {
           get().handle({ ...m, message: moved(m.message) });
         } else get().handle(m);
       }
@@ -855,8 +912,6 @@ export function createSessionStore() {
 
       handle(msg) {
         if (msg.type === "snapshot") return onSnapshot(msg);
-        // Julia's warm-up has ended; nothing else changes.
-        if (msg.type === "warm") return set({ warming: false, building: false });
         // Anything but a side output means the agent produced content, so the
         // "thinking" indicator clears. Side outputs (a plot, a context tick) arrive
         // mid-turn while the agent keeps working, so they must not clear it. Nor must
@@ -904,6 +959,10 @@ export function createSessionStore() {
           case "compaction":
           case "note":
             return onNote(msg.text);
+          case "repl_start":
+            return onReplStart(msg);
+          case "repl_setup":
+            return onReplSetup(msg);
           case "error":
             return aside ? addError(msg.message, null) : onError(msg.message, msg.command);
         }
@@ -943,6 +1002,9 @@ export function createSessionStore() {
             case "compaction":
             case "note":
               onNote(m.text);
+              break;
+            case "repl_start":
+              onReplStart(m);
               break;
           }
         }
@@ -1104,6 +1166,14 @@ export function createSessionStore() {
         if (!step) return;
         const id = `subagent:${task}`;
         upsertView({ id, url: "", title: taskTitle(step), kind: "subagent", nonce: 0, task }, false);
+        get().openView(id);
+      },
+
+      openRepl: (name, task) => {
+        const step = task && get().items.find((it): it is ToolItem => it.kind === "tool" && it.toolCallId === task);
+        const id = `repl:${name}${step ? `:${task}` : ""}`;
+        const title = step ? `${name}: ${taskTitle(step)}` : name;
+        upsertView({ id, url: "", title, kind: "repl", nonce: 0, repl: name, task: step ? task : undefined }, false);
         get().openView(id);
       },
 

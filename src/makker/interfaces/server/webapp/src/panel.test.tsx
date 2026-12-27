@@ -336,39 +336,35 @@ describe("the overview", () => {
     expect(view?.url).toBe("/sessions/s1/file?path=%2Fskills%2Fb%2FSKILL.md");
   });
 
-  it("says a REPL is starting while a call starts it", () => {
+  it("says what a REPL is at while it gets ready", () => {
     vi.useFakeTimers();
     try {
-      const { controller, store } = panel();
-      const read = vi.spyOn(controller.setup, "refreshPlugins").mockResolvedValue(true);
-      const running = { ...tool("run_python", { code: "1" }), status: "running" } as ThreadItem;
-      act(() => store.setState({ items: [running], busy: true }));
-      const python = within(part("Environment")).getByText("Python").closest(".panel-row") as HTMLElement;
-      expect(python.textContent).toContain("Starting");
-      // Read again until it runs.
-      act(() => void vi.advanceTimersByTime(3000));
-      expect(read).toHaveBeenCalledTimes(1);
-      // Not once the connection, and the turn with it, is gone.
-      act(() => store.setState({ busy: false }));
-      expect(python.textContent).toContain("Not started");
-      act(() => void vi.advanceTimersByTime(9000));
-      expect(read).toHaveBeenCalledTimes(1);
+      const { store } = panel();
+      const row = (name: string) =>
+        within(part("Environment")).getByText(name).closest(".panel-row") as HTMLElement;
+      const setup = {
+        name: "Python", task: null, at: 1, startedAt: Date.now(), status: "running" as const,
+        step: "Installing Python packages", done: 0, total: 0, log: "",
+      };
+      act(() => store.setState({ setups: [setup, { ...setup, name: "Julia", task: "t1" }] }));
+      expect(row("Python").textContent).toBe("PythonInstalling Python packagesStarting");
+      expect(row("Julia").textContent).toBe("JuliaRunning"); // a subagent's own is not the agent's
+      act(() => void vi.advanceTimersByTime(65_000));
+      expect(row("Python").textContent).toBe("PythonInstalling Python packages1:05");
+
+      // A plugin's packages compile, and Julia starts meanwhile: the newest shows until it has.
+      const compiling = { ...setup, name: "Julia", step: "Compiling Julia packages", done: 132, total: 341 };
+      const starting = { ...compiling, at: 2, step: "Starting Julia", total: 0 };
+      act(() => store.setState({ setups: [compiling, starting] }));
+      expect(row("Julia").textContent).toBe("JuliaStarting Julia1:05");
+      act(() => store.setState({ setups: [compiling, { ...starting, status: "done" as const }] }));
+      expect(row("Julia").textContent).toBe("JuliaCompiling Julia packages132 of 341");
+      expect(within(row("Julia")).queryByRole("button", { name: "Restart Julia" })).toBeNull();
+      fireEvent.click(within(row("Julia")).getByRole("button"));
+      expect(store.getState().activeView).toBe("repl:Julia");
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("says Julia is starting while a plot is made", () => {
-    const { store } = panel();
-    act(() =>
-      store.setState({
-        busy: true,
-        items: [{ ...tool("plot_julia", { code: "fig" }), status: "running" } as ThreadItem],
-        plugins: { plugins: [], problems: [], repls: [{ name: "Julia", environment: null, running: false }] },
-      }),
-    );
-    const julia = within(part("Environment")).getByText("Julia").closest(".panel-row") as HTMLElement;
-    expect(julia.textContent).toContain("Starting");
   });
 
   it("restarts a running REPL between turns", () => {
@@ -386,7 +382,7 @@ describe("the overview", () => {
   it("restarts no REPL while a call of it runs on as a job", () => {
     const { store } = panel();
     const job = (id: string, title: string, state: string): JobInfo =>
-      ({ id, kind: "eval", title, command: null, state, elapsed: "", cores: 1 }) as JobInfo;
+      ({ id, kind: "eval", title, command: null, state, elapsed: "", cores: 1, repl: "Julia" }) as JobInfo;
     act(() => store.setState({ jobs: { enabled: true, jobs: [job("eval-1", "run_julia", "running")] } }));
     const button = within(part("Environment")).getByRole("button", { name: "Restart Julia" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);

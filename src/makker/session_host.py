@@ -20,6 +20,7 @@ import inspect
 import itertools
 import os
 import shutil
+import sqlite3
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -59,6 +60,7 @@ from makker.plugins.base import (
     select_for_surface,
 )
 from makker.plugins.folder import AgentCanAdd, PluginError
+from makker.progress import Progress, Setup, aside
 from makker.session import CHANGING, HostBusy
 from makker.session_julia import (
     SessionJulia,
@@ -69,7 +71,16 @@ from makker.session_julia import (
     running,
 )
 from makker.trace import schema
-from makker.trace.schema import JOB, MCP_SERVERS, MESSAGE_ASSISTANT, PLUGINS
+from makker.trace.schema import (
+    JOB,
+    MCP_SERVERS,
+    MESSAGE_ASSISTANT,
+    PLUGINS,
+    REPL_RESTART,
+    REPL_SETUP,
+    SUBAGENT,
+    subagent_payload,
+)
 from makker.workspace import load_workspace_config
 
 if TYPE_CHECKING:
@@ -190,6 +201,13 @@ class SessionHost:
         self._applying: asyncio.Task[None] | None = None
         # Told when such a change is applied: a page shows the plugins again.
         self.on_plugins_applied: Callable[[], Awaitable[None]] | None = None
+        # Told the name of a REPL that was started again, and the ``task`` call of the
+        # subagent whose it is, if one's: a page marks where.
+        self.on_repl_restarted: Callable[[str, str | None], None] | None = None
+        # What gets ready now, the newest last, with the REPL's name and ``task`` (as
+        # above), and who is told of each change of one, with whether it has ended.
+        self.setups: dict[Setup, tuple[str, str | None]] = {}
+        self.on_repl_setup: Callable[[str, str | None, Setup, bool], None] | None = None
         # The turns driven so far, which tell the change above that one ended.
         self._turns = 0
         self._mcp_window: int | None = None
@@ -528,8 +546,12 @@ class SessionHost:
             await self._require_idle(turn_ok=True)
         async with self._plugins_lock:
             self.changing_plugin = {"name": add or remove, "on": add is not None}
+            # Apart from the Julia that runs, which can start meanwhile.
+            preparing = Progress()
+            self._follow_setups("Julia", preparing)
             try:
-                return await self._change_plugins(add, remove, by, restart)
+                with preparing.follow():
+                    return await self._change_plugins(add, remove, by, restart)
             finally:
                 self.changing_plugin = None
 
@@ -697,12 +719,12 @@ class SessionHost:
             # take is not brought in under it here, unchecked.
             if not on_ours:
                 had = await asyncio.to_thread(self._env_plugins, self.plugin_entries)
-                await asyncio.to_thread(prepared.project_env, workspace, had)
+                await asyncio.shield(aside(prepared.project_env, workspace, had))
         except (EnvSetupError, JuliaRequirementError) as exc:
             raise PluginError(
                 f"{name} was not added: this project's Julia environment could not be made: {exc}"
             ) from exc
-        staging = asyncio.ensure_future(asyncio.to_thread(prepared.stage, workspace, plugin))
+        staging = aside(prepared.stage, workspace, plugin)
         try:
             staged = await asyncio.shield(staging)
         except asyncio.CancelledError:
@@ -787,6 +809,7 @@ class SessionHost:
             needs_python = any(item.python_packages for item, _ in self.plugin_folders)
             if needs_python and self.session.python is None and self._make_python is not None:
                 self.session.python = self._make_python()
+                self._follow("Python", self.session.python)
             # The servers start again only when the plugins' own servers changed.
             if self._mcp_launch is not None and await asyncio.to_thread(self._servers_changed):
                 await self._restart_servers()
@@ -811,6 +834,37 @@ class SessionHost:
         if self.on_plugins_applied is not None:
             with contextlib.suppress(Exception):
                 await self.on_plugins_applied()
+
+    def _follow(self, name: str, repl: Any, task: str | None = None) -> None:
+        """Record each time ``repl`` gets ready or is started again, and tell the front
+        end. ``task`` is the call its subagent works for, if it is a subagent's."""
+
+        def restarted() -> None:
+            self._record_of_repl(REPL_RESTART, {"name": name}, task)
+            if self.on_repl_restarted is not None:
+                self.on_repl_restarted(name, task)
+
+        repl.on_fresh = restarted
+        self._follow_setups(name, repl.progress, task)
+
+    def _follow_setups(self, name: str, progress: Progress, task: str | None = None) -> None:
+        def getting_ready(setup: Setup, over: bool) -> None:
+            if over:
+                self.setups.pop(setup, None)
+                with contextlib.suppress(sqlite3.ProgrammingError):  # closed meanwhile
+                    self._record_of_repl(REPL_SETUP, {"name": name, **setup.payload()}, task)
+            else:
+                self.setups[setup] = (name, task)
+            if self.on_repl_setup is not None:
+                self.on_repl_setup(name, task, setup, over)
+
+        progress.on_change = getting_ready
+
+    def _record_of_repl(self, kind: str, payload: dict[str, Any], task: str | None) -> None:
+        if task is not None:
+            payload = subagent_payload(task=task, kind=kind, payload=payload)
+            kind = SUBAGENT
+        self.session.trace.append(kind, payload)
 
     def _servers_changed(self) -> bool:
         from makker.paths import workspace_root
@@ -1337,8 +1391,11 @@ class SessionHost:
                 folder = sdir / "subagents" / str(next(numbers))
                 folder.mkdir(parents=True, exist_ok=True)
                 if language == "julia":
-                    return julia_start.subagent_repl(folder, task, subagent_repls)
-                return python_in(folder)
+                    repl = julia_start.subagent_repl(folder, task, subagent_repls)
+                else:
+                    repl = python_in(folder)
+                host._follow(language.capitalize(), repl, task)
+                return repl
 
             subagent_repls = SubagentRepls(own_repl, jobs=jobs, at_once=subagents_at_once())
             stack.push_async_callback(subagent_repls.aclose)
@@ -1449,6 +1506,9 @@ class SessionHost:
         host._mcp_hub = mcp_hub
         if mcp and with_agent and discover:
             host._mcp_launch = tuple(mcp_config)
+        for name, repl in (("Julia", julia_repl), ("Python", python_repl)):
+            if repl is not None:
+                host._follow(name, repl)
         if julia_repl is not None and julia_plugins(entries):
             # A plugin brings Julia packages: Julia is made ready now, behind the
             # session. Its packages are compiled where they are not, then loaded.

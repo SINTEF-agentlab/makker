@@ -198,6 +198,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   per language: `server.jl` and `server.py`, same frames) with live output and
   SIGINT interrupt, and `lazy.py`, one started on its first call (what both
   REPLs are). Splittable into a standalone package.
+- `src/makker/progress.py`: what a REPL is at while it gets ready (each REPL's
+  `Progress`, each time a `Setup`), which any code on the way reports to with
+  `progress.step`. `SessionHost._follow` records it and tells the front ends;
+  `julia/progress.py` reads the steps and counts out of what Julia prints.
 - `src/makker/python/`: the Python REPL beside the Julia one: the project's
   `.makker/python-env` (`env.py`) and the REPL on it (`repl.py`).
   `src/makker/python_runtime/` is on that session's import path, not Makker's:

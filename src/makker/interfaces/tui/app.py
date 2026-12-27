@@ -119,6 +119,7 @@ if TYPE_CHECKING:
     from makker.message_queue import Command
 
 _RESIZE_DEBOUNCE_SECONDS = 0.05
+_SETUP_POLL_S = 0.5
 # Enter sends a message, and again has the agent read it now. A key held a little
 # long, or pressed twice, is not meant as that.
 _SECOND_ENTER_S = 0.7
@@ -275,7 +276,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         backend: Any | None = None,
         model_label: str | None = None,
         approval_mode: ApprovalMode | str | None = None,
-        warmup_task: Any | None = None,
         agent_factory: Callable[[str, Any], tuple[Any, Any]] | None = None,
         host: SessionHost | None = None,
     ) -> None:
@@ -285,8 +285,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._backend = backend
         self._model_label = model_label
         self._agent_factory = agent_factory
-        self._warmup_task = warmup_task
-        self._warming = warmup_task is not None and not warmup_task.done()
         self._skills_cache: tuple[float, list[Skill]] | None = None
         # All turn driving goes through the host (the shared policy loop and
         # settle hooks), and the host holds the approval policy. A caller that
@@ -384,9 +382,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         if self._session.resumed:
             self.run_worker(self._replay_history(), name="replay")
             self.run_worker(self._resync_pending(), name="pending-resync")
-        if self._warming:
-            self.query_one("#status", StatusBar).set_warming(True)
-            self.run_worker(self._watch_warmup(), name="warmup-watch")
+        self.set_interval(_SETUP_POLL_S, self._show_setup)
         if self._host.mcp_notes:
             self.run_worker(self._note_mcp_failures(), name="mcp-notes")
         self._refresh_context_status()
@@ -432,20 +428,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._set_status("approval required")
         self._refresh_prompt_guide()
 
-    async def _watch_warmup(self) -> None:
-        """Clear the 'warming up' indicator once the background warm-up ends.
-
-        ``asyncio.shield`` keeps the warm-up running if this watcher is torn
-        down; ``run.py`` owns the task's lifecycle and cancels it on exit.
-        """
-        task = self._warmup_task
-        if task is None:
-            return
-        with contextlib.suppress(Exception, asyncio.CancelledError):
-            await asyncio.shield(task)
-        self._warming = False
-        if self.is_mounted:
-            self.query_one("#status", StatusBar).set_warming(False)
+    def _show_setup(self) -> None:
+        """Say in the status bar what a REPL is at that gets ready."""
+        setups = [setup for setup, (_, task) in self._host.setups.items() if task is None]
+        for bar in self.query(StatusBar):  # none is left while the app closes
+            bar.set_setup(setups[-1].at() if setups else "")
 
     def _refresh_context_status(self) -> None:
         """Show the context meter as the trace has it now."""
@@ -1365,8 +1352,8 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         guide.set_activity(self._activity_label())
 
     def _activity_label(self) -> str:
-        # Lives in the bottom bar next to the input. The Julia warm-up state
-        # is a separate chip in the top status bar, so neither line ever
+        # Lives in the bottom bar next to the input. What a REPL is at that gets
+        # ready is a separate chip in the top status bar, so neither line ever
         # replaces the other.
         if self._pending_interrupts:
             return "approval required"

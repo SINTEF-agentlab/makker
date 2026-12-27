@@ -420,6 +420,7 @@ _SESSION_MARKER_KINDS = frozenset(
         schema.SESSION_START,
         schema.SESSION_END,
         schema.SESSION_RESUME,
+        schema.REPL_RESTART,
         schema.SESSION_TITLE,
         schema.CONTEXT_COMPACTION,
         schema.CONTEXT_OFFLOAD,
@@ -432,7 +433,9 @@ _SESSION_MARKER_KINDS = frozenset(
 # Internal telemetry the trace keeps for cost/efficiency analysis and eval grading,
 # but which is not part of the conversation: dropped entirely from the human
 # transcript (no card, no filter chip).
-_INTERNAL_KINDS = frozenset({schema.MODEL_USAGE, schema.EVAL_TARGET, schema.UI_EVENT})
+_INTERNAL_KINDS = frozenset(
+    {schema.MODEL_USAGE, schema.EVAL_TARGET, schema.UI_EVENT, schema.REPL_SETUP}
+)
 
 _KIND_LABELS: dict[str, str] = {
     **{kind: "Session" for kind in _SESSION_MARKER_KINDS},
@@ -925,6 +928,13 @@ def _render_timeline(
         if kind == schema.SESSION_RESUME:
             parts.append(
                 f'<div class="session-marker">Session resumed · '
+                f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
+            )
+            continue
+
+        if kind == schema.REPL_RESTART:
+            parts.append(
+                f'<div class="session-marker">{_esc(payload.get("name"))} started again · '
                 f'<time datetime="{_esc_attr(ts)}">{_esc(ts)}</time></div>'
             )
             continue

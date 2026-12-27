@@ -14,11 +14,14 @@ import sys
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 import tomli_w
 
+from makker import progress
 from makker.file_lock import file_lock
+from makker.julia.progress import INSTALLING, TO_COMPILE, hear
 from makker.julia.run import JuliaRunError, failure, output_tail, run_julia
 from makker.plugins.base import Plugin
 from makker.workspace import (
@@ -124,6 +127,19 @@ _PRECOMPILE = (
     'unavailable here)" exception=e; end'
 )
 
+# How many packages that is to compile, said first where a session shows how far it
+# has come. Julia finds that out again for itself: seconds, before minutes.
+_COUNT = (
+    "try; n = count(p -> !(Base.in_sysimage(p) || Base.isprecompiled(p)), "
+    "[Base.PkgId(id, info.name) for (id, info) in Pkg.dependencies()]); "
+    f'n > 0 && println("{TO_COMPILE} ", n); catch; end'
+)
+
+
+def _precompile(cmd: str = _PRECOMPILE) -> list[str]:
+    return [cmd] if progress.current() is None else [_COUNT, cmd]
+
+
 # ``Pkg.precompile`` is best-effort above, so its return says nothing about any one
 # package. A plugin's warm package is the one whose outcome a session acts on
 # (it loads without it, see ``julia.warmup``), so the same Julia process says
@@ -148,12 +164,12 @@ def _precompile_cmds(project: Path) -> list[str]:
     shared = SHARED_JULIA_PACKAGE_DIRNAME
     package = next((name for name in deps if name.startswith(shared) and name != shared), None)
     if package is None:
-        return [_PRECOMPILE]
+        return _precompile()
     if warm_failure_is_current(project):
         others = json.dumps(sorted(name for name in deps if name != package))
-        return [_PRECOMPILE.replace("Pkg.precompile()", f"Pkg.precompile({others})")]
+        return _precompile(_PRECOMPILE.replace("Pkg.precompile()", f"Pkg.precompile({others})"))
     (project / WARM_REPORT_FILENAME).unlink(missing_ok=True)
-    return [_PRECOMPILE, _WARM_REPORT.replace("{package}", package)]
+    return [*_precompile(), _WARM_REPORT.replace("{package}", package)]
 
 
 def _settle_warm_package(project: Path, *, quiet: bool = False) -> None:
@@ -334,7 +350,7 @@ def resolve_and_instantiate(
         _INSTANTIATE,
     ]
     if precompile:
-        cmds.append(_PRECOMPILE)
+        cmds += _precompile()
     _run_pkg(project, cmds, capture=capture)
 
 
@@ -346,9 +362,14 @@ def _run_pkg(project: Path, cmds: list[str], *, capture: bool = False, echo: boo
     # bakes save a real GLMakie figure (the shared Makker package, and each
     # Makker<Sim> package's _warm_plot). Captured where a caller wants a short
     # error, not a page of backtrace (a running session has a screen of its
-    # own); otherwise streamed, so a real bake reads as work, not a hang.
+    # own, and shows its progress); otherwise streamed, so a real bake reads as
+    # work, not a hang.
+    heard = None
+    if capture and (session := progress.current()) is not None:
+        session.step(INSTALLING)
+        heard = partial(hear, session)
     try:
-        result = run_julia("-e", code, project=project, capture=capture, display=True)
+        result = run_julia("-e", code, project=project, capture=capture, display=True, heard=heard)
     except JuliaRunError as exc:
         raise EnvSetupError(str(exc)) from exc
     if result.returncode != 0:

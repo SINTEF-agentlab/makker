@@ -514,8 +514,8 @@ export class Controller {
       void this.overview.refreshJobs();
       void this.setup.refreshPlugins();
       if (this.s.panelOpen) void this.setup.refreshMcp();
-    } else if (msg.type === "warm" || msg.type === "notice") {
-      void this.setup.refreshPlugins(); // Julia runs now, or a REPL was restarted
+    } else if (msg.type === "notice" || (msg.type === "repl_setup" && msg.status !== "running")) {
+      void this.setup.refreshPlugins(); // a REPL was restarted, or runs now
     } else if (msg.type === "plugins_changed") {
       // A change that waited for the turn: the plugins bring skills and servers.
       void this.setup.refreshPlugins();

@@ -32,6 +32,8 @@ than restating the strings, and the table below is the payload contract.
 | `session_resume` | `Session.resume` | `session_id`, `plugins` |
 | `session_title` | `Session.adopt_title`, `Session.retitle` | `session_id`, `title` (from the first prompt, then a model's title or a rename) |
 | `session_end` | `Session.finalize` | none |
+| `repl_restart` | the session's REPLs | `name` (`Julia` or `Python`): it was started again while the session went on, by the agent, the user or Makker, so its variables from before are gone |
+| `repl_setup` | the session's REPLs | `name`; `began` (seconds since the epoch), `took` (seconds) and `status` (`done`, `error` or `stopped`) of one time it got ready, and `log`, its steps with what was printed in each, up to the last 1000 lines. Recorded once it has ended |
 | `message_user` | `TurnRunner` | `content`; `note` is true for an action the front end recorded on the user's side (a replayed plot), which a reopened chat does not show as the user's; `joined` is true for a message that joined a running turn |
 | `message_reasoning` | recorder middleware | `content` (the model's reasoning text) |
 | `message_assistant` | recorder middleware | `content` |
@@ -42,7 +44,7 @@ than restating the strings, and the table below is the payload contract.
 | `turn_no_reply` | `TurnRunner` | none (the turn ended on a model reply with no text and no tool call) |
 | `tool_call` | recorder middleware | `id`, `name`, `args` |
 | `tool_result` | recorder middleware | `tool_call_id`, `name`, `content`, `status` |
-| `subagent` | subagent recorder middleware | `task` (the `id` of the `task` call the subagent works for), and the `kind` and `payload` of what it did: a `message_reasoning`, `message_assistant`, `model_usage`, `tool_call` or `tool_result`, as in this table |
+| `subagent` | subagent recorder middleware | `task` (the `id` of the `task` call the subagent works for), and the `kind` and `payload` of what it did: a `message_reasoning`, `message_assistant`, `model_usage`, `tool_call`, `tool_result`, `repl_restart` or `repl_setup`, as in this table |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |
 | `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload; its type is `stopped` when the turn was stopped instead |
 | `artifact` | `plot_julia` / `recapture_julia_plot` / `write_report` / `show` / a figure in `run_python` or `run_julia` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `task` (for a subagent's call, the `id` of the `task` call it works for), `format`, `kind` (`plot`, `report` and `page` are pinned in the side panel; `step` stays beside its call; `snapshot` shows in the conversation; `linked` is the copy of a picture a reply links; see [pictures and views](pictures.md)), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a shown or linked picture was copied from) |

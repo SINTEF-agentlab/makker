@@ -54,6 +54,16 @@ export function ImageIcon() {
   );
 }
 
+/** A terminal: its prompt, and the line being written. */
+export function ReplIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17" />
+    </svg>
+  );
+}
+
 /** A line of work that branches off, with an end of its own. */
 export function SubagentIcon() {
   return (
@@ -71,6 +81,7 @@ export function KindIcon({ kind }: { kind: ViewKind }) {
   if (kind === "file") return <FileIcon />;
   if (kind === "files") return <FolderIcon />;
   if (kind === "subagent") return <SubagentIcon />;
+  if (kind === "repl") return <ReplIcon />;
   return <PlotIcon />;
 }
 

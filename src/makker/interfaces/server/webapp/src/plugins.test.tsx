@@ -125,7 +125,7 @@ describe("the Plugins dialog", () => {
   it("shows a change while it runs, and takes no other until it has answered", async () => {
     vi.useFakeTimers();
     try {
-      open();
+      const { store } = open();
       // A plugin with Julia packages is minutes in the making.
       let answer = (_: PluginsListing) => {};
       const change = vi
@@ -140,6 +140,9 @@ describe("the Plugins dialog", () => {
       act(() => void vi.advanceTimersByTime(5000));
       const note = within(row("Currents")).getByText("Preparing…");
       expect(note.getAttribute("title")).toMatch(/minutes the first time/);
+      const setup = { name: "Julia", task: null, at: 1, startedAt: 1, status: "running" as const, step: "", log: "" };
+      act(() => store.setState({ setups: [{ ...setup, done: 12, total: 40 }] }));
+      expect(note.textContent).toBe("Preparing… 12 of 40");
 
       await act(async () => answer(listing));
       expect(screen.queryByText(/Adding…/)).toBeNull();

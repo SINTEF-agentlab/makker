@@ -235,6 +235,22 @@ button.line:hover .line-chevron {
   color: var(--muted);
   overflow-wrap: anywhere; /* it names folders by their whole path */
 }
+/* The REPLs a subagent has run something in, each leading to what ran there. */
+.subagent-repls {
+  display: flex;
+  gap: 0.5rem;
+}
+.subagent-repls .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.8rem;
+}
+.subagent-repls svg {
+  width: 14px;
+  height: 14px;
+}
 /* The plan while the agent works through it. */
 .plan {
   border: 1px solid var(--border);

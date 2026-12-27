@@ -338,6 +338,8 @@ export interface JobInfo {
   /** How long it has run, as text; empty for one that waits. */
   elapsed: string;
   cores: number;
+  /** The agent's REPL it is a call in; null for a command, or a call in a subagent's. */
+  repl: string | null;
 }
 
 export interface JobsListing {

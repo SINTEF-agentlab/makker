@@ -1,10 +1,11 @@
 // The top bar: the name, what the session works with (its plugins, which a
-// click changes), the status line while a session starts, the warming hint, and
-// a "Views" button to reopen the canvas after it was closed.
+// click changes), the status line while a session starts, what a REPL is at that
+// gets ready, and a "Views" button to reopen the canvas after it was closed.
 
 import type { PluginInfo } from "../api";
 import { useController, useSel } from "../context";
 import { CheckIcon, ViewsIcon } from "../icons";
+import { gettingReady, setupStep } from "../repl";
 import { MenuButton, MenuItem } from "./Menu";
 import { changeNote, changeTip } from "./Plugins";
 
@@ -14,8 +15,8 @@ const NAMED = 3;
 export function Topbar() {
   const welcome = useSel((s) => s.welcome);
   const meta = useSel((s) => s.meta);
-  const warming = useSel((s) => s.warming);
-  const building = useSel((s) => s.building);
+  const setup = useSel((s) => gettingReady(s.setups));
+  const openRepl = useSel((s) => s.openRepl);
   const viewCount = useSel((s) => s.viewOrder.length);
   const canvasOpen = useSel((s) => s.canvasOpen);
   const activeView = useSel((s) => s.activeView);
@@ -46,13 +47,14 @@ export function Topbar() {
       ) : null}
       <div className="meta">{meta}</div>
       <div className="actions">
-        {warming ? (
-          <span
-            className="warming"
-            title={building ? "Once per machine, some minutes. Julia calls wait for it." : undefined}
+        {setup ? (
+          <button
+            className="getting-ready"
+            title={`Show how ${setup.name} gets ready`}
+            onClick={() => openRepl(setup.name)}
           >
-            {building ? "compiling Julia packages…" : "warming up Julia…"}
-          </span>
+            {setupStep(setup)}
+          </button>
         ) : null}
         {showViews ? (
           <button className="ghost views-btn" onClick={() => activeView && openView(activeView)}>

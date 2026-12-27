@@ -14,6 +14,7 @@ function job(id: string, state: string, extra: Partial<JobInfo> = {}): JobInfo {
     state,
     elapsed: "",
     cores: 1,
+    repl: null,
     ...extra,
   };
 }

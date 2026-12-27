@@ -546,32 +546,34 @@ async def test_copy_command_copies_last_assistant_message(session: Session, monk
         assert copied[0].strip()  # the assistant reply text, non-empty
 
 
-async def test_warming_indicator_has_its_own_status_chip(session: Session) -> None:
-    """The warm-up chip lives in the top status bar, so neither a running
-    turn nor a pending approval ever replaces it while Julia still compiles."""
-    import asyncio
-
+async def test_a_repl_getting_ready_has_its_own_status_chip(session: Session) -> None:
+    """It lives in the top status bar, so neither a running turn nor a pending
+    approval replaces it while packages still compile."""
     from makker.interfaces.tui.widgets import StatusBar
+    from makker.progress import Setup
 
-    warmup: asyncio.Future = asyncio.get_event_loop().create_future()
-    app = TUIApp(agent=_stub_agent(), session=session, warmup_task=warmup)
+    app = TUIApp(agent=_stub_agent(), session=session)
     async with app.run_test() as pilot:
         await wait_until_ready(app)
         bar = app.query_one("#status", StatusBar)
-        assert bar._warming is True
-        assert "warming Julia" in str(bar.render())
+        setups = app._host.setups
+        setups[Setup(step="Starting Julia")] = ("Julia", "a subagent's")
+        app._show_setup()
+        assert "Julia" not in str(bar.render())
 
-        # A running turn and approval state use the bottom lines; the chip stays.
+        compiling = Setup(step="Compiling Julia packages", done=132, total=341)
+        setups[compiling] = ("Julia", None)
+        app._show_setup()
+        await pilot.pause()
+        assert "Compiling Julia packages, 132 of 341" in str(bar.render())
         app._busy = True
         assert app._live_activity() is not None
-        assert bar._warming is True
+        assert "132 of 341" in str(bar.render())
         app._busy = False
 
-        warmup.set_result(None)  # the warm-up finishes → the chip clears
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        assert bar._warming is False
-        assert "warming" not in str(bar.render())
+        setups.clear()
+        app._show_setup()
+        assert "Compiling" not in str(bar.render())
 
 
 async def test_streamed_normal_prose_is_shown(session: Session) -> None:

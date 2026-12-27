@@ -27,6 +27,7 @@ from makker.agent.subagent_repls import SubagentRepls
 from makker.agent.subagents import MAIN_AGENT_ONLY
 from makker.agent.turns import TurnNote, TurnRunner, TurnSubagentEvent, TurnToolEvent
 from makker.interfaces.server.replay import replay_events
+from makker.interfaces.server.routes.jobs import _entry
 from makker.jobs.manager import Jobs
 from makker.julia.session import EvalResult
 from makker.lab.fakes import FakeJulia
@@ -600,6 +601,7 @@ async def test_a_subagents_repl_stays_until_its_job_has_ended(session, own) -> N
     assert "eval-1  running" in session.jobs.news_note()
     # It is not in the way of what runs in the agent's own.
     assert not [job for job in session.jobs.eval_jobs() if job.repl is session.python]
+    assert [_entry(session, job)["repl"] for job in session.jobs.list()] == [None]
     assert own["t1"].kernel is not None
     (session.workspace / "go").touch()
     assert await session.jobs.attend("eval-1", timeout=20) == "42"

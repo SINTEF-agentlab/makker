@@ -17,8 +17,10 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from makker import progress
 from makker.julia import prepared
 from makker.julia.env_setup import note_warm_load_failure, project_has_package
+from makker.julia.progress import STARTING
 from makker.julia.threads import HYPRE_THREADS_ENV_VAR, SUBAGENT_THREADS, resolve_hypre_threads
 from makker.julia.warmup import (
     HYPRE_THREADS_SETUP,
@@ -92,14 +94,17 @@ class SessionJulia:
         own_env = {HYPRE_THREADS_ENV_VAR: str(min(resolve_hypre_threads(), threads))}
 
         async def start(env_dir: Path) -> Any:
+            if repls.waits(task):
+                progress.step("Waiting for another subagent's Julia")
             await repls.julia_turn(task)
+            progress.step(STARTING)
             return await self._kernel(repl, env_dir, folder, threads, set_up, **own_env)
 
         async def set_up(started: Any, env_dir: Path) -> Any:
             async def load(_restart: object = None) -> None:
                 warm, others = _warm_packages(WarmPackage(""), env_dir, self.plugins())
                 steps = [NO_WINDOWS]
-                with contextlib.suppress(Exception):  # it works without
+                with repl.progress.follow(), contextlib.suppress(Exception):  # it works without
                     if warm.name or others:
                         await warm.load(started, others)
                         # As in the browser: plotters that ask for a backend one can
@@ -269,6 +274,7 @@ class SessionJulia:
                 abandonable=loaded,
                 # Only native capture needs an offscreen GL context.
                 native_plotting=not renders_in_browser(self.surface),
+                reports=self._repl.progress,
             )
             yielding.set_warmup(host.warmup_task, loaded)
             return loaded

@@ -368,9 +368,11 @@ def test_lifecycle_kinds_render_as_markers_not_raw_dumps() -> None:
         make_event(7, "message_assistant", {"content": "done"}),
         make_event(8, "session_end", {"session_id": "abc"}),
         make_event(9, "turn_no_reply", {}),
+        make_event(10, "repl_restart", {"name": "Julia"}),
     ]
 
     html = render_html(events)
+    assert "Julia started again" in html
     assert "Discharge the chen cell" in html
     assert "Session resumed" in html
     assert "Context compacted (manual): 21 messages summarized, 9 kept" in html
@@ -384,6 +386,7 @@ def test_lifecycle_kinds_render_as_markers_not_raw_dumps() -> None:
     assert "Context compacted (manual): 21 messages summarized, 9 kept" in markdown
     assert "_The model stopped without a reply." in markdown
     assert "### Event `session_resume`" not in markdown
+    assert "_Julia started again" in markdown and "### Event `repl_restart`" not in markdown
 
 
 def test_report_does_not_inline_files_outside_the_artifact_dirs(tmp_path) -> None:
