@@ -1084,6 +1084,34 @@ def test_what_is_prepared_is_used_while_something_else_is_being_prepared(
         assert not thread.is_alive() and len(done) == 3
 
 
+def test_a_session_says_what_it_waits_for_while_the_packages_are_prepared(
+    pkg: dict[str, Any], tmp_path: Path
+) -> None:
+    """The app prepares them behind its first window, where there is no other session."""
+    import threading
+    import time
+
+    from makker.file_lock import file_lock
+    from makker.progress import Progress
+
+    repl = Progress()
+
+    def first_call() -> None:
+        with repl.follow():
+            prepared.prepare_base(quiet=True)
+
+    prepared.machine_dir().mkdir(parents=True, exist_ok=True)
+    with file_lock(prepared.machine_dir() / "prepare.lock"):
+        waits = threading.Thread(target=first_call)
+        waits.start()
+        end = time.monotonic() + 5
+        while (setup := repl.setup) is None and time.monotonic() < end:
+            time.sleep(0.01)
+        assert setup is not None and setup.step == "Preparing Julia packages"
+    waits.join(20)
+    assert not waits.is_alive()
+
+
 def _with_tides(workspace: Path) -> Path:
     """A project whose environment lists a package of its own."""
     workspace.mkdir()

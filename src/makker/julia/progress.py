@@ -8,6 +8,9 @@ from makker.progress import Progress
 
 INSTALLING = "Installing Julia packages"
 COMPILING = "Compiling Julia packages"
+# Both, by whoever does it first for all on the machine: another session, or Makker
+# itself behind the window.
+PREPARING = "Preparing Julia packages"
 STARTING = "Starting Julia"
 LOADING = "Loading Julia packages"
 WARMING = "Warming up Julia"

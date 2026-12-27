@@ -38,6 +38,7 @@ import tomli_w
 from makker.file_lock import file_lock
 from makker.julia import env_setup, requirements
 from makker.julia.fetch import is_own
+from makker.julia.progress import PREPARING
 from makker.paths import PACKAGE_ROOT, state_home
 from makker.plugins import environments
 from makker.workspace import (
@@ -199,7 +200,7 @@ def _locked() -> Iterator[None]:
     """One preparation at a time on the machine, across sessions and processes."""
 
     machine_dir().mkdir(parents=True, exist_ok=True)
-    with file_lock(machine_dir() / "prepare.lock"):
+    with file_lock(machine_dir() / "prepare.lock", waiting=PREPARING):
         yield
 
 
