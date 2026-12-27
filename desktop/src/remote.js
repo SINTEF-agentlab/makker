@@ -78,9 +78,11 @@ export class RemoteMakker extends Makker {
 
   async install() {
     this._set("installing");
-    const child = this.#ssh([], "sh -s -- --yes --no-compile");
+    const { scripts, version } = this.installer;
+    const wanted = version ? `MAKKER_PACKAGE='makker>=${version}' ` : "";
+    const child = this.#ssh([], `${wanted}sh -s -- --yes --no-compile`);
     if (!child) return this._set("failed");
-    createReadStream(join(this.installer, "install.sh")).pipe(child.stdin);
+    createReadStream(join(scripts, "install.sh")).pipe(child.stdin);
     child.stdin.on("error", () => {}); // it ended before it had read all of it
     const code = await new Promise((done) => child.on("close", done).on("error", done));
     if (code !== 0) return this._set("failed");

@@ -106,8 +106,8 @@ The workflows in `.github/workflows/`:
   macOS and Windows machines without uv, with Makker from the checkout
   (`MAKKER_PACKAGE`) and Julia left out.
 - `desktop.yml`, when `desktop/` or what it relies on changes: tests the desktop app on
-  the three systems, builds its installers and starts the packaged app with the
-  checkout's Makker.
+  the three systems, builds its installers, starts the packaged app with the checkout's
+  Makker, and installs it and has it update itself.
 - `docs.yml` builds this site (below), and `release.yml` publishes a release
   (see [Releasing](#releasing)).
 
@@ -165,9 +165,9 @@ shows up as a failing import:
 Then run the live smoke, and in a real session try `/compact`, a streamed tool
 and an approval.
 
-The desktop app's packages are held by `desktop/package-lock.json` and moved by hand
-too. Electron makes a new major version every eight weeks and fixes the latest three, so
-move it before a release (`npm install --save-exact electron@latest`, then `npm test`).
+The desktop app's packages are held by `desktop/package-lock.json`, and a monthly pull
+request (`dependabot.yml`) moves them. Electron makes a new major version every eight weeks
+and fixes the latest three, so take it in before a release.
 
 ## Releasing
 
@@ -198,8 +198,12 @@ The installers are signed when these are set in the repository:
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | The account that has Apple notarize the app |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An application that may sign with [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) (the role that signs with a certificate profile), and the variable `WINDOWS_SIGNING`: `{"publisherName", "endpoint", "codeSigningAccountName", "certificateProfileName"}` |
 
-Without them macOS and Windows warn at the first start, and the Mac app does not update
-itself: macOS replaces an app only with one signed the same way.
+Without them macOS and Windows warn before the first start, and macOS asks again after an
+update for the folders the app was allowed to use.
+
+A release can be tried before it is made: a GitHub pre-release tagged `vX.Y.ZrcN` goes the
+same way, to PyPI and with installers on its page. `uv` and the download links keep to
+releases, and the app of a pre-release sets up the Makker that belongs to it.
 
 Cutting a release:
 

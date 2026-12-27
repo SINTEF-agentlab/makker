@@ -42,7 +42,7 @@ describe("Makker on another machine", { skip: process.platform === "win32" && "n
   };
   const connectTo = (machine) => {
     void makker?.stop();
-    makker = new RemoteMakker(home, machine);
+    makker = new RemoteMakker({ scripts: home, version: "0.9.0" }, machine);
     return makker.start();
   };
   const ask = async (path) => (await fetch(makker.origin + path)).json();
@@ -107,10 +107,10 @@ describe("Makker on another machine", { skip: process.platform === "win32" && "n
     rmSync(join(home, "bin", "makker"));
     await connectTo("work");
     await reaches(makker, "missing");
-    writeFileSync(join(home, "install.sh"), "echo No network.; exit 1");
+    writeFileSync(join(home, "install.sh"), 'echo "No network for $MAKKER_PACKAGE."; exit 1');
     await makker.install();
     assert.equal(makker.state, "failed");
-    assert.deepEqual(makker.log, ["No network."]);
+    assert.deepEqual(makker.log, ["No network for makker>=0.9.0."]);
 
     const there = join(home, ".local", "bin", "makker");
     const command = `#!/bin/sh\\nexec "${process.execPath}" "${fake("makker")}" "$@"`;

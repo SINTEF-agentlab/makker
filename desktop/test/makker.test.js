@@ -84,7 +84,7 @@ describe("Makker", { skip }, () => {
   beforeEach(() => {
     process.env.SHELL = script("plain", 'eval "$2"');
     process.env.MAKKER_COMMAND = FAKE;
-    makker = new Makker(folder);
+    makker = new Makker({ scripts: folder, version: "0.9.0-rc1" });
   });
   afterEach(() => {
     makker.stop();
@@ -164,7 +164,7 @@ describe("Makker", { skip }, () => {
     mkdirSync(join(folder, "home/.local/bin"), { recursive: true });
     process.env.PATH = "/usr/bin:/bin";
     delete process.env.MAKKER_COMMAND;
-    script("install.sh", "echo No network.; exit 1");
+    script("install.sh", 'echo "No network for $MAKKER_PACKAGE."; exit 1');
     await makker.start();
     assert.equal(makker.state, "missing");
     const busy = [];
@@ -172,7 +172,8 @@ describe("Makker", { skip }, () => {
     await makker.install();
     assert.equal(makker.state, "failed");
     assert.deepEqual(busy, [true, false]);
-    assert.deepEqual(makker.log, ["No network."]);
+    // At least the Makker this app belongs to, which PyPI may hold as a pre-release.
+    assert.deepEqual(makker.log, ["No network for makker>=0.9.0-rc1."]);
 
     script("install.sh", `[ "$1" = --yes ] && ln -s "${FAKE}" "$HOME/.local/bin/makker"`);
     process.env.PATH += delimiter + join(process.execPath, "..");

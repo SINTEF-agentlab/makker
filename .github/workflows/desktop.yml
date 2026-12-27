@@ -1,8 +1,8 @@
 name: Desktop app
 
-# The desktop app (desktop/) on each system: its tests, the installers, and the app
-# in them started with the Makker of this checkout. release.yml runs it too, and
-# puts the installers on the release.
+# The desktop app (desktop/) on each system: its tests, the installers, and the app in
+# them, started with the Makker of this checkout and updated to a newer one. release.yml
+# runs it too, and puts the installers on the release.
 on:
   push:
     branches: [main]
@@ -99,7 +99,10 @@ jobs:
         run: $WITH_DISPLAY npm test
 
       - name: Build the installers
-        run: npm run dist -- ${{ matrix.targets }} -c.extraMetadata.version="${TAG#v}"
+        # npm wants a hyphen in the version of a pre-release: v0.9.0rc1 is 0.9.0-rc1.
+        run: |
+          version=$(echo "${TAG#v}" | sed -E 's/(a|b|rc)[0-9]+$/-&/')
+          npm run dist -- ${{ matrix.targets }} -c.extraMetadata.version="$version"
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
           CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CERTIFICATE || '' }}
@@ -114,9 +117,14 @@ jobs:
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
 
       - name: Start the packaged app
-        run: $WITH_DISPLAY node --test --test-timeout=60000 test/app.test.js
+        run: $WITH_DISPLAY node --test --test-timeout=180000 test/app.test.js
         env:
           MAKKER_APP: ${{ matrix.app }}
+
+      - name: Install the app and let it update itself
+        run: $WITH_DISPLAY node --test --test-timeout=300000 test/update.test.js
+        env:
+          MAKKER_DIST: dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

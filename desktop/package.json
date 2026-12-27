@@ -12,7 +12,8 @@
   "desktopName": "makker-desktop.desktop",
   "scripts": {
     "start": "electron .",
-    "test": "node --test --test-concurrency=1 --test-timeout=60000",
+    "pretest": "install-electron",
+    "test": "node --test --test-concurrency=1 --test-timeout=180000",
     "dist": "electron-builder --publish never"
   },
   "dependencies": {

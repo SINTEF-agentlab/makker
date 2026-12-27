@@ -22,6 +22,7 @@ import {
 } from "electron";
 import electronUpdater from "electron-updater";
 
+import { putInPlace, unpack } from "./mac-update.js";
 import { Makker } from "./makker.js";
 import { isMachine, knownMachines, RemoteMakker } from "./remote.js";
 
@@ -39,9 +40,12 @@ const ALLOWED = new Set(["notifications", "clipboard-sanitized-write", "fullscre
 const SITES = "sites";
 const PRELOAD = fileURLToPath(new URL("preload.cjs", import.meta.url));
 // The install scripts are beside the packaged app, and in docs/ in a checkout.
-const INSTALLER = app.isPackaged
-  ? process.resourcesPath
-  : fileURLToPath(new URL("../../docs/", import.meta.url));
+const INSTALLER = {
+  scripts: app.isPackaged
+    ? process.resourcesPath
+    : fileURLToPath(new URL("../../docs/", import.meta.url)),
+  version: app.getVersion() === "0.0.0" ? null : app.getVersion(),
+};
 
 const logFile = join(app.getPath("userData"), "makker.log");
 let log = null;
@@ -52,6 +56,8 @@ let again = false;
 let stopped = false;
 // A newer app that the user has to download: its version and installer.
 let newer = null;
+// The newer app that takes this one's place when it quits, on a Mac.
+let unpacked = null;
 
 const isSite = (url) => /^https?:/i.test(url);
 
@@ -445,7 +451,8 @@ function answerPages() {
   });
 }
 
-const isNewer = (one, other) => one.localeCompare(other, "en", { numeric: true }) > 0;
+// The z puts a release after its pre-releases: 0.9.0rc1z, 0.9.0z.
+const isNewer = (one, other) => `${one}z`.localeCompare(`${other}z`, "en", { numeric: true }) > 0;
 let followed = null;
 
 /** Keep the app at the version of Makker, which a release gives them both and the user
@@ -456,7 +463,8 @@ async function followMakker({ makker, machine }) {
   const version = (await makker.ask("/version"))?.makker;
   if (!version) return;
   if (!machine) app.setAboutPanelOptions({ applicationVersion: version });
-  if (!app.isPackaged || version === followed || !isNewer(version, app.getVersion())) return;
+  const own = app.getVersion().replace("-", ""); // 0.9.0-rc1 here is Makker's 0.9.0rc1
+  if (!app.isPackaged || version === followed || !isNewer(version, own)) return;
   followed = version;
   const { autoUpdater } = electronUpdater;
   const note = (text) => log.write(`App update: ${text}\n`);
@@ -464,10 +472,20 @@ async function followMakker({ makker, machine }) {
   // A .deb is the system's to install, and asks for a password.
   const deb = process.platform === "linux" && !process.env.APPIMAGE;
   autoUpdater.autoDownload = !deb;
+  autoUpdater.autoInstallOnAppQuit = !MAC; // done below
+  autoUpdater.allowPrerelease = false; // a release that follows one is an update too
+  let zip;
+  autoUpdater.once("update-downloaded", ({ downloadedFile }) => (zip = downloadedFile));
   const found = await autoUpdater.checkForUpdates().catch(() => null); // noted by its logger
   if (!found?.isUpdateAvailable) return;
-  // On a Mac only a signed app can.
-  if (!deb && ((await found.downloadPromise.then(() => true, () => false)) || !MAC)) return;
+  try {
+    if (!deb) await found.downloadPromise;
+    if (MAC) unpacked = await unpack(zip);
+    if (!deb) return note(`${found.updateInfo.version} is put in place when the app quits`);
+  } catch (error) {
+    note(error.message);
+    if (!MAC) return; // it tries again at the next start
+  }
   const file = deb
     ? `Makker-linux-${process.arch === "x64" ? "amd64" : process.arch}.deb`
     : `Makker-mac-${process.arch}.dmg`;
@@ -497,6 +515,11 @@ app.on("will-quit", async (event) => {
   event.preventDefault();
   await Promise.all([...places.values()].map(({ makker }) => makker.stop()));
   stopped = true;
+  try {
+    if (unpacked) putInPlace(unpacked);
+  } catch (error) {
+    log.write(`App update: ${error.message}\n`);
+  }
   // An AppImage's own files are gone once it has ended.
   if (again) app.relaunch(process.env.APPIMAGE && { execPath: process.env.APPIMAGE, args: [] });
   app.quit();

@@ -6,6 +6,7 @@ An Electron window on the web UI of the Makker installed on the computer.
 - `src/main.js`: the windows, the menus, the links, the app's own updates.
 - `src/makker.js`: finds, installs, starts and ends Makker. No Electron in it.
 - `src/remote.js`: the same for a Makker on another machine, over `ssh`.
+- `src/mac-update.js`: puts a newer app in this one's place on a Mac.
 - `src/start.html`, `src/start-page.js`: the page shown while there is no Makker to
   show. `src/connect.html`, `src/connect-page.js`: the one that asks for a machine.
 - `src/preload.cjs`: what a page can ask of the app.

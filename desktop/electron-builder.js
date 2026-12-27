@@ -1,6 +1,6 @@
 // How the app is packaged: `npm run dist`. With a certificate in CSC_LINK the Mac
 // app is signed and notarized for others to open; without one it is only signed for
-// this computer ("-"), which macOS asks about, and it cannot update itself.
+// this computer ("-"), which macOS asks about before it starts for the first time.
 const signed = Boolean(process.env.CSC_LINK);
 // GitHub gives a secret that is not set as an empty text, which is taken for a path.
 if (!signed) delete process.env.CSC_LINK;
@@ -29,7 +29,7 @@ export default {
   mac: {
     icon: "assets/icon-mac.png",
     category: "public.app-category.developer-tools",
-    target: signed ? ["dmg", "zip"] : ["dmg"], // the zip is what an update downloads
+    target: ["dmg", "zip"], // the zip is what an update downloads
     identity: signed ? undefined : "-",
     hardenedRuntime: signed,
     notarize: signed,
@@ -47,5 +47,6 @@ export default {
   // The one library Electron needs that the package does not name, by its new name and its old.
   deb: { fpm: ["--depends=libasound2t64 | libasound2"] },
   toolsets: { appimage: "1.0.3" }, // the older one needs FUSE 2, which Ubuntu lacks
+  detectUpdateChannel: false, // a pre-release is updated to the release that follows it
   publish: { provider: "github", owner: "SINTEF-agentlab", repo: "makker" },
 };

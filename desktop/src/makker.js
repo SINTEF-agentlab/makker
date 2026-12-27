@@ -122,7 +122,8 @@ export class Makker extends EventEmitter {
   _port = PORT;
   _poll = null;
 
-  /** `installer`: the folder with the install scripts. */
+  /** `installer`: the folder with the install scripts, as `scripts`, and as `version` the
+   *  oldest Makker they may install: this app's own, or none for an app never released. */
   constructor(installer) {
     super();
     this.installer = installer;
@@ -156,11 +157,17 @@ export class Makker extends EventEmitter {
   async install() {
     this._set("installing");
     this._setBusy(true);
-    const script = join(this.installer, WINDOWS ? "install.ps1" : "install.sh");
+    const script = join(this.installer.scripts, WINDOWS ? "install.ps1" : "install.sh");
     const [shell, ...args] = WINDOWS
       ? ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", script]
       : ["sh", script];
-    const child = this._run(shell, [...args, "--yes", "--no-compile"], ["ignore", "pipe", "pipe"]);
+    const { version } = this.installer;
+    const child = this._run(
+      shell,
+      [...args, "--yes", "--no-compile"],
+      ["ignore", "pipe", "pipe"],
+      version && !this._env.MAKKER_PACKAGE ? { MAKKER_PACKAGE: `makker>=${version}` } : {},
+    );
     const code = child && (await new Promise((done) => child.on("close", done).on("error", done)));
     this._setBusy(false);
     if (code !== 0) return this._set("failed");
