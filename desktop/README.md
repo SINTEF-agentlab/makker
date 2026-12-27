@@ -3,10 +3,11 @@
 An Electron window on the web UI of the Makker installed on the computer.
 [docs/desktop.md](../docs/desktop.md) says what it does.
 
-- `src/main.js`: the window, the menus, the links, the app's own updates.
+- `src/main.js`: the windows, the menus, the links, the app's own updates.
 - `src/makker.js`: finds, installs, starts and ends Makker. No Electron in it.
+- `src/remote.js`: the same for a Makker on another machine, over `ssh`.
 - `src/start.html`, `src/start-page.js`: the page shown while there is no Makker to
-  show.
+  show. `src/connect.html`, `src/connect-page.js`: the one that asks for a machine.
 - `src/preload.cjs`: what a page can ask of the app.
 
 With Node 22 or newer and a checkout set up as [development](../docs/development.md)

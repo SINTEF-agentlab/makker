@@ -12,7 +12,7 @@ import { useController, useSel } from "../context";
 import { desktop, type NewerApp } from "../desktop";
 import { timeAgo } from "../format";
 import { api, type HistoryEntry, type VersionInfo } from "../api";
-import { GearIcon, MoreIcon, PlugIcon, PluginIcon, PlusIcon, SkillsIcon } from "../icons";
+import { GearIcon, MachineIcon, MoreIcon, PlugIcon, PluginIcon, PlusIcon, SkillsIcon } from "../icons";
 import { Dialog } from "./Dialog";
 import { MenuButton, MenuItem } from "./Menu";
 import { OpenFolder, ProjectRow, parentFolder } from "./Projects";
@@ -395,6 +395,11 @@ function Foot({ versions, onLeave }: { versions: VersionInfo | null; onLeave?: (
       : null;
   return (
     <div className="sidebar-foot">
+      {desktop() && (
+        <button className="sidebar-new" title="Work on another machine" onClick={() => desktop()?.showPlaces()}>
+          <MachineIcon /> {desktop()?.machine ?? "This computer"}
+        </button>
+      )}
       <div className="sidebar-foot-row">
         <button
           className="sidebar-new"

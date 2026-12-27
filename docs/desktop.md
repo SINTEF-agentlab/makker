@@ -58,6 +58,29 @@ page is yours to use as well.
 - What a website says reaches the model, as any page it reads. Take care with what you
   sign in to while the agent works in auto mode.
 
+## Makker on another machine
+
+The app can show the Makker of a workstation or a cluster: the chats, the simulations
+and the files are there, and the window is here. Choose **This computer** at the foot of
+the sidebar, then **Connect to a Machine**, and give its name as you would to `ssh`. The
+app sets Makker up there if there is none. Each machine has a window of its own, and the
+app opens on the one you were last in.
+
+- It connects with the `ssh` of your computer and its settings (`~/.ssh/config`), so
+  names, keys and jump hosts work as they do in a terminal. It cannot ask for a password
+  or a code: use a key, or a connection a terminal has open (`ControlMaster`). A machine
+  you have never connected to, connect to once in a terminal, to confirm what it is.
+- Makker runs on there when you close the window, the lid or the app, and so do its
+  simulations. Connect again to see how they went. It ends by itself when nobody has used
+  it for 16 hours and nothing runs, or with `makker web --stop` on that machine.
+- It is that machine's Makker: its projects, settings and API keys, and its `makker`,
+  Julia and simulators, as a terminal there finds them.
+- A website in the side panel is opened from that machine, so a page a program serves
+  there on `localhost` opens too.
+- The machine runs Linux or macOS; your computer may run Windows as well. On a cluster,
+  connect to a machine you may compute on. For a compute node, give it a name in your SSH
+  settings with the login node as its `ProxyJump`.
+
 ## Which Makker it runs
 
 The app runs the `makker` a terminal would, with the environment your login shell
@@ -72,12 +95,11 @@ one but the app. It ends with the app, also when the app crashes.
 
 ## Updates
 
-Makker updates from the foot of the sidebar, as in the browser. The app around it
-changes rarely and updates itself: it looks for a release once a day, fetches it in
-the background and installs it when you quit. **Check for updates** in Makker's
-Settings turns both off. The `.deb` and, until they are signed, the Mac apps cannot
-update themselves: there the foot of the sidebar offers the download, to install over
-the old one.
+Makker and the app are released together and have the same version. When there is a new
+one, the foot of the sidebar offers it, as in the browser. That updates Makker at once;
+the app then fetches its own part in the background and installs it when you quit. The
+`.deb` and, until they are signed, the Mac apps cannot update themselves: there the foot
+of the sidebar offers the download, to install over the old one.
 
 ## Uninstalling
 

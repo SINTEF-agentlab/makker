@@ -283,7 +283,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `desktop/` (repository root): the desktop app, an Electron window on the web UI of the
   Makker installed on the computer. `src/makker.js` finds or installs that and runs it as
   a child, `makker web --until-stdin-closes` (`cli/web.py`): it stops when the app's end
-  of the pipe closes, and exits with code 75 to be started again after an update. What a
+  of the pipe closes, and exits with code 75 to be started again after an update.
+  `src/remote.js` is the same for another machine, over the system's `ssh`. Each has a
+  window of its own (`Place` in `src/main.js`). What a
   page can ask of the app is `window.makkerDesktop` (`src/preload.cjs`, read by
   `webapp/src/desktop.ts`). It also allows the web UI a `<webview>` for websites
   (`canvas/SitePanel.tsx`), in a session of their own with no permissions. It knows

@@ -22,6 +22,7 @@ import { Topbar } from "./components/Topbar";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { Controller } from "./controller";
 import { SessionProvider, useController, useSel } from "./context";
+import { desktop } from "./desktop";
 import { installDebug } from "./debug";
 import { SidebarIcon } from "./icons";
 import { fitToKeyboard, useNarrow } from "./screen";
@@ -95,6 +96,7 @@ export function App() {
     started.current = true;
     installDebug(ctx.store, ctx.controller);
     void ctx.controller.init();
+    desktop()?.onSite?.((url) => ctx.store.getState().openSite(url));
     return () => ctx.controller.transport.close();
   }, [ctx]);
 

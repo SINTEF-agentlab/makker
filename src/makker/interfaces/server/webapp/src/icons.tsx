@@ -95,6 +95,16 @@ export function SiteIcon() {
   );
 }
 
+/** The computer Makker runs on. */
+export function MachineIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
+      <rect x="3" y="4.5" width="18" height="12" rx="2" />
+      <path d="M8.5 20h7M12 16.5V20" />
+    </svg>
+  );
+}
+
 export function SidebarIcon() {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" {...stroke}>

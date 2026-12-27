@@ -9,11 +9,18 @@ export interface NewerApp {
 }
 
 export interface Desktop {
+  /** The other machine that Makker runs on, or null where it runs on this computer. */
+  machine: string | null;
+  /** Shows a menu of the machines to work on. */
+  showPlaces(): void;
   /** The system's folder dialog, which says what the folder is for: its path, or null
-   *  when the dialog was closed. */
-  pickFolder(ask: string, action: string, from: string): Promise<string | null>;
+   *  when the dialog was closed. It knows the folders of this computer only, so there is
+   *  none on another machine. */
+  pickFolder?(ask: string, action: string, from: string): Promise<string | null>;
   /** Told of a newer app where it cannot install itself. */
   onNewer(show: (app: NewerApp) => void): void;
+  /** Told of a link to open beside the chat: one that only the other machine reaches. */
+  onSite(open: (url: string) => void): void;
 }
 
 declare global {

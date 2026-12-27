@@ -2,7 +2,7 @@
 // the one a terminal has. MAKKER_APP names a packaged app to run in place of this code.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -254,6 +254,45 @@ test("asks before it ends work under way", { skip: process.platform === "win32" 
   const closed = busy.waitForEvent("close");
   await quit(1).catch(() => {}); // it may be gone before it answers
   await closed;
+});
+
+test("has a window for each machine", { skip: process.platform === "win32" }, async () => {
+  const home = join(folder, "home");
+  const program = (name, text) => writeFileSync(join(home, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  const fake = (name) => fileURLToPath(new URL(`fake/${name}`, import.meta.url));
+  mkdirSync(home);
+  program("shell", 'eval "$2"');
+  for (const name of ["ssh", "makker"]) program(name, `exec "${process.execPath}" "${fake(name)}" "$@"`);
+  const both = await launch("machines", {
+    HOME: home,
+    SHELL: join(home, "shell"),
+    PATH: [home, process.env.PATH].join(delimiter),
+    MAKKER_COMMAND: fake("makker"),
+  });
+  const about = (window) => window.evaluate(() => [makkerDesktop.machine, typeof makkerDesktop.pickFolder]);
+  const here = await both.firstWindow();
+  await here.waitForURL(/^http/);
+  assert.deepEqual(await about(here), [null, "function"]);
+
+  const asking = both.waitForEvent("window");
+  await both.evaluate(({ Menu }) => {
+    const { items } = Menu.getApplicationMenu().items.find(({ role }) => role === "filemenu").submenu;
+    items.find(({ label }) => label.startsWith("Connect")).click();
+  });
+  const form = await asking;
+  const opened = both.waitForEvent("window");
+  await form.getByRole("combobox").fill("work");
+  await form.getByRole("button").click().catch(() => {}); // it closes
+  const there = await opened;
+  await there.waitForURL(/^http/);
+  // The system's dialog knows no folders of another machine.
+  assert.deepEqual(await about(there), ["work", "undefined"]);
+  assert.notEqual(new URL(there.url()).origin, new URL(here.url()).origin);
+
+  const { pid } = JSON.parse(await there.innerText("body"));
+  await there.close();
+  await both.close();
+  process.kill(pid); // it ran on
 });
 
 test("ends once Makker has", async () => {

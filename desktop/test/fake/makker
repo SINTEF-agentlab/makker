@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Stands in for Makker: serves what the app asks of it, and does what FAKE_MAKKER
 // says at its first start.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 
 const as = process.env.MAKKER_RESTARTED_AFTER_UPDATE ? "updated" : (process.env.FAKE_MAKKER ?? "");
 const args = process.argv.slice(2);
@@ -14,12 +17,26 @@ if (as === "broken") {
   console.error("Something is wrong.");
   process.exit(1);
 }
-process.stdin.resume().on("end", () => process.exit(0));
-createServer((request, answer) => {
+if (args.includes("--background")) {
+  // On a port of its own choice: the one asked for is the app's end of the connection here.
+  const record = join(process.env.HOME, "server.json");
+  if (!existsSync(record)) {
+    const env = { ...process.env, MAKKER_SERVER_TOKEN: "lasting", FAKE_RECORD: record };
+    spawn(process.execPath, [process.argv[1], "--port", "0"], { env, detached: true, stdio: "ignore" }).unref();
+  }
+  while (!existsSync(record)) await new Promise((done) => setTimeout(done, 20));
+  console.log(readFileSync(record, "utf8"));
+  process.exit(0);
+}
+if (args.includes("--until-stdin-closes")) process.stdin.resume().on("end", () => process.exit(0));
+const server = createServer((request, answer) => {
   if (request.url === "/end") process.exit(1);
   if (request.url === "/update") process.exit(75);
   const known = `Bearer ${process.env.MAKKER_SERVER_TOKEN}`;
   if (request.url === "/sessions" && request.headers.authorization !== known) answer.statusCode = 401;
   answer.setHeader("content-type", request.url === "/sessions" ? "application/json" : "text/html");
   answer.end(JSON.stringify({ busy: as === "busy", as, cwd: process.cwd(), pid: process.pid }));
-}).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1");
+}).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
+  const { FAKE_RECORD, MAKKER_SERVER_TOKEN: token } = process.env;
+  if (FAKE_RECORD) writeFileSync(FAKE_RECORD, JSON.stringify({ port: server.address().port, token }));
+});

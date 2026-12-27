@@ -88,7 +88,7 @@ export function findMakkers(env) {
 }
 
 /** `preferred` where it is free, else any free port of this computer. */
-async function freePort(preferred) {
+export async function freePort(preferred) {
   for (const port of [preferred, 0]) {
     const probe = createServer();
     const found = await new Promise((done) => {
@@ -102,7 +102,7 @@ async function freePort(preferred) {
   throw new Error("This computer has no free port on 127.0.0.1.");
 }
 
-/** Makker as this app sees it. `state` is one of:
+/** Makker on this computer, as this app sees it. `state` is one of:
  *
  *  - `starting`, `ready` (serving at `url`), `restarting` (after an update; the
  *    page waits for it by itself)
@@ -115,37 +115,38 @@ export class Makker extends EventEmitter {
   state = "starting";
   busy = false;
   log = [];
-  #env = process.env;
+  _env = process.env;
   #commands = [];
-  #token = randomBytes(24).toString("base64url");
-  #child = null;
-  #port = PORT;
-  #poll = null;
+  _token = randomBytes(24).toString("base64url");
+  _child = null;
+  _port = PORT;
+  _poll = null;
 
   /** `installer`: the folder with the install scripts. */
   constructor(installer) {
     super();
     this.installer = installer;
+    this.machine = null; // this one (see remote.js)
   }
 
   get origin() {
-    return `http://127.0.0.1:${this.#port}`;
+    return `http://127.0.0.1:${this._port}`;
   }
 
   get url() {
-    return `${this.origin}/?token=${this.#token}`;
+    return `${this.origin}/?token=${this._token}`;
   }
 
   async start() {
-    this.#set("starting");
+    this._set("starting");
     try {
-      this.#env = await terminalEnv();
-      this.#commands = findMakkers(this.#env);
-      if (!this.#commands.length) return this.#set("missing");
-      this.#port = await freePort(this.#port);
+      this._env = await terminalEnv();
+      this.#commands = findMakkers(this._env);
+      if (!this.#commands.length) return this._set("missing");
+      this._port = await freePort(this._port);
     } catch (error) {
-      this.#say(error.message);
-      return this.#set("stopped");
+      this._say(error.message);
+      return this._set("stopped");
     }
     this.#serve();
   }
@@ -153,25 +154,25 @@ export class Makker extends EventEmitter {
   /** Install Makker, or bring it up to date, as its install line does, then start it.
    *  Makker compiles Julia's packages itself then, behind the window. */
   async install() {
-    this.#set("installing");
-    this.#setBusy(true);
+    this._set("installing");
+    this._setBusy(true);
     const script = join(this.installer, WINDOWS ? "install.ps1" : "install.sh");
     const [shell, ...args] = WINDOWS
       ? ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", script]
       : ["sh", script];
-    const child = this.#run(shell, [...args, "--yes", "--no-compile"], ["ignore", "pipe", "pipe"]);
+    const child = this._run(shell, [...args, "--yes", "--no-compile"], ["ignore", "pipe", "pipe"]);
     const code = child && (await new Promise((done) => child.on("close", done).on("error", done)));
-    this.#setBusy(false);
-    if (code !== 0) return this.#set("failed");
+    this._setBusy(false);
+    if (code !== 0) return this._set("failed");
     await this.start();
   }
 
   /** End Makker by closing its standard input, as also happens if this app dies.
    *  Resolves once it has closed its sessions: Windows ends it with this app. */
   async stop() {
-    clearInterval(this.#poll);
-    const child = this.#child;
-    this.#child = null;
+    clearInterval(this._poll);
+    const child = this._child;
+    this._child = null;
     if (!child) return;
     const ended = new Promise((done) => child.on("exit", done));
     child.stdin.end();
@@ -180,32 +181,32 @@ export class Makker extends EventEmitter {
 
   #serve(restarted = false) {
     const [command] = this.#commands;
-    const child = this.#run(
+    const child = this._run(
       command,
-      ["web", "--port", String(this.#port), "--until-stdin-closes"],
+      ["web", "--port", String(this._port), "--until-stdin-closes"],
       // Its standard output is the log of requests.
       ["pipe", "ignore", "pipe"],
       {
         // uv, which updates Makker, is beside it.
-        [pathKey(this.#env)]: [this.#env[pathKey(this.#env)], dirname(command)].join(delimiter),
-        MAKKER_SERVER_TOKEN: this.#token,
+        [pathKey(this._env)]: [this._env[pathKey(this._env)], dirname(command)].join(delimiter),
+        MAKKER_SERVER_TOKEN: this._token,
         ...(restarted && { MAKKER_RESTARTED_AFTER_UPDATE: "1" }),
       },
     );
-    if (!child) return this.#set("stopped");
-    this.#child = child;
+    if (!child) return this._set("stopped");
+    this._child = child;
     const ended = (code) => {
-      if (this.#child !== child) return; // stopped from here
-      this.#child = null;
-      clearInterval(this.#poll);
-      this.#setBusy(code === RESTART_EXIT); // the update may still be at work
-      if (code === RESTART_EXIT) return this.#set("restarting");
+      if (this._child !== child) return; // stopped from here
+      this._child = null;
+      clearInterval(this._poll);
+      this._setBusy(code === RESTART_EXIT); // the update may still be at work
+      if (code === RESTART_EXIT) return this._set("restarting");
       // An older Makker refuses the option it does not know. There may be a newer one
       // behind it; one that was asked for by name is the user's to update.
       const old = this.log.some((line) => line.includes("unrecognized arguments"));
-      if (!old || this.#env.MAKKER_COMMAND) return this.#set("stopped");
+      if (!old || this._env.MAKKER_COMMAND) return this._set("stopped");
       this.#commands.shift();
-      if (!this.#commands.length) return this.#set("outdated");
+      if (!this.#commands.length) return this._set("outdated");
       this.log = [];
       this.#serve();
     };
@@ -218,28 +219,28 @@ export class Makker extends EventEmitter {
     child.on("close", (code) => {
       if (code === RESTART_EXIT && this.state === "restarting") this.#serve(true);
     });
-    void this.#untilServing(child, restarted);
+    void this._untilServing(child, restarted);
   }
 
-  async #untilServing(child, restarted) {
+  async _untilServing(child, restarted) {
     const look = async () => {
       const answer = await this.ask("/sessions");
-      if (answer && this.#child === child) this.#setBusy(answer.busy);
+      if (answer && this._child === child) this._setBusy(answer.busy);
       return answer;
     };
-    while (this.#child === child && !(await look())) {
+    while (this._child === child && !(await look())) {
       await new Promise((done) => setTimeout(done, 100));
     }
-    if (this.#child !== child) return;
-    this.#set("ready", restarted);
-    this.#poll = setInterval(look, 2000);
+    if (this._child !== child) return;
+    this._set("ready", restarted);
+    this._poll = setInterval(look, 2000);
   }
 
   /** What Makker answers to a GET of `path`, or null. */
   async ask(path) {
     try {
       const answer = await fetch(this.origin + path, {
-        headers: { authorization: `Bearer ${this.#token}` },
+        headers: { authorization: `Bearer ${this._token}` },
         signal: AbortSignal.timeout(5000),
       });
       return answer.ok ? await answer.json() : null;
@@ -249,45 +250,45 @@ export class Makker extends EventEmitter {
   }
 
   /** The started process, or null where the system refuses to start it. */
-  #run(command, args, stdio, env = {}) {
+  _run(command, args, stdio, env = {}) {
     let child;
     try {
       child = spawn(command, args, {
         cwd: homedir(), // no project of its own: the window lists them
-        env: { ...this.#env, ...env },
+        env: { ...this._env, ...env },
         stdio,
         windowsHide: true,
       });
     } catch (error) {
-      this.#say(error.message);
+      this._say(error.message);
       return null;
     }
-    child.on("error", (error) => this.#say(error.message));
+    child.on("error", (error) => this._say(error.message));
     for (const stream of [child.stdout, child.stderr]) {
       let rest = "";
       stream?.setEncoding("utf8").on("data", (text) => {
         const lines = (rest + text).split(/\r?\n/);
         rest = lines.pop();
-        lines.forEach((line) => this.#say(line));
+        lines.forEach((line) => this._say(line));
       });
-      stream?.on("end", () => rest && this.#say(rest));
+      stream?.on("end", () => rest && this._say(rest));
     }
     return child;
   }
 
-  #say(line) {
+  _say(line) {
     this.log.push(line);
     if (this.log.length > LOG_LINES) this.log.shift();
     this.emit("log", line);
   }
 
-  #set(state, restarted = false) {
+  _set(state, restarted = false) {
     if (state === "starting" || state === "installing") this.log = [];
     this.state = state;
     this.emit("state", state, restarted);
   }
 
-  #setBusy(busy) {
+  _setBusy(busy) {
     if (busy === this.busy) return;
     this.busy = busy;
     this.emit("busy", busy);
