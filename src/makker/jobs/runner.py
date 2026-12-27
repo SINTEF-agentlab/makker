@@ -29,7 +29,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from makker.paths import write_json
 from makker.procgroup import Tree, spawn_kwargs
@@ -58,7 +60,7 @@ def line_break_refusal(command: str, *, windows: bool | None = None) -> str | No
     """Why ``command`` can't run as it is on Windows; ``None`` when it can.
 
     ``windows`` defaults to whether this is Windows. Line breaks at either end
-    don't count: :func:`for_shell` trims them before the command runs.
+    don't count: :func:`in_shell` trims them before the command runs.
     """
     if windows is None:
         windows = os.name == "nt"
@@ -67,11 +69,29 @@ def line_break_refusal(command: str, *, windows: bool | None = None) -> str | No
     return None
 
 
-def for_shell(command: str) -> str:
-    """``command`` as it goes to the shell: on Windows without the blank lines and
-    spaces around it, since a leading line break leaves `cmd.exe` nothing to run, and
-    with UTF-8 as the character set its programs write (65001). Unchanged elsewhere."""
-    return f"chcp 65001>nul 2>&1 & {command.strip()}" if os.name == "nt" else command
+# A `cmd.exe` writes what it says itself (`dir`, `echo`) in the character set its console
+# had when it read its line. So one sets UTF-8 (65001), and a second, on the same console,
+# runs the command. It gets it through the environment, put in once the first has read its
+# line: no character of it means anything to that one. Both by their full path, or a
+# `cmd.exe` in the project would run in their place. What the user has set to run in each
+# `cmd.exe` (AutoRun, as conda does) runs in the second alone.
+_UTF8 = (
+    '"{cmd}" /d /v:on /s /c "chcp 65001>nul 2>&1 & "{cmd}" /v:off /s /c "!MAKKER_SHELL_COMMAND!""'
+)
+
+
+def in_shell(command: str, env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The arguments with which ``Popen`` runs ``command`` in the shell: on Windows without
+    the blank lines and spaces around it, since a leading line break leaves `cmd.exe`
+    nothing to run, and with UTF-8 as the character set its programs write.
+
+    A command near the 8191 characters a `cmd.exe` takes goes to it as it is, and it says
+    so if that is too long. Put in by the first of two, one would be skipped in silence."""
+    if os.name == "nt" and len(command := command.strip()) <= 8000:
+        cmd = os.environ.get("COMSPEC") or r"C:\Windows\System32\cmd.exe"
+        env = {**(os.environ if env is None else env), "MAKKER_SHELL_COMMAND": command}
+        return {"args": _UTF8.format(cmd=cmd), "shell": False, "env": env}
+    return {"args": command, "shell": True, "env": env}
 
 
 def stop_tree(child: subprocess.Popen, tree: Tree) -> None:
@@ -117,8 +137,7 @@ def main(job_dir: Path) -> int:
             return 1
         try:
             child = subprocess.Popen(
-                for_shell(meta["command"]),
-                shell=True,
+                **in_shell(meta["command"]),
                 cwd=meta.get("cwd"),
                 stdin=subprocess.DEVNULL,
                 stdout=log,

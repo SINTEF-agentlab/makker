@@ -308,6 +308,18 @@ async def test_what_a_job_prints_is_logged_with_all_its_letters(jobs: Jobs, tmp_
     assert tail(job).split() == ["målinger", "æøå", "høyde", "→", "2"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+async def test_what_cmd_says_itself_in_a_job_has_all_its_letters(
+    jobs: Jobs, tmp_path: Path
+) -> None:
+    (tmp_path / "målinger → 2.csv").touch()
+    job = await _ended(jobs, jobs.start('dir /b *.csv & echo "a & b" !x! & exit 3').id)
+    assert tail(job).split() == ["målinger", "→", "2.csv", '"a', "&", 'b"', "!x!"]
+    assert (job.state, job.code) == ("failed", 3)
+    long = await _ended(jobs, jobs.start("echo " + "x" * 9000).id)
+    assert (long.state, tail(long).strip()) == ("failed", "The command line is too long.")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="cmd.exe's first-line limit")
 async def test_a_job_on_several_lines_fails_with_why_instead_of_running_its_first_line(
     jobs: Jobs, tmp_path: Path

@@ -394,7 +394,7 @@ The contacts:
   cancelled command when `execute` is not overridden; a canary checks both. A
   subclass breaks loudly if a base method's signature moves, but a narrowed override degrades quietly, which is
   why `_execute` forwards `**kwargs`. On Windows it also gives `deepagents.backends.local_shell` a
-  `subprocess.Popen` that reads a command's output as UTF-8, which `for_shell` has it print. After the real-paths refactor nothing
+  `subprocess.Popen` that reads a command's output as UTF-8, which `in_shell` has it print, and ends all of a command that is cut short. After the real-paths refactor nothing
   routes through a mount, so `added_dirs.py` only records the added folders;
   every tool already reaches them by absolute path.
 - `agent/real_paths.py`: wraps `deepagents.backends.utils.validate_path` (and

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,47 @@ def test_what_a_command_prints_is_read_with_all_its_letters(tmp_path: Path) -> N
     said = backend.execute(f'"{sys.executable}" say.py')
     assert (said.output.splitlines()[0], said.exit_code) == ("høyde → 2", 0)
     assert backend.execute("exit 3").exit_code == 3
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+@pytest.mark.parametrize(
+    ("command", "printed"),
+    [
+        ("dir /b *.csv", "målinger æøå.csv\ntrykk → 2.csv"),
+        ("cd under && dir /b", "dypere ø.txt"),
+        ('echo "a & b" & echo c', '"a & b" \nc'),
+        ("echo 100%% %OS% ^& !x! blåbær", "100%% Windows_NT & !x! blåbær"),
+        ('"mitt program\\si.cmd" "på to" && echo ok', 'hei "på to"\nok'),
+        ("cd under && exit 3", "<no output>\n\nExit code: 3"),
+        pytest.param(
+            "\necho " + "x" * 9000,
+            "[stderr] The command line is too long.\n\nExit code: 1",
+            id="long",
+        ),
+    ],
+)
+def test_what_cmd_says_itself_has_all_its_letters(
+    tmp_path: Path, command: str, printed: str
+) -> None:
+    for name in ("målinger æøå.csv", "trykk → 2.csv", "under/dypere ø.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch()
+    (tmp_path / "mitt program").mkdir()
+    (tmp_path / "mitt program" / "si.cmd").write_text("@echo hei %1\n")
+    (tmp_path / "cmd.bat").write_text("@echo not this one\n")
+    env = dict(os.environ)
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, env=env)
+    assert backend.execute(command).output.strip() == printed
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+def test_a_command_over_its_time_does_not_go_on_with_the_rest(tmp_path: Path) -> None:
+    env = dict(os.environ)
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, env=env)
+    said = backend.execute("ping -n 4 127.0.0.1 >nul & echo on > on.txt", timeout=1)
+    assert said.exit_code == 124
+    time.sleep(4)
+    assert not (tmp_path / "on.txt").exists()
 
 
 def test_workspace_backend_nests_relative_subdirs(tmp_path: Path) -> None:
