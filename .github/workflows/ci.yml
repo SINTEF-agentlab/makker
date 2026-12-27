@@ -12,10 +12,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false # the repository's cache space is for Julia (simulators.yml)
 
       - name: Set up Python
         run: uv python install 3.12
@@ -35,9 +37,9 @@ jobs:
       run:
         working-directory: src/makker/interfaces/server/webapp
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -48,7 +50,9 @@ jobs:
       - run: npm test
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       # Packaging builds the web UI (hatch_build.py), here and in the checkout.
       - name: Build the package
@@ -78,10 +82,12 @@ jobs:
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install ${{ matrix.python }}

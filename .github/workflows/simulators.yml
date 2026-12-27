@@ -32,14 +32,16 @@ jobs:
           - { os: windows-latest, julia: "1.13" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
       - name: Set up Python
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --locked
       - name: Set up Julia
-        uses: julia-actions/setup-julia@v2
+        uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia }}
       # Base Julia only: no simulator depot to cache or precompile.
@@ -65,10 +67,12 @@ jobs:
       # target lets later runners reuse the compiled depot instead of rebuilding it.
       JULIA_CPU_TARGET: generic
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.12
@@ -78,7 +82,7 @@ jobs:
 
       - name: Set up Julia
         id: julia
-        uses: julia-actions/setup-julia@v2
+        uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia }}
 
@@ -86,7 +90,7 @@ jobs:
       # simulator. Manifests are not cached: every run resolves current upstream.
       - name: Restore Julia depot
         id: depot
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.julia
           key: julia-depot-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-${{ matrix.simulator }}-
@@ -131,7 +135,7 @@ jobs:
       # discard a successfully compiled environment.
       - name: Save Julia depot
         if: steps.depot.outputs.cache-matched-key != steps.resolved.outputs.key
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.julia
           key: ${{ steps.resolved.outputs.key }}
@@ -160,10 +164,12 @@ jobs:
     env:
       JULIA_CPU_TARGET: generic
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.12
@@ -173,7 +179,7 @@ jobs:
 
       - name: Set up Julia
         id: julia
-        uses: julia-actions/setup-julia@v2
+        uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
 
@@ -181,7 +187,7 @@ jobs:
       # current upstream itself, so only what changed is compiled again.
       - name: Restore Julia depot
         id: depot
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.julia
           key: julia-depot-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.julia.outputs.julia-version }}-base-
@@ -203,7 +209,7 @@ jobs:
       # Saved after a failed test too: what was compiled is still good.
       - name: Save Julia depot
         if: always() && steps.depot.outputs.cache-matched-key != steps.resolved.outputs.key
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.julia
           key: ${{ steps.resolved.outputs.key }}
@@ -224,10 +230,12 @@ jobs:
       contents: read
       actions: write # the cache step deletes the branch's older caches
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.12
@@ -236,12 +244,12 @@ jobs:
         run: uv sync --locked
 
       - name: Set up Julia
-        uses: julia-actions/setup-julia@v2
+        uses: julia-actions/setup-julia@v3
         with:
           version: "1.13"
 
       - name: Cache Julia artifacts
-        uses: julia-actions/cache@v2
+        uses: julia-actions/cache@v3
 
       - name: Install headless OpenGL (xvfb + Mesa)
         run: sudo apt-get update && sudo apt-get install -y xvfb xorg-dev mesa-utils libgl1 libgl1-mesa-dri
