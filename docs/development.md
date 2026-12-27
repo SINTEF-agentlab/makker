@@ -198,8 +198,8 @@ The installers are signed when these are set in the repository:
 | `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | The account that has Apple notarize the app |
 | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An application that may sign with [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) (the role that signs with a certificate profile), and the variable `WINDOWS_SIGNING`: `{"publisherName", "endpoint", "codeSigningAccountName", "certificateProfileName"}` |
 
-Without them macOS and Windows warn before the first start, and macOS asks again after an
-update for the folders the app was allowed to use.
+Without them macOS and Windows warn before the first start, and after an update macOS asks
+again for the folders it guards, such as the Desktop, unless they were chosen in the app.
 
 A release can be tried before it is made: a GitHub pre-release tagged `vX.Y.ZrcN` goes the
 same way, to PyPI and with installers on its page. `uv` and the download links keep to
