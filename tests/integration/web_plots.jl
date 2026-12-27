@@ -114,6 +114,32 @@ end
     end
 end
 
+@testset "GLMakie draws the poster of a 3D figure" begin
+    # A blue box, and behind it a red one that is painted later.
+    function boxes(more! = identity)
+        fig = M.Figure(size = (300, 300))
+        scene = M.LScene(fig[1, 1]; show_axis = false)
+        for (corner, color) in ((2, :blue), (0, :red))
+            M.mesh!(scene, M.Rect3f(M.Point3f(corner), M.Vec3f(1)); color, shading = M.NoShading)
+        end
+        more!(scene)
+        return fig
+    end
+    middle(png) = (img = WGLMakie.PNGFiles.load(png); img[size(img) .÷ 2...])
+    mktempdir() do dir
+        fig, png = boxes(), joinpath(dir, "boxes.png")
+        @test P.gl_draws(fig)
+        P.save_poster(fig, png)
+        @test size(WGLMakie.PNGFiles.load(png)) == (600, 600)  # as large as CairoMakie's
+        @test M.blue(middle(png)) > M.red(middle(png))  # the nearest, as in the live view
+        @test isempty(screens(fig.scene)) && M.current_backend() === WGLMakie
+    end
+    # What GLMakie draws first would stay empty in the live view, and what is flat.
+    @test !P.gl_draws(boxes(s -> M.surface!(s, 0:1, 0:1, rand(2, 2))))
+    @test !P.gl_draws(boxes(s -> M.volume!(s, rand(3, 3, 3))))
+    @test !P.gl_draws(figure())
+end
+
 @testset "a click reaches a figure that picks on it" begin
     # Canaries over Makie's and WGLMakie's own methods: "inert" once one has moved, and
     # then a mouse button silently does nothing in the browser. When a method no longer

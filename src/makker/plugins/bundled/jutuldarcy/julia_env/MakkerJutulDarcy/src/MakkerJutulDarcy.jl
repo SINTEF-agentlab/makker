@@ -14,8 +14,8 @@ using PrecompileTools: @recompile_invalidations, @setup_workload, @compile_workl
 # specialised against the ones already there, and that reaches past plotting into the
 # solver, so a backend arriving after the bake throws away part of the solve as well
 # as the plots. GLMakie builds native figures and writes the terminal's PNG
-# captures. WGLMakie builds and serves web figures; CairoMakie writes their
-# provisional poster, whose 3D rendering may differ from the live WebGL view.
+# captures and the poster of a 3D web figure. WGLMakie builds and serves web figures;
+# CairoMakie writes the other posters.
 #
 # GLMakie last, and it alone with `using`: a backend activates itself on load, so the
 # last one loaded is current, and the interactive plotters refuse to build under a

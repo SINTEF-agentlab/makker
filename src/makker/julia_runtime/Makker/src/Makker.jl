@@ -40,10 +40,11 @@ function _warm_draw(Backend)
 end
 
 # The shapes a saved PNG is made of: a labelled 2D axis with a legend (rate curves)
-# and a 3D axis with a colorbar (a reservoir). CairoMakie renders every web poster,
-# and its own workload -- which used to cover these draw paths -- is off on Windows,
-# where it does not fit (makker.sysimage_build.WINDOWS_ENV_PREFERENCES). So bake
-# what we save rather than the general case.
+# and a 3D axis with a surface and a colorbar. CairoMakie renders the web posters that
+# GLMakie does not (`MakkerWebPlots.gl_draws`), and its own workload -- which used to
+# cover these draw paths -- is off on Windows, where it does not fit
+# (makker.sysimage_build.WINDOWS_ENV_PREFERENCES). So bake what we save rather than the
+# general case.
 function _warm_poster(Backend)
     fig = Backend.Figure(size = (96, 96))
     ax = Backend.Axis(fig[1, 1], title = "t", xlabel = "x", ylabel = "y")
@@ -60,8 +61,8 @@ end
     warm_figure(build)
 
 Draw the native figure `build` makes and save it, for a plugin's warm package:
-with GLMakie, as the terminal's picture is, then with CairoMakie, as the web
-poster is. Neither save is warm from the other.
+with GLMakie, as the terminal's picture is, then with CairoMakie, as a web
+poster may be. Neither save is warm from the other.
 
 Both `activate!` calls around them are load-bearing, not tidiness. The first: the
 Cairo save leaves CairoMakie current, and the interactive plotters refuse to build
@@ -93,7 +94,7 @@ function warm_web_figure(build)
     mktempdir() do dir
         png = joinpath(dir, "poster.png")
         MakkerWebPlots.save_poster(fig, png)
-        isfile(png) || error("CairoMakie could not draw the figure.")
+        isfile(png) || error("The poster could not be drawn.")
     end
     return nothing
 end

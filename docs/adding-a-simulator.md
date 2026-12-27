@@ -112,8 +112,9 @@ precompilation. Start from a shipped plugin's and adapt the workload:
 - A `_warm()` function running the smallest representative solves and the
   plotters your skills teach. Build each figure under GLMakie and save it
   through GLMakie and CairoMakie, and build it once more with WGLMakie active
-  (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the terminal's pictures, WGLMakie builds the web UI's live
-  figures, CairoMakie draws their still pictures, and none of these is warm
+  (`Makker.warm_figure` and `Makker.warm_web_figure` do both). GLMakie writes the
+  terminal's pictures, WGLMakie builds the web UI's live figures, GLMakie or CairoMakie
+  draws their still pictures (`gl_draws` in `web_plots.jl`), and none of these is warm
   from another. `run_ensemble` knows a warm package by this function, and loads
   it on its workers too.
 - A `@compile_workload` whose whole body is `try _warm() catch end`.
