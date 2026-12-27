@@ -3775,18 +3775,19 @@ async def test_a_page_follows_a_repl_getting_ready(
         return [message for message in ws.sent if message["type"] == "repl_setup"]
 
     with repl.progress.follow():
-        repl.progress.step("Installing", total=2)
+        repl.progress.step("Installing", ["one", "two", "three"])
         await asyncio.sleep(0)
         # A page that comes in the middle of it gets all of it, then what is new.
         await stream.attach(ws)
         (first,) = ws.sent[0]["setups"]
         assert (first["name"], first["task"], first["status"]) == ("Python", None, "running")
-        assert (first["done"], first["total"], first["log"]) == (0, 2, "Installing\n")
-        repl.progress.say("one", through=True)
+        assert (first["done"], first["total"], first["log"]) == (0, 3, "Installing\n")
+        repl.progress.say("one", through="one")
         repl.progress.say("two")
         await _soon(told)
         (more,) = told()
         assert (more["done"], more["log"], more["at"]) == (1, "one\ntwo\n", first["at"])
+        assert more["step"] == "Installing: two, three"  # the last ones by name
         repl.progress.say("three")
     await _soon(lambda: told()[-1]["status"] == "done")
     assert "".join(message["log"] for message in told()) == "one\ntwo\nthree\n"

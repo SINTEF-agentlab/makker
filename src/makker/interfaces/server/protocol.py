@@ -579,7 +579,7 @@ def repl_setup_to_wire(
         "at": round(setup.began * 1000),
         "ran": max(0, round(ran * 1000)),
         "status": setup.status,
-        "step": setup.step,
+        "step": setup.now(),
         "done": setup.done,
         "total": setup.total,
         "log": "".join(f"{line}\n" for line in log),

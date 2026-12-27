@@ -267,6 +267,17 @@ def test_a_copy_made_again_drops_the_warm_failure_of_the_build_before(
     assert not (env / WARM_FAILURE_MARKER).exists()
 
 
+def test_a_warm_package_that_did_not_build_is_said_once(
+    julia: dict[str, Any], tmp_path: Path
+) -> None:
+    from makker.workspace import record_warm_failure
+
+    record_warm_failure(prepared.prepare_base())
+    note = prepared.project_env(tmp_path).note
+    assert "first solve and the first plot of a session are slower" in note
+    assert prepared.project_env(tmp_path).note is None
+
+
 def test_what_keeps_makkers_packages_from_coming_up_to_date_is_said_and_tried_again(
     pkg: dict[str, Any], tmp_path: Path
 ) -> None:

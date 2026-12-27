@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -21,6 +21,8 @@ from typing import Any
 
 # Of a log, what the trace keeps: its end.
 _KEPT_LINES = 1000
+# So many are named when no more are left of a step: one can take many minutes.
+_NAMED = 2
 
 _current: ContextVar[Progress | None] = ContextVar("repl_progress", default=None)
 
@@ -58,15 +60,24 @@ class Setup:
 
     began: float = field(default_factory=time.time)  # on the system's clock
     step: str = ""
-    done: int = 0  # what the step is through with, such as packages compiled, of
-    total: int = 0  # so many; 0 of 0 where nothing is counted
+    total: int = 0  # what the step has to come through, such as packages; 0: not counted
+    left: list[str] = field(default_factory=list)  # those it has not, by name
     log: list[str] = field(default_factory=list)  # each step, and what was said in it
     status: str = "running"  # then "done", "error" or "stopped", as a call's
     took: float | None = None  # seconds, once it has ended
 
+    @property
+    def done(self) -> int:
+        return self.total - len(self.left)
+
+    def now(self) -> str:
+        """Its step, with the last of what is left by name."""
+        few = 0 < len(self.left) <= _NAMED
+        return f"{self.step}: {', '.join(self.left)}" if few else self.step
+
     def at(self) -> str:
         """Its step, with how far that has come."""
-        return f"{self.step}, {self.done} of {self.total}" if self.total else self.step
+        return f"{self.now()}, {self.done} of {self.total}" if self.total else self.step
 
     def payload(self) -> dict[str, Any]:
         """It as the trace has it, once it has ended (``recorded``)."""
@@ -129,22 +140,23 @@ class Progress:
             setup.status, setup.took = status, time.time() - setup.began
             self._tell(setup, True)
 
-    def step(self, name: str, total: int = 0) -> None:
-        """Begin a step, with ``total`` things to count in it."""
+    def step(self, name: str, parts: Sequence[str] = ()) -> None:
+        """Begin a step, with the ``parts`` to count in it."""
         with self._lock:
             if not self._following:  # a thread that outlived what it was for
                 return
             setup = self.setup = self.setup or Setup()
             if setup.step != name:
-                setup.step, setup.done, setup.total = name, 0, total
+                setup.step, setup.total, setup.left = name, len(parts), list(parts)
                 setup.log.append(name)
                 self._tell(setup)
 
-    def say(self, line: str, *, through: bool = False) -> None:
-        """Add a line of output. ``through`` where it says one more is done."""
+    def say(self, line: str, *, through: str = "") -> None:
+        """Add a line of output. ``through`` is the part it says is done."""
         with self._lock:
             if (setup := self.setup) is not None:
-                setup.done = min(setup.done + through, setup.total)
+                if through in setup.left:
+                    setup.left.remove(through)
                 setup.log.append(line.rstrip())
                 self._tell(setup)
 

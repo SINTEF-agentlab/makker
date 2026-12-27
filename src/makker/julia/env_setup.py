@@ -127,12 +127,12 @@ _PRECOMPILE = (
     'unavailable here)" exception=e; end'
 )
 
-# How many packages that is to compile, said first where a session shows how far it
+# Which packages that is to compile, said first where a session shows how far it
 # has come. Julia finds that out again for itself: seconds, before minutes.
 _COUNT = (
-    "try; n = count(p -> !(Base.in_sysimage(p) || Base.isprecompiled(p)), "
+    "try; ids = filter(p -> !(Base.in_sysimage(p) || Base.isprecompiled(p)), "
     "[Base.PkgId(id, info.name) for (id, info) in Pkg.dependencies()]); "
-    f'n > 0 && println("{TO_COMPILE} ", n); catch; end'
+    f'isempty(ids) || println("{TO_COMPILE} ", join([p.name for p in ids], " ")); catch; end'
 )
 
 
@@ -174,7 +174,8 @@ def _precompile_cmds(project: Path) -> list[str]:
 
 def _settle_warm_package(project: Path, *, quiet: bool = False) -> None:
     """Act on Julia's report after a precompile; without one, conclude nothing.
-    ``quiet`` records a package that did not build without printing about it."""
+    ``quiet`` says of a package that did not build only where the session shows
+    what its Julia is at."""
 
     report = project / WARM_REPORT_FILENAME
     try:
@@ -186,26 +187,30 @@ def _settle_warm_package(project: Path, *, quiet: bool = False) -> None:
         (project / WARM_FAILURE_MARKER).unlink(missing_ok=True)
     elif quiet:
         record_warm_failure(project)
+        if (session := progress.current()) is not None:
+            session.say(slow_start())
     else:
         _record_warm_failure(project)
+
+
+def slow_start() -> str:
+    """What a session without its warm package is like, and what may help."""
+
+    from makker.julia.requirements import check_julia
+
+    return (
+        f"The fast start-up could not be prepared on Julia {check_julia().version_str}. "
+        "Makker works as usual, but the first solve and the first plot of a session are "
+        "slower. Updating Julia may fix it; Makker tries again when Julia or the "
+        "packages change."
+    )
 
 
 def _record_warm_failure(project: Path) -> None:
     """Remember that the warm package does not build here, and tell the user once."""
 
-    from makker.julia.requirements import check_julia
-
     record_warm_failure(project)
-    print(
-        "warning: the fast start-up could not be prepared on Julia "
-        f"{check_julia().version_str}.\n"
-        "         Makker works as usual, but the first solve and the first plot of a "
-        "session are slower.\n"
-        "         Updating Julia may fix it; Makker tries again when Julia or the "
-        "packages change.",
-        file=sys.stderr,
-        flush=True,
-    )
+    print(f"warning: {slow_start()}", file=sys.stderr, flush=True)
 
 
 def note_warm_load_failure(project: Path, error: str) -> None:
@@ -322,10 +327,19 @@ def julia_probe(project: Path, *, timeout: float = 600.0) -> tuple[bool, str]:
     return False, output_tail(result)
 
 
+# The bounds of a list have chosen its versions: without them, a project can add a
+# package that needs a newer one.
+_UNBOUND = """let file = Base.active_project(), project = Pkg.TOML.parsefile(file)
+    delete!(project, "compat")
+    open(io -> Pkg.TOML.print(io, project), file, "w")
+end"""
+
+
 def resolve_and_instantiate(
     project: Path, *, precompile: bool = True, capture: bool = False
 ) -> None:
-    """Re-resolve the manifest and install deps.
+    """Resolve the manifest with today's versions within the bounds the list has,
+    drop the bounds, and install deps.
 
     Plain ``Pkg.instantiate`` errors if a dep appears in Project.toml but
     not the Manifest.toml (e.g. after auto-syncing new deps in). Running
@@ -335,7 +349,8 @@ def resolve_and_instantiate(
     ``Pkg.resolve`` assumes the General registry already exists and fails with
     "no registries have been installed" on a fresh Julia depot (unlike
     ``Pkg.instantiate``, ``resolve`` does not bootstrap it). So install General
-    first when none is reachable.
+    first when none is reachable. ``resolve`` does not update one either, so that
+    comes before it; offline, the one there is stays in use.
 
     ``precompile=False`` installs without the (potentially minutes-long) precompile
     bake, for a caller that compiles afterwards with ``precompile_env``.
@@ -346,6 +361,9 @@ def resolve_and_instantiate(
     cmds = [
         "using Pkg",
         'isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General")',
+        "try; Pkg.Registry.update(); catch; end",
+        "Pkg.resolve()",
+        _UNBOUND,
         "Pkg.resolve()",
         _INSTANTIATE,
     ]

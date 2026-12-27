@@ -13,9 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from makker.julia import prepared
+from makker.julia import env_setup, prepared
 from makker.julia.session import FIGURES_JL
 from makker.kernel import JuliaKernel, KernelConfig
+from makker.plugins import environments
+from makker.workspace import manifest_entries
 
 pytestmark = pytest.mark.integration
 
@@ -51,6 +53,22 @@ async def test_a_project_loads_what_the_base_compiled_and_adds_to_itself_alone(
     # The project keeps what it added when its environment is looked up again.
     assert prepared.project_env(one) == prepared.Made(env)
     assert "Example" in (env / "Project.toml").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(shutil.which("julia") is None, reason="Julia is required")
+def test_a_shipped_simulator_leaves_the_base_as_it_was_compiled(tmp_path: Path) -> None:
+    base = manifest_entries(prepared.prepare_base())
+    moved = {}
+    for name, plugin in environments.by_name().items():
+        env = tmp_path / name
+        shutil.copytree(prepared.env_dir(), env)
+        env_setup.add_plugin_packages(plugin, env, prepared._hold(plugin))
+        now = manifest_entries(env)
+        if other := [p for p in base if now.get(p, {}).get("version") != base[p].get("version")]:
+            moved[name] = other
+    # Each has what is built on it compiled a second time, Makie and its backends too:
+    # bound it in `julia/base_env/Project.toml`.
+    assert moved == {}
 
 
 _DRAW = 'lines!(Axis(f[1, 1], title = "{title}"), 1:3, [2, 1, 3])'
