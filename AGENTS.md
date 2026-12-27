@@ -66,7 +66,8 @@ GitHub Actions workflows:
   A fifth job, `julia-base`, prepares the base packages every project's
   environment starts from and checks a project's copy of them
   (`tests/integration/test_julia_base.py`). The weekly and manual runs also
-  build a JutulDarcy system image and start a kernel from it (`sysimage` job).
+  build a JutulDarcy system image and start a kernel from it (`sysimage` job), and
+  solve in a Julia task on macOS, where that has frozen Julia (`macos-threads`).
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.
 - `deps-canary.yml`: weekly and manual only. Resolves the newest stack,
