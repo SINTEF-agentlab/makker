@@ -1057,13 +1057,9 @@ button.line:hover .line-chevron {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  max-width: 100%;
   padding: 0.15rem 0.45rem;
   color: var(--muted);
   font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .project-chip-name svg {
   flex: none;
@@ -1071,13 +1067,19 @@ button.line:hover .line-chevron {
   height: 14px;
 }
 
-/* The model control: the current model, and its menu opening upwards. */
+/* The model control: the current model, and its menu opening upwards. In a narrow chat the
+   project's name gives way first. */
 .model-control {
   position: relative;
+  display: flex;
+  flex: none;
+  max-width: 70%;
 }
 .model-btn {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  white-space: nowrap;
   padding: 0.15rem 0.45rem;
   border: 0;
   border-radius: 6px;
