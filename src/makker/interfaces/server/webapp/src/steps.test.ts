@@ -154,6 +154,15 @@ describe("liveActivity", () => {
     expect(liveActivity([tool("read_file"), running])).toMatchObject({ label: "Julia", what: "Run the base case", step: running });
   });
 
+  it("is the first of a message's calls that has not ended, as they run in its order", () => {
+    const call = (name: string) => tool(name, { label: name, status: "running", args: {} });
+    expect(liveActivity([tool("write_file"), call("execute"), call("read_file")]).label).toBe("execute");
+    // One the model was still writing when its reply broke off has no arguments, and never runs.
+    const cutOff = tool("show", { label: "show", status: "running", args: null });
+    expect(liveActivity([cutOff, call("execute")]).label).toBe("execute");
+    expect(liveActivity([tool("read_file"), cutOff]).label).toBe("show");
+  });
+
   it("is the newest line of a thought still growing", () => {
     expect(liveActivity([thought("first line\nsecond line", true)])).toEqual({ label: "Thinking", what: "second line" });
   });

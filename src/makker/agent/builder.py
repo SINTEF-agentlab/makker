@@ -33,6 +33,7 @@ from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
 from makker.agent.call_controls import CallControls
+from makker.agent.call_order import CallsInOrder
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -159,8 +160,8 @@ def register_provider_profiles() -> None:
     of ``execute``'s description and has our own text for ``task``; the prompt's
     rules live in ``agent.prompts``.
 
-    Parallel tool calls are a first-class capability (the tool node runs them
-    concurrently) and we do not suppress them per provider: local models emit
+    Parallel tool calls are a first-class capability (``CallsInOrder`` says which of
+    them overlap) and we do not suppress them per provider: local models emit
     clean parallel calls the vast majority of the time, and the rare malformed
     one is caught generically by ``InvalidToolCallRecoveryMiddleware`` rather
     than by crippling the capability through the prompt.
@@ -737,6 +738,7 @@ def build_agent(
         return [
             *sized,
             InvalidToolCallRecoveryMiddleware(),
+            CallsInOrder(),
             SubagentRecorder(session.trace),
             *sending(),
         ]
@@ -783,6 +785,7 @@ def build_agent(
                 # model call is traced before a recovery jump re-enters the model.
                 InvalidToolCallRecoveryMiddleware(),
                 EndsSubagentRepls(session.subagent_repls) if session.subagent_repls else None,
+                CallsInOrder(),
                 # Around the recorder: a tool that raises has its error result by then.
                 ToolEvents(),
                 # The skills index joins the prompt after this middleware runs; the

@@ -214,9 +214,12 @@ export const isRunning = (step: Step): boolean =>
   step.kind === "tool" ? step.status === "running" : step.live;
 
 /** What the agent is doing now, for the status line: the step under way, else
- *  just that it is working (the model does not say when it is writing a call). */
+ *  just that it is working (the model does not say when it is writing a call). The calls
+ *  of a message run in its order, so that is the first that has not ended; one without
+ *  arguments is still being written. */
 export function liveActivity(steps: Step[]): { label: string; what: string; step?: ToolStep } {
-  const running = [...steps].reverse().find(isRunning);
+  const going = steps.filter(isRunning);
+  const running = going.find((s) => s.kind === "tool" && s.args) ?? going[going.length - 1];
   if (running?.kind === "tool") {
     return {
       label: running.label || running.name || "Tool",

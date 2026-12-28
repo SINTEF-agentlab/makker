@@ -50,13 +50,14 @@ kinds of part:
   calls it asks for, is read from here, and so is an approval that paused the
   graph: the result then carries the pending requests instead of a final answer.
 
-Events come in the order things happen. Calls made together run together, and each
-one's end is shown when it ends. A turn that is stopped, or whose front end fails,
-closes the stream first, so no tool is left running. The results of the calls that
-had finished by then stay in the conversation, and the model is told at the next
-message that the others did not complete. The web server ends a stopped turn
-in the background: the page shows that it is stopping until a slow call has
-ended.
+Events come in the order things happen. Of the calls the model makes in one reply,
+those that only read run together, and so do subagents. Any other call waits for the
+ones before it (`agent/call_order.py`), so a script is written before it runs. A turn
+that is stopped, or whose front end fails, closes the stream first, so no tool is left
+running. The results of the calls that had finished by then stay in the conversation,
+and the model is told at the next message that the others did not complete. The web
+server ends a stopped turn in the background: the page shows that it is stopping until
+a slow call has ended.
 
 ## How a reply is kept
 

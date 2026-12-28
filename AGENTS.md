@@ -133,6 +133,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
   `call_controls.py`, by which the user stops one call and not the turn,
+  `call_order.py`, which runs the calls of one message in its order unless they only read,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
   `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
   after a reply that was cut off or left a tool call broken, and `rate_limit.py`
