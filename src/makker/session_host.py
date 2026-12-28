@@ -1066,6 +1066,13 @@ class SessionHost:
         """
         return await self.runner.pending_interrupts()
 
+    async def drop_interrupts(self) -> None:
+        """End the turn that waits for the user, with what it asked unanswered."""
+        with contextlib.suppress(Exception):
+            await self.runner.drop_interrupts()
+        if (repls := self.session.subagent_repls) is not None:
+            repls.end_all()
+
     async def drive_turn(
         self,
         start_turn: Callable[[], Awaitable[Any]],
@@ -1212,6 +1219,7 @@ class SessionHost:
         virtual_display: bool = True,
         allow_missing_credential: bool = False,
         with_agent: bool = True,
+        attended: bool = False,
         plugins: Sequence[Plugin] = (),
         sysimage: bool | None = None,
         mcp: bool = True,
@@ -1246,7 +1254,8 @@ class SessionHost:
         with no agent when the model's provider key is missing, so the user can
         supply it in-app and rebuild via ``reconfigure``. ``with_agent=False``
         builds no agent at all, for a front end whose agent is someone else's and
-        only calls the session's tools (the MCP server). ``sysimage`` overrides
+        only calls the session's tools (the MCP server). ``attended`` says that a
+        person can answer what the agent asks (``agent/ask.py``). ``sysimage`` overrides
         the workspace's own on/off setting for this session. ``mcp=False`` starts
         none of the user's MCP servers; ``mcp_config`` adds config files for this
         launch. Neither applies without an agent or with ``discover=False``.
@@ -1486,6 +1495,7 @@ class SessionHost:
                 workspace=ws,
                 store=session.state_dir / "approval-gate.json",
                 allowed_servers=lasting_allows(mcp_statuses),
+                attended=attended,
             )
             if not with_agent:
                 agent, backend = None, None

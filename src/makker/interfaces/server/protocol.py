@@ -26,7 +26,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
+from makker.agent.approval import (
+    SupportsInterrupt,
+    allowed_decisions_for_interrupt,
+    approvals_of,
+    questions_put,
+)
 from makker.message_queue import Queued
 from makker.progress import Setup
 from makker.tool_labels import tool_label
@@ -176,7 +181,8 @@ def interrupt_to_wire(
     always_allow: frozenset[str] = frozenset(),
     workspace: Path | None = None,
 ) -> dict[str, Any]:
-    """Serialize a pending approval interrupt: its id, actions, and allowed decisions.
+    """Serialize a pending interrupt: its id, what waits for an approval, with the
+    decisions allowed for it, and the agent's questions.
 
     ``always_allow`` is what the session's policy lets this card offer to always
     allow (``ApprovalPolicy.always_allow_offer``). ``workspace`` is the session's
@@ -184,22 +190,18 @@ def interrupt_to_wire(
     """
 
     value = interrupt.value if isinstance(interrupt.value, dict) else {}
-    raw_actions = value.get("action_requests")
     actions: list[dict[str, Any]] = []
-    if isinstance(raw_actions, list):
-        for action in raw_actions:
-            if not isinstance(action, dict):
-                continue
-            name = str(action.get("name") or "tool")
-            args = action.get("args")
-            actions.append(
-                {
-                    "name": name,
-                    "label": tool_label(name),
-                    "args": args if isinstance(args, dict) else {},
-                    "description": action.get("description"),
-                }
-            )
+    for action in approvals_of(value):
+        name = str(action.get("name") or "tool")
+        args = action.get("args")
+        actions.append(
+            {
+                "name": name,
+                "label": tool_label(name),
+                "args": args if isinstance(args, dict) else {},
+                "description": action.get("description"),
+            }
+        )
     # Each action also carries the same markdown body the TUI's approval card
     # shows (the command, a content preview, the on-disk diff). Approval is the
     # trust surface: the browser must not show less than the terminal.
@@ -218,6 +220,7 @@ def interrupt_to_wire(
         "type": "interrupt",
         "interrupt_id": interrupt.interrupt_id,
         "actions": actions,
+        "questions": [question.model_dump() for question in questions_put(interrupt.value)],
         "allowed_decisions": sorted(allowed_decisions_for_interrupt(interrupt.value)),
         # Categories a front end may offer to "always allow" this session: file
         # edits in the workspace, or nothing. The client turns these into a button.

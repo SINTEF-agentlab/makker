@@ -24,7 +24,7 @@ const LIVE_LABEL = "Live: resumes with its variables intact";
  *  it works on, waits for an approval or finished meanwhile; else whether it is
  *  live. */
 function chatState(chat: HistoryEntry, current: boolean): [string, string] | null {
-  if (!current && chat.waiting) return ["waiting", "Waits for your approval"];
+  if (!current && chat.waiting) return ["waiting", "Waits for your answer"];
   if (!current && chat.working) return ["working", "Working"];
   if (!current && chat.unseen) return ["unseen", "Finished while you were away"];
   if (chat.live) return ["", LIVE_LABEL];

@@ -34,6 +34,10 @@ button {
 .btn:hover {
   filter: brightness(1.05);
 }
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 
 /* Bordered, low-emphasis button (top-bar "Views", card actions). */
 .ghost {

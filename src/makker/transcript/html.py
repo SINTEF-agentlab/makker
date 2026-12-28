@@ -12,12 +12,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from makker.agent.approval import approvals_of, questions_put
+from makker.agent.ask import answered_in
 from makker.preview import WORTH_TIMING, format_seconds, step_what
 from makker.tool_labels import activity_summary, tool_label
 from makker.trace import Event, schema
 from makker.trace.subagents import by_task
 from makker.transcript.embed import image_src, inline_images
-from makker.transcript.events import ArtifactPayload, model_line, offload_line
+from makker.transcript.events import ArtifactPayload, model_line, offload_line, questions_over
 from makker.transcript.highlight import (
     PLAIN_OUTPUT_TOOLS,
     SIMULATOR_TOOLS,
@@ -328,6 +330,7 @@ details[open] > .tool-summary::before { content: "\\25BE"; }
   border-top: 1px solid var(--border);
 }
 .approval-outcome p { margin: 0; }
+.asked { color: var(--muted); }
 figure { margin: 0.5rem 0 0; }
 figure img {
   max-width: 100%;
@@ -581,14 +584,11 @@ def _fmt_hitl_request(payload: dict[str, Any]) -> str:
     """Human-readable approval request: each action's tool and a readable view
     of its arguments (the command for a shell call, the path for a file edit),
     plus any description. The internal interrupt id is left out of the prose."""
-    value = payload.get("value")
-    actions = value.get("action_requests") if isinstance(value, dict) else None
-    if not isinstance(actions, list) or not actions:
+    actions = approvals_of(payload.get("value"))
+    if not actions:
         return _render_prose("An action is awaiting approval.")
     items: list[str] = []
     for action in actions:
-        if not isinstance(action, dict):
-            continue
         line = f"<code>{_esc(str(action.get('name', '?')))}</code>"
         summary = _hitl_action_summary(action.get("args"))
         if summary:
@@ -634,6 +634,15 @@ def _fmt_hitl_response(payload: dict[str, Any]) -> str:
             out += f": {_esc(message)}"
         lines.append(f"<p>{out}</p>")
     return "".join(lines)
+
+
+def _fmt_answers(answers: list[tuple[str, str | None]]) -> str:
+    """What the agent asked and the user answered."""
+    return "".join(
+        f'<div class="asked">{_render_prose(question)}</div>'
+        f"{_render_prose(answer) if answer else '<p><em>No answer</em></p>'}"
+        for question, answer in answers
+    )
 
 
 def _first_line(text: str, limit: int = 90) -> str:
@@ -864,6 +873,8 @@ def _render_timeline(
     when the events are a subagent's."""
     tool_results = _index_tool_results(event_list)
     hitl_responses = _index_hitl_responses(event_list)
+    answered = answered_in(event_list)
+    asked = questions_over(event_list)
     consumed_results: set[str] = set()
     consumed_responses: set[str] = set()
     # Rendered items in order; consecutive steps are folded into one group below.
@@ -881,6 +892,11 @@ def _render_timeline(
         kind = ev.kind
         if kind in _INTERNAL_KINDS or kind == schema.SUBAGENT:
             continue
+        if payload.get("interrupt_id") in asked:
+            continue
+        answers = answered.get(str(payload.get("id"))) if kind == schema.TOOL_CALL else None
+        if answers:
+            kind = schema.MESSAGE_USER
         kind_counts[kind] = kind_counts.get(kind, 0) + 1
 
         if kind == schema.SESSION_START:
@@ -957,10 +973,15 @@ def _render_timeline(
             continue
 
         if kind == schema.MESSAGE_USER:
+            if answers:
+                consumed_results.add(str(payload.get("id")))
+                said = _fmt_answers(answers)
+            else:
+                said = _render_prose(str(payload.get("content", "")))
             parts.append(
                 f'<article class="event" {_event_attrs(kind)}>'
                 f"{_event_header(kind, 'User', ts, 'user')}"
-                f"{_render_prose(str(payload.get('content', '')))}"
+                f"{said}"
                 f"</article>"
             )
             continue
@@ -1073,10 +1094,15 @@ def _render_timeline(
             if response is not None:
                 consumed_responses.add(interrupt_id)
                 outcome = f'<div class="approval-outcome">{_fmt_hitl_response(response)}</div>'
+            value = payload.get("value")
+            # Once it is over, a question is shown with the call that asked it.
+            asks = [] if response else questions_put(value)
+            label = "Question" if asks and not approvals_of(value) else "Approval"
             parts.append(
                 f'<article class="event approval" {_event_attrs(kind)}>'
-                f"{_event_header(kind, 'Approval', ts, 'approval')}"
-                f"{_fmt_hitl_request(payload)}{outcome}"
+                f"{_event_header(kind, label, ts, 'approval')}"
+                f"{_fmt_hitl_request(payload) if label == 'Approval' else ''}"
+                f"{''.join(_render_prose(each.question) for each in asks)}{outcome}"
                 f"</article>"
             )
             continue

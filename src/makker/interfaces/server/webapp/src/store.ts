@@ -21,6 +21,7 @@ import type {
   UpdateStatus,
   VersionInfo,
 } from "./api";
+import { asking, withSaid, type Asking } from "./ask";
 import { withBase } from "./basePath";
 import { framePool } from "./canvas/framePool";
 import { siteOf } from "./desktop";
@@ -211,8 +212,11 @@ const settled = (items: ThreadItem[], status: ToolStatus): ThreadItem[] =>
     ? items.map((it) => (it.kind === "tool" && it.status === "running" ? { ...it, status } : it))
     : items;
 
+/** What a paused turn waits for: the agent's questions, then the approvals. One
+ *  decision, with the answers, goes to the server for all of it. */
 export interface PendingInterrupt {
   ids: string[];
+  asking: Asking | null;
   actions: InterruptAction[];
   allowed: string[];
   allowlist: string[];
@@ -227,14 +231,18 @@ export function replyDecision(allowed: string[]): string | null {
 }
 
 // The server answers every pending interrupt with one decision, so the card shows
-// all their actions and offers only what each of them allows.
+// all their actions and offers only what each of them allows. `before` is what waited when
+// the connection broke: what the user had said to its questions is still said.
 function addInterrupt(
   pending: PendingInterrupt | null,
   msg: Extract<ServerMessage, { type: "interrupt" }>,
+  before: Asking | undefined,
 ): PendingInterrupt {
   if (pending?.ids.includes(msg.interrupt_id)) return pending;
+  const questions = [...(pending?.asking?.questions ?? []), ...(msg.questions ?? [])];
   const card = {
     ids: [msg.interrupt_id],
+    asking: questions.length ? asking(questions, before?.questions) : null,
     actions: msg.actions,
     allowed: msg.allowed_decisions,
     allowlist: msg.allowlist,
@@ -243,6 +251,7 @@ function addInterrupt(
   const both = (a: string[], b: string[]) => a.filter((x) => b.includes(x));
   return {
     ids: [...pending.ids, ...card.ids],
+    asking: card.asking,
     actions: [...pending.actions, ...card.actions],
     allowed: both(pending.allowed, card.allowed),
     allowlist: both(pending.allowlist, card.allowlist),
@@ -573,8 +582,15 @@ function viewOfFile(
 export function createSessionStore() {
   let seq = 0;
   const nextId = () => `i${++seq}`;
+  // What the user had said to a chat's questions when the page let go of it, or lost it, or
+  // sent the answers, which the server can refuse: by the interrupt that asked.
+  const said = new Map<string, Asking>();
 
   return createStore<SessionStore>()((set, get) => {
+    const keepSaid = (asking = get().pending?.asking) => {
+      if (asking) for (const id of get().pending?.ids ?? []) said.set(id, asking);
+    };
+
     // --- internal item helpers (return new arrays; unchanged items keep refs) ---
 
     const finalizeReasoning = (items: ThreadItem[], liveId: string | null): ThreadItem[] =>
@@ -796,7 +812,7 @@ export function createSessionStore() {
       set((s) => ({
         working: false,
         busy: false, // the turn is paused on the user; free the composer
-        pending: addInterrupt(s.pending, msg),
+        pending: addInterrupt(s.pending, msg, said.get(msg.interrupt_id)),
       }));
     };
 
@@ -810,6 +826,7 @@ export function createSessionStore() {
       set((s) => ({
         busy: false,
         working: false,
+        pending: null,
         turnStartedAt: null,
         stoppingSince: null,
         liveAssistantId: null,
@@ -1073,7 +1090,8 @@ export function createSessionStore() {
       closeApiKeys: () => set({ apiKeys: { open: false, required: null } }),
       setUpdate: (patch) => set((s) => ({ update: { ...s.update, ...patch } })),
 
-      reset: () =>
+      reset: () => {
+        keepSaid();
         set((s) => ({
           ...initialState,
           // keep the connection-independent config
@@ -1101,7 +1119,8 @@ export function createSessionStore() {
           // a reconnect resets the thread mid-recovery; keep the bar until the socket
           // reopens (the new socket's onopen clears it)
           reconnecting: s.reconnecting,
-        })),
+        }));
+      },
 
       addUser: (text) =>
         set((s) => ({
@@ -1136,7 +1155,12 @@ export function createSessionStore() {
 
       pinBottom: () => set((s) => ({ bottomPin: s.bottomPin + 1 })),
 
-      clearInterrupt: () => set({ pending: null }),
+      clearInterrupt: () => {
+        // Should it come back, the server did not take the answers: the last is open again.
+        const asking = get().pending?.asking;
+        if (asking) keepSaid(withSaid(asking, { answer: undefined }));
+        set({ pending: null });
+      },
       // A declined call never runs, so no tool event ends its card. The approval
       // names calls by tool and arguments, which is how the card is found.
       markRejected: (actions) =>

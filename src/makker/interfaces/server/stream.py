@@ -577,6 +577,8 @@ class _SessionStream:
             await self._send(protocol.error_to_wire("a turn is already running"))
             return
         if await self._refused_while_rebuilding():
+            for interrupt in self._pending:  # the page has taken the card away
+                await self._send_interrupt(interrupt)
             return
         if not self._pending:
             await self._send(protocol.error_to_wire("no approval is pending"))
@@ -603,6 +605,12 @@ class _SessionStream:
             # (unlike reject, which uses .get), so it must always be present; an empty
             # reply is valid.
             decision["message"] = ""
+        # What the user answered the questions that waited with it, by question.
+        answers = message.get("answers")
+        self._host.session.answers = {
+            str(question): str(answer)
+            for question, answer in (answers if isinstance(answers, dict) else {}).items()
+        }
         payload = build_resume_payload(self._pending, decision)
         self._pending = []
         runner = self._host.runner
@@ -1318,10 +1326,7 @@ class _SessionStream:
         """Leave the approval a stopped turn waits at unanswered, if it waits at one."""
         if not self._pending:
             return
-        with contextlib.suppress(Exception):
-            await self._host.runner.drop_interrupts()
-        if (repls := self._host.session.subagent_repls) is not None:
-            repls.end_all()
+        await self._host.drop_interrupts()
         self._pending = []
         await self._send(protocol.interrupt_resolved_to_wire())
 

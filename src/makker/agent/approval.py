@@ -1,5 +1,8 @@
 """Human-in-the-loop approval for the workspace file and shell tools, web pages, and MCP tools.
 
+The agent's own questions to the user (``agent/ask.py``) stop the turn by the same way, and
+are answered beside the approvals that came with them.
+
 Every gated tool sits in the graph's ``interrupt_on`` map with a ``when`` check
 that asks the session's :class:`ApprovalPolicy` whether this one call needs a
 person. The policy is live, so a change of mode or of "always allow" applies to
@@ -20,6 +23,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from makker.agent.ask import ASK_USER, Question, questions_of
 from makker.mcp_servers import safe_server_name, server_of, split_tool_name
 from makker.paths import resolve_in_workspace, site_of, write_json
 from makker.preview import task_title
@@ -117,6 +121,26 @@ def _actions(value: Any) -> list[dict[str, Any]]:
     return [action for action in actions if isinstance(action, dict)]
 
 
+def approvals_of(value: Any) -> list[dict[str, Any]]:
+    """The actions of an interrupt that wait for an approval, so not the questions."""
+    return [action for action in _actions(value) if action.get("name") != ASK_USER]
+
+
+def questions_put(value: Any) -> list[Question]:
+    """The questions of an interrupt, in the order they were asked."""
+    return [
+        question
+        for action in _actions(value)
+        if action.get("name") == ASK_USER
+        for question in questions_of(action.get("args"))
+    ]
+
+
+def pending_questions(interrupts: Iterable[SupportsInterrupt]) -> list[Question]:
+    """The questions among pending interrupts."""
+    return [question for interrupt in interrupts for question in questions_put(interrupt.value)]
+
+
 def _site(args: Any) -> str | None:
     """The site a ``use_page`` call is for; none for a page of the user's own, a file or
     what a program on this computer serves, which the agent's code reaches anyway."""
@@ -145,8 +169,10 @@ class ApprovalPolicy:
         workspace: Path | None = None,
         store: Path | None = None,
         allowed_servers: Iterable[str] = (),
+        attended: bool = False,
     ) -> None:
         self.mode = mode if isinstance(mode, ApprovalMode) else parse_approval_mode(mode)
+        self.attended = attended  # whether there is a person to put a question to
         self._workspace = workspace
         self._allow_edits = False
         # MCP servers whose tools run unasked: the user's lasting choices, and
@@ -192,6 +218,8 @@ class ApprovalPolicy:
 
     def needs_approval(self, name: str, args: Any) -> bool:
         """Whether a call to tool ``name`` with ``args`` must wait for a person."""
+        if name == ASK_USER:
+            return self.attended and bool(questions_of(args))
         server = server_of(name)
         if server is not None:
             return self.mode is not ApprovalMode.AUTO and server not in self._allowed_servers
@@ -256,14 +284,16 @@ class ApprovalPolicy:
                 return
             write_json(self._store, self._frozen)
 
-    def approves(self, interrupts: Iterable[SupportsInterrupt]) -> bool:
+    def approves(self, interrupts: Iterable[SupportsInterrupt], *, answered: bool = False) -> bool:
         """Whether every action of these pending interrupts is now allowed.
 
         True after a change such as switching to auto, so the front end can
-        resume a card that no longer needs anyone.
+        resume a card that no longer needs anyone. ``answered`` when the user has
+        answered the questions among them.
         """
-        actions = [action for interrupt in interrupts for action in _actions(interrupt.value)]
-        return bool(actions) and not any(
+        waiting = approvals_of if answered else _actions
+        actions = [action for interrupt in interrupts for action in waiting(interrupt.value)]
+        return (answered or bool(actions)) and not any(
             self.needs_approval(str(action.get("name") or ""), action.get("args"))
             for action in actions
         )
@@ -275,7 +305,7 @@ class ApprovalPolicy:
         choice never covers a delete, a shell command, or a file elsewhere; a
         server or a site only when every action is a call to that one.
         """
-        actions = _actions(value)
+        actions = approvals_of(value)
         servers = {server_of(str(action.get("name") or "")) for action in actions}
         if actions and len(servers) == 1 and None not in servers:
             return frozenset({ALLOWLIST_MCP_PREFIX + str(servers.pop())})
@@ -320,6 +350,9 @@ def interrupt_on_config(
         }
         if policy is not None:
             config[name]["when"] = policy.gate
+    if policy is not None:
+        # Nothing to decline: the answers are what the call returns.
+        config[ASK_USER] = {"allowed_decisions": ["approve"], "when": policy.gate}
     return config
 
 
@@ -364,22 +397,16 @@ def allowed_decisions_for_interrupt(value: Any) -> frozenset[str]:
     An interrupt may bundle multiple ``action_requests``; each can declare its
     own ``allowed_decisions`` in a sibling ``review_configs`` block. A front end
     can only resume an interrupt with a decision every action accepts, so we
-    intersect. Empty / malformed payloads fall back to all supported decisions,
-    matching deepagents' default.
+    intersect; a question is answered by itself. Empty / malformed payloads fall
+    back to all supported decisions, matching deepagents' default.
     """
 
     if not isinstance(value, dict):
         return SUPPORTED_APPROVAL_DECISIONS
 
     config_map = review_config_map(value.get("review_configs"))
-    action_requests = value.get("action_requests")
-    if not isinstance(action_requests, list):
-        return SUPPORTED_APPROVAL_DECISIONS
-
     shared: frozenset[str] | None = None
-    for action in action_requests:
-        if not isinstance(action, dict):
-            continue
+    for action in approvals_of(value):
         action_name = str(action.get("name") or "")
         allowed = config_map.get(action_name, SUPPORTED_APPROVAL_DECISIONS)
         shared = allowed if shared is None else shared & allowed
@@ -403,6 +430,7 @@ def build_resume_payload(
     decision: dict[str, str],
 ) -> dict[str, dict[str, list[dict[str, str]]]]:
     """Apply one decision to every action of every pending interrupt, for ``resume``.
+    A question goes through whatever it is, for ``ask_user`` to return the answers.
 
     The result is the ``Command(resume=...)`` payload deepagents expects: keyed
     by interrupt id, each carrying one decision per ``action_request``.
@@ -412,6 +440,13 @@ def build_resume_payload(
     for interrupt in interrupts:
         value = interrupt.value if isinstance(interrupt.value, dict) else {}
         action_requests = value.get("action_requests")
-        count = len(action_requests) if isinstance(action_requests, list) else 1
-        payload[interrupt.interrupt_id] = {"decisions": [deepcopy(decision) for _ in range(count)]}
+        actions = action_requests if isinstance(action_requests, list) else [None]
+        payload[interrupt.interrupt_id] = {
+            "decisions": [
+                {"type": "approve"}
+                if isinstance(action, dict) and action.get("name") == ASK_USER
+                else deepcopy(decision)
+                for action in actions
+            ]
+        }
     return payload

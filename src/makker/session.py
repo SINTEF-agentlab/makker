@@ -466,6 +466,9 @@ class Session:
     # Has the window that shows this session use a page beside the conversation
     # (``agent/pages.py``) and gives its answer. ``None`` where no window can.
     ask_window: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None = None
+    # What the user last answered the agent's questions (``agent/ask.py``), by question;
+    # one they skipped is not there. ``None`` where nobody has answered anything.
+    answers: dict[str, str] | None = None
     _ephemeral_memory_dir: Path | None = field(default=None, repr=False)
     # The session's use of the first warm-up package of its plugins, shared by
     # the background warm-up and the plot tool so neither repeats a failed load.

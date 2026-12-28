@@ -871,6 +871,9 @@ describe("approval", () => {
       allowlist: [],
     });
     expect(screen.getByRole("alert")).toHaveTextContent("Approve execute?");
+    // The second click of a double click, on the question that stood there before.
+    fireEvent.click(screen.getByRole("button", { name: "approve" }), { detail: 2 });
+    expect(store.getState().pending).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "approve" }));
     expect(store.getState().pending).toBeNull();
     expect(screen.queryByText(/Approve execute\?/)).toBeNull();

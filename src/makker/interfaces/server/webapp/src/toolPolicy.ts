@@ -1,6 +1,8 @@
 // How one tool call reads on its line in the thread: what it acted on (from its
 // arguments) and a short note on how it went. Pure functions, unit-tested.
 
+import { questionsIn } from "./ask";
+
 type Args = Record<string, unknown>;
 
 const lineCount = (v: unknown): number => (v ? String(v).split("\n").length : 0);
@@ -62,6 +64,8 @@ export function argPreview(args: Args | null | undefined): string {
     // A task may be written as a list: its first line without the mark.
     return key === "description" ? line.trim().replace(/^[-*#]+\s+/, "") : line.trim();
   }
+  const [question] = questionsIn(args);
+  if (question) return question;
   const first = Object.values(args)[0];
   if (first == null || typeof first === "object") return "";
   return String(first).split("\n")[0];

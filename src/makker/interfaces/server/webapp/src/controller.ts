@@ -21,6 +21,7 @@ import {
   type SettingsListing,
   type UserSettings,
 } from "./api";
+import { answersOf, unanswered, withAnswer, withNoMore, type Asking } from "./ask";
 import { framePool } from "./canvas/framePool";
 import { Pages } from "./canvas/pages";
 import { copyText } from "./clipboard";
@@ -135,6 +136,8 @@ export class Controller {
   private othersPoll: ReturnType<typeof setTimeout> | undefined;
   // Chats that finished a turn after the page left them, until they are opened.
   private unseen = new Set<string>();
+  /** What the agent waits for, that the user has been told of. */
+  private announced = new Set<string>();
   // True while a reconnect is in flight, so a second trigger does not start another.
   private recovering = false;
   // The chat whose connection could not be got back.
@@ -549,6 +552,10 @@ export class Controller {
       // Not while more waits: the agent goes straight on with it.
       const waits = this.s.queue.some((item) => !item.command);
       if (!msg.cancelled && !waits) this.notifyDone("The agent finished your turn.");
+    } else if (msg.type === "interrupt") {
+      // It comes again with every new connection.
+      if (!this.announced.has(msg.interrupt_id)) this.notifyDone("The agent waits for your answer.");
+      this.announced.add(msg.interrupt_id);
     } else if (msg.type === "returned") {
       this.giveBack(msg.text);
     } else if (msg.type === "tool" && (msg.event === "finished" || msg.event === "error")) {
@@ -608,7 +615,11 @@ export class Controller {
       );
       return false;
     }
-    if (this.s.pending && !after) {
+    // Questions are answered on their card. A message sent instead goes to the agent, which
+    // waits for no answer then: it reads the message at its next step.
+    const asking = after ? null : unanswered(this.s.pending?.asking);
+    if (asking && !this.connected()) return false;
+    if (this.s.pending && !asking && !after) {
       const decision = replyDecision(this.s.pending.allowed);
       if (!decision) {
         this.s.addSysNote("This request can't take a reply. Choose an option above.");
@@ -623,6 +634,7 @@ export class Controller {
     this.pushPrompt({ text: typed, pastes });
     void this.requestNotifyPermission();
     this.prompt(trimmed, after);
+    if (asking) this.settleQuestions(withNoMore(asking));
     return true;
   }
 
@@ -721,10 +733,37 @@ export class Controller {
     this.transport.send({ type: "call", id, action });
   }
 
+  /** Answer the question the card shows, or skip it (null). After the last one the
+   *  answers go to the server, with the decision on what else waits. */
+  answer(answer: string | null): void {
+    const asking = this.s.pending?.asking;
+    if (asking && this.connected()) this.settleQuestions(withAnswer(asking, answer));
+  }
+
+  private settleQuestions(asking: Asking): void {
+    this.keepQuestion(asking);
+    // In auto, which the user may have switched to meanwhile, nothing else waits for them.
+    const more = this.s.pending?.actions.length && this.s.approvalMode !== "auto";
+    if (!unanswered(asking) && !more) this.sendDecision("approve");
+  }
+
+  /** Keep the card as the user has it now: at another question, or with something ticked
+   *  or written on it. */
+  keepQuestion(asking: Asking): void {
+    const pending = this.s.pending;
+    if (pending?.asking) this.store.setState({ pending: { ...pending, asking } });
+  }
+
   sendDecision(decision: string, message?: string): void {
-    if (!this.s.pending || !this.connected()) return;
-    this.transport.send({ type: "decision", decision, ...(message ? { message } : {}) });
-    if (decision === "reject") this.s.markRejected(this.s.pending.actions);
+    const pending = this.s.pending;
+    if (!pending || !this.connected()) return;
+    this.transport.send({
+      type: "decision",
+      decision,
+      ...(message ? { message } : {}),
+      ...(pending.asking ? { answers: answersOf(pending.asking) } : {}),
+    });
+    if (decision === "reject") this.s.markRejected(pending.actions);
     this.s.clearInterrupt();
     this.s.beginWorking();
   }
@@ -1408,7 +1447,7 @@ export class Controller {
       this.unseen.add(chat.id);
       this.notifyDone(
         chat.waiting
-          ? `"${chat.title}" waits for your approval.`
+          ? `"${chat.title}" waits for your answer.`
           : `The agent finished in "${chat.title}".`,
       );
     }

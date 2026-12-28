@@ -88,9 +88,8 @@ class ApprovalMenu(Vertical):
     }
     """
 
-    # Navigation is driven by the prompt's key handler (`_handle_approval_nav`)
-    # while the prompt is focused and empty, so the menu needs no bindings of its
-    # own, and not having them keeps Enter free to submit a typed reply.
+    # The prompt hands it the keys (`press`) while it is focused and empty, so the menu
+    # needs no bindings of its own, and Enter stays free to submit a typed reply.
 
     class Selected(Message):
         """Posted when the user confirms a menu option."""
@@ -190,23 +189,21 @@ class ApprovalMenu(Vertical):
             hint += " · or type a reply"
         hint_widget.update(hint)
 
-    def action_move_up(self) -> None:
-        if self._index > 0:
-            self._index -= 1
+    def press(self, key: str) -> bool:
+        """Take a key pressed in the empty prompt; whether it means something here."""
+        options = self._options
+        if key in ("up", "down"):
+            step = 1 if key == "down" else -1
+            self._index = min(max(self._index + step, 0), len(options) - 1)
             self._refresh()
-
-    def action_move_down(self) -> None:
-        if self._index < len(self._options) - 1:
-            self._index += 1
-            self._refresh()
-
-    def action_confirm(self) -> None:
-        if not self._options or time.monotonic() - self._shown_at < self.confirm_grace_seconds:
-            return
-        self.post_message(self.Selected(self._options[self._index]))
-
-    def action_select_reject(self) -> None:
-        for option in self._options:
-            if option.decision.get("type") == "reject":
-                self.post_message(self.Selected(option))
-                return
+        elif key == "enter":
+            if options and time.monotonic() - self._shown_at >= self.confirm_grace_seconds:
+                self.post_message(self.Selected(options[self._index]))
+        elif key == "escape":
+            for option in options:
+                if option.decision.get("type") == "reject":
+                    self.post_message(self.Selected(option))
+                    break
+        else:
+            return False
+        return True

@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from makker.agent.ask import answered_in
 from makker.preview import fenced_block
 from makker.trace import Event, schema
 from makker.trace.subagents import by_task
-from makker.transcript.events import ArtifactPayload, model_line, offload_line
+from makker.transcript.events import ArtifactPayload, model_line, offload_line, questions_over
 
 
 def _artifact_meta_line(artifact: ArtifactPayload) -> str | None:
@@ -52,6 +53,8 @@ def _count(payload: dict[str, Any], key: str) -> Any:
 def render_markdown(events: Iterable[Event]) -> str:
     events = list(events)
     subagents = by_task(events)
+    answered = answered_in(events)
+    asked = questions_over(events)
     lines: list[str] = []
     session_id: str | None = None
     # Where the header names the plugins: what the session works with as it ends.
@@ -114,6 +117,11 @@ def render_markdown(events: Iterable[Event]) -> str:
             if not content.strip():
                 continue
             lines += [f"## Assistant · `{ts}`", "", content, ""]
+        elif kind == schema.TOOL_CALL and str(payload.get("id")) in answered:
+            lines += [f"## User · `{ts}`", ""]
+            for question, answer in answered[str(payload.get("id"))]:
+                lines += [*(f"> {line}".rstrip() for line in question.splitlines()), ""]
+                lines += [answer or "_No answer_", ""]
         elif kind == schema.TOOL_CALL:
             name = payload.get("name", "?")
             lines += [
@@ -126,8 +134,13 @@ def render_markdown(events: Iterable[Event]) -> str:
             if did:
                 lines += [f"> {line}".rstrip() for line in render_markdown(did).splitlines()]
                 lines.append("")
-        elif kind in (schema.SUBAGENT, schema.REPL_SETUP):
-            continue  # the one is under its `task` call, the other not of the conversation
+        elif (
+            kind in (schema.SUBAGENT, schema.REPL_SETUP)
+            or str(payload.get("tool_call_id")) in answered
+            or payload.get("interrupt_id") in asked
+        ):
+            # Under its `task` call, not of the conversation, and shown with its question.
+            continue
         elif kind == schema.TOOL_RESULT:
             name = payload.get("name", "?")
             content = str(payload.get("content", ""))

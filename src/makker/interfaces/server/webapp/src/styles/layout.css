@@ -1204,11 +1204,6 @@ body.canvas-resizing :is(iframe, webview) {
   outline: none;
   border-color: var(--accent);
 }
-.api-keys-entry .btn:disabled,
-.modal-foot .btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 
 .api-keys-error {
   margin: 0.8rem 0 0;
@@ -1250,10 +1245,6 @@ body.canvas-resizing :is(iframe, webview) {
   align-items: center;
   gap: 0.8rem;
   margin-top: 0.75rem;
-}
-.providers-actions .btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .providers-models {
   width: 100%;
@@ -1561,10 +1552,6 @@ body.canvas-resizing :is(iframe, webview) {
 .skill-where select {
   padding: 0.25rem 0.4rem;
   font-size: 0.8rem;
-}
-.skill-form-foot .btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 /* The other ways to add one, ahead of the fields that write it. */
 .add-ways {

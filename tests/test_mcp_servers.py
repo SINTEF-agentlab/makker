@@ -12,7 +12,6 @@ import threading
 from pathlib import Path
 
 import pytest
-from langchain_core.messages import AIMessage
 
 import mcp_fixture_server
 from makker.agent.approval import (
@@ -21,7 +20,7 @@ from makker.agent.approval import (
     build_resume_payload,
     interrupt_on_config,
 )
-from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final, scripted_tool_calls
 from makker.mcp_servers import (
     CONNECTED,
     FAILED,
@@ -438,13 +437,6 @@ def _host(tmp_path: Path, hub, responses: list, mode: str = "ask") -> SessionHos
     )
 
 
-def _calls(*calls: tuple[str, str, dict]) -> AIMessage:
-    return AIMessage(
-        content="",
-        tool_calls=[{"id": cid, "name": name, "args": args} for cid, name, args in calls],
-    )
-
-
 def _results(host: SessionHost) -> list[tuple[str, str]]:
     return [
         (e.payload["name"], e.payload["content"])
@@ -456,7 +448,9 @@ def _results(host: SessionHost) -> list[tuple[str, str]]:
 async def test_a_call_asks_first_and_runs_once_approved(tmp_path: Path) -> None:
     hub = await _hub(tmp_path, [ServerEntry("fixture", {"command": "unused"})])
     try:
-        host = _host(tmp_path, hub, [_calls(("c1", "mcp__fixture__echo", {"text": "hello"}))])
+        host = _host(
+            tmp_path, hub, [scripted_tool_calls(("c1", "mcp__fixture__echo", {"text": "hello"}))]
+        )
         result = await host.drive_turn(lambda: host.runner.run_prompt("say hello"))
         [interrupt] = result.interrupts
         [action] = interrupt.value["action_requests"]
@@ -482,7 +476,7 @@ async def test_auto_mode_runs_calls_to_several_servers_together(tmp_path: Path) 
             tmp_path,
             hub,
             [
-                _calls(
+                scripted_tool_calls(
                     ("a", "mcp__one__echo", {"text": "first"}),
                     ("b", "mcp__two__broken", {}),
                     ("c", "mcp__two__slow", {"seconds": 0.05}),
@@ -685,7 +679,7 @@ async def test_a_server_added_while_the_session_runs_is_used_from_the_next_turn(
     host.workspace, host._mcp_launch = tmp_path, ()
     host._exit_stack = contextlib.AsyncExitStack()
     host._model = make_scripted_model(
-        [_calls(("c1", "mcp__fixture__echo", {"text": "hi"})), scripted_final("done")]
+        [scripted_tool_calls(("c1", "mcp__fixture__echo", {"text": "hi"})), scripted_final("done")]
     )
     try:
         [status] = await host.restart_mcp(lambda: add_server("fixture", {"command": "unused"}))

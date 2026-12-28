@@ -272,6 +272,7 @@ async def _run_session(
         ephemeral_memory=args.ephemeral_memory,
         open_windows=can_open_windows(interactive_session=not headless),
         allow_missing_credential=not headless,
+        attended=not headless,
         sysimage=args.sysimage,
         mcp=not args.no_mcp,
         mcp_config=tuple(args.mcp_config or ()),

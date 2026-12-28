@@ -31,6 +31,7 @@ from langchain.agents.middleware import TodoListMiddleware
 
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
+from makker.agent.ask import make_ask_user_tool
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
 from makker.agent.call_controls import CallControls
 from makker.agent.call_order import CallsInOrder
@@ -756,7 +757,8 @@ def build_agent(
     agent = create_deep_agent(
         model=resolved_model,
         backend=backend,
-        tools=tools,
+        # Only the agent itself asks the user: a subagent has its task from it.
+        tools=[*tools, make_ask_user_tool(session)],
         system_prompt=prompt(),
         skills=skills,
         subagents=subagents,

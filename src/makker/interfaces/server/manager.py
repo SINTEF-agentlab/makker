@@ -147,6 +147,7 @@ def make_host_factory(defaults: SessionLaunchDefaults | None = None) -> HostFact
             workspace=workspace,
             resume=resume,
             session_id=session_id,
+            attended=True,
             plugins=plugins,
             julia_project=julia_project,
             threads=launch.threads,

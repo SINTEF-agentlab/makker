@@ -67,6 +67,16 @@ def scripted_tool_call(
     )
 
 
+def scripted_tool_calls(*calls: tuple[str, str, dict]) -> AIMessage:
+    """Build an ``AIMessage`` that requests several tool calls at once, each given as its
+    id, the tool's name and the arguments."""
+
+    return AIMessage(
+        content="",
+        tool_calls=[{"id": cid, "name": name, "args": args} for cid, name, args in calls],
+    )
+
+
 def scripted_final(content: str) -> AIMessage:
     return AIMessage(content=content)
 

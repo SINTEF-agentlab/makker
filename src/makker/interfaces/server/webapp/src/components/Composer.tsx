@@ -8,6 +8,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { unanswered } from "../ask";
 import { SLASH_COMMANDS, callableSkills, isCommand, type SlashCommand } from "../slash";
 import { useController, useSel } from "../context";
 import { ApprovalModeControl } from "./ApprovalMode";
@@ -23,11 +24,16 @@ import { replyDecision } from "../store";
 
 type MenuEntry = SlashCommand & { skill?: boolean };
 
+/** Whether a key is part of a word being composed (Japanese, Chinese), which has its own Enter
+ *  and arrows. Safari has ended it by the time of the Enter that does, and marks that one 229. */
+export const composing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
+
 export function Composer() {
   const controller = useController();
   const busy = useSel((s) => s.busy);
   const contextOpen = useSel((s) => s.contextView.open);
   const pending = useSel((s) => s.pending);
+  const underWay = busy || pending !== null; // one that waits for the user can be stopped too
   const skillsListing = useSel((s) => s.skills);
 
   const [draft, setDraft] = useState(readDraft);
@@ -69,9 +75,9 @@ export function Composer() {
 
   // Only a hint that says something: an empty box needs no label. Not `undefined`:
   // Safari does not draw a hint given to a box that had none.
-  const placeholder = pending && replyDecision(pending.allowed)
-    ? "Tell the agent what to do instead…"
-    : "";
+  const asked = unanswered(pending?.asking) !== null;
+  const placeholder =
+    pending && !asked && replyDecision(pending.allowed) ? "Tell the agent what to do instead…" : "";
 
   // The box is as high as its text, up to what the stylesheet allows. Its shell keeps
   // its size while the text is measured, or the chat above would jump.
@@ -194,12 +200,10 @@ export function Composer() {
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // A word being composed (Japanese, Chinese) has its own Enter and arrows. Safari
-    // has ended it by the time of the Enter that does, and marks that key with 229.
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (composing(e)) return;
     if (e.key === "Escape") {
       // With the context view open, Escape closes that and the turn runs on.
-      if (busy && !contextOpen) return controller.stop();
+      if (underWay && !contextOpen) return controller.stop();
       return;
     }
     if (slashOpen) {
@@ -339,16 +343,16 @@ export function Composer() {
               <TallIcon tall={tall} />
             </button>
           ) : null}
-          {canSend || busy ? (
+          {canSend || underWay ? (
             <div className="send-keys">
               {canSend ? (
                 <SendButton
                   choose={busy && !command}
-                  now={pending ? "Send as the answer" : "Send at the next step"}
+                  now={pending && !asked ? "Send as the answer" : "Send at the next step"}
                   send={submit}
                 />
               ) : null}
-              {busy ? (
+              {underWay ? (
                 <button className="send" aria-label="Stop" onClick={() => controller.stop()}>
                   <StopIcon />
                 </button>

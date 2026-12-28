@@ -5,6 +5,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { unanswered } from "../ask";
 import { useController, useSel } from "../context";
 import { currentPlan, groupSteps, isRunning, lastDone, openGroup, type Block, type Step } from "../steps";
 import { chatStarted, type ThreadItem } from "../store";
@@ -25,6 +26,7 @@ import {
   UserBubble,
   VizChip,
 } from "./messages";
+import { Asked, QuestionCard } from "./Question";
 import { useFollow } from "./useFollow";
 
 const NO_STEPS: Step[] = [];
@@ -75,6 +77,8 @@ const ThreadItemView = memo(function ThreadItemView({ item }: { item: Item }) {
       return <UserBubble text={item.text} />;
     case "assistant":
       return <AssistantMessage id={item.id} text={item.text} />;
+    case "tool":
+      return <Asked step={item} />;
     case "viz-chip":
       return <VizChip viewId={item.viewId} title={item.title} viewKind={item.viewKind} />;
     case "artifact-image":
@@ -155,6 +159,7 @@ export function Thread() {
   const stopping = useSel((s) => s.stoppingSince);
   const liveAssistantId = useSel((s) => s.liveAssistantId);
   const pending = useSel((s) => s.pending);
+  const asking = unanswered(pending?.asking);
   const bottomPin = useSel((s) => s.bottomPin);
   const blocks = useMemo(() => groupSteps(items), [items]);
   // A new chat keeps its welcome and examples until the first message; a note
@@ -194,7 +199,11 @@ export function Thread() {
             {plan ? <Plan todos={plan} /> : null}
           </ErrorBoundary>
         ) : null}
-        {pending ? <Approval /> : null}
+        {asking ? (
+          <QuestionCard asking={asking} />
+        ) : pending ? (
+          <Approval />
+        ) : null}
       </div>
     </main>
   );

@@ -138,6 +138,8 @@ describe("failures and time", () => {
 describe("snippet", () => {
   it("is the first line without markdown marks, names intact, cut at a word", () => {
     expect(snippet("\n**Plan** the `run_julia` call\nmore")).toBe("Plan the run_julia call");
+    expect(snippet("I read [the *BMJ* report](https://a.b/c).")).toBe("I read the BMJ report.");
+    expect(snippet("**It carries *most* of the heat.** So")).toBe("It carries most of the heat. So");
     expect(snippet("word ".repeat(40))).toMatch(/^(word ){17}word…$/);
   });
 

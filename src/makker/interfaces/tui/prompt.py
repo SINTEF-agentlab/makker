@@ -222,7 +222,7 @@ class PromptTextArea(TextArea):
 
     async def _on_key(self, event: events.Key) -> None:
         if self._empty_key_handler is not None and not self.text:
-            nav_keys = {"up", "down", "enter", "escape"}
+            nav_keys = {"up", "down", "left", "right", "space", "enter", "escape"}
             if event.key in nav_keys:
                 result = self._empty_key_handler(event.key)
                 if inspect.isawaitable(result):
