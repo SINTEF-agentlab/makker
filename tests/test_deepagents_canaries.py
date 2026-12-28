@@ -49,6 +49,17 @@ def test_shell_guard_keeps_upstream_cancellation_cleanup() -> None:
     )
 
 
+def test_the_shell_tool_still_starts_commands_with_popen() -> None:
+    import inspect
+
+    from deepagents.backends import local_shell
+
+    assert "subprocess.Popen(" in inspect.getsource(local_shell.LocalShellBackend._execute), (
+        "LocalShellBackend starts commands in another way; on Windows agent/backend.py "
+        "no longer has their output read as UTF-8. Re-point it."
+    )
+
+
 def test_deepagents_harness_profile_resolver_still_exists() -> None:
     from deepagents.profiles.harness import harness_profiles
 

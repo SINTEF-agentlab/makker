@@ -16,7 +16,8 @@ const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAr
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const press = (key: string) => fireEvent.keyDown(box(), { key });
 /** Whether the box left the paste to the browser. */
-const paste = (text: string) => fireEvent.paste(box(), { clipboardData: { getData: () => text } });
+const paste = (text: string, files: File[] = [], html = "") =>
+  fireEvent.paste(box(), { clipboardData: { files, getData: (kind: string) => (kind === "text/html" ? html : text) } });
 const pasted = () => screen.queryAllByRole("button", { name: /^Pasted text/ }).map((b) => b.textContent);
 
 describe("a paste", () => {
@@ -77,6 +78,15 @@ describe("the message box", () => {
     expect(sent).toEqual([`compare these\n\n${log(300)}`]);
     expect(box().value).toBe("");
     expect(pasted()).toEqual([]);
+  });
+
+  it("uploads a pasted picture, but takes the text of a spreadsheet's cells", () => {
+    const upload = vi.spyOn(open().controller, "upload").mockResolvedValue(null);
+    const picture = new File(["x"], "image.png", { type: "image/png" });
+    expect(paste("", [picture])).toBe(false);
+    expect(upload).toHaveBeenCalledExactlyOnceWith(picture);
+    expect(paste("1\t2", [picture], "<table>")).toBe(true);
+    expect(upload).toHaveBeenCalledOnce();
   });
 
   it("takes the place of what was selected", () => {

@@ -114,6 +114,10 @@ describe("what ran in a REPL", () => {
     ]);
     // A wait for every job shows the output of any of them.
     expect(after(call("wait_job", {}, wait))).toEqual(["simulate() → step 1 (stopped)"]);
+    // Of several, the one that was stopped is named.
+    const second = julia("next()", { toolCallId: "r2", output: still("eval-2") });
+    const one = call("wait_job", {}, { status: "stopped", output: "The user stopped it.\neval-1 was interrupted, and is no longer a job." });
+    expect(read([long, second, one])).toEqual(["simulate() → step 1 (stopped)", "next() →  (running)"]);
     const gone = "ERROR: there is no job `eval-1`. `list_jobs` shows the jobs.";
     expect(after(call("wait_job", { job_id: "eval-1" }, { output: gone, status: "error" }))).toEqual([
       "simulate() → step 1 (stopped)",

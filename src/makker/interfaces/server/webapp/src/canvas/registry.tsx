@@ -17,6 +17,8 @@ import { Markdown } from "../markdown";
 import type { View, ViewMode } from "../store";
 import { FilesPanel } from "./files";
 import { framePool } from "./framePool";
+import { framePage, pageOpened, withFrameScript } from "./pages";
+import { SitePanel } from "./SitePanel";
 
 export interface PanelProps {
   view: View;
@@ -48,6 +50,16 @@ const FILM = /\.(mp4|webm)$/i;
 function servedPath(url: string): string {
   const named = /[?&]path=([^&]*)/.exec(url)?.[1];
   return named === undefined ? url.split(/[?#]/)[0] : decoded(named);
+}
+
+/** The file a view shows, by the path the session knows it by: of a live figure, its
+ *  still. Null for a view of something else. */
+export function fileOf(view: View): string | null {
+  if (view.file) return view.file;
+  const url = (view.live ? view.poster : view.url) ?? "";
+  const kept = /\/sessions\/[^/]+\/(artifacts\/[^?#]+)/.exec(url)?.[1];
+  if (kept) return decoded(kept);
+  return /\/sessions\/[^/]+\/(file|picture)\?/.test(url) ? servedPath(url) : null;
 }
 
 function withToken(url: string, token: number): string {
@@ -401,9 +413,9 @@ export function FilePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
 }
 
 /** A page some program wrote, closed off: its scripts run, as a document of
- *  no origin that reaches neither this app nor the session. The page is read
- *  here and handed to the frame whole, so the frame itself asks the server for
- *  nothing. */
+ *  no origin that reaches neither this app nor the session, and its forms work but
+ *  are sent nowhere. The page is read here and handed to the frame whole, so the
+ *  frame itself asks the server for nothing. */
 export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
   const [html, setHtml] = useState<string | null>(null);
   // Counts the readings: each gets a frame of its own, so a page read again
@@ -412,13 +424,14 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
   const [problem, setProblem] = useState(false);
   const report = useRef(onLoaded);
   report.current = onLoaded;
+  const close = useRef<() => void>(undefined); // the page the agent can use
   useEffect(() => {
     let gone = false;
     fetch(withToken(view.url, reloadToken))
       .then((reply) => (reply.ok ? reply.text() : Promise.reject(new Error(String(reply.status)))))
       .then((text) => {
         if (gone) return;
-        setHtml(text);
+        setHtml(withFrameScript(text));
         setReading((n) => n + 1);
         setProblem(false);
       })
@@ -429,6 +442,7 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
       });
     return () => {
       gone = true;
+      close.current?.();
     };
   }, [view.url, reloadToken]);
   // As a figure's frame: first shown when its tab is, then kept, so the page
@@ -449,9 +463,15 @@ export function PagePanel({ view, active, reloadToken, onLoaded }: PanelProps) {
         <iframe
           key={reading}
           title={view.title}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-forms"
           srcDoc={html}
-          onLoad={onLoaded}
+          onLoad={(e) => {
+            close.current?.();
+            onLoaded();
+            const page = framePage(e.currentTarget);
+            // Where a link has led to another page, nothing answers.
+            void page.evaluate("0").then(() => (close.current = pageOpened(view.id, view.url, page)));
+          }}
         />
       </div>
     </div>
@@ -526,6 +546,7 @@ export function panelFor(view: View): Panel {
   if (view.kind === "file") return FilePanel;
   if (view.kind === "files") return FilesPanel;
   if (view.kind === "page") return PagePanel;
+  if (view.kind === "site") return SitePanel;
   if (view.kind === "subagent") return SubagentPanel;
   if (view.kind === "repl") return ReplPanel;
   return registry[view.kind] ?? IframePanel;

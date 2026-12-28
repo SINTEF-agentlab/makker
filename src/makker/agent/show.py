@@ -12,7 +12,8 @@ from typing import Annotated, Any
 
 from langchain_core.tools import InjectedToolCallId
 
-from makker.agent.pictures import FILMS, PICTURES, copy_to_show, model_image_block, record_shown
+from makker.agent.pages import ask_window
+from makker.agent.pictures import FILMS, PAGES, copy_to_show, model_image_block, record_shown
 from makker.agent.tool_output import error_reply_tool
 from makker.paths import resolve_agent_path
 from makker.session import Session
@@ -28,9 +29,10 @@ def make_show_tool(session: Session):
     ) -> str | list[dict[str, Any]]:
         """Show the user a file: a picture (png, jpg, gif, webp, svg), a film (mp4, webm) or an
         HTML page. For anything a program wrote to a file that the user should see. A
-        picture also comes back to you. The file is copied, so what was shown stays as it
-        was when the file changes. A page opens beside the conversation with its scripts
-        running, without the other files it loads.
+        picture also comes back to you, and of a page how it looks and the errors it
+        reports. The file is copied, so what was shown stays as it was when the file changes.
+        A page opens beside the conversation with its scripts running, without the other
+        files it loads.
 
         Args:
             path: The file, absolute or relative to the working directory.
@@ -47,11 +49,15 @@ def make_show_tool(session: Session):
             return f"ERROR: {exc}."
         record_shown(session, rel, caption=caption, tool_call_id=tool_call_id, source=source)
         shown = f"Shown to the user: {source.name}."
-        if source.suffix.lower() not in PICTURES:
-            what = "film" if source.suffix.lower() in FILMS else "page"
-            return f"{shown} A {what} is not given to you to look at."
+        if source.suffix.lower() in FILMS:
+            return f"{shown} A film is not given to you to look at."
         if not view:
             return shown
+        if source.suffix.lower() in PAGES:
+            try:
+                return await ask_window(session, source, said=shown)
+            except ValueError as exc:
+                return f"{shown} It is not given to you to look at: {exc}."
         try:
             return [{"type": "text", "text": shown}, model_image_block(source)]
         except Exception:

@@ -487,7 +487,7 @@ class SessionHost:
         stack = self._exit_stack
         if self._mcp_launch is None or self.workspace is None or stack is None:
             return self.mcp_servers
-        served = self.plugin_entries
+        served = self._layers()
         if self._mcp_hub is not None:
             await self._mcp_hub.aclose()
             self._mcp_hub = None
@@ -667,8 +667,8 @@ class SessionHost:
                 item.cut_in = await stop()
 
     def recheck_plugins(self) -> None:
-        """Have the agent told anew what its plugins need, once no turn runs: the
-        user said where a program is."""
+        """Have the agent told anew what its plugins are and need, once no turn runs:
+        the user said where a program is, or changed what a setting gives a session."""
         self._apply_later()
 
     def _apply_later(self) -> None:
@@ -790,7 +790,7 @@ class SessionHost:
             programs = load_workspace_config(workspace).executables
             julia = self.session.julia is not None
             checked, problems = await asyncio.to_thread(
-                requirements.load_checked, self.plugin_entries, workspace, programs, julia=julia
+                requirements.load_checked, self._layers(), workspace, programs, julia=julia
             )
             had = {item.name for item, _ in self.plugin_folders}
             if julia:
@@ -866,13 +866,19 @@ class SessionHost:
             kind = SUBAGENT
         self.session.trace.append(kind, payload)
 
+    def _layers(self) -> tuple[str, ...]:
+        """The session's plugins, and with them what the user's settings give a session
+        that has MCP servers."""
+        served = self._mcp_launch is not None
+        return listing.with_settings(self.plugin_entries) if served else self.plugin_entries
+
     def _servers_changed(self) -> bool:
         from makker.paths import workspace_root
 
         workspace = self.workspace or workspace_root()
         before, now = (
             {(server.name, server.digest) for server in listing.servers(entries, workspace)}
-            for entries in (self._served_plugins, self.plugin_entries)
+            for entries in (self._served_plugins, self._layers())
         )
         return before != now
 
@@ -1271,9 +1277,11 @@ class SessionHost:
         # Python REPL.
         plugin_folders: list[tuple[Any, list[Any]]] = []
         plugin_problems: list[str] = []
+        serves = mcp and with_agent and discover
+        layers = listing.with_settings(tuple(entries)) if serves else tuple(entries)
         if discover:
             plugin_folders, problems = requirements.load_checked(
-                entries, ws, workspace_config.executables, julia=bool(julia)
+                layers, ws, workspace_config.executables, julia=bool(julia)
             )
             plugin_problems = list(problems)
             for problem in plugin_problems:
@@ -1326,8 +1334,8 @@ class SessionHost:
         try:
             # The MCP servers start now and connect while the rest starts.
             mcp_hub, mcp_statuses = None, []
-            if mcp and with_agent and discover:
-                mcp_hub, mcp_statuses = await _begin_mcp(stack, ws, sdir, mcp_config, entries)
+            if serves:
+                mcp_hub, mcp_statuses = await _begin_mcp(stack, ws, sdir, mcp_config, layers)
 
             julia_repl, julia_start = None, None
             if julia:
@@ -1494,7 +1502,7 @@ class SessionHost:
         host.plugin_entries = tuple(entries)
         host.plugin_folders = plugin_folders
         host.plugin_problems = plugin_problems
-        host._served_plugins = host.plugin_entries
+        host._served_plugins = layers
         host._make_python = make_python
         host.julia_env = julia_env
         host._env_plugins = julia_plugins

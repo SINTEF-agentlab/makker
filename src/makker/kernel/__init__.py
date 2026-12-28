@@ -1,6 +1,6 @@
 """Supervised, persistent code sessions with live output and interrupt.
 
-A self-contained package (standard library only): a ``Kernel`` spawns and
+A self-contained package (the standard library and ``psutil``): a ``Kernel`` spawns and
 supervises one process, streams its output live, and evaluates code over a
 framed control channel. ``JuliaKernel`` and ``PythonKernel`` are the two
 languages it runs.

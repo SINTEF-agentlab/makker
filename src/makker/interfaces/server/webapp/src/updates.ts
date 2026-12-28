@@ -4,6 +4,7 @@
 import type { StoreApi } from "zustand/vanilla";
 
 import { api, type SysimageChoice, type UpdateStatus } from "./api";
+import { desktop } from "./desktop";
 import { failureMessage, sleep } from "./requests";
 import { readStored, writeStored } from "./storage";
 import type { SessionStore } from "./store";
@@ -128,10 +129,11 @@ export class Updates {
   /** Reload into the new server once it answers; the page it serves may be new too. */
   private async waitForRestart(boot: string | null): Promise<void> {
     this.s.setUpdate({ phase: "restarting" });
-    // Starting can include preparing the Julia environment. In a separate window the
-    // whole update runs first, maybe rebuilding a system image.
+    // Starting can include preparing the Julia environment. In a separate window, or
+    // under the desktop app, the whole update may run first, maybe rebuilding a
+    // system image.
     const separateWindow = this.s.update.status?.separate_window ?? false;
-    const deadline = Date.now() + (separateWindow ? 60 : 10) * 60_000;
+    const deadline = Date.now() + (separateWindow || desktop() ? 60 : 10) * 60_000;
     while (Date.now() < deadline) {
       await sleep(1500);
       const versions = await api.version();

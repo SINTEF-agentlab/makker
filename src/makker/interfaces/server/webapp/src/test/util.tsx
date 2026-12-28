@@ -32,6 +32,7 @@ export function settingsListing(user: Partial<UserSettings> = {}): SettingsListi
       job_cores: unset(8),
       max_live_sessions: unset(4),
       update_check: unset(true),
+      computer_use: unset(false),
       ...user,
     },
     programs: [{ name: "flow", used_by: ["OPM Flow"], path: null, saved: null, project: null }],
@@ -64,7 +65,8 @@ export class FakeSocket {
   }
 
   send(data: string): void {
-    this.sent.push(JSON.parse(data));
+    const msg = JSON.parse(data);
+    if (msg.type !== "pages") this.sent.push(msg); // said on every connection
   }
 
   close(): void {

@@ -27,7 +27,7 @@ SAID = """\
   Installed Roots ─ v3.0.18
   [f2b01f46] + Roots v3.0.18
 ⌅ [04572ae6] + Deno_jll v1.33.4+0
-To compile: 3
+To compile: Roots StatsBase CommonSolve
 Precompiling packages...
    0.8 s  ✓ CommonSolve
    1.7 s  ✓ LogExpFunctions → LogExpFunctionsInverseFunctionsExt
@@ -48,7 +48,10 @@ def test_it_counts_the_packages_julia_is_through_with() -> None:
     compiling = julia_steps.COMPILING
     assert set(seen[:3]) == {julia_steps.INSTALLING}
     # An extension is none of the packages counted; one that failed is.
-    assert seen[3:] == [f"{compiling}, {n} of 3" for n in (0, 0, 1, 1, 2, 3, 3)]
+    none, one = f"{compiling}, 0 of 3", f"{compiling}: Roots, StatsBase, 1 of 3"
+    two, all_ = f"{compiling}: Roots, 2 of 3", f"{compiling}, 3 of 3"
+    # The last ones are named: a single one can take many minutes.
+    assert seen[3:] == [none, none, one, one, two, all_, all_]
     assert setup.status == "done" and julia.setup is None
     # Pkg's lists of all it changed are left out.
     assert setup.log[:3] == [julia_steps.INSTALLING, "  Installed Roots ─ v3.0.18", compiling]

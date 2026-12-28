@@ -23,6 +23,7 @@ from makker.julia.warmup import (
     load_statement,
     start_warmup,
 )
+from makker.progress import Progress
 from makker.session import Session
 from makker.workspace import (
     WARM_FAILURE_MARKER,
@@ -219,6 +220,15 @@ def test_julias_report_records_a_failure_or_clears_one(
 
     env_setup._settle_warm_package(env)  # no report: nothing is concluded
     assert warm_failure_is_current(env)
+
+    # A running session has a screen of its own: it is said where that shows Julia.
+    julia = Progress()
+    with julia.follow():
+        julia.step("Compiling")
+        report.write_text("failed", encoding="utf-8")
+        env_setup._settle_warm_package(env, quiet=True)
+        assert julia.setup.log[1:] == [env_setup.slow_start()]
+        assert env_setup.slow_start() in told
 
     report.write_text("ready", encoding="utf-8")
     env_setup._settle_warm_package(env)

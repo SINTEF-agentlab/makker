@@ -52,7 +52,14 @@ A picture the agent links in its reply shows in the reply, also one it saved to 
 file itself. A link to a file the agent names (a script it wrote, a result, a
 picture) opens that file in the canvas: a picture as a picture, Markdown as a
 reply shows it (with a button for its source), and other text as a step shows
-code, Python and Julia in colour. A web address opens in a new browser tab.
+code, Python and Julia in colour. A web address opens in a new browser tab. The
+download button above a file, picture or page saves it as it is, also one the canvas
+cannot show, such as a spreadsheet or a results file.
+
+The agent sees the pages it shows here and can use them: it clicks through a page it
+made to check it, with a pointer that shows where it is. The page stays yours to use
+meanwhile. In the [desktop app](desktop.md#websites-beside-the-chat) it can do the same
+on websites.
 
 A click on the project in the overview opens its folder as a tree in the canvas. A
 folder lists what is in it when you open it, a click on a file opens it as a
@@ -72,6 +79,8 @@ have ended, before it thinks on. A long simulation runs on meanwhile, but the
 agent stops waiting for it to read you. To have a message wait for the turn to end
 instead, and then start the next, press **Ctrl+Enter** (⌘+Enter on a Mac), or rest the
 mouse on the send button (on a phone, hold it) and choose **Send after this turn**.
+A call that runs for more than a few seconds can be [stopped or left to run in the
+background](jobs.md), and the agent goes on.
 **Send now** beside a waiting message has the agent stop what it is doing and read it;
 a simulation in Julia or Python runs on, and the agent goes on with its work after. The
 cross (or ↑ in an empty box) takes the message back into the message box.
@@ -99,8 +108,8 @@ in, on the project's model. The folder's name under the message box says where a
 the first message it is a menu that moves the chat to another project; after
 it, a click opens the folder's tree in the canvas. **Open
 folder** adds one: type the folder's path, and pick from the folders listed as
-you type (Tab goes on to the only one left). A folder that is not there yet is
-made when you choose **Create**. A project's menu has **Download**,
+you type (Tab goes on to the only one left). **New folder** makes one in the
+folder shown, and opens it. A project's menu has **Download**,
 the folder's files as one zip (without its Python environment, which is made
 again where it is needed, its `.git`, and its `.env`, where API keys may be), and
 takes the project off the list, where its chats and files stay. Started in a
@@ -201,7 +210,8 @@ up. A change is saved as you make it:
 
 - **General**: light or dark appearance and notifications when a chat finishes
   (both for this browser), the [approval mode](approval.md#modes) new chats start
-  in, and the check for updates.
+  in, whether the agent may [use the programs open on your computer](computer-use.md),
+  and the check for updates.
 - **Models**: the default [model](models.md), where a long conversation is
   [compacted](context.md#growth-and-its-limits), and the providers: their keys,
   where [Ollama](models.md#local-models-ollama) answers, and

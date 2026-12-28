@@ -373,6 +373,34 @@ function SubagentNow({ task }: { task: string }) {
   );
 }
 
+// How long a call runs before the user is offered to do something about it, and the
+// calls that go on when the agent no longer waits for them.
+const WORTH_STOPPING = 5000;
+const IN_BACKGROUND = new Set(["run_julia", "run_python", "plot_julia", "wait_job"]);
+
+/** What the user can do about a call that takes long. */
+function CallControls({ step }: { step: ToolStep }) {
+  const controller = useController();
+  const [asked, setAsked] = useState("");
+  if (asked) return <span className="step-note">{asked}</span>;
+  const ask = (action: "stop" | "background", said: string) => () => {
+    controller.changeCall(step.toolCallId, action);
+    setAsked(said);
+  };
+  return (
+    <span className="call-controls">
+      {IN_BACKGROUND.has(step.name ?? "") ? (
+        <button title="The agent goes on while this runs" onClick={ask("background", "Moving on…")}>
+          Run in background
+        </button>
+      ) : null}
+      <button title="Stop this call; the agent goes on" onClick={ask("stop", "Stopping…")}>
+        Stop
+      </button>
+    </span>
+  );
+}
+
 /** The running step on the status line, timed as its row will be once it ends.
  *  Opened, it shows what a finished step's row does; closed, the newest lines of
  *  what it prints once it has run a while, so a simulation's progress shows and
@@ -383,12 +411,18 @@ function RunningStep({ step, since }: { step: ToolStep; since: number | null }) 
   const ran = useElapsed(step.startedAt ?? since, true);
   return (
     <>
-      <Line className="status-line" open={open} onToggle={() => setOpen((o) => !o)}>
-        <span className="spinner" />
-        <span className="status-label">{step.label || step.name}</span>
-        <span className="step-what">{argPreview(step.args)}</span>
-        <Clock ms={ran} />
-      </Line>
+      <div className="line-row">
+        <Line className="status-line" open={open} onToggle={() => setOpen((o) => !o)}>
+          <span className="spinner" />
+          <span className="status-label">{step.label || step.name}</span>
+          <span className="step-what">{argPreview(step.args)}</span>
+          <Clock ms={ran} />
+        </Line>
+        {/* One still being written has no arguments yet, and a subagent's is not ours to change. */}
+        {ran != null && ran >= WORTH_STOPPING && step.args && !step.task ? (
+          <CallControls key={step.id} step={step} />
+        ) : null}
+      </div>
       {open ? (
         <StepDetail step={step} />
       ) : step.name === "task" ? (

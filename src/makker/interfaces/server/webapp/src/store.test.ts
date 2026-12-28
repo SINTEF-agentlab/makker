@@ -272,7 +272,7 @@ describe("artifacts", () => {
     state().closeCanvas();
     for (const named of ["faulted%2Fgrid.html", "%2Fhome%2Fme%2Fproject%2Ffaulted%2Fgrid.html", ".%2Ffaulted%2Fgrid.html"]) {
       state().openFile(`/sessions/s1/file?path=${named}`, "grid.html");
-      expect(state().activeView).toBe("url:/sessions/s1/artifacts/pages/grid-0a1b2c3d.html");
+      expect(state().activeView).toBe("file:/home/me/project/faulted/grid.html");
       expect(state().viewOrder).toHaveLength(1);
     }
     // Another file of that name is a file of its own, the one at the project's

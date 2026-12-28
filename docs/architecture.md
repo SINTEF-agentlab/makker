@@ -136,7 +136,8 @@ Every project's Julia environment is made the same way (`julia/prepared.py`):
 - The base packages (`julia/base_env/Project.toml`: the Makie backends and a
   few for data and numerics) are resolved and compiled once per machine, in
   Makker's data folder (`julia/envs/base/`), by `makker setup` or the first
-  Julia call.
+  Julia call. Their versions fit beside the shipped simulators', so that none has
+  Makie compiled again.
 - Each plugin with Julia packages has a prepared environment of its own beside
   it (`julia/envs/<name>/`): the base and the plugin's packages resolved
   together, by `makker setup --with <name>` or at first use.

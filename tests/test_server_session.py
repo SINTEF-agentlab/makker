@@ -1101,6 +1101,45 @@ def _stream(ws: _FakeWS, host: Any) -> Any:
     return stream
 
 
+async def test_the_window_is_asked_to_use_a_page(tmp_path: Path, monkeypatch) -> None:
+    session = Session.create(julia=None, state_root=tmp_path)
+    ws = _FakeWS()
+    st = _stream(ws, SimpleNamespace(busy=False, session=session))
+    assert session.ask_window is None  # until the window says it can
+    await st.handle({"type": "pages"})
+    ask = session.ask_window
+    assert ask is not None
+
+    async def asked(request: dict) -> tuple[asyncio.Task, dict]:
+        task = asyncio.ensure_future(ask(request))
+        while not ws.sent:
+            await asyncio.sleep(0)
+        return task, ws.sent.pop()
+
+    task, page = await asked({"file": "/p/a.html", "script": "return 1"})
+    assert page == {"type": "page", "id": page["id"], "file": "/p/a.html", "script": "return 1"}
+    await st.handle({"type": "page_answer", "id": page["id"] - 1, "value": "late"})
+    await st.handle({"type": "page_answer", "id": page["id"], "value": "1"})
+    assert (await task)["value"] == "1"
+
+    # One whose call the user stops, one that takes too long, then one whose window is
+    # closed meanwhile. What a script still does is ended with the first two.
+    task, _ = await asked({"file": "/p/a.html"})
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ws.sent.pop() == {"type": "page_stop"}
+    monkeypatch.setattr("makker.interfaces.server.stream.PAGE_WAIT_S", 0.01)
+    assert "did not answer" in (await (await asked({"url": "https://example.org"}))[0])["refused"]
+    assert ws.sent.pop() == {"type": "page_stop"}
+    monkeypatch.undo()
+    task, _ = await asked({"file": "/p/a.html"})
+    st.detach(ws)
+    assert (await task) == {"refused": "the window was closed"}
+    assert session.ask_window is None
+    assert await ask({"file": "/p/a.html"}) is None
+
+
 async def test_stream_delta_renders_terminal_output_and_trailing_flushes() -> None:
     # Streamed tool output is rendered the way the TUI renders it: the accumulated
     # raw stream is replayed through the terminal emulator (a progress bar's carriage
@@ -1205,7 +1244,7 @@ def test_a_shown_page_is_served_closed_off(tmp_path: Path) -> None:
 
         page = client.get(f"/sessions/{sid}/artifacts/pages/fig-1234.html")
         assert page.text == "<p>page</p>" and page.headers["content-type"].startswith("text/html")
-        assert page.headers["content-security-policy"] == "sandbox allow-scripts"
+        assert page.headers["content-security-policy"].startswith("sandbox allow-scripts")
         # What Makker writes itself is served as before.
         report = client.get(f"/sessions/{sid}/artifacts/report.html")
         assert "content-security-policy" not in report.headers
@@ -1264,6 +1303,19 @@ def test_a_file_a_reply_links_to_is_served_as_text(tmp_path: Path) -> None:
             415,
             "data.bin is not a text file.",
         )
+
+        # Any file can be kept as it is, and the desktop app asks where it lies.
+        def of(what: str, path: str):
+            return client.get(f"/sessions/{sid}/{what}", params={"path": path})
+
+        kept = of("download", "data.bin")
+        assert kept.content == b"\xff\xfe\x00"
+        assert kept.headers["content-disposition"] == 'attachment; filename="data.bin"'
+        assert "attachment" in of("download", str(page)).headers["content-disposition"]
+        assert of("where", "src/fit model.py").json() == {
+            "path": str(tmp_path / "src" / "fit model.py")
+        }
+        assert of("download", "src").status_code == of("where", "missing.csv").status_code == 404
 
 
 def test_the_file_tree_lists_one_folder_of_the_project(tmp_path: Path) -> None:
@@ -2330,7 +2382,7 @@ def test_transcript_and_memory_endpoints(tmp_path: Path) -> None:
         # To read in the canvas: inline, and sandboxed away from the page's origin.
         shown = client.get(f"/sessions/{sid}/transcript", params={"view": "1"})
         assert "content-disposition" not in shown.headers and shown.text == html.text
-        assert shown.headers["content-security-policy"] == "sandbox allow-scripts"
+        assert shown.headers["content-security-policy"].startswith("sandbox allow-scripts")
         md = client.get(f"/sessions/{sid}/transcript", params={"format": "md"})
         assert md.status_code == 200 and "markdown" in md.headers["content-type"]
         mem = client.get(f"/sessions/{sid}/memory")
@@ -3637,6 +3689,22 @@ async def test_cancel_answers_even_with_no_turn_running(tmp_path: Path) -> None:
     assert ws.sent[0]["cancelled"] is True
 
 
+async def test_the_page_stops_one_call_or_goes_on_without_it(tmp_path: Path) -> None:
+    st, ws, session = _plot_state(tmp_path)
+    stopped: list[str] = []
+    session.stop_call["c1"] = lambda: stopped.append("c1")
+    session.jobs = SimpleNamespace(release=lambda call: call == "c1")
+    await st.handle({"type": "call", "id": "c1", "action": "background"})
+    assert not stopped and not ws.sent
+    await st.handle({"type": "call", "id": "c1", "action": "stop"})
+    await st.handle({"type": "call", "id": "ended", "action": "stop"})
+    assert stopped == ["c1"] and not ws.sent
+
+    session.stop_call["c2"] = lambda: None
+    await st.handle({"type": "call", "id": "c2", "action": "background"})
+    assert [m["type"] for m in ws.sent] == ["error"]
+
+
 async def test_a_slow_stop_does_not_hold_up_the_socket(tmp_path: Path) -> None:
     # A REPL can take ten seconds and more to stop what it runs. Asking again must
     # not cut that short, and the page's other messages are read meanwhile.
@@ -3714,18 +3782,19 @@ async def test_a_page_follows_a_repl_getting_ready(
         return [message for message in ws.sent if message["type"] == "repl_setup"]
 
     with repl.progress.follow():
-        repl.progress.step("Installing", total=2)
+        repl.progress.step("Installing", ["one", "two", "three"])
         await asyncio.sleep(0)
         # A page that comes in the middle of it gets all of it, then what is new.
         await stream.attach(ws)
         (first,) = ws.sent[0]["setups"]
         assert (first["name"], first["task"], first["status"]) == ("Python", None, "running")
-        assert (first["done"], first["total"], first["log"]) == (0, 2, "Installing\n")
-        repl.progress.say("one", through=True)
+        assert (first["done"], first["total"], first["log"]) == (0, 3, "Installing\n")
+        repl.progress.say("one", through="one")
         repl.progress.say("two")
         await _soon(told)
         (more,) = told()
         assert (more["done"], more["log"], more["at"]) == (1, "one\ntwo\n", first["at"])
+        assert more["step"] == "Installing: two, three"  # the last ones by name
         repl.progress.say("three")
     await _soon(lambda: told()[-1]["status"] == "done")
     assert "".join(message["log"] for message in told()) == "one\ntwo\nthree\n"

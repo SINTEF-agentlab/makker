@@ -260,7 +260,7 @@
   .topbar,
   .sidebar-closed .topbar {
     gap: 0.6rem;
-    padding-left: calc(0.7rem + var(--btn) + 0.5rem);
+    padding-left: calc(var(--first-btn) + var(--btn) + 0.5rem);
   }
   .workspace:not(.sidebar-closed) .panel-toggle,
   .workspace:has(.session-panel.over) .sidebar-toggle {
@@ -319,6 +319,7 @@
   }
   .canvas-head {
     padding-right: 0.3rem;
+    padding-left: max(0.55rem, env(titlebar-area-x, 0px));
   }
   .tab {
     max-width: 100%; /* its name gives way, not its close button */

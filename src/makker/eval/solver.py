@@ -31,6 +31,10 @@ Sample metadata understood by the solver:
   (see :mod:`makker.eval.answer`).
 - ``fixture_files``: mapping of workspace-relative path -> a file to copy there,
   for inputs that are not text.
+- ``needs_browser``: open the session's web UI in a browser no one sees, so that the
+  agent can use the pages it shows (:mod:`makker.eval.browser`).
+- ``page_checks``: mapping of name -> ``{"page": file, "script": JavaScript}``, run on
+  the page once the turn has ended, for ``page_value_close``.
 - ``trigger``: ``{"skill": name, "calls": n}`` for a trigger test. The turn stops
   once the agent reads that skill, or after ``n`` model calls without it.
 
@@ -43,6 +47,7 @@ change the skills every sample loads (:data:`SKILLS_ENV`, :data:`SKILLS_OFF_ENV`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import tempfile
 import time
@@ -86,6 +91,8 @@ STORE_SKILLS_USED = "makker/skills_used"
 # How long the sample's turn took, in seconds: the agent's work, without the
 # environment and session setup before it.
 STORE_TURN_SECONDS = "makker/turn_seconds"
+# What each of the sample's ``page_checks`` came to.
+STORE_PAGES = "makker/pages"
 
 # The context size to run every sample at, as a user who chose it. Set by
 # `makker eval --context-window`, or directly for `inspect eval`.
@@ -269,11 +276,14 @@ async def _run_makker_session(
     context_window: int | None = None,
     fixture_files: Mapping[str, str] | None = None,
     trigger: Mapping[str, Any] | None = None,
+    needs_browser: bool = False,
+    page_checks: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[str, list[Any]]:
     """Run the sample's turn on the Makker model ``target``; its final text and
     the conversation. ``plugins`` is the plugin list of the sample's folder."""
     import shutil
 
+    from makker.eval.browser import check_page, in_browser
     from makker.paths import set_workspace_root
     from makker.plugins import environments
     from makker.trace.schema import EVAL_TARGET
@@ -356,7 +366,10 @@ async def _run_makker_session(
             virtual_display=needs_display,
             plugins=extra,
         )
-        try:
+        async with contextlib.AsyncExitStack() as closing:
+            closing.push_async_callback(host.aclose)
+            if needs_browser:
+                await closing.enter_async_context(in_browser(host))
             if host.warmup_task is not None:
                 # Julia starts before the turn, as a sample's has always: off its clock.
                 await asyncio.wait([host.warmup_task])
@@ -408,8 +421,9 @@ async def _run_makker_session(
             charge.check()
             if result is None:
                 return "", await host.runner.messages()
-        finally:
-            await host.aclose()
+            for name, check in (page_checks or {}).items():
+                pages = store.get(STORE_PAGES) or {}
+                store.set(STORE_PAGES, {**pages, name: await check_page(host.session, check)})
     finally:
         from makker.paths import set_user_config_path
 
@@ -563,6 +577,8 @@ def makker_solver(plugins: Sequence[str] = DEFAULT_PLUGINS) -> Solver:
                 fixtures=fixtures,
                 needs_env=needs_env,
                 needs_display=needs_display,
+                needs_browser=bool(state.metadata.get("needs_browser", False)),
+                page_checks=state.metadata.get("page_checks"),
                 scratch=scratch,
                 store=state.store,
                 target=target,

@@ -179,12 +179,7 @@ class Tree:
         if self._job is not None and _k32.TerminateJobObject(self._job, 1):
             return
         # No job (it could not be made): the tree as far as Windows still knows it.
-        subprocess.run(
-            ["taskkill", "/PID", str(self.pid), "/T", "/F"],
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        kill_known(self.pid)
 
     def close(self) -> None:
         """Let go of the job. On Windows this ends whatever of the tree still runs."""
@@ -195,6 +190,17 @@ class Tree:
     def __del__(self) -> None:
         with contextlib.suppress(Exception):
             self.close()
+
+
+def kill_known(pid: int) -> None:
+    """End ``pid`` and what it started, as far as Windows still knows it (Windows)."""
+    subprocess.run(
+        ["taskkill", "/PID", str(pid), "/T", "/F"],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        check=False,
+    )
 
 
 def _contain(pid: int) -> int | None:

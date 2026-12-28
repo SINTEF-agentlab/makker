@@ -93,6 +93,9 @@ live Julia kernel and whole eval samples, then one smoke job per plugin with a
 Julia environment, resolved from current upstream each time. The workflows
 and what each one checks are listed under [development](development.md#ci).
 
+The desktop app has tests of its own (`npm test` in `desktop/`): how it finds, starts
+and ends Makker, against a stand-in, and the app itself in a window with the real one.
+
 ## Conventions for new tests
 
 - Unit by default. Mark `integration` the moment a test needs Julia.

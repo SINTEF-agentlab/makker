@@ -22,7 +22,9 @@ import {
   type UserSettings,
 } from "./api";
 import { framePool } from "./canvas/framePool";
+import { Pages } from "./canvas/pages";
 import { copyText } from "./clipboard";
+import { desktop } from "./desktop";
 import { draftOf, messageOf, tooLarge, withoutPastes, type Draft } from "./draft";
 import { hostApiUrl, hostContext } from "./hostContext";
 import { Overview } from "./overview";
@@ -107,6 +109,7 @@ export class Controller {
   readonly setup: Setup;
   readonly overview: Overview;
   readonly updates: Updates;
+  private readonly pages: Pages;
   private notifyAsked = false;
   private promptHistory: Draft[] = [];
   private historyPos = -1;
@@ -173,6 +176,7 @@ export class Controller {
       () => this.sendHeld(),
     );
     this.plots = new Plots(store, this.transport, () => this.connected());
+    this.pages = new Pages(store, (msg) => this.transport.send(msg));
     this.setup = new Setup(store, (text) => this.composerSink?.(text));
     this.overview = new Overview(store, this.setup);
     this.updates = new Updates(store, {
@@ -507,6 +511,7 @@ export class Controller {
     if (msg.type === "snapshot") {
       // The session's own model, which a reattach keeps whatever this page last chose.
       if (msg.model && msg.model !== this.s.model) this.s.setModel(msg.model);
+      this.pages.announce();
       if (this.arrivalNote) this.s.addSysNote(this.arrivalNote);
       this.arrivalNote = null;
       for (const missed of msg.missed ?? []) this.effects(missed);
@@ -526,7 +531,12 @@ export class Controller {
       // Another one than before is saved as the project's.
       if (msg.model !== this.s.model) this.startModel = msg.model;
       this.s.setModel(msg.model);
+    } else if (msg.type === "page") {
+      void this.pages.answer(msg);
+    } else if (msg.type === "page_stop") {
+      this.pages.stop();
     } else if (msg.type === "turn_end") {
+      this.pages.stop();
       this.refreshHistory();
       // The agent may have written a skill this turn, started a job, or a REPL.
       void this.setup.refreshSkills();
@@ -695,6 +705,10 @@ export class Controller {
 
   stop(): void {
     if (this.transport.send({ type: "cancel" }) && this.s.busy) this.s.markStopping();
+  }
+
+  changeCall(id: string, action: "stop" | "background"): void {
+    this.transport.send({ type: "call", id, action });
   }
 
   sendDecision(decision: string, message?: string): void {
@@ -1107,7 +1121,7 @@ export class Controller {
 
   transcript(fmt: "html" | "md"): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     download(api.transcriptUrl(sessionId, fmt), `transcript.${fmt}`);
     this.s.addSysNote(`Downloading the transcript (${fmt}) to share.`);
   }
@@ -1116,20 +1130,20 @@ export class Controller {
    *  its transcript as a page and as Markdown, and what it made. */
   downloadChat(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     download(api.sessionArchiveUrl(sessionId));
   }
 
   /** The transcript as it stands, to read in the canvas. */
   openTranscript(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.pinDoc(api.transcriptViewUrl(sessionId), "Transcript", "transcript", false);
   }
 
   memory(): void {
     const { sessionId } = this.s;
-    if (!sessionId) return this.s.addSysNote("No active session.");
+    if (!sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.pinDoc(api.memoryUrl(sessionId), "Workspace memory", "memory", false);
   }
 
@@ -1137,7 +1151,7 @@ export class Controller {
 
   /** Open the context view; it loads its report (`refreshContext`) while open. */
   openContext(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    if (!this.s.sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.s.setContextView({ open: true });
   }
 
@@ -1489,7 +1503,8 @@ export class Controller {
   private notifyDone(body: string): void {
     if (document.hidden && this.notifies() && Notification.permission === "granted") {
       try {
-        new Notification("Makker", { body });
+        const app = desktop();
+        new Notification("Makker", { body }).onclick = () => (app ? app.reveal() : window.focus());
       } catch {
         /* best-effort */
       }

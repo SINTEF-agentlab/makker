@@ -32,7 +32,7 @@ _NOT_ARCHIVED = (Path(".makker") / "python-env", Path(".git"), Path(".env"), Pat
 
 class OpenProject(BaseModel):
     path: str
-    # Make the folder first when there is none: the dialog asks before it sends this.
+    # Make the folder first; refused when there is one already.
     create: bool = False
 
 
@@ -67,9 +67,11 @@ def open_project(req: OpenProject) -> dict[str, Any]:
     path = Path(req.path.strip()).expanduser()
     if not req.path.strip() or not path.is_absolute():
         raise HTTPException(status_code=400, detail="Give the folder's full path.")
-    if req.create and not path.exists():
+    if req.create:
         try:
             path.mkdir(parents=True)
+        except FileExistsError as e:
+            raise HTTPException(status_code=409, detail=f"{path} is already there.") from e
         except OSError as e:
             raise HTTPException(
                 status_code=400, detail=f"Could not make {path}: {e.strerror}."

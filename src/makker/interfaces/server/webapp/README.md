@@ -65,3 +65,7 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
   the canvas looks up a panel for it. Built-ins render in an iframe or an image.
   A new surface (e.g. a MapLibre map to place wells) registers a panel:
   `registerPanel("map", MapPanel)` — no change to the canvas core.
+- `src/canvas/pages.ts` — what the agent does with a page in the canvas (`use_page`).
+  `pageScript.js` runs in the page: the pointer, the clicks and the picture, which
+  snapDOM draws from the page. `pageFrame.js` takes the script into the closed-off
+  frame of an HTML file; `SitePanel.tsx` is a website, a `<webview>` of the desktop app.

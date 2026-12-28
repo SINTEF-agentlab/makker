@@ -2,12 +2,13 @@
 
 The agent has a Python REPL and a Julia REPL and no plugin's skills. One
 sample works in each, on a file in the folder, so the suite shows that such a
-session computes at all before a plugin's own suite asks more of it::
+session computes at all before a plugin's own suite asks more of it. A third
+needs a simulator, whose plugin the agent has to add::
 
     uv run makker eval general
 
 The Julia sample makes the project's Julia environment first (``needs_env``),
-which takes minutes the first time on a machine.
+which takes minutes the first time on a machine, as adding the plugin does.
 """
 
 from __future__ import annotations
@@ -99,4 +100,40 @@ def general_julia() -> Task:
     )
 
 
-TASKS = [general, general_julia]
+@task
+def general_add_plugin() -> Task:
+    # Golden: the mean of the cells' final pressures in a direct run of this case on
+    # JutulDarcy 0.4.2, the same to six digits with shorter steps and a tighter solve.
+    sample = Sample(
+        id="g2-add-a-plugin",
+        input=(
+            "Simulate this waterflood with JutulDarcy and report the average reservoir "
+            "pressure at the end, in bar.\n"
+            "- Grid: 8 x 8 x 2 cells over 800 x 800 x 20 m, porosity 0.25, permeability "
+            "500 millidarcy.\n"
+            "- Wells: a vertical injector through both layers at (1, 1), a vertical "
+            "producer through both at (8, 8).\n"
+            "- Fluids: immiscible water and oil, reference densities 1000 and 850 kg/m3, "
+            "otherwise JutulDarcy's defaults.\n"
+            "- Start: 180 bar, all oil.\n"
+            "- Schedule: 10 steps of 73 days. Water is injected at a constant total rate, "
+            "0.3 pore volumes over the whole schedule; the producer holds 120 bar at the "
+            "bottom of the well."
+        ),
+        metadata={"answer": {"pressure": "the final average reservoir pressure, in bar"}},
+    )
+    return Task(
+        dataset=[sample],
+        solver=makker_solver(plugins=[]),
+        scorer=[
+            numeric_close(154.467, 1.5, key="pressure"),
+            used_tools(["add_plugin", "run_julia"]),
+            no_interpreters_via_execute(_NO_SHELL),
+        ],
+        time_limit=2400,
+        token_limit=3_000_000,
+        message_limit=80,
+    )
+
+
+TASKS = [general, general_julia, general_add_plugin]

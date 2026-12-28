@@ -11,9 +11,10 @@ The browser can do what ``makker upgrade`` does in a terminal:
 
 Step 1 needs a uv tool install. On Windows a running program can't replace its own
 files, so there the server hands all three steps to ``update_helper.py`` in a new
-console window and exits; the helper starts Makker again in that window. Either
-way the restarted server reports how the update went (``report_last_update``), so the
-reloaded page can show a failure.
+console window and exits; the helper starts Makker again in that window. An
+application that started the server and shows the UI (``owned``) starts it again
+itself, and the helper then has no window. In each case the restarted server reports
+how the update went (``report_last_update``), so the reloaded page can show a failure.
 
 Updates are only accepted from a page served by this computer, never from another
 site in the same browser. The commands are fixed: a request only says whether to do
@@ -173,8 +174,10 @@ class UpdateJob:
 class Updater:
     """Runs updates for one server; see the module docstring."""
 
-    def __init__(self, workspace: Path, *, local: bool) -> None:
+    def __init__(self, workspace: Path, *, local: bool, owned: bool = False) -> None:
         self._workspace = workspace
+        # Started by an application that starts it again after an update.
+        self.owned = owned
         # Served on this computer only; anything else never runs an update.
         self.local = local
         self._stop_server: Callable[[], None] | None = None
@@ -219,7 +222,7 @@ class Updater:
             "can_install": blocker is None,
             "install_note": _install_note(blocker),
             # Upgrading Makker continues in a separate window, which it then runs in.
-            "separate_window": _separate_window(),
+            "separate_window": _separate_window() and not self.owned,
             # Not read during an update: after `uv tool upgrade` this process runs
             # old code over new files, so it stays away from anything it hasn't loaded.
             "env": None if self.running else env_status(self._workspace),
@@ -292,7 +295,8 @@ class Updater:
             job.error = f"The update could not start: {exc}"
             job.state = "failed"
             return
-        job.add("Makker continues updating in a separate window, and runs there after.")
+        if not self.owned:
+            job.add("Makker continues updating in a separate window, and runs there after.")
         job.add(f"Its output is also saved in {plan['log']}.")
         job.state = "restarting"
         self.handed_off = True
@@ -326,7 +330,9 @@ class Updater:
                     "error": _ENV_FAILED,
                 },
             ],
-            "relaunch": {
+            "relaunch": None
+            if self.owned
+            else {
                 "argv": [*agent, *sys.argv[1:]],
                 "cwd": os.getcwd(),
                 "env": {RESTARTED_ENV_VAR: "1"},
@@ -398,7 +404,9 @@ def _record_outcome(lines: list[str], error: str | None) -> None:
 
 
 def start_helper(plan: dict[str, Any]) -> None:
-    """Start ``update_helper.py`` on ``plan`` in a new console window.
+    """Start ``update_helper.py`` on ``plan``: in a new console window that Makker
+    then runs in, or, where an application starts Makker again, without a window
+    and writing to this process's standard error.
 
     It runs from a copy in the state folder, on the base Python rather than the tool
     environment's, so nothing it holds open is among the files the upgrade replaces.
@@ -415,14 +423,16 @@ def start_helper(plan: dict[str, Any]) -> None:
     # Set for this interpreter by a Windows venv's python.exe; it would put the
     # helper back in the environment.
     env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
+    window = plan["relaunch"] is not None
     if _on_windows():
-        window: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NEW_CONSOLE", 0)}
+        console = "CREATE_NEW_CONSOLE" if window else "CREATE_NO_WINDOW"
+        how: dict[str, Any] = {"creationflags": getattr(subprocess, console, 0)}
     else:
         # No console to open: outlive the server in a session of its own.
-        window = {"start_new_session": True, "stdin": subprocess.DEVNULL}
-    subprocess.Popen(
-        [python, "-I", "-S", str(script), str(plan_file)], cwd=folder, env=env, **window
-    )
+        how = {"start_new_session": True, "stdin": subprocess.DEVNULL}
+    if not window:
+        how |= {"stdin": subprocess.DEVNULL, "stdout": sys.stderr, "stderr": sys.stderr}
+    subprocess.Popen([python, "-I", "-S", str(script), str(plan_file)], cwd=folder, env=env, **how)
 
 
 def restart_server() -> NoReturn:

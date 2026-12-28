@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from makker.display import has_display
 from makker.mcp_servers import trust_server
 from makker.paths import tilde
 from makker.plugins import environments, finding, requirements
 from makker.plugins import folder as plugin_folder
 from makker.plugins.folder import PluginError
+from makker.user_config import load_user_config
 from makker.workspace import change_workspace_config, load_workspace_config, read_toml
 
 SESSION_FILE = "plugins.json"
@@ -59,6 +61,13 @@ def project_list(workspace: Path, config: Any = None) -> tuple[str, ...]:
         return tuple(config.plugins)
     found = _used_by(workspace, environments.packages(workspace))
     return (found,) if found else ()
+
+
+def with_settings(entries: tuple[str, ...]) -> tuple[str, ...]:
+    """The layers of a session with the list ``entries``: its plugins, and what the
+    user's settings give every session."""
+    on = load_user_config().computer_use and has_display()
+    return (*entries, str(finding.COMPUTER_USE)) if on else entries
 
 
 def _used_by(workspace: Path, known: dict[str, str]) -> str | None:

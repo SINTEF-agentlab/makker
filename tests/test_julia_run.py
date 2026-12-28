@@ -15,7 +15,11 @@ from makker.julia import requirements, run
 from makker.julia.run import JuliaRunError, failure, run_julia
 
 # A stand-in for a long Julia step: writes its pid where it is told, then sleeps.
-_SLEEP_CODE = 'import os, sys, time; open(sys.argv[1], "w").write(str(os.getpid())); time.sleep(30)'
+# Deaf to being asked to end, as a Julia that is asked while it compiles can be.
+_SLEEP_CODE = (
+    "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    'open(sys.argv[1], "w").write(str(os.getpid())); time.sleep(30)'
+)
 
 
 @pytest.fixture

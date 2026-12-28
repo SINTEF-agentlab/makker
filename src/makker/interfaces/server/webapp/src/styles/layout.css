@@ -16,7 +16,7 @@
 .sidebar-toggle {
   position: absolute;
   top: calc((var(--bar-h) - var(--btn)) / 2);
-  left: 0.7rem;
+  left: var(--first-btn);
   z-index: 80;
 }
 .sidebar-toggle:hover,
@@ -80,6 +80,27 @@
   color: var(--accent);
   font-weight: 650;
   pointer-events: none;
+}
+
+/* The desktop app's window is moved by its top row, as by a title bar. It comes first in
+   the page: where such areas lie over each other the last one counts, whichever is on
+   top, so what can be clicked there has to come after it. */
+.window-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--bar-h);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+button,
+a,
+input,
+.sidebar-grip,
+.canvas-grip,
+.canvas-tabs,
+.modal-backdrop,
+.scrim {
+  -webkit-app-region: no-drag;
 }
 
 /* ---- Top bar ---- */
@@ -281,7 +302,7 @@ button.works-with[aria-expanded="true"] {
   pointer-events: none;
 }
 .sidebar-closed .topbar {
-  padding-left: calc(0.7rem + var(--btn) + 0.8rem);
+  padding-left: calc(var(--first-btn) + var(--btn) + 0.8rem);
 }
 .sidebar-head {
   flex: none;
@@ -356,6 +377,7 @@ button.works-with[aria-expanded="true"] {
   background: none;
   font: inherit;
   color: var(--accent);
+  text-decoration: none;
   cursor: pointer;
 }
 .sidebar-update:hover {
@@ -558,6 +580,23 @@ button.works-with[aria-expanded="true"] {
   color: var(--danger);
   font-size: 0.82rem;
 }
+/* The folder being named, a row like those it will be among. */
+.open-folder-item.naming {
+  background: var(--surface-2);
+}
+.open-folder-item.naming input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.open-folder-new {
+  margin-right: auto;
+}
 /* The title as a field, laid over the title's line so the row keeps its height. */
 .history-item.renaming .h-title {
   position: relative;
@@ -691,7 +730,6 @@ button.works-with[aria-expanded="true"] {
   display: flex;
   gap: 0.25rem;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 .canvas-tabs::-webkit-scrollbar {
   height: 5px;
@@ -849,8 +887,45 @@ button.works-with[aria-expanded="true"] {
   background: transparent;
 }
 /* While the grip drags, frames must not swallow the pointer. */
-body.canvas-resizing iframe {
+body.canvas-resizing :is(iframe, webview) {
   pointer-events: none;
+}
+/* A website in the desktop app, under a bar of its own. */
+.canvas-stage.site.active {
+  display: flex;
+  flex-direction: column;
+}
+.site-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
+  padding: 0.3rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+}
+.site-bar input {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0.3rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.site-page {
+  flex: 1;
+  position: relative;
+  background: #fff;
+}
+.site-page webview {
+  position: absolute;
+  inset: 0;
+}
+.site-page .canvas-empty {
+  background: var(--bg);
 }
 /* A file: its text as a reply or a step shows text, filling the panel. */
 .canvas-file {

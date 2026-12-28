@@ -172,6 +172,11 @@ export type ServerMessage =
       manual: boolean;
     }
   | { type: "ui"; action: string; payload: Record<string, unknown> }
+  /** Use a page in the side panel: the `file` of one it shows, or the `url` of a
+   *  website to open. Answered by `page_answer` with the same `id`. */
+  | { type: "page"; id: number; file?: string; url?: string; script: string }
+  /** The answer is not waited for any longer: end what the script still does. */
+  | { type: "page_stop" }
   | { type: "credential_required"; provider: string; label: string; env_var: string }
   | { type: "error"; message: string; command?: string }
   /** The first message on every connection: the session as it stands. `messages`
@@ -235,6 +240,8 @@ export type ClientMessage =
   | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
   | { type: "decision"; decision: string; message?: string }
   | { type: "cancel" }
+  /** Stop one call that runs, or have the agent go on while it runs. */
+  | { type: "call"; id: string; action: "stop" | "background" }
   /** The first letter of a message: a chat opened again starts its Julia now. */
   | { type: "typing" }
   | {
@@ -254,6 +261,21 @@ export type ClientMessage =
   /** A popout window this client opened has closed; the server releases its route. */
   | { type: "popout_closed"; url: string }
   | { type: "ui_event"; payload: unknown }
+  /** This window answers `page`; without it the server sends none. */
+  | { type: "pages" }
+  /** What came of a `page`: what its script returned or stopped with, what the page
+   *  itself complained of, a picture of it (a PNG as a `data:` address) and, for a
+   *  website, where it is now. `refused` says why it could not be used at all. */
+  | {
+      type: "page_answer";
+      id: number;
+      value?: string;
+      error?: string;
+      reported?: string[];
+      picture?: string;
+      at?: string;
+      refused?: string;
+    }
   /** The embedding application changed what it has selected. The server rebuilds
    *  the agent's system prompt around the new one (deferred to the end of a turn
    *  if one is running), so the conversation and the Julia session survive it. */
@@ -291,6 +313,8 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "viz",
   "artifact",
   "ui",
+  "page",
+  "page_stop",
   "popout_ready",
   "refit_done",
   "approval_mode",

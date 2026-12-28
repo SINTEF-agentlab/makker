@@ -301,6 +301,25 @@ def test_a_command_on_several_lines_is_refused_on_windows_only() -> None:
     assert runner.line_break_refusal("\n  echo hi\r\n", windows=True) is None
 
 
+async def test_what_a_job_prints_is_logged_with_all_its_letters(jobs: Jobs, tmp_path: Path) -> None:
+    (tmp_path / "say.py").write_text("print('høyde → 2')", encoding="utf-8")
+    command = f'echo målinger æøå&& "{sys.executable}" say.py'
+    job = await _ended(jobs, jobs.start(command).id)
+    assert tail(job).split() == ["målinger", "æøå", "høyde", "→", "2"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe")
+async def test_what_cmd_says_itself_in_a_job_has_all_its_letters(
+    jobs: Jobs, tmp_path: Path
+) -> None:
+    (tmp_path / "målinger → 2.csv").touch()
+    job = await _ended(jobs, jobs.start('dir /b *.csv & echo "a & b" !x! & exit 3').id)
+    assert tail(job).split() == ["målinger", "→", "2.csv", '"a', "&", 'b"', "!x!"]
+    assert (job.state, job.code) == ("failed", 3)
+    long = await _ended(jobs, jobs.start("echo " + "x" * 9000).id)
+    assert (long.state, tail(long).strip()) == ("failed", "The command line is too long.")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="cmd.exe's first-line limit")
 async def test_a_job_on_several_lines_fails_with_why_instead_of_running_its_first_line(
     jobs: Jobs, tmp_path: Path
@@ -685,13 +704,15 @@ def test_the_job_tools_are_offered_only_when_the_session_keeps_jobs(tmp_path: Pa
 
 
 async def test_a_long_repl_call_answers_still_running_and_is_waited_for(tmp_path: Path) -> None:
-    session = _session(tmp_path, eval_wait=0.5)
+    session = _session(tmp_path, eval_wait=60)
     session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
     run = make_run_python_tool(session)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
-        assert await _call(run, code="x = 5\nx + 1") == "6"  # a quick call is as before
+        # A quick call is as before, here with the start of Python.
+        assert await _call(run, code="x = 5\nx + 1") == "6"
 
+        session.jobs.eval_wait = 0.5
         reply = await _call(run, code="import time\nprint('started')\ntime.sleep(1.5)\nx * 2")
         assert reply.startswith("Still running after") and "eval-2: run_python" in reply
         assert "Output so far:\nstarted" in reply and "wait_job" in reply
@@ -717,10 +738,15 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     pattern = dict(re.findall(r"^const ([A-Z_]+) =\s*/(.*)/g?;$", source, re.MULTILINE))
 
     job = EvalJob("eval-3", "run_julia", task=None)
-    assert re.fullmatch(pattern["STILL_RUNNING"], still_running(job)).groups() == ("eval-3", None)
+    found = re.fullmatch(pattern["STILL_RUNNING"], still_running(StillRunning(job)))
+    assert found.groups() == ("eval-3", None)
     job.write("step 1\n\nstep 2\n")
-    found = re.fullmatch(pattern["STILL_RUNNING"], still_running(job))
-    assert found.groups() == ("eval-3", "step 1\n\nstep 2")
+    for repl in (None, SimpleNamespace(quiet_for=lambda: 60.0)):  # one at work, one stuck
+        job.repl = repl
+        for released in (False, True):
+            reply = still_running(StillRunning(job, released=released))
+            found = re.fullmatch(pattern["STILL_RUNNING"], reply)
+            assert found.groups() == ("eval-3", "step 1\n\nstep 2")
 
     kept = interrupted("eval-3", "run_julia", 5, True, "step 1")
     assert re.search(pattern["AT_STOP"], kept)[1] == "step 1"
@@ -730,7 +756,62 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     assert re.sub(pattern["FOR_THE_AGENT"], "", noted) == "42"
 
 
+async def test_a_wait_ends_early_once_the_repl_does_nothing(tmp_path: Path, monkeypatch) -> None:
+    """The agent is told, once, that a call waits or is stuck: it can tell which, and a
+    wait to its end told it only that the code "keeps running"."""
+    monkeypatch.setattr("makker.jobs.manager.QUIET_S", 3.0)
+    monkeypatch.setattr("makker.kernel.work._LOOK_S", 0.5)
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run = make_run_python_tool(session)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    busy = "import time\nend = time.time() + 5\nwhile time.time() < end: pass\n'computed'"
+    try:
+        assert await _call(run, code=busy) == "'computed'"
+
+        started = time.monotonic()
+        reply = await _call(run, code="import time\ntime.sleep(60)")
+        assert "computed nothing" in reply and "`stop_job`" in reply
+        # One that waits behind it is told at once.
+        behind = await _call(run, code="1 + 1")
+        assert "computed nothing" in behind
+        assert time.monotonic() - started < 20
+        # Told of it, the agent may still wait as long as it asks to.
+        started = time.monotonic()
+        assert "computed nothing" in await _call(tools["wait_job"], job_id="eval-2", seconds=2)
+        assert time.monotonic() - started >= 2
+        assert "intact" in await _call(tools["stop_job"], job_id="eval-2")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
+
+
+async def test_the_user_moves_a_call_to_the_background(tmp_path: Path) -> None:
+    from makker.jobs.manager import current_call
+
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run = make_run_python_tool(session)
+    tools = {tool.name: tool for tool in make_job_tools(session)}
+    try:
+        await _call(run, code="1")  # started
+        current_call.set("call-7")
+        call = asyncio.ensure_future(_call(run, code="import time\ntime.sleep(2)\n'done'"))
+        await asyncio.sleep(0.3)
+        assert not session.jobs.release("another")
+        assert session.jobs.release("call-7")
+        assert "The user moved it to the background" in await asyncio.wait_for(call, 1)
+        assert await _call(tools["wait_job"], job_id="eval-2", seconds=20) == "'done'"
+        assert not session.jobs.release("call-7")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
+
+
 async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
+    from makker.agent.tools import tool_output_writer
+    from makker.jobs.manager import current_call
+
     session = _session(tmp_path, eval_wait=0.01)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     ends = asyncio.Event()
@@ -748,6 +829,27 @@ async def test_a_wait_for_every_job_is_one_wait(tmp_path: Path) -> None:
         waited = await _call(tools["wait_job"], seconds=1)
         assert time.monotonic() - started < 2
         assert waited.count("Still running after") == 2 and "job-1  running" in waited
+
+        # The user has the agent go on: that ends the wait for each of them.
+        current_call.set("call-1")
+        for job_id in ("", "job-1"):
+            waiting = asyncio.ensure_future(_call(tools["wait_job"], job_id=job_id, seconds=60))
+            await asyncio.sleep(0.1)
+            assert session.jobs.release("call-1")
+            waited = await asyncio.wait_for(waiting, 2)
+            assert waited.count("The user moved it to the background") == 1
+            assert "job-1  running" in waited
+
+        # The user stops the call: the agent is told which run was stopped with it.
+        told: list[str] = []
+        tool_output_writer.set(told.append)
+        waiting = asyncio.ensure_future(_call(tools["wait_job"], seconds=60))
+        await asyncio.sleep(0.1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert "eval-1 was interrupted" in "".join(told)
+        assert [job.id for job in session.jobs.eval_jobs()] == ["eval-2"]
     finally:
         ends.set()
         await session.jobs.aclose()

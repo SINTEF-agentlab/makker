@@ -141,17 +141,19 @@ exclude = ["src/makker/interfaces/server/webapp"]
 # Whitelist what ships in the source distribution. Keeps local development
 # scratch directories at the repo root from ever leaking into a release.
 [tool.hatch.build.targets.sdist]
+# From the root only (/): without it a README.md in any folder counts, those of the
+# desktop app's npm packages too.
 include = [
-    "src/makker",
-    "tests",
-    "docs",
+    "/src/makker",
+    "/tests",
+    "/docs",
     # Makker as a plugin for other agents, and the catalogue that lists it.
-    "plugins",
-    ".claude-plugin",
-    "pyproject.toml",
-    "hatch_build.py",
-    "README.md",
-    "AGENTS.md",
+    "/plugins",
+    "/.claude-plugin",
+    "/pyproject.toml",
+    "/hatch_build.py",
+    "/README.md",
+    "/AGENTS.md",
 ]
 # The web UI's React/TS source is dev-only; the sdist ships the built web_dist.
 exclude = ["src/makker/interfaces/server/webapp"]

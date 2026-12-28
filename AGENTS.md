@@ -43,6 +43,7 @@ beside them.
   `npm run build` writes to `interfaces/server/web_dist`, which git ignores: build
   it in each checkout where you want to see the UI. `hatch_build.py` builds it into
   every wheel and sdist, so end users install with `uv`/`pip` and never need Node.
+- Desktop app (`desktop/`): `npm ci`, then `MAKKER_COMMAND=../.venv/bin/makker npm test`.
 
 ## Continuous integration
 
@@ -51,8 +52,8 @@ GitHub Actions workflows:
 - `ci.yml`: every PR and push to `main`. `lint` (ruff); `test` across Linux/Windows/macOS
   on Python 3.12, plus Linux on 3.14, the newest Python `uv tool install` tends
   to pick (`pytest -m "not integration" -n 2 --dist loadfile`, no Julia);
-  `web-ui` (`npm ci`, typecheck, tests, then builds the package and serves the web
-  UI in it).
+  `web-ui` (`npm ci`, typecheck, tests, then builds the package, serves the web
+  UI in it, and runs the `pages` eval suite on a scripted model, with that UI in Chrome).
 - `simulators.yml`: runs JuliaKernel (Linux and Windows on Julia 1.13), with
   live figures beside running code (`tests/test_live_figures.py`, on a stand-in for
   Makie) and whole eval samples on scripted models
@@ -65,7 +66,8 @@ GitHub Actions workflows:
   A fifth job, `julia-base`, prepares the base packages every project's
   environment starts from and checks a project's copy of them
   (`tests/integration/test_julia_base.py`). The weekly and manual runs also
-  build a JutulDarcy system image and start a kernel from it (`sysimage` job).
+  build a JutulDarcy system image and start a kernel from it (`sysimage` job), and
+  solve in a Julia task on macOS, where that has frozen Julia (`macos-threads`).
   Depots are cached by Julia version, simulator, resolved dependencies, and Julia
   source; no Manifests are cached or committed for CI.
 - `deps-canary.yml`: weekly and manual only. Resolves the newest stack,
@@ -77,13 +79,18 @@ GitHub Actions workflows:
   Windows with Makker from the checkout (`MAKKER_PACKAGE`) and `--yes
   --no-julia`. The scripts only install uv and Makker; all else is `makker
   setup` (`interfaces/cli/setup.py`).
+- `desktop.yml`: when `desktop/`, an install script or the server (its web UI too)
+  changes, and weekly. On Linux, Windows and macOS: `npm test` in `desktop/`, the installers, and
+  the packaged app with the Makker of the checkout. `release.yml` calls it too.
 - `docs.yml`: builds the MkDocs site on changes under `docs/`, publishing on
   `main`.
 - `release.yml`: on a published GitHub release tagged `vX.Y.Z`, builds and
   uploads to PyPI, in two jobs: npm packages run in the first, and only the second
-  can upload. The tag is the only source of the version.
+  can upload. After that `desktop.yml` builds the desktop app's installers, and a last
+  job puts them on the release. The tag is the only source of the version.
 
-`dependabot.yml` opens one PR a month with the newest versions of the actions.
+`dependabot.yml` opens one PR a month with the newest versions of the actions, and one
+with those of the desktop app's packages, Electron first of all.
 `release.yml` names them by commit, and CI does not run it: read what changed in
 `upload-artifact` and `download-artifact` before merging one.
 
@@ -125,6 +132,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   HarnessProfile registration, `build_agent` entry point). Custom tools sit
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
+  `call_controls.py`, by which the user stops one call and not the turn,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
   `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
   after a reply that was cut off or left a tool call broken, and `rate_limit.py`
@@ -172,7 +180,10 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `plot_julia`); `agent/show.py` is the `show` tool, which does the same for a
   picture or a film any program wrote to a file, and pins an HTML page in the
   web UI's side panel, served closed off (`docs/pictures.md` is the contract). `pictures.py` also shows the figures a `run_python` call made
-  and keeps a copy of the pictures a reply links.
+  and keeps a copy of the pictures a reply links. `agent/pages.py` is the `use_page`
+  tool: the window that has the chat open runs a script on a page of the side panel
+  (`Session.ask_window`, set by `server/stream.py`; the page's half is
+  `webapp/src/canvas/pages.ts`), a website only in the desktop app.
 - `src/makker/eval/skill_tests.py`: a skill's own tests, the Agent Skills
   files in its `evals/` folder (`eval_queries.json`, `evals.json`), as Inspect
   tasks, and runs with a skill and without (`makker skills test`,
@@ -199,8 +210,9 @@ and check on staged `.py` files. To verify the whole tree like CI:
 - `src/makker/kernel/`: the backend, a self-contained, supervised
   runtime for a persistent code session (`kernel.py`, with a stdlib-only server
   per language: `server.jl` and `server.py`, same frames) with live output and
-  SIGINT interrupt, and `lazy.py`, one started on its first call (what both
-  REPLs are). Splittable into a standalone package.
+  SIGINT interrupt, `work.py`, which tells how long it has computed nothing, and
+  `lazy.py`, one started on its first call (what both REPLs are). Splittable into a
+  standalone package.
 - `src/makker/progress.py`: what a REPL is at while it gets ready (each REPL's
   `Progress`, each time a `Setup`), which any code on the way reports to with
   `progress.step`. `SessionHost._follow` records it and tells the front ends;
@@ -266,6 +278,18 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `server/updates.py`
   runs an update started from the browser: `uv tool upgrade`, the env step of
   `makker upgrade`, then a restart of the server into the new version.
+  `server/background.py` is the server that runs on by itself (`makker web
+  --background`), which the desktop app reaches on another machine over SSH.
+- `desktop/` (repository root): the desktop app, an Electron window on the web UI of the
+  Makker installed on the computer. `src/makker.js` finds or installs that and runs it as
+  a child, `makker web --until-stdin-closes` (`cli/web.py`): it stops when the app's end
+  of the pipe closes, and exits with code 75 to be started again after an update.
+  `src/remote.js` is the same for another machine, over the system's `ssh`. Each has a
+  window of its own (`Place` in `src/main.js`). What a
+  page can ask of the app is `window.makkerDesktop` (`src/preload.cjs`, read by
+  `webapp/src/desktop.ts`). It also allows the web UI a `<webview>` for websites
+  (`canvas/SitePanel.tsx`), in a session of their own with no permissions. It knows
+  nothing else of Makker: what the web UI can do is done there, for the browser too.
 - `src/makker/interfaces/mcp/`: `makker mcp serve`, the session's tools for another
   agent over MCP. `server.py` is the protocol side; `runtime.py` the session,
   and the calls that outlast a client's time limit; `pages.py` the port behind
@@ -323,6 +347,11 @@ Each shipped folder is also written for other agents (`plugin.json`,
 them in code. A folder of the same shape outside the repository works the
 same way (`docs/adding-a-simulator.md`).
 
+`src/makker/plugins/computer_use/` has the same shape and is on no list: a guide and an
+MCP server, Cua Driver, for the programs open on the user's computer. The user turns it
+on in Settings (`computer_use` in the user config), and `listing.with_settings` puts it
+in every session that has MCP servers.
+
 ## deepagents / langgraph private-surface contacts
 
 We pin deepagents (see `[tool.uv] exclude-newer` in `pyproject.toml`) and
@@ -364,7 +393,8 @@ The contacts:
   The guard is on `_execute`, not `execute`, because upstream only kills a
   cancelled command when `execute` is not overridden; a canary checks both. A
   subclass breaks loudly if a base method's signature moves, but a narrowed override degrades quietly, which is
-  why `_execute` forwards `**kwargs`. After the real-paths refactor nothing
+  why `_execute` forwards `**kwargs`. On Windows it also gives `deepagents.backends.local_shell` a
+  `subprocess.Popen` that reads a command's output as UTF-8, which `in_shell` has it print, and ends all of a command that is cut short. After the real-paths refactor nothing
   routes through a mount, so `added_dirs.py` only records the added folders;
   every tool already reaches them by absolute path.
 - `agent/real_paths.py`: wraps `deepagents.backends.utils.validate_path` (and

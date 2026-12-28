@@ -214,6 +214,47 @@ jobs:
           path: ~/.julia
           key: ${{ steps.resolved.outputs.key }}
 
+  # On macOS a solve in a Julia task of its own, which is what a page's button starts,
+  # could stop all of Julia: see KMP_GTID_MODE in julia/precompile.py. Upstream can bring
+  # that back, so weekly and on demand.
+  macos-threads:
+    name: solve in a task (macOS)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Set up Julia
+        uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13"
+
+      # Loading JutulDarcy compiles what the test needs, which leaves out GLMakie.
+      - name: Instantiate jutuldarcy env
+        env:
+          JULIA_PKG_PRECOMPILE_AUTO: "0"
+        run: >
+          uv run python -c "from pathlib import Path; from makker.workspace import
+          sync_shared_julia_package as s;
+          s(Path('src/makker/plugins/bundled/jutuldarcy/julia_env'))" &&
+          julia --project=src/makker/plugins/bundled/jutuldarcy/julia_env
+          --startup-file=no -e 'using Pkg; Pkg.instantiate(); using JutulDarcy'
+
+      - name: Solve in a task of its own
+        run: uv run pytest tests/test_simulators_smoke.py -k freeze -v
+
   # One real system image, end to end. Weekly and on demand only: the build is
   # over an hour of runner time, and what it guards against is upstream drift
   # (PackageCompiler, Julia, the simulator) rather than our own changes, which the

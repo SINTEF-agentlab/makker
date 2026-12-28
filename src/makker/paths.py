@@ -29,6 +29,8 @@ from typing import Any
 
 PACKAGE_ROOT: Path = Path(__file__).resolve().parent
 
+_WEB_ADDRESS = re.compile(r"https?://((?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?)(?:[/?#]|$)", re.I)
+
 # The skills every session has, whatever its plugins.
 SHARED_SKILLS_DIR: Path = PACKAGE_ROOT / "skills"
 
@@ -88,6 +90,14 @@ def set_user_config_path(path: Path | None) -> None:
     """
     global _user_config_override
     _user_config_override = path
+
+
+def site_of(name: object) -> str | None:
+    """The site ``name`` is on, port and all, where the agent names a web address
+    and no file. The user agrees to it by this name, so an address that a browser may
+    read another way (with a sign-in, say, or a backslash) is none."""
+    found = _WEB_ADDRESS.match(name) if isinstance(name, str) else None
+    return found and found[1].lower()
 
 
 def resolve_agent_path(raw: str | Path, *, workspace: Path | None = None) -> Path | None:

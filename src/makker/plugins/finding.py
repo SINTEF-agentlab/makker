@@ -35,6 +35,9 @@ from makker.settings_files import SettingsFileError
 
 PLUGINS_DIRNAME = "plugins"
 BUNDLED_DIR = Path(__file__).resolve().parent / "bundled"
+# The use of the programs on the computer: a folder like the others, but the user allows
+# it in their settings, for every project, so it is on no list of plugins.
+COMPUTER_USE = BUNDLED_DIR.parent / "computer_use"
 
 
 def user_plugins_dir() -> Path:
@@ -180,6 +183,8 @@ def find(
 ) -> PluginFolder:
     """The plugin a config entry names. Raises ``PluginError`` when there is none.
     ``known`` is ``available(workspace)``, for a caller that asks more than once."""
+    if entry == str(COMPUTER_USE):
+        return read_folder(COMPUTER_USE, ORIGIN_BUNDLED)
     if is_path(entry):
         path = Path(entry).expanduser()
         base = workspace or Path.cwd()

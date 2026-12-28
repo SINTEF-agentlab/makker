@@ -111,8 +111,11 @@ describe("the session panel's jobs", () => {
       .mockRejectedValueOnce(new Error("no such job"));
     fireEvent.click(within(row("sweep job-2")).getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(stop).toHaveBeenCalledWith("s1", "job-2"));
+    // It can take some seconds to end.
+    expect(within(row("sweep job-2")).getByRole("button", { name: "Stopping" })).toBeTruthy();
     fireEvent.click(within(row("sweep job-3")).getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("no such job")).toBeTruthy();
+    expect(within(row("sweep job-3")).getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
   it("keeps the ended ones to the newest few until asked for the rest", () => {

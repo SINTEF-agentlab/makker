@@ -1,0 +1,176 @@
+name: Desktop app
+
+# The desktop app (desktop/) on each system: its tests, the installers, and the app in
+# them, started with the Makker of this checkout, updated to a newer one, and setting Makker
+# up itself. release.yml runs it too, and puts the installers on the release.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "desktop/**"
+      - "docs/install.sh"
+      - "docs/install.ps1"
+      - "src/makker/interfaces/cli/web.py"
+      - "src/makker/interfaces/server/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths: *paths
+  # Weekly: do new versions of the systems and of what the installers are made with
+  # still work?
+  schedule:
+    - cron: "0 7 * * 1" # Mondays, 07:00 UTC
+  workflow_dispatch:
+  workflow_call:
+    # Without these the installers are not signed: see docs/development.md.
+    secrets:
+      MAC_CERTIFICATE:
+        required: false
+      MAC_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_CLIENT_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            targets: --mac --arm64 --x64
+            app: dist/mac-arm64/Makker.app/Contents/MacOS/Makker
+          - os: windows-latest
+            targets: --win --x64
+            app: dist/win-unpacked/Makker.exe
+          - os: ubuntu-latest
+            targets: --linux --x64
+            app: dist/linux-unpacked/makker-desktop
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      # A display for Linux, which has none here.
+      WITH_DISPLAY: ${{ matrix.os == 'ubuntu-latest' && 'xvfb-run -a' || '' }}
+    steps:
+      # Actions by commit, not by tag: what runs here ends up on people's computers.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Makker's version comes from the tags
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: false
+
+      - name: Install Makker from this checkout
+        run: |
+          uv build --wheel ..
+          uv tool install --python 3.12 ../dist/*.whl
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+
+      # For who tries the installers of a pull request: see docs/development.md.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: makker
+          path: dist/*.whl
+          if-no-files-found: error
+
+      # Ubuntu lets only programs it knows make the sandbox Electron runs pages in.
+      # The .deb brings the profile that makes the app one of them.
+      - name: Allow the sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - run: npm ci
+
+      - name: Test
+        run: $WITH_DISPLAY npm test
+
+      - name: Build the installers
+        # npm wants a hyphen in the version of a pre-release: v0.9.0rc1 is 0.9.0-rc1.
+        run: |
+          version=$(echo "${TAG#v}" | sed -E 's/(a|b|rc)[0-9]+$/-&/')
+          npm run dist -- ${{ matrix.targets }} -c.extraMetadata.version="$version"
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CERTIFICATE || '' }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # A pull request from a fork has the variable, but not the secrets.
+          WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_SECRET && vars.WINDOWS_SIGNING || '' }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+
+      - name: Start the packaged app
+        run: $WITH_DISPLAY node --test --test-timeout=180000 test/app.test.js
+        env:
+          MAKKER_APP: ${{ matrix.app }}
+
+      - name: Work in the packaged app
+        run: $WITH_DISPLAY node --test --test-force-exit --test-timeout=400000 test/chat.test.js
+        env:
+          MAKKER_APP: ${{ matrix.app }}
+
+      - name: Install the app and let it update itself
+        run: $WITH_DISPLAY node --test --test-force-exit --test-timeout=300000 test/update.test.js
+        env:
+          MAKKER_DIST: dist
+
+      - name: Set Makker up with the app, as on a computer without it
+        run: |
+          uv tool uninstall makker
+          export MAKKER_PACKAGE=$(ls ../dist/*.whl)
+          $WITH_DISPLAY node --test --test-force-exit --test-timeout=1500000 test/setup.test.js
+        env:
+          MAKKER_APP: ${{ matrix.app }}
+
+      # An app that waits behind a dialog says nothing in the log.
+      - name: Take a picture of the screen (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size.Size)
+          $picture.Save("$pwd\screen.png")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: screen
+          path: desktop/screen.png
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            desktop/dist/Makker-*
+            desktop/dist/latest*.yml
+          if-no-files-found: error

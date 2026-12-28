@@ -38,6 +38,7 @@ import tomli_w
 from makker.file_lock import file_lock
 from makker.julia import env_setup, requirements
 from makker.julia.fetch import is_own
+from makker.julia.progress import PREPARING
 from makker.paths import PACKAGE_ROOT, state_home
 from makker.plugins import environments
 from makker.workspace import (
@@ -53,6 +54,7 @@ from makker.workspace import (
     resolve_julia_project,
     shared_julia_package_path,
     user_owns_root_project,
+    warm_failure_is_current,
     workspace_dir,
     workspace_julia_env,
 )
@@ -199,7 +201,7 @@ def _locked() -> Iterator[None]:
     """One preparation at a time on the machine, across sessions and processes."""
 
     machine_dir().mkdir(parents=True, exist_ok=True)
-    with file_lock(machine_dir() / "prepare.lock"):
+    with file_lock(machine_dir() / "prepare.lock", waiting=PREPARING):
         yield
 
 
@@ -601,6 +603,8 @@ def _make(workspace: Path, plugins: Sequence[Plugin]) -> Made:
         )
     if built:
         said.append("Its packages were compiled for this machine first, which took the time.")
+    if (new or built or kept) and any(map(warm_failure_is_current, (target, *own.values()))):
+        said.append(env_setup.slow_start())
     said += [
         f"{titles.get(name, name)} does not fit in it ({why}), so it has a Julia "
         f"environment of its own at {own[name]}."

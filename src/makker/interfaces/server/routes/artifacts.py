@@ -96,13 +96,17 @@ def get_artifact(session_id: str, path: str, manager: ManagerDep) -> FileRespons
     target = _resolve_artifact(out_dir, path)
     if target is None:
         raise HTTPException(status_code=404, detail="no such artifact")
-    # A page some program wrote runs its scripts, as a document of no origin:
-    # it gets no cookie of this server's and reads nothing of the page around it.
     from makker.agent.pictures import PAGES_DIR
 
     closed = target.parent.name == PAGES_DIR
-    headers = {"Content-Security-Policy": "sandbox allow-scripts"} if closed else None
+    headers = {"Content-Security-Policy": _CLOSED_PAGE} if closed else None
     return FileResponse(target, headers=headers)
+
+
+# A page some program wrote runs its scripts, as a document of no origin: it gets no
+# cookie of this server's and reads nothing of the page around it. Its forms work, but
+# are sent nowhere.
+_CLOSED_PAGE = "sandbox allow-scripts allow-forms; form-action 'none'"
 
 
 @router.get("/sessions/{session_id}/picture")
@@ -161,6 +165,31 @@ def get_file(session_id: str, path: str, manager: ManagerDep) -> PlainTextRespon
         "Cache-Control": "no-cache",
     }
     return PlainTextResponse(text, headers=headers)
+
+
+def _file(session_id: str, path: str, host: Any) -> Path:
+    """The file ``path`` names, or the copy the session kept of a picture that is gone."""
+    from makker.agent.pictures import linked_file
+
+    workspace = _workspace(session_id, host)
+    target = linked_file(path, workspace, _output_dir(session_id, host))
+    target = target or _kept_copy(session_id, host, path, workspace)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"There is no file {path}.")
+    return target
+
+
+@router.get("/sessions/{session_id}/download")
+def download_file(session_id: str, path: str, manager: ManagerDep) -> FileResponse:
+    """A file as it is, of any kind and size, for the user to keep."""
+    target = _file(session_id, path, manager.get(session_id))
+    return FileResponse(target, filename=target.name, headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/sessions/{session_id}/where")
+def where_file(session_id: str, path: str, manager: ManagerDep) -> dict[str, str]:
+    """A file's full path, for the desktop app to open it."""
+    return {"path": str(_file(session_id, path, manager.get(session_id)))}
 
 
 # The most entries of one folder the file tree is sent.

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+    <title>Connect to a Machine</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body class="small">
+    <h1>Connect to a machine</h1>
+    <p>Works on another Linux or Mac computer you can reach with SSH. What you start there runs on when you disconnect.</p>
+    <form>
+      <input aria-label="Machine" list="machines" placeholder="name or user@host" pattern="[^\s\-]\S*" required autofocus spellcheck="false" autocapitalize="off" />
+      <datalist id="machines"></datalist>
+      <button>Connect</button>
+    </form>
+    <script type="module" src="connect-page.js"></script>
+  </body>
+</html>

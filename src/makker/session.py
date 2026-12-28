@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -391,6 +391,8 @@ class Session:
     subagent_repls: Any | None = field(default=None, kw_only=True)
     # The session's jobs (``makker.jobs.manager.Jobs``) when it keeps any.
     jobs: Any | None = field(default=None, kw_only=True)
+    # How to stop each tool call that runs, by its id (``agent.call_controls``).
+    stop_call: dict[str, Callable[[], None]] = field(default_factory=dict, kw_only=True)
     # What the user sent while a turn runs, until the agent gets it.
     queue: MessageQueue = field(default_factory=MessageQueue, kw_only=True)
     # What the agent changes the session's plugin list through
@@ -461,6 +463,9 @@ class Session:
     # aspect to extend a new figure's height toward the panel's shape when the
     # model gave no explicit size; ``None`` until a client reports one.
     web_canvas_hint: tuple[int, int] | None = None
+    # Has the window that shows this session use a page beside the conversation
+    # (``agent/pages.py``) and gives its answer. ``None`` where no window can.
+    ask_window: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None = None
     _ephemeral_memory_dir: Path | None = field(default=None, repr=False)
     # Reports written this session (resolved paths). ``write_report`` may replace
     # them, and the transcript beside each is refreshed at turn end (see

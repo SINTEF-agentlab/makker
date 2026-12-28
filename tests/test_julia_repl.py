@@ -267,6 +267,17 @@ def test_a_copy_made_again_drops_the_warm_failure_of_the_build_before(
     assert not (env / WARM_FAILURE_MARKER).exists()
 
 
+def test_a_warm_package_that_did_not_build_is_said_once(
+    julia: dict[str, Any], tmp_path: Path
+) -> None:
+    from makker.workspace import record_warm_failure
+
+    record_warm_failure(prepared.prepare_base())
+    note = prepared.project_env(tmp_path).note
+    assert "first solve and the first plot of a session are slower" in note
+    assert prepared.project_env(tmp_path).note is None
+
+
 def test_what_keeps_makkers_packages_from_coming_up_to_date_is_said_and_tried_again(
     pkg: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -1082,6 +1093,34 @@ def test_what_is_prepared_is_used_while_something_else_is_being_prepared(
         thread.start()
         thread.join(timeout=20)
         assert not thread.is_alive() and len(done) == 3
+
+
+def test_a_session_says_what_it_waits_for_while_the_packages_are_prepared(
+    pkg: dict[str, Any], tmp_path: Path
+) -> None:
+    """The app prepares them behind its first window, where there is no other session."""
+    import threading
+    import time
+
+    from makker.file_lock import file_lock
+    from makker.progress import Progress
+
+    repl = Progress()
+
+    def first_call() -> None:
+        with repl.follow():
+            prepared.prepare_base(quiet=True)
+
+    prepared.machine_dir().mkdir(parents=True, exist_ok=True)
+    with file_lock(prepared.machine_dir() / "prepare.lock"):
+        waits = threading.Thread(target=first_call)
+        waits.start()
+        end = time.monotonic() + 5
+        while (setup := repl.setup) is None and time.monotonic() < end:
+            time.sleep(0.01)
+        assert setup is not None and setup.step == "Preparing Julia packages"
+    waits.join(20)
+    assert not waits.is_alive()
 
 
 def _with_tides(workspace: Path) -> Path:
@@ -2091,6 +2130,28 @@ def test_setup_can_leave_julia_out(
     assert "a session works in Python" in out
     assert out.rstrip().endswith("Next: `makker` in any folder.")
     assert main(["setup", "--no-julia", "--with", "jutuldarcy", *home]) == 2
+
+
+def test_setup_can_leave_compiling_to_the_first_session(
+    pkg: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from makker.interfaces.cli import web
+    from makker.interfaces.cli.main import main
+
+    monkeypatch.setenv("OPENAI_API_KEY", "set")
+    home = ["--state-home", str(tmp_path / "data")]
+    assert main(["setup", "--no-compile", "--yes", *home]) == 0
+    assert "compiled when a session first uses them" in capsys.readouterr().out
+    assert pkg["ran"] == [] and not prepared.ready()
+    assert main(["setup", "--no-compile", "--with", "jutuldarcy", *home]) == 2
+
+    # The desktop app installs so, and compiles behind its window.
+    monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: True)
+    web._prepare_julia().join()
+    assert prepared.ready()
 
 
 def test_an_upgrade_prepares_again_what_the_machine_had_and_this_makker_outgrew(

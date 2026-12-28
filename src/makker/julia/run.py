@@ -8,8 +8,6 @@ The live session has a supervised launch of its own (:mod:`makker.kernel`).
 
 from __future__ import annotations
 
-import contextlib
-import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -62,7 +60,7 @@ def _run(
                 out, err = "".join(lines), ""
                 proc.wait()
         except BaseException:  # the time is up, or Ctrl-C: nobody waits for it now
-            _end(tree, kill=True)
+            tree.kill()
             raise
         finally:
             _running.discard(tree)
@@ -70,25 +68,16 @@ def _run(
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
-def _end(tree: Tree, *, kill: bool = False) -> None:
-    """End a run and what it started. Windows has no gentler end for a process
-    nobody waits on than the kill it always was."""
-    with contextlib.suppress(OSError):
-        if kill or os.name == "nt":
-            tree.kill()
-        else:
-            tree.ask_to_end()
-
-
 def stop_running() -> None:
     """End every Julia that is being run to completion.
 
     For a process that was told to leave. Such a run is waited for on a thread,
     which the process cannot leave behind: without this it stays until the step
-    (a build of some minutes) is through.
+    (a build of some minutes) is through. Julia is not asked to end first: one that
+    is asked while it compiles may wait for itself for ever.
     """
     for tree in list(_running):
-        _end(tree)
+        tree.kill()
 
 
 def run_julia(

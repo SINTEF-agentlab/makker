@@ -57,7 +57,7 @@ bring servers too. `--no-mcp` starts a session without any.
 | Key | Meaning |
 |---|---|
 | `command`, `args` | A program to start, which speaks MCP on stdin and stdout |
-| `env` | Variables for the program. It sees only these and a few basics (`PATH`, `HOME`), so pass a key with `"KEY": "${KEY}"` |
+| `env` | Variables for the program. It sees only these, a few basics (`PATH`, `HOME`) and on Linux where the desktop is (`DISPLAY`), so pass a key with `"KEY": "${KEY}"` |
 | `cwd` | Where the program starts (default: the workspace) |
 | `type`, `url` | A server reached over the network: `http` (the default for a URL) or `sse` |
 | `headers` | HTTP headers, such as `"Authorization": "Bearer ${TOKEN}"` |
@@ -74,7 +74,9 @@ Every server starts when the session does, all at once, each with 30 seconds to
 answer. One that fails is a line at the start of the session with the reason,
 and the session goes on without it. One that stops during the session is started
 again by the next call to it; the call it stopped in is not repeated. Each server
-program ends with its session.
+program ends with its session. One that `uvx` or `npx` fetches at its first start can
+miss the 30 seconds on a slow connection: run its command once in a terminal, and it is
+there from then on.
 
 The agent calls a tool by the name `mcp__<server>__<tool>`; the transcript shows
 it as `server: tool`. A server's own instructions join the agent's prompt. A

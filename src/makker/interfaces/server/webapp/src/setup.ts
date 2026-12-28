@@ -48,7 +48,7 @@ export class Setup {
 
   /** The dialog reads the list as it opens (`refreshPlugins`). */
   openPlugins(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    if (!this.s.sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.store.setState({ pluginsOpen: true });
   }
 
@@ -96,7 +96,7 @@ export class Setup {
    *  once the page is on another chat. */
   async changePlugin(name: string, on: boolean, shown = false): Promise<Refusal | null> {
     const { sessionId } = this.s;
-    if (!sessionId) return this.refuse({ text: "No active session." }, shown);
+    if (!sessionId) return this.refuse({ text: "Open a folder or a chat first." }, shown);
     if (this.s.pluginChanging) return this.refuse({ text: "Another plugin change is still under way." }, shown);
     const label = this.s.plugins?.plugins.find((p) => p.name === name)?.label ?? name;
     this.store.setState({ pluginChanging: name, pluginChangeOn: on });
@@ -144,7 +144,7 @@ export class Setup {
   // --- MCP servers ----------------------------------------------------------
 
   openMcp(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    if (!this.s.sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.store.setState({ mcpOpen: true });
     void this.refreshMcp();
   }
@@ -164,7 +164,7 @@ export class Setup {
    *  to the server's reason when the change was refused, else null. */
   async changeMcp(change: (id: string) => Promise<McpListing>): Promise<string | null> {
     const { sessionId } = this.s;
-    if (!sessionId) return "No active session.";
+    if (!sessionId) return "Open a folder or a chat first.";
     try {
       const mcp = await change(sessionId);
       if (this.s.sessionId === sessionId) this.store.setState({ mcp });
@@ -178,7 +178,7 @@ export class Setup {
   // --- skills ---------------------------------------------------------------
 
   openSkills(): void {
-    if (!this.s.sessionId) return this.s.addSysNote("No active session.");
+    if (!this.s.sessionId) return this.s.addSysNote("Open a folder or a chat first.");
     this.store.setState({ skillsOpen: true });
     void this.refreshSkills();
   }
@@ -199,7 +199,7 @@ export class Setup {
    *  server's reason when the change was refused, else null. */
   async changeSkills(change: (id: string) => Promise<SkillsListing>): Promise<string | null> {
     const { sessionId } = this.s;
-    if (!sessionId) return "No active session.";
+    if (!sessionId) return "Open a folder or a chat first.";
     try {
       const skills = await change(sessionId);
       if (this.s.sessionId === sessionId) this.store.setState({ skills });

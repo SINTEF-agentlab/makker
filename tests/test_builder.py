@@ -400,10 +400,16 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
     }
     # Everything that mutates the filesystem or spawns a process asks first
     # (`start_job` is there when the session keeps jobs, `add_plugin` when its
-    # plugin list can change).
-    assert {"write_file", "edit_file", "delete", "execute", "start_job", "add_plugin"} == set(
-        interrupt_on_config()
-    )
+    # plugin list can change, `use_page` in the web UI).
+    assert {
+        "write_file",
+        "edit_file",
+        "delete",
+        "execute",
+        "start_job",
+        "add_plugin",
+        "use_page",
+    } == set(interrupt_on_config())
     # No tool reaches a person as its raw agent-facing id.
     from makker.tool_labels import tool_label
 
@@ -459,4 +465,4 @@ async def test_the_first_call_is_what_a_real_session_gets_and_stays_small(tmp_pa
     # Characters / 4, the paths of this machine taken out.
     system = system.replace(str(workspace), "").replace(str(tmp_path), "")
     assert len(system) // 4 < 1_600
-    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_400
+    assert sum(len(json.dumps(spec)) for spec in specs.values()) // 4 < 5_600

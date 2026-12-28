@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+// Stands in for ssh: the other computer is this one. `-L` leads to a port here, and the
+// command runs here, until the connection is lost.
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
+
+const args = process.argv.slice(2);
+const [machine, command] = args.slice(args.indexOf("--") + 1);
+if (args[0] === "-O") {
+  appendFileSync(`${process.env.HOME}/closed`, `${args.join(" ")}\n`);
+  process.exit();
+}
+if (machine === "nowhere") {
+  console.error("ssh: Could not resolve hostname nowhere");
+  process.exit(255);
+}
+const run = () => {
+  const child = spawn("/bin/sh", ["-c", command], { stdio: ["pipe", "inherit", "inherit"] });
+  process.stdin.pipe(child.stdin);
+  child.on("exit", (code) => process.exit(code));
+};
+const way = args.includes("-L") && args[args.indexOf("-L") + 1].split(":");
+if (!way) run();
+else {
+  const [, here, , there] = way;
+  createServer((from) => {
+    const to = connect(Number(there), "127.0.0.1");
+    from.pipe(to).pipe(from);
+    for (const end of [from, to]) end.on("error", () => (from.destroy(), to.destroy()));
+  }).listen(Number(here), "127.0.0.1", run);
+}

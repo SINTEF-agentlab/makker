@@ -19,9 +19,10 @@ _WAITING = "Waiting for another session"
 
 
 @contextmanager
-def file_lock(path: Path):
+def file_lock(path: Path, waiting: str = _WAITING):
     """Hold ``path`` as a lock, waiting for whoever has it, in this process or
-    another. A thread that holds it already goes on."""
+    another, which a REPL that gets ready calls ``waiting``. A thread that holds it
+    already goes on."""
     held: set[Path] = _held.__dict__.setdefault("paths", set())
     if path.resolve() in held:
         yield
@@ -38,7 +39,7 @@ def file_lock(path: Path):
                 except OSError as exc:
                     if exc.errno != errno.EACCES:
                         raise
-                    progress.step(_WAITING)
+                    progress.step(waiting)
                     time.sleep(0.2)
         else:
             import fcntl
@@ -46,7 +47,7 @@ def file_lock(path: Path):
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                progress.step(_WAITING)
+                progress.step(waiting)
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         held.add(path.resolve())
         try:

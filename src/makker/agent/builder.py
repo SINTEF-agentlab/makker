@@ -32,6 +32,7 @@ from langchain.agents.middleware import TodoListMiddleware
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
+from makker.agent.call_controls import CallControls
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -795,6 +796,7 @@ def build_agent(
                         backend=backend, sources=skills
                     ).modify_request,
                 ),
+                CallControls(session),
                 *sending(),
             )
             if m is not None

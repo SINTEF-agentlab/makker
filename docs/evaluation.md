@@ -72,7 +72,10 @@ about the display and how `plot_julia` makes a figure. On the web, the figure
 is built with WGLMakie and served live from the session's plot server. The PNG
 that the agent views and that `artifact_produced` grades is drawn by GLMakie for
 a 3D figure and by CairoMakie for the rest. No browser connects, so a figure keeps the size its code gives it
-rather than fitting a panel. On the terminal surface, GLMakie renders the
+rather than fitting a panel, and `use_page`, which works in the window that has the chat
+open, answers that there is none. A sample about pages asks for a window (`needs_browser`,
+below). The desktop app shows this same web UI and has no surface of its own: what it adds,
+websites beside the chat among them, is covered by its own tests (`desktop/`). On the terminal surface, GLMakie renders the
 figure offscreen. The RunConfig records the surface, and the prompt hash
 differs between the two.
 
@@ -86,6 +89,11 @@ and `needs_display` starts a virtual display for plotting. A third,
 `context_window`, runs the agent as if that context size were chosen for its
 model, so a task of ordinary length fills it and the offloading and
 compaction of a long session happen within minutes.
+
+`needs_browser` serves the sample's session as `makker web` does and opens the
+web UI on it in a Chrome no one sees (`eval/browser.py`), so the agent shows and uses
+HTML pages as it does in front of a user. It takes a development install (Playwright,
+and the web UI built) and Chrome.
 
 One more says what the session is. `plugins` is the plugin list of the
 sample's folder, as a project's `plugins` key: plugins by name, or plugin
@@ -143,6 +151,11 @@ A task whose deliverable is a file grades the file instead:
 `csv_values_close(path, key_column, value_column, expected, rel_tol=...)`
 reads a CSV the agent left in the workspace and checks each case's value
 against its golden.
+
+- `page_value_close(expected, rel_tol, check=...)`: for a page the agent made or
+  mended. `page_checks` in the sample's metadata names JavaScript that uses the page once
+  the turn has ended, with values the prompt did not give, and the number it returns is
+  graded. An error the page reports fails it too.
 
 A missing or unparseable line fails, so an empty reply or a run that timed
 out never passes, a negative task included. Picking numbers out of the
@@ -247,7 +260,8 @@ beside the skill's own tests (see [testing a skill](skills.md#testing-a-skill)).
 | `battmo` | env | chen_2020 CC discharge against captured golden voltages |
 | `fimbul` | env | geothermal doublet, production temperatures in °C, cooling |
 | `mocca` | env | a VSA process at cyclic steady state, a breakthrough front, and Chapman–Enskog transport against constant gas properties, all against captured goldens |
-| `general` | nothing; Julia for the Julia sample | a session without plugins: a table read in the Python REPL, an eigenvalue in the Julia REPL |
+| `general` | nothing; Julia for two samples | a session without plugins: a table read in the Python REPL, an eigenvalue in the Julia REPL, and a waterflood for which the agent has to add the simulator's plugin, against a golden |
+| `pages` | Chrome, the web UI built | an HTML page beside the chat: use one and report what it gives, find and mend a fault that only shows in use, and make one that simulates; the last two graded by using the page |
 | `opm` | OPM Flow on the machine | the OPM Flow plugin alone: a small water-flood deck run in Flow, two values from its results against goldens |
 | `calibration` | Julia | iterative two-parameter fit, graded on the recorded attempt tree |
 | `small_window` | Julia | ten logged runs on a 32K window, then all ten results in a CSV: graded against goldens, and on whether every typed number was shown first |

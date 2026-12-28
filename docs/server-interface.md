@@ -113,7 +113,7 @@ second is refused while the first is open.
 | `GET` | `/sessions` | List live session ids |
 | `GET` | `/sessions/history` | List resumable sessions on disk (title, time, the `plugins` each started with): the server's own folder's, or with `?workspace=` a project's |
 | `GET` | `/projects` | The folders with sessions: the server's own first (`launch`), then the others, the one used last first. Each has `path` and `name` |
-| `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists. The home folder is refused |
+| `POST` | `/projects` | Put a folder on the list: `{"path"}`, a full path to a folder that exists, or with `"create": true` to one that does not and is made. The home folder is refused |
 | `DELETE` | `/projects?path=` | Take a folder off the list. Its sessions and files stay |
 | `GET` | `/projects/archive?path=` | A listed project's files as one zip, without its `.makker/python-env`, `.git`, `.env`, `.env.*` and `.mcp.json` |
 | `GET` | `/folders?prefix=` | The folders a path typed so far can go on to, for a path field: `/data/re` gives the folders of `/data` whose names start with `re` |
@@ -125,6 +125,8 @@ second is refused while the first is open.
 | `GET` | `/sessions/{id}/artifacts/{path}` | Fetch a file the session produced |
 | `GET` | `/sessions/{id}/picture?path=` | A picture or a film a reply links to (`![…](out/plot.png)`), by the path the agent wrote: under the workspace, or a full path. The session's kept copy once the file is gone |
 | `GET` | `/sessions/{id}/file?path=` | A file a reply links to (`[the script](src/fit.py)`), by the path the agent wrote, as plain text of up to 2 MB. A page the agent wrote is read, not run |
+| `GET` | `/sessions/{id}/download?path=` | The same file as it is, of any kind and size, for the user to keep |
+| `GET` | `/sessions/{id}/where?path=` | Its full `path` on the server's machine, for the desktop app to open it |
 | `GET` | `/sessions/{id}/files?dir=` | One folder of the project for the file tree, by its path under the project folder (none for the folder itself): `entries` of `name`, `dir` and `changed` (written since the session started), folders first, up to 500, and `more` for how many were left out. Hidden entries are not listed, and nothing outside the project folder but what a link in it leads to |
 | `GET` | `/sessions/{id}/transcript` | The transcript as a download (`?format=html` or `md`), or with `?view=true` as a page to read |
 | `GET` | `/sessions/{id}/archive` | The session as one zip: its transcript as HTML and Markdown, and what it made |
@@ -155,7 +157,7 @@ second is refused while the first is open.
 | `GET` | `/models/settings?model=` | What a model can be set to: `settings` (the saved `effort`, `output`, `context`), and `effort` (levels, default, current), `output` (choices, default) and `context` (sizes from `min` to `max` and `auto`, the size used when none is chosen; for a local model, `local` is true and each size has its memory and whether it stays on the GPU once `measured`), each `null` when the model does not support it |
 | `POST` | `/models/settings` | Save a model's settings, `{"model", "effort", "output", "context"}` (an omitted one runs at its default), and return them as `GET` does. A running session picks them up when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/models/measure` | Measure a local model's memory at each context size by loading it in Ollama (seconds to a minute, once per model version): `{"model"}`, returned as `GET /models/settings` |
-| `GET` | `/settings?workspace=` | What the user's and a project's config files hold (the server's own folder when `workspace` is left out): `file` (the user's), `cores`, `user` (`model`, `approval_mode`, `compact_at`, `julia_threads`, `job_cores`, `max_live_sessions`, `update_check`), `programs` (each `name`, `used_by`, `path` where it was found, `saved`, and `project`, the path the project's config names) and `project` (`folder`, `file`, `model`, `python`, `python_for` (the plugins that need Python), `sysimage`, `start_model` (the model of a new session there); `null` with no project). Each setting is `{"value", "default", "set_by"}`: the saved value or `null`, what counts without one, and the flag or variable that fixed it at launch. Every change below answers with this |
+| `GET` | `/settings?workspace=` | What the user's and a project's config files hold (the server's own folder when `workspace` is left out): `file` (the user's), `cores`, `user` (`model`, `approval_mode`, `compact_at`, `julia_threads`, `job_cores`, `max_live_sessions`, `update_check`, and `computer_use`, `null` on a computer without a desktop), `programs` (each `name`, `used_by`, `path` where it was found, `saved`, and `project`, the path the project's config names) and `project` (`folder`, `file`, `model`, `python`, `python_for` (the plugins that need Python), `sysimage`, `start_model` (the model of a new session there); `null` with no project). Each setting is `{"value", "default", "set_by"}`: the saved value or `null`, what counts without one, and the flag or variable that fixed it at launch. Every change below answers with this |
 | `POST` | `/settings?workspace=` | Save any of the `user` settings, by name; `null` goes back to the default. They count from the next session. A running one takes a new `compact_at` when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/settings/project?workspace=` | Save any of the project's `model`, `python` and `sysimage` |
 | `POST` | `/settings/programs?workspace=` | Save where a program is on this machine, `{"name", "path"}`, or forget it (`"path": null`). The sessions with a plugin that uses it look again (`plugins_changed`). 400 for a path that is no program |
@@ -195,6 +197,8 @@ Messages from the server to the front end:
 | `viz` | A view to pin in the side panel: a plot, a report or a page, given as a URL, with a `poster` (its still picture), and the `tool_call_id` and `task` of its call |
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
+| `page` | The agent wants to see or use a page ([below](#pages-the-agent-uses)): an `id`, the page (`file`, the full path of an HTML file it showed, or `url`), and the `script` to run on it, empty for a look |
+| `page_stop` | The answer to the last `page` is not waited for any longer: end what its script still does |
 | `context` | The context meter: `used` (the last call's input plus output, `null` before the first call), `window` and `window_source`, `compact_at`, `offload_at`, `model`, and `estimated` (something changed since the last call measured it: a compaction or a model switch). Sent after every model call, when a turn ends however it ends, after `/compact` and after a model switch; it can arrive mid-turn |
 | `turn_start` | A prompt began a turn, at once or after it waited: its `text`, and the `id` it was sent with |
 | `queue` | What waits for the agent, in order, whenever that changes: `items`, each with `id`, `text`, `after` (it waits for the turn to end, not for the next step), `command` (a command, not a message) and `running` (the command is being carried out) |
@@ -208,7 +212,7 @@ Messages from the server to the front end:
 | `model` | A `set_model` command took effect: the model the session now runs |
 | `approval_mode` | A `set_approval` command took effect: the `mode` the session now runs in |
 | `repl_start` | A REPL began anew here, live and replayed, so the variables of the calls before it are gone: `name` (`Julia` or `Python`, `null` for both in a session opened again from disk) and for a replayed one, or one kept for a page that attaches mid-turn, `at`, when (epoch ms) |
-| `repl_setup` | A REPL gets ready: its environment is made, its packages are installed and compiled, it starts and loads them. Sent every half second while something is new, and once it has ended: `name`; `task`, the call its subagent works for, or `null` for the agent's; `at`, when it began (epoch ms), which tells it from the REPL's other times; `ran`, how long it has taken (ms); `status` (`running`, `done`, `error` or `stopped`); `step`, what it is at, with `done` of `total` where that is counted (0 of 0 where not); and `log`, the lines since the last message of it |
+| `repl_setup` | A REPL gets ready: its environment is made, its packages are installed and compiled, it starts and loads them. Sent every half second while something is new, and once it has ended: `name`; `task`, the call its subagent works for, or `null` for the agent's; `at`, when it began (epoch ms), which tells it from the REPL's other times; `ran`, how long it has taken (ms); `status` (`running`, `done`, `error` or `stopped`); `step`, what it is at (with the last packages by name), with `done` of `total` where that is counted (0 of 0 where not); and `log`, the lines since the last message of it |
 | `compaction` | The conversation was compacted to free context: the note to show (`text`) and the trace event's fields. It can arrive mid-turn and does not end the turn |
 | `credential_required` | A model switch needs a provider key; the front end collects it, POSTs `/credentials`, and retries |
 | `error` | Something went wrong (a bad command, a failed turn, an unknown session): `message`, and for a command that failed its name as `command`. One with a `command` says nothing about a turn, which may have begun since |
@@ -217,11 +221,14 @@ Messages from the front end to the server are a prompt, a change to one that wai
 (both [below](#messages-sent-during-a-turn)), a
 decision to answer the pending approval requests (`approve`, `reject` with an
 optional reason, `respond` with a message, or `always_allow`; one decision
-answers every pending request), a cancel to stop a running turn, a command to change a session setting
+answers every pending request), a cancel to stop a running turn, a `call` with the
+`id` of one tool call and an `action` (`stop` ends it, `background` ends the agent's
+wait for a REPL call or a job, and the turn goes on after either), a command to change a session setting
 or run a session action (`set_model`, `set_approval`, `add_dir`, `compact`,
 `restart_repl` with `julia` or `python`), a plot replay (`replot`, below), a
 re-fit of a live view (`refit`, below), a popout-window close (`popout_closed`),
 `typing` when someone begins a message (a chat opened again starts its Julia then),
+`pages` and `page_answer` ([below](#pages-the-agent-uses)),
 a change to the host application's selection (`host_context`, see
 [embedding](#embedding-the-host-applications-selection)), and a user-interface
 event, described next. A model switch rebuilds the agent in place, so it
@@ -235,6 +242,22 @@ The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a
 plan as a checklist, a file edit as a diff, and so on. None of that is part of
 the contract; it is how one front end chooses to present the same stream.
+
+### Pages the agent uses
+
+The tool `use_page` works through the window: a front end that can run a script on the
+pages it shows says so with `{"type": "pages"}` after each `snapshot`, and answers each
+`page` within 90 seconds:
+
+```json
+{"type": "page_answer", "id": 3, "value": "42", "picture": "data:image/png;base64,..."}
+```
+
+All but `id` may be left out: `value`, what the script returned, as text; `error`, why it
+stopped; `reported`, a list of the errors the page gave meanwhile; `picture`, the page
+afterwards; `at`, the address a website is at; and `refused`, instead of all these, why the
+page could not be used. A front end that never sends `pages` is not asked, and the agent is
+told that no window can show the page. The bundled UI takes a `url` only in the desktop app.
 
 ### Messages sent during a turn
 
@@ -515,6 +538,27 @@ proxy's public name arrives there, but `Origin` is still checked. A proxy that
 rewrites `Host` should pass the original on in `X-Forwarded-Host`; otherwise
 allow its public origin with `--allowed-origin`. The server log names any origin
 it refuses, with the flag to allow it.
+
+### Started by an application
+
+An application can run the server for itself, as the desktop app does:
+
+```sh
+MAKKER_SERVER_TOKEN=<token> makker --port <n> --until-stdin-closes
+```
+
+- Give it a pipe as standard input and keep that open. The server closes its sessions
+  and stops when the pipe closes, which also happens when the application crashes, on
+  every system. When the application quits, let it wait for the server's exit: on
+  Windows a runtime may end its children with itself, as Node does.
+- With Julia on the machine and its base packages not compiled, it compiles them behind the
+  sessions, so an application can install with `makker setup --no-compile` and open at once.
+- It is serving when `GET /sessions` answers. `busy` there says whether an agent, a job
+  or an update is working.
+- Exit code 75 means an update started in the UI is done with the server and wants it
+  started again. Do that when its standard error has closed too, with the same port and
+  token and `MAKKER_RESTARTED_AFTER_UPDATE=1`. The page waits, and reloads by itself.
+- A Makker from before this option refuses it and exits with code 2.
 
 ## The example app
 

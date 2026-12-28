@@ -561,7 +561,7 @@ async def test_a_repl_getting_ready_has_its_own_status_chip(session: Session) ->
         app._show_setup()
         assert "Julia" not in str(bar.render())
 
-        compiling = Setup(step="Compiling Julia packages", done=132, total=341)
+        compiling = Setup(step="Compiling Julia packages", total=341, left=["P"] * 209)
         setups[compiling] = ("Julia", None)
         app._show_setup()
         await pilot.pause()

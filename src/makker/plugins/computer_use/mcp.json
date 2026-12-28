@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "computer": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "cua-driver==0.79.3",
+        "mcp",
+        "--direct",
+        "--foreground"
+      ],
+      "env": {
+        "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
+        "CUA_DRIVER_RS_UPDATE_CHECK": "false"
+      },
+      "tools": [
+        "apps",
+        "computer"
+      ]
+    }
+  }
+}

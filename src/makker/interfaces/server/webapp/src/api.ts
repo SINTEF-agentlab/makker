@@ -191,6 +191,8 @@ export interface UserSettings {
   job_cores: Setting<number>;
   max_live_sessions: Setting<number>;
   update_check: Setting<boolean>;
+  /** Null where the computer Makker runs on has no desktop. */
+  computer_use: Setting<boolean> | null;
 }
 
 export interface ProjectSettings {
@@ -242,7 +244,7 @@ export interface SettingsListing {
 }
 
 /** The settings to change, each to a value or back to its default (null). */
-export type Changes<S> = { [K in keyof S]?: S[K] extends Setting<infer T> ? T | null : never };
+export type Changes<S> = { [K in keyof S]?: NonNullable<S[K]> extends Setting<infer T> ? T | null : never };
 
 /** An HTTP error that carries the server's parsed `detail`, so callers can act on a
  *  structured error (e.g. a `credential_required` create-session refusal). */
@@ -605,6 +607,11 @@ export const api = {
     return parseJSON(await request(`/sessions/${id}/upload`, { method: "POST", body: fd }));
   },
 
+  /** A file of the session as it is, by the path the agent names it. */
+  downloadUrl: (id: string, path: string) => withBase(`/sessions/${id}/download?path=${encodeURIComponent(path)}`),
+  /** Where that file is on the server's machine. */
+  where: (id: string, path: string) =>
+    getJSON<{ path: string } | null>(`/sessions/${id}/where?path=${encodeURIComponent(path)}`, null),
   transcriptUrl: (id: string, fmt: "html" | "md") =>
     withBase(`/sessions/${id}/transcript?format=${fmt}`),
   /** The transcript as a page to read in the canvas, as it stands now. */

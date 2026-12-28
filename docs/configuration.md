@@ -81,6 +81,7 @@ julia_threads = 8                  # or "auto" for all logical cores
 job_cores = 8                      # cores the jobs of one session may use together
 max_live_sessions = 4              # how many chats the web server keeps open
 update_check = true                # look for a new release once a day
+computer_use = false               # let the agent use the programs open on this computer
 ollama_host = "http://gpu-server:11434"  # where Ollama answers, if not on this machine
 
 [executables]

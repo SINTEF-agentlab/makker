@@ -44,6 +44,7 @@ __all__ = [
     "model_to_wire",
     "note_to_wire",
     "notice_to_wire",
+    "page_to_wire",
     "popout_ready_to_wire",
     "queue_to_wire",
     "recorded_to_wire",
@@ -578,7 +579,7 @@ def repl_setup_to_wire(
         "at": round(setup.began * 1000),
         "ran": max(0, round(ran * 1000)),
         "status": setup.status,
-        "step": setup.step,
+        "step": setup.now(),
         "done": setup.done,
         "total": setup.total,
         "log": "".join(f"{line}\n" for line in log),
@@ -627,6 +628,17 @@ def notice_to_wire(text: str, command: str) -> dict[str, Any]:
     """A server-originated system note: what came of ``command`` (/compact, /add-dir)."""
 
     return {"type": "notice", "text": text, "command": command}
+
+
+def page_to_wire(number: int, request: dict[str, Any]) -> dict[str, Any]:
+    """Have the window use a page: the ``file`` of one it shows, or the ``url`` of one to
+    open, and the ``script`` to run there. It answers with ``page_answer`` and ``id``."""
+    return {"type": "page", "id": number, **request}
+
+
+def page_stop_to_wire() -> dict[str, Any]:
+    """Have the window end what the script of the last ``page`` still does."""
+    return {"type": "page_stop"}
 
 
 def ui_command(action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

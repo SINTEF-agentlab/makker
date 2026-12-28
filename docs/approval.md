@@ -6,7 +6,7 @@ how it works, and what it does and does not protect against.
 
 ## What is gated
 
-Six tools require approval, and so does every tool of an
+Seven tools require approval, and so does every tool of an
 [MCP server](mcp-servers.md) you add:
 
 | Tool | Action |
@@ -17,6 +17,7 @@ Six tools require approval, and so does every tool of an
 | `edit_file` | edit a file |
 | `delete` | delete a file or directory (directories recursively) |
 | `add_plugin` | add a [plugin](plugins.md) to the session and the project; the card says what it is, which MCP servers it starts, and when Julia starts again for it |
+| `use_page` | use a website in the [desktop app](desktop.md); a page of your own project, or one served on this computer, does not ask |
 | `mcp__<server>__<tool>` | call a tool of another program |
 
 When the agent calls a gated tool, the session's approval mode decides
@@ -32,7 +33,7 @@ names the subagent. Every request and decision is recorded in the trace (`hitl_r
 
 A card that holds only edits to files inside the workspace offers "always
 allow file edits" for the rest of the session, and one that holds only calls to
-one MCP server offers "always allow" for that server. Nothing else can be
+one MCP server or for one website offers "always allow" for that. Nothing else can be
 always allowed: each shell command and each delete gets its own prompt, and so
 does an edit to a file outside the workspace. One of your own MCP servers can
 be allowed in every session too (`makker mcp allow <name>`). A server from a

@@ -204,6 +204,8 @@ describe("a plugin folder", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     const field = await screen.findByRole("textbox", { name: "Folder path" });
     fireEvent.change(field, { target: { value: "/work/tides-plugin" } });
+    // A plugin is a folder that is there: none is made here.
+    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Add a plugin folder" })).getByRole("button", { name: "Add" }));
     expect(await screen.findByText("No plugin in that folder.")).toBeTruthy();
     expect(change).toHaveBeenCalledWith("/work/tides-plugin", true, true);

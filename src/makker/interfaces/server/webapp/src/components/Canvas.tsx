@@ -5,15 +5,18 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { api } from "../api";
 import { LiveFrames } from "../canvas/LiveFrames";
-import { isImageView, panelFor } from "../canvas/registry";
+import { fileOf, isImageView, panelFor } from "../canvas/registry";
 import { CANVAS_W_KEY, clampFrac } from "../canvas/stageSize";
 import { useController, useSel } from "../context";
+import { desktop } from "../desktop";
 import { isNarrow } from "../screen";
 import { readStored, writeStored } from "../storage";
 import {
   BackIcon,
   CloseIcon,
+  DownloadIcon,
   FillIcon,
   FitIcon,
   KindIcon,
@@ -64,7 +67,17 @@ export function Canvas() {
 
   const active = activeView ? views[activeView] : null;
   // Drawn from the chat by this page: no address of its own to read again or pop out.
-  const drawnHere = active?.kind === "subagent" || active?.kind === "repl";
+  // A website has a bar of its own for both.
+  const drawnHere = !!active && ["subagent", "repl", "site"].includes(active.kind);
+  const file = active && sessionId ? fileOf(active) : null;
+  // The desktop app opens a file in the app the computer has for it.
+  const inItsApp = file !== null && !!active && (active.kind === "file" || isImageView(active)) && desktop()?.openFile;
+  const popOut = async () => {
+    if (!active) return;
+    if (!inItsApp) return controller.plots.popout(active.id);
+    const found = await api.where(sessionId!, file);
+    if (found) inItsApp(found.path);
+  };
   const showLoading = !!active && !active.expired && !loaded.has(loadKey(active.id, tokenOf(active.id)));
 
   // A plot being drawn again, which can take minutes. A phone shows only the panel,
@@ -202,11 +215,16 @@ export function Canvas() {
               <BackIcon />
             </button>
           ) : null}
-          {active?.kind !== "files" && !drawnHere ? (
+          {file !== null ? (
+            <a className="icon-btn" title="Download" href={api.downloadUrl(sessionId!, file)} download>
+              <DownloadIcon />
+            </a>
+          ) : null}
+          {active && active.kind !== "files" && !drawnHere ? (
             <button
               className="icon-btn"
-              title="Open in its own window"
-              onClick={() => active && controller.plots.popout(active.id)}
+              title={inItsApp ? "Open in its own app" : "Open in its own window"}
+              onClick={() => void popOut()}
             >
               <PopoutIcon />
             </button>

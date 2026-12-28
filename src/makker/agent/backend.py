@@ -13,12 +13,14 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from typing import Any
 
-from deepagents.backends import CompositeBackend, LocalShellBackend
+from deepagents.backends import CompositeBackend, LocalShellBackend, local_shell
 from deepagents.backends.protocol import (
     DeleteResult,
     EditResult,
@@ -29,7 +31,8 @@ from deepagents.backends.protocol import (
 from deepagents.backends.utils import sanitize_tool_call_id
 
 from makker.agent.real_paths import split_windows_glob
-from makker.jobs.runner import for_shell, line_break_refusal
+from makker.jobs.runner import in_shell, line_break_refusal
+from makker.procgroup import kill_known
 from makker.python.env import activated, env_python, python_env_dir
 from makker.trace.subagents import current_task
 
@@ -194,6 +197,26 @@ _JOB_HINT = (
     "which has no time limit."
 )
 
+if os.name == "nt":
+
+    class _Popen(subprocess.Popen):
+        """The stock tool takes what a command prints to be in the character set of
+        old Windows programs, and ``in_shell`` has it printed as UTF-8. That setting is
+        the console's, so the command gets one of its own, not the user's terminal."""
+
+        def __init__(self, command: str, **kwargs: Any) -> None:
+            kwargs |= in_shell(command, kwargs.get("env"))
+            window = subprocess.CREATE_NO_WINDOW
+            super().__init__(encoding="utf-8", creationflags=window, **kwargs)
+
+        def kill(self) -> None:
+            """Of ``in_shell``'s two shells the second would go on with the command."""
+            if self.poll() is None:
+                kill_known(self.pid)
+            super().kill()
+
+    local_shell.subprocess = SimpleNamespace(**{**vars(subprocess), "Popen": _Popen})
+
 
 class WorkspaceShellBackend(LocalShellBackend):
     """Workspace default backend: real paths, with a guard against a plain shell
@@ -325,7 +348,6 @@ class WorkspaceShellBackend(LocalShellBackend):
         # Windows, which would run only its first line.
         if refusal := line_break_refusal(command):
             return ExecuteResponse(output=refusal, exit_code=2)
-        command = for_shell(command)
         for name in plain_invocations(command):
             refusal = None
             if name in _BLOCKED_INTERPRETERS and self._refuse_julia:

@@ -33,6 +33,7 @@ the program writes its file again.
 | A tool result with a picture | A picture a tool returns (an MCP tool, say) is saved, beside its call |
 | A figure in a REPL | A matplotlib figure a `run_python` call shows, leaves open or ends with, and a figure a `run_julia` call displays or ends with, is saved, beside its call |
 | A file | `show(path, caption)` shows a picture or a film any program wrote, in the conversation, and an HTML page beside it |
+| A page in use | `use_page` keeps a picture of the page, as it is after its script, beside its call (web UI) |
 | A link in the reply | `![caption](file.png)` shows the picture where the reply puts it (web UI); the session keeps a copy |
 
 No tool is the only way in. `show` is the general one: a figure a script saved,
@@ -118,11 +119,34 @@ A page is what many libraries write for a figure to explore: plotly, Bokeh,
 a pyvista export. It is shown **closed off**. Its scripts run, and it may load
 what it needs from the internet, but it is a document of no origin: it gets no
 cookie of Makker's server, reads nothing of the page around it, and cannot
-open windows, send forms or start downloads. The frame in the side panel says
+open windows or start downloads. A form works, for its script to read, but is sent
+nowhere. The frame in the side panel says
 so, and the server says so again when the page is opened in a tab of its own
-(`Content-Security-Policy: sandbox allow-scripts` on everything under
+(a `Content-Security-Policy` with `sandbox` on everything under
 `artifacts/pages/`). One file is copied: a page that needs other files beside
-it shows without them, so write it as a single file.
+it shows without them, so write it as a single file. The same file shown again
+replaces its tab.
+
+### `use_page`
+
+In the web UI the agent can also use a page, where the user has it open:
+`use_page(page, script)` runs JavaScript on it, and the agent gets what the script
+returned, the errors the page reported and a picture of it. For using the page as a
+person would, the script has `click`, `hover`, `drag`, `set` (a field, slider, list
+or box), `key` and `wait`, and a pointer in the page shows the user what they do.
+This is how the agent tries the buttons of a page it wrote, and reads off a page
+something else made.
+
+`page` is an HTML file. It is opened beside the chat if it is not there yet, and again
+when the file has changed since; otherwise it is kept from call to call. In the [desktop app](desktop.md#websites-beside-the-chat)
+it can be a web address too, a website or a program that serves its interface on this
+computer.
+
+The window that shows the chat does the work, so no browser is started for it, and a
+chat that no window has open cannot use pages. The frame stays closed off: the script
+is sent into it and its answer comes back as a message. What it does are events made
+by a script, which a page can tell from a user's own, so what a browser keeps for a
+real click (a file dialog, the clipboard) does not happen.
 
 ## What the model sees
 
@@ -130,7 +154,9 @@ A picture is given to the model too, no longer than 1024 pixels on a side, so it
 checks what it made instead of describing a figure it has not seen. `show` and
 `plot_julia` take `view=False` for a picture the model does not need. Of the
 figures of one `run_python` or `run_julia` call the model gets the first four,
-and the paths of all of them. A film or a page is shown to the user only.
+and the paths of all of them. A page the agent shows comes back as a picture with the
+errors its scripts reported, so a page that does not work is seen at once. A film is
+shown to the user only.
 
 ### A link in the reply
 

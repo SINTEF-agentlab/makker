@@ -14,6 +14,7 @@ import os
 import sys
 import time
 
+from mcp import MCPError
 from mcp.server.mcpserver import Context, Image, MCPServer
 
 
@@ -38,6 +39,11 @@ def build() -> MCPServer:
     def broken() -> str:
         """Always fails."""
         raise ValueError("it broke")
+
+    @server.tool()
+    def refuses() -> str:
+        """Answers with a protocol error."""
+        raise MCPError(-32602, "unknown field: colour")
 
     @server.tool()
     def numbers() -> dict[str, int]:

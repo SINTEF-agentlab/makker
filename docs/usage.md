@@ -64,6 +64,8 @@ key` to see what's set), and the web UI and TUI prompt for a missing key on
 their own. Local models through [Ollama](https://ollama.com) need no key.
 `makker doctor` verifies the whole setup and prints a fix per finding.
 
+[The desktop app](desktop.md) has the web UI in a window of its own.
+
 Prefer a clone for working on Makker itself? See
 [development](development.md), where you run commands as `uv run makker`.
 
@@ -201,8 +203,8 @@ kept), and it waits while a session is starting, working or has
 when Makker runs on your own computer and was installed with `uv tool
 install`. On Windows, where a running program can't replace its own files,
 Makker closes and the update runs in a new console window. Makker
-then keeps running in that window (Ctrl+C there stops it), and the window's
-output is also saved in `~/.local/share/makker/update/update.log`. If an
+then keeps running in that window (Ctrl+C there stops it). In the desktop app the
+update has no window, and the app starts Makker again. The output is also saved in `~/.local/share/makker/update/update.log`. If an
 update fails, the page shows its output, also after it reloads into the
 restarted Makker. A Julia environment that is behind the new version
 gets an "Update environment" link in the same place, on every system.
@@ -294,6 +296,7 @@ another field or look from above, and the plot you have open follows.
 |---|---|
 | `Ctrl+C` | Interrupt the running turn. With text selected, copy. Twice when idle, exit |
 | `Ctrl+G` | Cancel the running turn; a REPL call that will not stop has its REPL restarted |
+| `Ctrl+B` | Have the agent go on while the code it waits for runs in the background, as a [job](jobs.md) |
 | `Ctrl+O` | Show every step and its full output, or fold them again |
 | `Ctrl+L` | Clear the visible log |
 | `Shift+Tab` | Cycle approval mode |

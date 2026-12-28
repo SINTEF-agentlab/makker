@@ -58,6 +58,7 @@ src/makker/
   eval/            makker-bench: solver, scorers, runconfig, task suites
   lab/             fakes and the scripted-scenario lab
   interfaces/      cli/, tui/, server/ (web UI) and mcp/ (makker mcp serve)
+desktop/           the desktop app: an Electron window on the web UI (its README)
 tests/             default suite (integration/ needs Julia, live/ a provider key)
 docs/              this documentation
 ```
@@ -104,6 +105,14 @@ The workflows in `.github/workflows/`:
   changes, and weekly: runs `docs/install.sh` and `docs/install.ps1` on Linux,
   macOS and Windows machines without uv, with Makker from the checkout
   (`MAKKER_PACKAGE`) and Julia left out.
+- `desktop.yml`, when `desktop/` or what it relies on changes: tests the desktop app on
+  the three systems, builds its installers, starts the packaged app with the checkout's
+  Makker, has a chat in it on a stand-in for a model, installs it and has it update
+  itself, and has it set Makker up where there is none. On Windows those tests click with
+  the computer's own mouse.
+  A run keeps the installers and the Makker they were tested with (`desktop-*` and
+  `makker`), so a pull request's app can be tried before a release: set
+  `MAKKER_PACKAGE` to the wheel's path, and the app sets that Makker up.
 - `docs.yml` builds this site (below), and `release.yml` publishes a release
   (see [Releasing](#releasing)).
 
@@ -161,6 +170,10 @@ shows up as a failing import:
 Then run the live smoke, and in a real session try `/compact`, a streamed tool
 and an approval.
 
+The desktop app's packages are held by `desktop/package-lock.json`, and a monthly pull
+request (`dependabot.yml`) moves them. Electron makes a new major version every eight weeks
+and fixes the latest three, so take it in before a release.
+
 ## Releasing
 
 The package version is derived from git tags by hatch-vcs, so a release is a
@@ -178,7 +191,24 @@ to PyPI with trusted publishing (OIDC), so no API token is stored in the
 repository. Trusted publishing is
 configured once on PyPI (a publisher for owner `SINTEF-agentlab`, repository
 `makker`, workflow `release.yml`, environment `pypi`) against a GitHub
-Environment of the same name.
+Environment of the same name. When that is done, `desktop.yml` builds the desktop
+app's installers and a last job puts them on the release, where
+[the desktop app](desktop.md)'s download links and its own updates find them.
+
+The installers are signed when these are set in the repository:
+
+| Secret | What it is |
+|---|---|
+| `MAC_CERTIFICATE`, `MAC_CERTIFICATE_PASSWORD` | An Apple "Developer ID Application" certificate as a `.p12`, in base64, and its password |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | The account that has Apple notarize the app |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An application that may sign with [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) (the role that signs with a certificate profile), and the variable `WINDOWS_SIGNING`: `{"publisherName", "endpoint", "codeSigningAccountName", "certificateProfileName"}` |
+
+Without them macOS and Windows warn before the first start, and after an update macOS asks
+again for the folders it guards, such as the Desktop, unless they were chosen in the app.
+
+A release can be tried before it is made: a GitHub pre-release tagged `vX.Y.ZrcN` goes the
+same way, to PyPI and with installers on its page. `uv` and the download links keep to
+releases, and the app of a pre-release sets up the Makker that belongs to it.
 
 Cutting a release:
 
@@ -186,7 +216,8 @@ Cutting a release:
 2. Create a GitHub Release with the tag `vX.Y.Z` targeting `main` (the UI
    creates the tag), and write the release notes.
 3. Publishing the release triggers the workflow, which builds and uploads to
-   PyPI.
+   PyPI, then adds the desktop app's installers to the release. Until they are
+   there the download links find nothing, so run a job that fails again.
 4. Verify with `uv tool install --reinstall makker`, then check that
    `makker --version` reports `X.Y.Z` and the new release shows on the
    PyPI project page.

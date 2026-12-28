@@ -239,8 +239,10 @@ async def test_a_cancelled_computation_is_interrupted_and_keeps_state() -> None:
         assert (await k.eval("n > 0")).value_repr == "True"
 
 
-async def test_a_cancelled_eval_finishes_its_cleanup() -> None:
-    """Also when it is cancelled again meanwhile: the session is not restarted."""
+async def test_a_cancelled_eval_finishes_its_cleanup(monkeypatch) -> None:
+    """Also when it is cancelled again meanwhile, and one that waits for something for as
+    long as only a stuck Julia does: the session is not restarted."""
+    monkeypatch.setattr("makker.kernel.kernel._STUCK_AFTER", 0.1)
     slow = (
         "log = []\ntry:\n    time.sleep(60)\nfinally:\n"
         "    log.append('in'); time.sleep(1); log.append('out')"

@@ -319,8 +319,13 @@ async def create_session(
 
 
 @router.get("/sessions")
-def list_sessions(manager: ManagerDep) -> dict[str, list[str]]:
-    return {"sessions": manager.list_ids()}
+def list_sessions(manager: ManagerDep, updater: UpdaterDep) -> dict[str, Any]:
+    """The live sessions, and whether something is at work that would be lost if the
+    server stopped: a turn, a job or an update."""
+    return {
+        "sessions": manager.list_ids(),
+        "busy": updater.running or any(host.busy or host.holds_work for host in manager.hosts()),
+    }
 
 
 @router.post("/sessions/{session_id}/resume")

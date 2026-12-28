@@ -7,8 +7,8 @@ across turns. The same package runs the Python REPL beside it
 page holds for both; it speaks of Julia where the two differ. Each REPL is started on its first call (`lazy.py`), or,
 when a plugin brings Julia packages, as the session opens.
 
-The package depends on the standard library and one module of Makker's
-(`procgroup.py`, for process groups). Both servers use only their language's
+The package depends on the standard library, `psutil`, and one module of
+Makker's (`procgroup.py`, for process groups). Both servers use only their language's
 standard library, so a project's environment needs no agent-specific
 dependency, and the Python one runs in any Python 3.9 or newer.
 
@@ -116,7 +116,13 @@ started.
 
 If a signal can't be delivered (e.g. no console to target on Windows) or the
 eval ignores it, the supervisor falls back to a restart (the only case where
-REPL state is lost).
+REPL state is lost). It does so after a few seconds when the server does not answer
+the `INT` and the process computes nothing: Julia as a whole is stuck then, in a
+library's lock for example, and no interrupt reaches it.
+
+While an eval runs, the supervisor reads the processor time of the process and what
+it started. `quiet_for()` is how many seconds they have computed and printed nothing,
+which is how a [wait](jobs.md) for a stuck call ends early.
 
 `N` (the compute thread count) defaults to physical cores minus one and is set by
 the `--threads` flag, `MAKKER_JULIA_THREADS` or the web UI's **Settings** (see

@@ -11,6 +11,7 @@ after it (``agent.builder``).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -120,6 +121,11 @@ def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool)
         f"the machine's root, so a project file is {project_file}, not `/{example}`. "
         f"{where} a relative path is under the working directory."
     ]
+    if os.name == "nt":
+        lines.append(
+            "This is Windows, and the shell is `cmd.exe`. It runs one line, on which `&&` "
+            "or `&` chains commands."
+        )
     if len(repls) > 1:
         lines.append(
             f"The {_and(repls)} sessions keep their state between calls. They share "
