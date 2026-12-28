@@ -22,14 +22,17 @@ from makker.interfaces.server.routes.jobs import _entry
 from makker.jobs import runner
 from makker.jobs.manager import (
     EvalJob,
+    Job,
     Jobs,
     StillRunning,
+    describe,
     interrupted,
     read_jobs,
     request_stop,
     tail,
 )
 from makker.lab.fakes import FakeJulia
+from makker.progress import Setup
 from makker.python.repl import PythonRepl
 from makker.session import Session
 
@@ -758,12 +761,18 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     found = re.fullmatch(pattern["STILL_RUNNING"], still_running(StillRunning(job)))
     assert found.groups() == ("eval-3", None)
     job.write("step 1\n\nstep 2\n")
-    for repl in (None, SimpleNamespace(quiet_for=lambda: 60.0)):  # one at work, one stuck
+    compiling = Setup(step="Compiling Julia packages", total=341, left=["A", "B", "C"])
+    getting_ready = SimpleNamespace(progress=SimpleNamespace(setup=compiling))
+    stuck = SimpleNamespace(quiet_for=lambda: 60.0)
+    for repl in (None, stuck, getting_ready):
         job.repl = repl
         for released in (False, True):
             reply = still_running(StillRunning(job, released=released))
             found = re.fullmatch(pattern["STILL_RUNNING"], reply)
             assert found.groups() == ("eval-3", "step 1\n\nstep 2")
+            job._heard -= 100  # and with output that is some minutes old
+    assert "so far, the last of it 8 min 20 s ago:" in reply
+    assert reply.endswith("is not ready yet: Compiling Julia packages, 338 of 341.")
 
     kept = interrupted("eval-3", "run_julia", 5, True, "step 1")
     assert re.search(pattern["AT_STOP"], kept)[1] == "step 1"
@@ -771,6 +780,16 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     session = SimpleNamespace(surface="web", output_dir=webapp, workspace=webapp)
     noted = f"42\n{saved_note(session, 'a.png', 'figure')}\n\n[harness] The environment is new."
     assert re.sub(pattern["FOR_THE_AGENT"], "", noted) == "42"
+
+
+def test_a_running_job_tells_when_its_last_output_came(tmp_path: Path) -> None:
+    log = tmp_path / "output.log"
+    log.write_text("step 1\n")
+    now = time.time()
+    job = Job("job-1", "process", "sweep", "running", started=now - 300, log=log)
+    assert describe(job, tmp_path) == "job-1  running  5 min 0 s  sweep  log: output.log"
+    os.utime(log, (now - 240, now - 240))
+    assert "5 min 0 s  last output 4 min 0 s ago  sweep" in describe(job, tmp_path)
 
 
 async def test_a_wait_ends_early_once_the_repl_does_nothing(tmp_path: Path, monkeypatch) -> None:

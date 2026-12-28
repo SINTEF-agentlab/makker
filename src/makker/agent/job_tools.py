@@ -18,6 +18,7 @@ from makker.jobs.manager import (
     StillRunning,
     describe,
     duration,
+    getting_ready,
     interrupted,
     lost_note,
     quiet_note,
@@ -39,13 +40,12 @@ def still_running(still: StillRunning) -> str:
     """The reply of a REPL call that became a job."""
     job = still.job
     text = f"Still running after {duration(job.seconds())} ({job.id}: {job.title})."
-    if output := job.output():
-        text += f"\n\nOutput so far:\n{output}"
+    text += job.so_far()
     if still.released:
         text += f"\n\n{MOVED}"
     note = quiet_note(job.repl, "stop_job") or (
         "The code keeps running in the session and other calls to this REPL wait their "
-        "turn. `wait_job` waits for its result; `stop_job` interrupts it."
+        "turn. `wait_job` waits for its result; `stop_job` interrupts it." + getting_ready(job.repl)
     )
     return f"{text}\n\n{note}"
 

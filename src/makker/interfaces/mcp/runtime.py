@@ -37,7 +37,7 @@ from makker.interfaces.cli._helpers import not_a_project
 from makker.interfaces.mcp import specs
 from makker.interfaces.mcp.pages import Pages
 from makker.interfaces.mcp.specs import FOLDER, GUIDE, INTERRUPT, WAIT
-from makker.jobs.manager import LiveOutput, goes_quiet, interrupted, quiet_note
+from makker.jobs.manager import LiveOutput, getting_ready, goes_quiet, interrupted, quiet_note
 from makker.plugins import listing
 from makker.plugins.base import collect_skill_dirs, select_for_surface
 
@@ -452,14 +452,13 @@ class McpRuntime:
         else:
             state = ""
         text = f"Still running after {call.seconds()} s ({call.name}: {call.tool}). {state}".strip()
-        if output := call.output():
-            text += f"\n\nOutput so far:\n{output}"
+        text += call.so_far()
         if note := quiet_note(self._repl(call), INTERRUPT):
             call.told_quiet = True
             return f"{text}\n\n{note}"
         return (
             f"{text}\n\nCall `{WAIT}` to keep waiting for the result, "
-            f"or `{INTERRUPT}` to stop the running code."
+            f"or `{INTERRUPT}` to stop the running code.{getting_ready(self._repl(call))}"
         )
 
     def _repl(self, call: Call) -> Any:

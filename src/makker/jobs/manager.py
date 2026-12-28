@@ -44,7 +44,10 @@ CUT_SHORT_GRACE = 5.0
 
 # How long a REPL may compute nothing and print nothing before the wait for its call
 # ends, once: the agent, or the user, can tell whether that is right and nobody else can.
-QUIET_S = 10.0
+# One that loads packages for the first time can look like that for 20 s.
+QUIET_S = 30.0
+# How old the last output of what runs is before a reply says how old.
+_OLD_OUTPUT_S = 30
 
 # The tool call that is being run, by which the user has its wait ended (``release``).
 current_call: ContextVar[str | None] = ContextVar("current_call", default=None)
@@ -217,6 +220,11 @@ def describe(job: Job, workspace: Path) -> str:
     parts = [job.id, state]
     if job.started is not None:
         parts.append(duration(job.seconds()))
+    if job.running and job.log is not None:
+        with contextlib.suppress(OSError):
+            printed = job.log.stat()
+            if printed.st_size and (ago := _ago(printed.st_mtime)):
+                parts.append(f"last output {ago}")
     what = job.title or job.command or ""
     if job.command and job.title:
         what = f"{job.title}: {job.command}"
@@ -224,6 +232,12 @@ def describe(job: Job, workspace: Path) -> str:
     if job.kind == "process":
         parts.append(f"log: {_log_path(job, workspace)}")
     return "  ".join(part for part in parts if part)
+
+
+def _ago(when: float) -> str:
+    """How long ago the last output came at ``when``; empty for a moment ago."""
+    seconds = round(time.time() - when)
+    return f"{duration(seconds)} ago" if seconds >= _OLD_OUTPUT_S else ""
 
 
 def trace_payload(event: str, job: Job) -> dict[str, Any]:
@@ -248,16 +262,25 @@ class LiveOutput:
 
     listeners: list[Callable[[str], None]] = field(default_factory=list, kw_only=True)
     _output: str = field(default="", kw_only=True)
+    _heard: float = field(default=0.0, kw_only=True)  # when the last of it came
 
     def write(self, text: str) -> None:
         """Take a fragment of live output: keep its tail, pass it to whoever waits."""
         self._output = (self._output + text)[-_OUTPUT_KEPT:]
+        self._heard = time.time()
         for listener in list(self.listeners):
             listener(text)
 
     def output(self) -> str:
         """The end of the output so far, as a terminal would show it."""
         return render_terminal_output(self._output).strip()[-OUTPUT_SHOWN:]
+
+    def so_far(self) -> str:
+        """What a reply says of the output of a call that still runs; empty without any."""
+        if not (output := self.output()):
+            return ""
+        ago = _ago(self._heard)
+        return f"\n\nOutput so far{ago and f', the last of it {ago}'}:\n{output}"
 
 
 @dataclass
@@ -311,11 +334,18 @@ def quiet_note(repl: Any, stop: str) -> str | None:
         return None
     return (
         f"Its REPL has computed nothing and printed nothing for {duration(round(quiet))}: "
-        "it waits for something (input, a download, a lock, other code that runs in the "
-        "same session), or it is stuck. If it should be computing, waiting longer does "
-        f"not help: `{stop}` ends it, and then find out what it waited for. Other calls to "
-        "this REPL wait their turn."
+        "it waits for something (input, a download, a lock, packages it loads for the first "
+        "time, other code that runs in the same session), or it is stuck. If it should be "
+        f"computing by now, `{stop}` ends it, and then find out what it waited for. Other "
+        "calls to this REPL wait their turn."
     )
+
+
+def getting_ready(repl: Any) -> str:
+    """What ``repl`` is at while it gets ready for the call that waits for it; empty for
+    one that is."""
+    setup = getattr(getattr(repl, "progress", None), "setup", None)
+    return f" The session is not ready yet: {setup.at()}." if setup is not None else ""
 
 
 class StillRunning(Exception):
