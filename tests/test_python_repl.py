@@ -303,19 +303,6 @@ def test_workspace_config_carries_the_python_setting(tmp_path: Path) -> None:
     assert "[python]" not in (tmp_path / ".makker" / "config.toml").read_text(encoding="utf-8")
 
 
-def test_the_shell_refuses_python_only_when_told_to(tmp_path: Path) -> None:
-    from makker.agent.backend import WorkspaceShellBackend
-
-    refusing = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, refuse_python=True)
-    for command in ("python script.py", "cd x && python3 -c 'print(1)'", "pip install numpy"):
-        result = refusing.execute(command)
-        assert result.exit_code == 2 and "run_python" in result.output, command
-    assert refusing.execute("echo python").exit_code == 0  # a word, not a launch
-
-    default = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)
-    assert default.execute(f'"{sys.executable}" -c "print(1)"').exit_code == 0
-
-
 @pytest.mark.skipif(shutil.which("uv") is None, reason="requires `uv` on PATH")
 async def test_a_real_environment_is_made_once_and_packages_install_into_it(
     tmp_path: Path,

@@ -573,7 +573,7 @@ def build_backend(
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
-    refuse_python: bool = False,
+    own_python: Callable[[], Path | None] | None = None,
     refuse_julia: bool = True,
     jobs: bool = False,
 ) -> CompositeBackend:
@@ -602,7 +602,7 @@ def build_backend(
             env=safe_environ(),
             readonly_roots=_depot_readonly_roots(package_sources),
             install=_own_install(ws),
-            refuse_python=refuse_python,
+            own_python=own_python,
             refuse_julia=refuse_julia,
             jobs=jobs,
         ),
@@ -658,11 +658,8 @@ def build_agent(
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
-        # A session with a Python REPL keeps Python out of the shell while
-        # `python` there is some other interpreter than the project's. The
-        # variable is there to test the other way, until the rule is settled.
-        refuse_python=session.python is not None
-        and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
+        # With a Python REPL, `python` in the shell is the one it runs on.
+        own_python=(lambda: session.python.chosen) if session.python is not None else None,
         # Julia is kept out of the shell for the same reason, when there is a
         # Julia REPL to use instead.
         refuse_julia=session.julia is not None,

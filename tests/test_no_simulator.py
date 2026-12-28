@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -43,7 +44,7 @@ def test_the_agent_gets_the_tools_of_the_repls_it_has(tmp_path: Path) -> None:
     from makker.lab.fakes import make_scripted_model, scripted_final
 
     session = Session.create(julia=None, state_root=tmp_path)
-    session.python = object()
+    session.python = SimpleNamespace(chosen=None)
     agent, backend = build_agent(session, model=make_scripted_model([scripted_final("done")]))
     names = set(agent.nodes["tools"].bound.tools_by_name)
 

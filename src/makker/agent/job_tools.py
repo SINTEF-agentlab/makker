@@ -159,9 +159,20 @@ def make_job_tools(session) -> list[BaseTool]:
         """
         if refusal := line_break_refusal(command):
             return f"ERROR: {refusal}"
+        made = None
+        if session.python is not None:
+            from makker.agent.backend import projects_python
+            from makker.python.env import PythonEnvError
+
+            try:
+                made = await asyncio.to_thread(
+                    projects_python, command, workspace, session.python.chosen
+                )
+            except (PythonEnvError, OSError) as exc:
+                return f"ERROR: {exc}"
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
         _note_subagents(jobs, job.id)
-        return f"Started {describe(job, workspace)}"
+        return f"Started {describe(job, workspace)}" + (f"\n\n[{made}]" if made else "")
 
     @error_reply_tool
     async def list_jobs() -> str:

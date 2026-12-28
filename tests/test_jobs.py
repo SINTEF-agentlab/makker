@@ -1042,17 +1042,14 @@ def test_a_session_without_jobs_is_not_sent_to_start_job(tmp_path: Path) -> None
     from makker.agent.backend import WorkspaceShellBackend
     from makker.agent.prompts import assemble_session_prompt
 
-    def refused(command: str, jobs: bool) -> str:
-        shell = WorkspaceShellBackend(
-            root_dir=tmp_path, virtual_mode=False, refuse_python=True, jobs=jobs
-        )
-        reply = shell.execute(command)
+    def refused(jobs: bool) -> str:
+        shell = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, jobs=jobs)
+        reply = shell.execute("julia run.jl")
         assert reply.exit_code == 2
         return reply.output
 
-    for command in ("julia run.jl", "python run.py"):
-        assert refused(command, jobs=True).endswith("A long run goes to `start_job`.")
-        assert "start_job" not in refused(command, jobs=False)
+    assert refused(jobs=True).endswith("A long run goes to `start_job`.")
+    assert "start_job" not in refused(jobs=False)
 
     assert "`start_job` runs a shell command" in assemble_session_prompt([], julia=True)
     without = assemble_session_prompt([], julia=True, python=True, jobs=False)
@@ -1107,6 +1104,34 @@ async def test_a_jobs_python_and_julia_are_the_projects(
         assert env["JULIA_PROJECT"] == str(julia)
     finally:
         await jobs.aclose()
+
+
+async def test_a_job_that_names_python_has_the_projects_made_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.agent import backend
+    from makker.python.env import PythonEnvError
+
+    asked: list[tuple[str, Path, Path | None]] = []
+
+    def make(command: str, workspace: Path, chosen: Path | None) -> str | None:
+        asked.append((command, workspace, chosen))
+        if len(asked) > 1:
+            raise PythonEnvError("no uv")
+        return "Made the environment."
+
+    monkeypatch.setattr(backend, "projects_python", make)
+    session = _session(tmp_path)
+    start = next(tool for tool in make_job_tools(session) if tool.name == "start_job")
+    try:
+        assert "[Made" not in await _call(start, command="echo 1") and not asked
+        session.python = SimpleNamespace(chosen=None)
+        assert (await _call(start, command="echo 2")).endswith("\n\n[Made the environment.]")
+        assert await _call(start, command="echo 3") == "ERROR: no uv"
+        assert asked == [("echo 2", tmp_path, None), ("echo 3", tmp_path, None)]
+    finally:
+        session.python = None
+        await session.jobs.aclose()
 
 
 async def test_a_job_runs_as_the_repls_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
