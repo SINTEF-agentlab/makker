@@ -287,7 +287,7 @@ def artifact_payload(
     ``path`` is relative to the session output dir. ``task`` is the ``task``
     call of the subagent whose call made it, None for the agent's own: a call's
     id is not always its own across them. ``kind`` routes the
-    browser viz ("plot", "report"), while anything else ("snapshot", for
+    browser viz ("plot", "page"), while anything else ("snapshot", for
     what the agent shows) shows inline; ``poster`` and ``live_url`` carry the
     interactive plot's thumbnail and live view when they exist. Kind "step"
     is a picture a call made on the way, which stays beside that call. Kind

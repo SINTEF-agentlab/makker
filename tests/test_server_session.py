@@ -923,6 +923,16 @@ async def test_eviction_skips_attached_sessions(tmp_path: Path) -> None:
     a.turn_stream = SimpleNamespace(working=False, waiting=True)
     await manager.create()
     assert a.session_id in manager.list_ids()
+
+    # So is one whose study is being written, until that is done.
+    a.turn_stream, written = None, asyncio.Event()
+    a.study_task = asyncio.create_task(written.wait())
+    await manager.create()
+    assert a.session_id in manager.list_ids()
+    written.set()
+    await a.study_task
+    await manager.create()
+    assert a.session_id not in manager.list_ids()
     assert c.session_id not in manager.list_ids()
 
 

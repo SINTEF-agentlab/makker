@@ -2,6 +2,16 @@
    "Copy" button, and the two keyframe animations. Anything reused by more than one
    feature lives here so it is defined once. */
 
+/* Said by a screen reader, and seen some other way. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 button {
   font-family: inherit;
   font-size: 0.85rem;

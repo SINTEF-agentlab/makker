@@ -33,7 +33,9 @@ import { type ClientMessage, HISTORY_CHANGED, type ServerMessage } from "./proto
 import { credentialRequiredOf, failureMessage, sleep } from "./requests";
 import { Setup, type Refusal } from "./setup";
 import { SLASH_COMMANDS, callableSkills, isCommand } from "./slash";
+import { isNarrow } from "./screen";
 import { readStored, writeStored } from "./storage";
+import { StudyKeeper } from "./study";
 import {
   chatStarted,
   replyDecision,
@@ -108,6 +110,7 @@ export class Controller {
   readonly plots: Plots;
   readonly setup: Setup;
   readonly overview: Overview;
+  readonly study: StudyKeeper;
   readonly updates: Updates;
   private readonly pages: Pages;
   private notifyAsked = false;
@@ -179,6 +182,7 @@ export class Controller {
     this.pages = new Pages(store, (msg) => this.transport.send(msg));
     this.setup = new Setup(store, (text) => this.composerSink?.(text));
     this.overview = new Overview(store, this.setup);
+    this.study = new StudyKeeper(store, () => this.transport.isOpen());
     this.updates = new Updates(store, {
       leaveSession: () => {
         this.returnHeld();
@@ -620,6 +624,12 @@ export class Controller {
     void this.requestNotifyPermission();
     this.prompt(trimmed, after);
     return true;
+  }
+
+  /** Send `text` from the side panel. While a turn runs, or waits for the user, it is for
+   *  when that has ended. */
+  ask(text: string): void {
+    this.send(text, [], true);
   }
 
   retry(text: string): void {
@@ -1188,6 +1198,12 @@ export class Controller {
   ): void {
     this.composerSink = sink;
     this.returnSink = returned;
+  }
+
+  /** Put `text` in the message box, for the user to go on from and send. */
+  write(text: string): void {
+    if (isNarrow()) this.s.closeCanvas(); // a phone shows the panel or the chat
+    this.composerSink?.(text.trim());
   }
 
   async upload(file: File): Promise<string | null> {

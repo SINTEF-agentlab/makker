@@ -196,6 +196,7 @@ export function groupDuration(steps: Step[]): number | null {
 // preview.py.
 const LINE_MARK = /^(?:(?:#{1,6}|>|[-*+])\s+)+/;
 const EMPHASIS = /(^|\W)(\*{1,3})(\S(?:[^*]*[^\s*])?)\2(?=\W|$)/g;
+const LINK = /!?\[([^\]]+)\]\([^)]*\)/g;
 
 /** The first line of some text that has words, without markdown marks, cut at a
  *  word. An underscore stays: it is far more often part of a name than emphasis. */
@@ -204,7 +205,7 @@ export function snippet(text: string, max = 90): string {
     text
       .split("\n")
       .filter((l) => !l.trim().startsWith("```"))
-      .map((l) => l.trim().replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replaceAll("`", ""))
+      .map((l) => l.trim().replace(LINE_MARK, "").replace(LINK, "$1").replace(EMPHASIS, "$1$3").replaceAll("`", ""))
       .find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "";
   return clean.length > max ? clean.slice(0, max).replace(/\s+\S*$/, "") + "…" : clean;
 }

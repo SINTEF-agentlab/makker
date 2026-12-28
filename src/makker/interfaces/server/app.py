@@ -37,6 +37,7 @@ from makker.interfaces.server.routes import (
     sessions,
     settings,
     skills,
+    study,
     update,
 )
 from makker.interfaces.server.routes import mcp as mcp_routes
@@ -224,6 +225,7 @@ def create_app(
         settings,
         mcp_routes,
         jobs,
+        study,
         live,
         stream,
     ):

@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ReplPanel } from "../components/Repl";
+import { StudyPanel } from "../components/Study";
 import { SubagentPanel } from "../components/Subagent";
 import { CodeBlock } from "../components/messages";
 import { useSel } from "../context";
@@ -31,7 +32,15 @@ export interface PanelProps {
 
 export type Panel = (props: PanelProps) => React.ReactElement | null;
 
-const registry: Record<string, Panel> = {};
+const registry: Record<string, Panel> = {
+  file: FilePanel,
+  files: FilesPanel,
+  page: PagePanel,
+  site: SitePanel,
+  subagent: SubagentPanel,
+  repl: ReplPanel,
+  study: StudyPanel,
+};
 
 export function registerPanel(kind: string, panel: Panel): void {
   registry[kind] = panel;
@@ -543,11 +552,5 @@ export function IframePanel({ view, active, reloadToken, onLoaded }: PanelProps)
 export function panelFor(view: View): Panel {
   if (view.expired) return ExpiredPanel;
   if (isImageView(view)) return ImagePanel;
-  if (view.kind === "file") return FilePanel;
-  if (view.kind === "files") return FilesPanel;
-  if (view.kind === "page") return PagePanel;
-  if (view.kind === "site") return SitePanel;
-  if (view.kind === "subagent") return SubagentPanel;
-  if (view.kind === "repl") return ReplPanel;
   return registry[view.kind] ?? IframePanel;
 }

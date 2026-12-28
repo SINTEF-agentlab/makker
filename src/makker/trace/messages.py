@@ -2,11 +2,13 @@
 
 LangChain messages may carry their content as a plain string or as a list
 of structured parts. ``content_to_str`` projects the prose; ``reasoning_to_str``
-projects just the reasoning blocks.
+projects just the reasoning blocks. ``json_in`` reads the object a model was asked for.
 """
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 
@@ -44,3 +46,18 @@ def reasoning_to_str(content: Any) -> str:
         if isinstance(reasoning, str):
             parts.append(reasoning)
     return "\n".join(parts)
+
+
+def json_in(reply: str) -> dict[str, Any]:
+    """The JSON object in a model's ``reply``, whatever it wrote around it. A backslash
+    that begins no escape, as in LaTeX's ``\\(``, stands for itself. Raises ``ValueError``
+    where there is none."""
+
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", reply, re.DOTALL)
+    found = fenced or re.search(r"(\{.*\})", reply, re.DOTALL)
+    text = found[1] if found else reply
+    whole = re.sub(r'(\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))|\\', lambda m: m.group(1) or r"\\", text)
+    value = json.loads(whole, strict=False)
+    if not isinstance(value, dict):
+        raise ValueError(f"{value!r} is not an object")
+    return value

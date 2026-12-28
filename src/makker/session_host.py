@@ -18,6 +18,7 @@ import contextlib
 import importlib
 import inspect
 import itertools
+import logging
 import os
 import shutil
 import sqlite3
@@ -89,7 +90,9 @@ if TYPE_CHECKING:
 
     from makker.plugins.base import Plugin
     from makker.session import Session
+    from makker.study import Study
 
+_log = logging.getLogger(__name__)
 
 # Sizing a local model is worth a note once it has taken this long: a model
 # measured before, or any other model, is through in milliseconds.
@@ -194,6 +197,13 @@ class SessionHost:
         self._rebuilding = False
         # One change of the plugin list at a time: the agent may add two at once.
         self._plugins_lock = asyncio.Lock()
+        # What is written behind a turn, a title and a card: held, so that none is
+        # garbage-collected before it is done.
+        self._behind: set[asyncio.Task[None]] = set()
+        # The last writing of the study, and how far one has come that is written from the
+        # start.
+        self.study_task: asyncio.Task[Study] | None = None
+        self.study_draft: Study | None = None
         # The change under way: the plugin as it was asked for, and whether it
         # is turned on.
         self.changing_plugin: dict[str, Any] | None = None
@@ -285,6 +295,11 @@ class SessionHost:
         turn goes on in this session's REPLs once someone does."""
         stream = self.turn_stream
         return bool(stream is not None and stream.waiting)
+
+    @property
+    def writing_study(self) -> bool:
+        """Whether its study is being written, which would be lost if the session closed."""
+        return self.study_task is not None and not self.study_task.done()
 
     @property
     def holds_work(self) -> bool:
@@ -926,6 +941,37 @@ class SessionHost:
             )
         return schema.COMPACTION_NOTE, result
 
+    def write_study(self, *, anew: bool = False) -> asyncio.Task[Study]:
+        """Have the session's study (``makker.study``) brought up to date with the trace,
+        or written ``anew``, beside whatever runs. One that is being written already is the
+        one the caller gets."""
+        if not self.writing_study:
+            self.study_task = asyncio.create_task(self._write_study(anew))
+            # Nobody may ask what came of it: the log has a failure.
+            self.study_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+        return self.study_task
+
+    async def _write_study(self, anew: bool) -> Study:
+        from makker import study
+
+        def drafted(draft: Study) -> None:
+            self.study_draft = draft
+
+        model = self._model or DEFAULT_MODEL
+        try:
+            return await study.write(
+                self.session.state_dir,
+                model,
+                window=context_budget(model).window,
+                anew=anew,
+                drafted=drafted,
+            )
+        except Exception:
+            _log.warning("the study could not be written", exc_info=True)
+            raise
+        finally:
+            self.study_draft = None
+
     def add_dir(self, path: str) -> str:
         """Give the agent read/write access to another folder; return a result note."""
         from makker.paths import workspace_root
@@ -1136,8 +1182,9 @@ class SessionHost:
         """Tear down the kernel and checkpointer, then close the session."""
         self.session.queue.clear()
         self.stop_rewarming()
-        if self._applying is not None:
-            self._applying.cancel()
+        for task in (self._applying, self.study_task):
+            if task is not None:
+                task.cancel()
         if self.warmup_task is not None and not self.warmup_task.done():
             self.warmup_task.cancel()
             # Await the cancellation before closing the kernel: warm-up may be mid-eval,

@@ -36,11 +36,12 @@ import type {
 import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
 import { isNarrow } from "./screen";
 import { taskTitle } from "./steps";
+import type { StudyListing } from "./study";
 import { toolNote } from "./toolPolicy";
 
 // The built-in kinds; any other names a panel a plugin registered
 // (`registerPanel` in canvas/registry.tsx).
-export type ViewKind = "plot" | "report" | "page" | "site" | "image" | "file" | "files" | "subagent" | "repl" | (string & {});
+export type ViewKind = "plot" | "report" | "page" | "site" | "image" | "file" | "files" | "subagent" | "repl" | "study" | (string & {});
 
 export const KIND_LABEL: Record<string, string> = {
   plot: "Interactive plot",
@@ -52,6 +53,7 @@ export const KIND_LABEL: Record<string, string> = {
   files: "Files",
   subagent: "Subagent",
   repl: "REPL",
+  study: "Study",
 };
 
 /** How a live figure sits in the panel. "scale": rendered at its own design
@@ -301,6 +303,11 @@ function withSetup(setups: ReplSetup[], msg: ReplSetupMessage, startedAt = Date.
   return known ? setups.map((s) => (s === known ? setup : s)) : [...setups, setup];
 }
 
+/** The study the open chat is, and what of it is shown. */
+export interface StudyState extends StudyListing {
+  tab: "investigation" | "assumptions";
+}
+
 export interface SessionState {
   // identity / config
   sessionId: string | null;
@@ -381,6 +388,7 @@ export interface SessionState {
   pluginChangeSlow: boolean;
   // the session's jobs, as the overview shows them
   jobs: JobsListing | null;
+  study: StudyState;
   /** The overview, beside the chat, is shown. */
   panelOpen: boolean;
   /** It was turned on where the chat has no room beside it: it lies over the chat. */
@@ -442,6 +450,9 @@ export interface SessionActions {
   /** Open what ran in a REPL in the side panel: "Julia" or "Python", the agent's or
    *  that of the subagent that works for the call `task`. */
   openRepl: (name: string, task?: string) => void;
+  /** Open the study the chat is in the side panel: what was tried, or its assumptions. */
+  openStudy: (tab: StudyState["tab"]) => void;
+  setStudy: (patch: Partial<StudyState>) => void;
   /** Show a picture in the viewer, or close it with null. */
   view: (url: string | null) => void;
   /** Move a picture from the viewer to the side panel: a plot's own view while
@@ -458,6 +469,10 @@ export interface SessionActions {
 }
 
 export type SessionStore = SessionState & SessionActions;
+
+/** Whether a turn is under way, one that waits for the user and one that the page has lost
+ *  the connection to included. */
+export const atWork = (s: SessionState): boolean => s.busy || s.pending !== null || s.reconnecting;
 
 const initialState: SessionState = {
   sessionId: null,
@@ -508,6 +523,8 @@ const initialState: SessionState = {
   pluginChangeOn: false,
   pluginChangeSlow: false,
   jobs: null,
+  // `behind` until the server has said what there is.
+  study: { study: null, behind: true, writing: false, problem: null, local: false, tab: "investigation" },
   panelOpen: false,
   panelOver: false,
   pictures: [],
@@ -1207,6 +1224,14 @@ export function createSessionStore() {
         upsertView({ id, url: "", title, kind: "repl", nonce: 0, repl: name, task: step ? task : undefined }, false);
         get().openView(id);
       },
+
+      openStudy: (tab) => {
+        get().setStudy({ tab });
+        upsertView({ id: "study", url: "", title: KIND_LABEL.study, kind: "study", nonce: 0 }, false);
+        get().openView("study");
+      },
+
+      setStudy: (patch) => set((s) => ({ study: { ...s.study, ...patch } })),
 
       view: (viewing) => set({ viewing }),
 

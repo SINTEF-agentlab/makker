@@ -3,6 +3,7 @@
 // shows one large with the others a step away.
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useSel } from "../context";
 import { ChevronLeft, ChevronRight, CloseIcon } from "../icons";
@@ -55,7 +56,10 @@ function Peek({ url, box }: { url: string; box: DOMRect }) {
   const above = box.top > window.innerHeight / 2;
   const place = above ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 6 };
   const right = Math.max(8, window.innerWidth - box.right);
-  return <img className="thumb-peek" src={url} alt="" style={{ right, ...place }} />;
+  return createPortal(
+    <img className="thumb-peek" src={url} alt="" style={{ right, ...place }} />,
+    document.body,
+  );
 }
 
 /** One picture large, and the chat's others with the arrows or the arrow keys. */

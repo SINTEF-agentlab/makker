@@ -1010,9 +1010,9 @@ def _grading_prompt(state: TaskState, assertions: list[str]) -> str:
 
 def _assertion_results(reply: str, assertions: list[str]) -> list[dict]:
     """The grader's verdict on each assertion, in order; one it skipped is false."""
-    from makker.review.reviewer import _extract_json
+    from makker.trace.messages import json_in
 
-    given = _extract_json(reply).get("assertion_results") or []
+    given = json_in(reply).get("assertion_results") or []
     results = []
     for i, text in enumerate(assertions):
         item = given[i] if i < len(given) and isinstance(given[i], dict) else {}

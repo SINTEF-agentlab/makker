@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import httpx
 import pytest
 
@@ -18,12 +20,25 @@ from makker.models import (
     missing_provider_error,
     provider_info,
     provider_of,
+    runs_here,
 )
 
 
 def test_provider_of_handles_missing_prefix() -> None:
     assert provider_of("anthropic:test-model") == "anthropic"
     assert provider_of("bare-model-name") == ""
+
+
+def test_a_model_runs_here_in_ollama_or_on_a_server_of_the_users_own(monkeypatch) -> None:
+    here = replace(PROVIDERS["openai"], base_url="http://localhost:1234/v1")
+    monkeypatch.setitem(PROVIDERS, "lmstudio", here)
+    there = replace(PROVIDERS["openai"], base_url="https://models.example.com/v1")
+    monkeypatch.setitem(PROVIDERS, "work", there)
+    assert [
+        name
+        for name in ("ollama:m", "ollama:m:cloud", "lmstudio:m", "work:m", "openai:m", "bare")
+        if runs_here(name)
+    ] == ["ollama:m", "lmstudio:m"]
 
 
 def test_key_env_var_and_local_flag() -> None:

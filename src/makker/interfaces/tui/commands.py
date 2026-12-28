@@ -35,6 +35,11 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec("/transcript", "write transcript (HTML; append 'md' for markdown)"),
     SlashCommandSpec("/compact", "summarize older turns to free context space"),
     SlashCommandSpec("/context", "show how much of the model's context is used"),
+    SlashCommandSpec(
+        "/study",
+        "show what was tried and what the answer rests on; 'anew' writes it from the start",
+        "[anew]",
+    ),
     SlashCommandSpec("/copy", "copy the last assistant message to the clipboard"),
     SlashCommandSpec("/clear", "clear the visible log"),
     SlashCommandSpec(

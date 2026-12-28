@@ -67,25 +67,25 @@ def full_address(address: str) -> str:
     return url.rstrip("/")
 
 
-def _is_here() -> bool:
-    """Whether Ollama is looked for on this machine, where its command works too."""
-    return urlsplit(host()).hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+def is_here(address: str) -> bool:
+    """Whether the server at ``address`` is on this machine."""
+    return urlsplit(address).hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
 def client_options() -> dict[str, Any]:
     """How to reach the server: one on this machine directly, whatever proxy the
     environment names."""
-    return {"trust_env": False} if _is_here() else {}
+    return {"trust_env": False} if is_here(host()) else {}
 
 
 def how_to_start() -> str:
-    if _is_here():
+    if is_here(host()):
         return "Start it with `ollama serve` (or install it from https://ollama.com)"
     return "Start it on that machine, or change its address in the settings"
 
 
 def how_to_pull(name: str) -> str:
-    return f"`ollama pull {name}`" + ("" if _is_here() else " on that machine")
+    return f"`ollama pull {name}`" + ("" if is_here(host()) else " on that machine")
 
 
 def model_name(model_id: str) -> str:

@@ -253,10 +253,11 @@ class SessionManager:
         stale one closed, and anything beyond ``max_live`` is evicted oldest-first,
         but for a host in use: one a client is connected to or is about to, one
         still running a turn after its connection went away or waiting for an
-        approval, and one whose jobs still run (they would end with it). If every
-        live host is, the cap is exceeded rather than killing one. Kernels are torn
-        down outside the lock so a slow shutdown can't block other sessions; eviction
-        never raises (a closed kernel stays resumable on disk).
+        approval, and one whose study is being written or whose jobs still run (they
+        would end with it). If every live host is, the cap is exceeded rather than
+        killing one. Kernels are torn down outside the lock so a slow shutdown can't
+        block other sessions; eviction never raises (a closed kernel stays resumable
+        on disk).
         """
         to_close: list[asyncio.Task[None]] = []
         async with self._lock:
@@ -273,7 +274,12 @@ class SessionManager:
                         h
                         for h in self._hosts.values()
                         if not (
-                            h.attached or h.busy or h.changing or h.holds_work or h.awaits_approval
+                            h.attached
+                            or h.busy
+                            or h.changing
+                            or h.holds_work
+                            or h.awaits_approval
+                            or h.writing_study
                         )
                         and h is not host
                         and h.session_id not in self._expected

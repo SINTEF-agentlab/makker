@@ -68,7 +68,7 @@ export function Canvas() {
   const active = activeView ? views[activeView] : null;
   // Drawn from the chat by this page: no address of its own to read again or pop out.
   // A website has a bar of its own for both.
-  const drawnHere = !!active && ["subagent", "repl", "site"].includes(active.kind);
+  const drawnHere = !!active && (!active.url || active.kind === "site");
   const file = active && sessionId ? fileOf(active) : null;
   // The desktop app opens a file in the app the computer has for it.
   const inItsApp = file !== null && !!active && (active.kind === "file" || isImageView(active)) && desktop()?.openFile;
