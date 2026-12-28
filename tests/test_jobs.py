@@ -578,7 +578,23 @@ async def _call(tool, **args) -> str:
     return str(getattr(msg, "content", msg))
 
 
-async def test_the_job_tools_start_list_wait_and_stop(tmp_path: Path) -> None:
+async def test_a_command_that_ends_at_once_is_answered_in_full(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    start = {tool.name: tool for tool in make_job_tools(session)}["start_job"]
+    try:
+        failed = await _call(start, command=_py("import sys; print('no DATES'); sys.exit(3)"))
+        assert "job-1  failed (exit code 3)" in failed and failed.endswith("no DATES")
+        assert session.jobs.news() == []  # told already
+    finally:
+        await session.jobs.aclose()
+
+
+async def test_the_job_tools_start_list_wait_and_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.agent import job_tools
+
+    monkeypatch.setattr(job_tools, "A_MOMENT", 0.0)
     session = _session(tmp_path)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
@@ -1089,8 +1105,8 @@ async def test_a_job_is_approved_like_a_shell_command_and_may_run_julia(tmp_path
     session = _session(tmp_path)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
-        started = await _call(tools["start_job"], command="julia --version")
-        assert started.startswith("Started job-")
+        # Refused in the shell, where it would be another Julia beside the session's.
+        assert "job-1" in await _call(tools["start_job"], command="julia --version")
     finally:
         await session.jobs.aclose()
 

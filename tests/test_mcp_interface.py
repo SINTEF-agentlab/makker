@@ -558,7 +558,10 @@ def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_serve
     assert not darcy().held_back and darcy().julia_env is not None
 
 
-async def test_a_job_runs_beside_the_calls(tmp_path) -> None:
+async def test_a_job_runs_beside_the_calls(tmp_path, monkeypatch) -> None:
+    from makker.agent import job_tools
+
+    monkeypatch.setattr(job_tools, "A_MOMENT", 0.0)
     workspace = tmp_path / "ws"
     workspace.mkdir()
     jobs = Jobs(workspace, session_id="s1")

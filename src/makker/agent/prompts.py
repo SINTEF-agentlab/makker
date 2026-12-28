@@ -415,7 +415,7 @@ def assemble_mcp_instructions(*, workspace: Path, layers: Sequence[Plugin] = ())
         "and `julia_interrupt` stops it. Long simulations are normal: wait for them, do "
         "not start them again.",
         "- A command that runs for minutes (a simulator's executable, a build) can run "
-        "as a job: `start_job` returns at once, `wait_job` and `list_jobs` follow it, "
+        "as a job: `start_job` starts it, `wait_job` and `list_jobs` follow it, "
         "and its output goes to a log file.",
         "- Print summaries rather than whole arrays or logs. Long output reaches you as "
         "its start and end, and the result names a file holding all of it.",

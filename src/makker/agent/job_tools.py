@@ -29,6 +29,9 @@ from makker.trace.subagents import current_task
 
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
+# How long `start_job` waits for a command that is over at once: one with a mistake in it,
+# or a small run.
+A_MOMENT = 2.0
 
 MOVED = (
     "The user moved it to the background. Go on with what does not need its result, or tell "
@@ -144,11 +147,11 @@ def make_job_tools(session) -> list[BaseTool]:
         keep: bool = False,
         time_limit: float | None = None,
     ) -> str:
-        """Start a shell command as a background job and return at once with its id and the
-        file its output goes to. For a command that runs for minutes or longer: a
-        simulator's executable, a script, a build. `julia` and `python` in a job are the
-        project's, as in its sessions. Jobs run together as far as their `cores` fit on the
-        machine, and the rest wait their turn.
+        """Start a shell command as a background job and return with its id and the file its
+        output goes to, or with how it ended if that is within two seconds. For a command
+        that runs for minutes or longer: a simulator's executable, a script, a build. `julia`
+        and `python` in a job are the project's, as in its sessions. Jobs run together as far
+        as their `cores` fit on the machine, and the rest wait their turn.
 
         Args:
             command: The command, run in the working directory. One line on Windows.
@@ -172,7 +175,11 @@ def make_job_tools(session) -> list[BaseTool]:
                 return f"ERROR: {exc}"
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
         _note_subagents(jobs, job.id)
-        return f"Started {describe(job, workspace)}" + (f"\n\n[{made}]" if made else "")
+        if job.state == "running":
+            await jobs.hold([job.id], A_MOMENT)
+            job = jobs.get(job.id) or job
+        text = f"Started {describe(job, workspace)}" if job.running else report(job)
+        return text + (f"\n\n[{made}]" if made else "")
 
     @error_reply_tool
     async def list_jobs() -> str:
