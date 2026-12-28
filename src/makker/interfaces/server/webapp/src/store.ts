@@ -34,7 +34,7 @@ import type {
   ReplSetupMessage,
   ServerMessage,
 } from "./protocol";
-import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES } from "./protocol";
+import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES, STUDY_LINK } from "./protocol";
 import { isNarrow } from "./screen";
 import { taskTitle } from "./steps";
 import type { StudyListing } from "./study";
@@ -447,7 +447,7 @@ export interface SessionActions {
   /** Front a view in the side panel. `arrived` where it came by itself, not by a click. */
   openView: (id: string, arrived?: boolean) => void;
   openImage: (url: string, title: string) => void;
-  /** Open a file a reply names in the side panel: a picture, or a file's text. */
+  /** Open what a reply names in the side panel: a picture, a file's text, or the study. */
   openFile: (url: string, title: string) => void;
   /** Open the project folder's file tree in the side panel. */
   openFiles: () => void;
@@ -1217,7 +1217,8 @@ export function createSessionStore() {
       },
 
       openFile: (url, title) => {
-        // A link to a plot's still, or to the report, opens the view that shows it.
+        // A link to a plot's still, or to a page, opens the view that shows it.
+        if (url === STUDY_LINK) return get().openStudy("investigation");
         const shown = viewOfFile(get().views, get().sessionId, get().project, url);
         if (shown) return get().openView(shown);
         if (/\/picture\?path=/.test(url)) return get().openImage(url, title);

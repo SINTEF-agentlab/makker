@@ -15,6 +15,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from pydantic import Field
 
+from _host import scripted_host
 from _steps import call, end, picture, say
 from makker import study
 from makker.interfaces.server.app import create_app
@@ -22,6 +23,7 @@ from makker.interfaces.server.manager import SessionManager
 from makker.lab.fakes import (
     FakeJulia,
     echo_agent,
+    scripted_final,
 )
 from makker.session import Session
 from makker.session_host import SessionHost
@@ -476,6 +478,37 @@ def test_a_front_end_is_told_of_the_steps_and_pictures_it_names(trace, tmp_path,
     assert study.shown(tmp_path)[1]
     # One that is being written is shown in its place.
     assert study.shown(tmp_path, Study(question="Half"))[0]["question"] == "Half"
+
+
+@pytest.mark.parametrize(
+    ("reply", "without", "written"),
+    [
+        ("All of it is in [the study](#study).", None, True),
+        ("All of it: /study.", None, True),
+        ("The files are in ~/study and /data/study/a.csv.", None, False),
+        ("All of it is in [the study](#study).", "a person", False),
+        ("All of it is in [the study](#study).", "a hosted model", False),
+    ],
+)
+async def test_a_reply_that_sends_the_user_to_it_has_it_written(
+    session, monkeypatch, reply, without, written
+):
+    begun = []
+
+    async def write_study(self, anew: bool) -> Study:
+        begun.append(anew)
+        raise ValueError("no study")  # which nobody hears of, unless they look
+
+    monkeypatch.setattr(SessionHost, "_write_study", write_study)
+    host = scripted_host(
+        session,
+        scripted_final(reply),
+        attended=without != "a person",
+        model="ollama:qwen" if without == "a hosted model" else "openai:gpt-6",
+    )
+    await host.drive_turn(lambda: host.runner.run_prompt("Where is it all?"))
+    await asyncio.sleep(0)
+    assert begun == [False] * written
 
 
 def test_the_server_tells_it_and_has_it_written(tmp_path, model, monkeypatch):

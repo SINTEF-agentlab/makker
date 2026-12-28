@@ -53,6 +53,13 @@ def test_prompt_says_where_a_figure_shows_on_each_surface(tmp_path: Path) -> Non
     assert "recapture_julia_plot" in web and "recapture_julia_plot" in windowed
 
 
+def test_the_agent_knows_where_the_user_finds_the_study(tmp_path: Path) -> None:
+    web, terminal, alone = (_prompt(tmp_path, surface=on) for on in ("web", "tui", "cli"))
+    assert "Under Study in the side panel" in web and "`[the study](#study)`" in web
+    assert "`/study` shows the user" in terminal and "#study" not in terminal
+    assert "what the answers rest on" not in alone  # where there are no commands
+
+
 def test_prompt_states_working_directory_when_given(tmp_path: Path) -> None:
     with_ws = _prompt(tmp_path, workspace=tmp_path)
     without = _prompt(tmp_path)

@@ -1109,7 +1109,7 @@ class SessionHost:
                 payload = build_resume_payload(result.interrupts, {"type": "approve"})
                 result = await self.runner.resume(payload, on_message=on_message)
             with contextlib.suppress(Exception):
-                self._keep_linked_pictures(said)
+                self._prepare_linked(said)
             if not result.interrupts:
                 self.approval.settled()
                 if self.plugins_waiting:
@@ -1119,10 +1119,17 @@ class SessionHost:
             self._driving -= 1
             self.session.queue.on_joined = None
 
-    def _keep_linked_pictures(self, since: int) -> None:
-        """Keep a copy of the pictures the agent's replies since ``since`` link."""
+    def _prepare_linked(self, since: int) -> None:
+        """Have ready what the agent's replies since ``since`` link: a copy of the pictures,
+        and the study, unless a local model would keep the chat waiting for it."""
+        from makker.study import sends_to
+
+        hosted = not runs_here(self._model or DEFAULT_MODEL)
         for event in self.session.trace.events_after(since, kinds=(MESSAGE_ASSISTANT,)):
-            keep_linked_pictures(self.session, str(event.payload.get("content") or ""))
+            reply = str(event.payload.get("content") or "")
+            keep_linked_pictures(self.session, reply)
+            if sends_to(reply) and hosted and self.approval.attended:
+                self.write_study()
 
     def maybe_title(self, on_titled: Any = None) -> asyncio.Task[None] | None:
         """After the first turn, upgrade the first-prompt title to an LLM one.

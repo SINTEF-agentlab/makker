@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, ApiError } from "./api";
 import { Canvas } from "./components/Canvas";
+import { Prose } from "./components/messages";
 import { SessionPanel } from "./components/SessionPanel";
 import type { ThreadItem } from "./store";
 import { fewer, nextOrder, ordered, tree } from "./study";
@@ -165,6 +166,12 @@ describe("the study in the side panel", () => {
     expect(screen.queryByText("Assumptions")).toBeNull();
     act(() => store.setState({ items: [call] }));
     expect(screen.getByText("Assumptions")).toBeTruthy();
+  });
+
+  it("opens from a link to it in a reply", () => {
+    const { store } = renderWithStore(<Prose text="It is all in [the study](#study)." />);
+    expect(fireEvent.click(screen.getByText("the study"))).toBe(false); // taken: no new tab
+    expect(store.getState()).toMatchObject({ canvasOpen: true, activeView: "study", study: { tab: "investigation" } });
   });
 
   /** Let the page read it again, as it does while it is written. */

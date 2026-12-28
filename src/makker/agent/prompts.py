@@ -58,7 +58,7 @@ def assemble_session_prompt(
     if subagent:
         sections.append(_as_a_subagent(repls))
     else:
-        sections.append(_what_the_user_sees(web, windows=web or open_windows))
+        sections.append(_what_the_user_sees(surface, windows=web or open_windows))
         if resumed and repls:
             sections.append(_resume_note(repls))
     sections += plugin_sections(
@@ -226,8 +226,8 @@ def _python(*, subagent: bool) -> str:
     )
 
 
-def _what_the_user_sees(web: bool, *, windows: bool) -> str:
-    if web:
+def _what_the_user_sees(surface: str, *, windows: bool) -> str:
+    if surface == "web":
         text = (
             "The user reads your replies in a web app. A picture a call makes comes back "
             "to you and appears small beside that step: check that it shows what you "
@@ -239,6 +239,18 @@ def _what_the_user_sees(web: bool, *, windows: bool) -> str:
             "The user reads your replies in a terminal. A picture a call makes comes back "
             "to you: check that it shows what you meant before you describe it. `show` "
             "hands the user a picture or a film in a file, or opens an HTML page."
+        )
+    study = "what was tried in this chat, what came of it and what the answers rest on"
+    if surface == "web":
+        text += (
+            f"\n\nUnder Study in the side panel the user finds {study}. It is written from "
+            "the chat, so what is said here comes into it by itself, and its menu saves it "
+            "as one HTML file. `[the study](#study)` opens it."
+        )
+    elif surface == "tui":
+        text += (
+            f"\n\n`/study` shows the user {study}. It is written from the chat, so what is "
+            "said here comes into it by itself. `/study page` makes one HTML file of it."
         )
     if not windows:
         # Said apart and as what to tell the user: put as a property of the plot

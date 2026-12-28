@@ -352,3 +352,6 @@ export function answersAside(msg: ServerMessage): boolean {
  *  suppresses the thread item) and the controller (which runs the refresh) reference
  *  the same action and can't drift apart on a rename. */
 export const HISTORY_CHANGED = "history_changed";
+
+/** The address the agent links the chat's study by (`agent/prompts.py`). */
+export const STUDY_LINK = "#study";
