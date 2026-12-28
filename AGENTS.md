@@ -33,8 +33,8 @@ beside them.
   Envs instantiate from `Project.toml` + `[sources]`.
   `tests/test_simulators_smoke.py` loads each simulator with `using <Sim>`.
 - Live LLM (humans only, needs an API key and Julia): `uv run pytest tests/live/`
-- Update transcript / report snapshots after renderer changes:
-  `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py`
+- Update transcript snapshots after renderer changes:
+  `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py`
 - Python style (matches CI): `uv run ruff check .` then `uv run ruff format .`
 - After editing Python, run `uv run ruff format` on touched paths (or rely on
   format-on-save / pre-commit if installed).
@@ -252,9 +252,27 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `SessionHost.change_plugins` changes for the agent's `add_plugin` and
   `remove_plugin` (`agent/plugin_tools.py`), the TUI's `/plugins` and the web
   dialog (`server/routes/plugins.py`).
-- `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware.
+- `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware. `steps.py` reads
+  a trace as numbered steps (a message, or a call with its result and pictures; the
+  number is the event's id) for all that looks back: `study.py`, `history`, a page's steps.
+- `src/makker/study.py`: the study a session is, its questions with what was tried for
+  each and what the answer rests on. The agent keeps no log for it: one call to the
+  session's model writes it from the trace when somebody opens it or a reply sends the
+  user there, and again after each turn while it is open (`SessionHost.write_study`;
+  `server/routes/study.py`, `webapp/src/components/Study.tsx`; `/study` in the TUI). It
+  lies beside the trace as `study.json`, and `study_page.py` makes one HTML file of it.
+  `readable.py` writes the numbers of both.
+- `src/makker/agent/history.py`: the `history` tool, a search in this session and the
+  project's others, of which the prompt names the newest. `agent/evidence.py` puts the
+  steps a page links (`#step-12`), with the session's own files they ran, in its file, when
+  `show` is asked for them (`with_steps`).
+  `agent/ask.py` is `ask_user`: a question pauses the turn as an approval does
+  (`agent/approval.py`), and only where somebody is there to answer
+  (`ApprovalPolicy.attended`); the front end leaves the answers in `Session.answers`.
+  `agent/next_steps.py` writes the card after a turn from which something follows, where
+  the work stands and what could be next, in a call of its own (`SessionHost.suggest_next`).
 - `src/makker/transcript/`: renderers that consume a trace
-  (HTML transcript, markdown transcript, investigation report).
+  (HTML transcript, markdown transcript).
 - `src/makker/approval_preview.py`: the approval card body every surface
   renders for a pending tool call.
 - `src/makker/session_host.py`: the one session bootstrap and turn-policy
@@ -376,6 +394,9 @@ The contacts:
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.
+- `agent/history.py`: wraps the summarization middleware's
+  `_build_new_messages_with_path`, so that a compacted conversation says that `history`
+  has the rest instead of naming deepagents' file. `tests/test_history.py` drives it.
 - `agent/replies.py`: takes the provider a model is from `_get_ls_params`.
   `tests/test_switched_chats.py` sends a Claude reply through the real OpenAI client.
 - `agent/openrouter.py`: overrides `ChatOpenRouter._create_message_dicts` to

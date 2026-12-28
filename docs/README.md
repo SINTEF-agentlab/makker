@@ -85,11 +85,13 @@ stretched five times, and plot the field oil and water production rates."</figca
 </figure>
 
 <figure markdown>
-![Voltage curves of a battery cell at six discharge rates, with a written report](images/examples/battery-dark.jpg#only-dark)
-![Voltage curves of a battery cell at six discharge rates, with a written report](images/examples/battery-light.jpg#only-light)
-<figcaption>"How does the discharge rate change the usable capacity of the Chen 2020 cell?
-Simulate constant-current discharges from 0.5C to 3C, plot the voltage curves
-together, record each run as an attempt and write me a short report."</figcaption>
+![A battery cell studied in BattMo: the answer in the chat, beside what was tried and what came of it, from the causes tested against each other to the one design change that was kept](images/examples/battery-dark.jpg#only-dark)
+![A battery cell studied in BattMo: the answer in the chat, beside what was tried and what came of it, from the causes tested against each other to the one design change that was kept](images/examples/battery-light.jpg#only-light)
+<figcaption>"The Chen 2020 cell in BattMo gives much less of its capacity at 3C than at C/10.
+What holds it back? Test the likely causes against each other, then find the one
+design change that helps most at 3C and costs at most 5% of the energy at C/10.
+Show me the discharge curves." Beside the chat is the study: what was tried and
+what came of it, which Makker writes of any session.</figcaption>
 </figure>
 
 <figure markdown>

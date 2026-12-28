@@ -48,8 +48,7 @@ against it.
 
 ## Snapshots
 
-The renderers (the transcript, the HTML transcript, the investigation report)
-are snapshot-tested with syrupy, and the lab's TUI scenarios compare against
+The renderers (the transcript and the HTML transcript) are snapshot-tested with syrupy, and the lab's TUI scenarios compare against
 text captures of the screen. A change to what they render shows up as a
 snapshot diff in review: deliberate changes are accepted with
 `--snapshot-update` (for the lab, `MAKKER_LAB_UPDATE=1`), accidental ones get

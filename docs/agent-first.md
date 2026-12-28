@@ -34,8 +34,7 @@ repeats the suite across operating systems. Hand-written
 scripted Julia session, stand in for the expensive edges, so a complete
 agent turn (prompt in, tool calls, answer out) executes offline and
 deterministically. Snapshot tests turn any change to the rendered
-transcripts and reports, and to the TUI's screens, into a diff a reviewer
-sees. Pilot
+transcripts, and to the TUI's screens, into a diff a reviewer sees. Pilot
 tests drive the real TUI headlessly and assert on what actually renders,
 treating model output as untrusted input: text that happens to look like
 terminal markup must render as text, never as formatting. The agent runs all of this in its
@@ -115,10 +114,10 @@ canaries, is planned but not built yet.
 ### The process leaves a trace
 
 Every session appends to a SQLite [trace](trace.md): tool calls, model
-usage, recorded attempts, artifacts. Transcripts render to HTML and
+usage, artifacts. Transcripts render to HTML and
 markdown. Together with version control, that gives a review the
 provenance it actually needs: what changed (git), what ran (the trace),
-what was concluded (transcripts and reports). The bench applies the same
+what was concluded (transcripts and [studies](studies.md)). The bench applies the same
 standard to the agent itself, grading
 [the trace rather than the story](evaluation.md#scoring-the-trace-not-the-story):
 a correct answer with an unrecorded process fails.

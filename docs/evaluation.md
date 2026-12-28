@@ -125,10 +125,6 @@ answer check with at least one trace check (`eval/scorers.py`):
   memory. It is the reviewer's check (see [session review](review.md)).
 - `context_moved_out()`: the session offloaded tool results or compacted at
   least once; a task meant to fill the window checks that it did.
-- `investigation_recorded(min_attempts, metric)`: the `attempt` events
-  written by `record_attempt` form a tree of at least `min_attempts`
-  rationaled steps, each carrying the named metric. This is the scorer
-  for investigation tasks, where the recorded process is the deliverable.
 - `includes()` (Inspect built-in): the target value appears in the answer.
 
 ### The answer line
@@ -263,7 +259,7 @@ beside the skill's own tests (see [testing a skill](skills.md#testing-a-skill)).
 | `general` | nothing; Julia for two samples | a session without plugins: a table read in the Python REPL, an eigenvalue in the Julia REPL, and a waterflood for which the agent has to add the simulator's plugin, against a golden |
 | `pages` | Chrome, the web UI built | an HTML page beside the chat: use one and report what it gives, find and mend a fault that only shows in use, and make one that simulates; the last two graded by using the page |
 | `opm` | OPM Flow on the machine | the OPM Flow plugin alone: a small water-flood deck run in Flow, two values from its results against goldens |
-| `calibration` | Julia | iterative two-parameter fit, graded on the recorded attempt tree |
+| `calibration` | Julia | a two-parameter fit to workspace data, graded on the two values |
 | `small_window` | Julia | ten logged runs on a 32K window, then all ten results in a CSV: graded against goldens, and on whether every typed number was shown first |
 | `usage` | env, Julia for the workspace task | everyday questions: an API in an installed package, a loaded parameter, a shipped example, a computation on a workspace file |
 | `ensembles` | env | a parallel sweep per plugin through `run_ensemble`, checked in the code the agent ran |

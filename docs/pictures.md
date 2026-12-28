@@ -8,7 +8,7 @@ surface does with it.
 
 Whatever is shown ends as an **artifact**: a file under the session's
 `artifacts/` folder, and an `artifact` event in the [trace](trace.md) that names
-it. The web UI, the TUI, the transcript and the report all read that event, so a
+it. The web UI, the TUI, the transcript and the [study](studies.md) all read that event, so a
 new way to make a picture needs no change in any of them.
 
 | Field | What it says |
@@ -16,7 +16,7 @@ new way to make a picture needs no change in any of them.
 | `path` | The file, relative to the session's output folder |
 | `mime` | Its type, which decides how it is shown |
 | `caption` | One line that says what it shows |
-| `kind` | `plot`, `report` and `page` are pinned in the side panel; `step` stays beside the call that made it; `linked` is the copy of a picture a reply shows itself; anything else shows in the conversation |
+| `kind` | `plot` and `page` are pinned in the side panel, as is `report`, which only older sessions have; `step` stays beside the call that made it; `linked` is the copy of a picture a reply shows itself; anything else shows in the conversation |
 | `slot` | A name that lets a later figure replace this one in place |
 | `poster`, `live_url` | For an interactive view: its still picture, and where the live view is served |
 | `linked_from` | The file a shown or linked picture is a copy of |
@@ -127,6 +127,14 @@ so, and the server says so again when the page is opened in a tab of its own
 it shows without them, so write it as a single file. The same file shown again
 replaces its tab.
 
+A page can link a statement to the step of the session that shows it, by the number the
+agent's `history` gives: `<a href="#step-12">`, or `#step-<session>-12` for another session
+of the project. `show` with `with_steps` puts those steps at the end of the file itself, each
+with its code, output and pictures from the trace, and a click on the link opens one
+(`agent/evidence.py`). Files the session wrote and the step ran are in it too, as they were
+then: a script, a simulator's input. The page then carries its evidence with it, also when
+it is sent to somebody.
+
 ### `use_page`
 
 In the web UI the agent can also use a page, where the user has it open:
@@ -172,7 +180,7 @@ in the side panel, from the same file.
 |---|---|---|---|---|
 | Web UI | Small on the step of the call that made it, and in the conversation when the agent shows it; a click opens a viewer that steps through the chat's pictures, and "Open" moves one to the side panel | Played in the conversation | Pinned in the side panel, closed off | Pinned in the side panel, its still small on the step of its call |
 | TUI | A line that opens the file | A line that opens the file | A line that opens the file | A window beside the terminal |
-| Transcript and report | Inlined | A link to the file | A link to the file | Its still picture |
+| Transcript | Inlined | A link to the file | A link to the file | Its still picture |
 | `makker mcp serve` | In the tool's result, with the saved file's path | The saved file's path | The saved file's path | A link to the live page |
 
 ## Adding a way in

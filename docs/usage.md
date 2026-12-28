@@ -249,7 +249,7 @@ With no command, `makker` starts the web UI (`makker web` is the
 same). The terminal UI and headless runs have their own commands:
 
 ```sh
-makker                  # web UI: chat with interactive plots and reports
+makker                  # web UI: chat with interactive plots and pages
 makker tui              # terminal UI
 makker run "<prompt>"   # one headless turn, then exit
 ```
@@ -267,7 +267,7 @@ makker tui
 
 The agent's work between two things it says folds into one line, such as "Read
 4 files, ran Julia", marked when a step failed. Click the line for the steps, and
-a step for its code, diff and output. A plot or report gets a line of its own
+a step for its code, diff and output. A plot or page gets a line of its own
 that opens the file. While the agent works, the line above the prompt says what
 it is doing and for how long, with the last lines a long step prints, and its
 plan shows above that.
@@ -286,6 +286,7 @@ another field or look from above, and the plot you have open follows.
 | `/context` | Show context usage: tokens held vs the model's window |
 | `/compact` | Summarize older turns to free context space |
 | `/memory` | View workspace memory (`/memory edit` opens it in `$EDITOR`) |
+| `/study` | What was tried and what the answer rests on ([studies](studies.md); `/study page` saves it as an HTML file, `/study anew` writes it again) |
 | `/transcript` | Write the session transcript (add `md` for markdown) |
 | `/copy` | Copy the last assistant message |
 | `/clear` | Clear the visible log |
@@ -294,8 +295,8 @@ another field or look from above, and the plot you have open follows.
 
 | Key | Effect |
 |---|---|
-| `Ctrl+C` | Interrupt the running turn. With text selected, copy. Twice when idle, exit |
-| `Ctrl+G` | Cancel the running turn; a REPL call that will not stop has its REPL restarted |
+| `Ctrl+C` | Interrupt the turn. With text selected, copy. Twice when idle, exit |
+| `Ctrl+G` | Cancel the turn, also one that waits for your answer or approval; a REPL call that will not stop has its REPL restarted |
 | `Ctrl+B` | Have the agent go on while the code it waits for runs in the background, as a [job](jobs.md) |
 | `Ctrl+O` | Show every step and its full output, or fold them again |
 | `Ctrl+L` | Clear the visible log |
@@ -303,8 +304,13 @@ another field or look from above, and the plot you have open follows.
 | `Ctrl+P` / `Ctrl+N` | Previous or next history entry (also `Ctrl+↑` and `Ctrl+↓`) |
 | `Enter` during a turn | Send at the agent's next step |
 | `Tab` during a turn | Send when the turn has ended |
+| `Tab` in an empty prompt after a turn | Take up the request that stands there in grey |
 | `Enter` in an empty prompt during a turn | Have the agent stop and read the last message that waits now |
 | `↑` in an empty prompt during a turn | Take back the last message or command that waits |
+
+A question the agent asks shows its answers in a list. Choose one with `↑`, `↓` and
+`Enter`, or type its letter; anything else you type is your own answer, and `Esc` skips
+the question.
 
 What you send during a turn waits above the prompt until its time comes, as in
 [the web UI](web-ui.md); cancelling the turn puts it back in the prompt.

@@ -96,7 +96,7 @@ in the arguments sets it ahead.
 | `read_guide` | Reads Makker's guides for the session's plugins, the same ones Makker's own agent uses. |
 | `open_folder` | Names the folder to work in, where Makker was started somewhere else. |
 | `julia_wait`, `julia_interrupt` | Collects or stops a call that is still running (see below). |
-| `record_attempt`, `write_report` | Keeps a log of approaches tried and writes an HTML report. |
+| `history` | Looks up what was run before, in this session and in the folder's others. |
 
 The agent keeps its own tools for files, the shell and the web. Makker's own
 memory, approval prompts and model settings do not apply: those are the other
@@ -162,7 +162,7 @@ without it. A live figure answers while Julia computes, as in the web UI (see
 ## What is recorded
 
 An MCP session is a Makker session. What the other agent ran, what it got back,
-and the figures and reports are in the trace, so `makker sessions` and
+and the figures are in the trace, so `makker sessions` and
 `makker transcript` work as usual. The other agent's own messages and reasoning
 are not recorded: Makker only sees the calls made to it.
 

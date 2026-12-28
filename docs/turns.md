@@ -15,8 +15,7 @@ the same behavior. One level up, `SessionHost.drive_turn`
 (`session_host.py`) wraps the runner with what every front end shares:
 it applies a change of plugins that waited for the turn, resumes past
 interrupts the approval mode or the session allowlist already permits,
-keeps a copy of the pictures the replies link, and runs the end-of-turn
-duties (report transcript refresh) when the turn settles.
+and keeps a copy of the pictures the replies link.
 
 ## Anatomy of a turn
 
@@ -114,12 +113,28 @@ if result.interrupts:  # only interrupts the policy could not answer itself
     result = await host.drive_turn(lambda: host.runner.resume(decision))
 ```
 
+A question the agent asks with `ask_user` (`agent/ask.py`) pauses the turn the same
+way. The caller puts the answers in `Session.answers` and resumes with an approval:
+the tool runs, and returns them. A question left without an answer was skipped, or a
+message sent instead waits in `Session.queue` for the agent's next step, and the tool says
+which. In a session where nobody can answer, the tool does not pause; it tells the agent
+to choose.
+
 Resume re-enters the same graph thread, which is why the agent is built
 with a checkpointer: conversation state persists across the pause. The
 TUI and the web UI drive this loop interactively. `makker run` stops with
 exit code 3 when a turn pauses, because there is nobody to ask, and the eval
 solver, which runs in `auto`, treats an interrupt as a failed sample. See
 [approval and safety](approval.md).
+
+## After the turn
+
+`SessionHost.suggest_next` writes the card with [next steps](studies.md#questions-and-next-steps)
+once a turn has ended (`agent/next_steps.py`): a small call to the session's model, which
+gets what the user asked and the reply, and nothing of it reaches the conversation. It is
+made for a turn that ran something, in a session with a person at it, and not when a
+message waits or the model runs on this computer. Where nothing useful follows it answers
+with no requests, and there is no card.
 
 ## The trace contract
 

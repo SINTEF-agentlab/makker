@@ -81,6 +81,7 @@ julia_threads = 8                  # or "auto" for all logical cores
 job_cores = 8                      # cores the jobs of one session may use together
 max_live_sessions = 4              # how many chats the web server keeps open
 update_check = true                # look for a new release once a day
+next_steps = true                  # after a turn, say where the work stands and what could follow
 computer_use = false               # let the agent use the programs open on this computer
 ollama_host = "http://gpu-server:11434"  # where Ollama answers, if not on this machine
 
@@ -173,7 +174,7 @@ In the workspace:
   .agents/skills/        # skills that belong to the folder
   makker-output/
     sessions/<date>-<id>/
-      artifacts/         # plots and reports the agent saved
+      artifacts/         # the plots, pictures and pages of the session
 ```
 
 In the state home (default `~/.local/share/makker/`, created owner-only):

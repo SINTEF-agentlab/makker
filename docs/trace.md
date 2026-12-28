@@ -47,7 +47,7 @@ than restating the strings, and the table below is the payload contract.
 | `subagent` | subagent recorder middleware | `task` (the `id` of the `task` call the subagent works for), and the `kind` and `payload` of what it did: a `message_reasoning`, `message_assistant`, `model_usage`, `tool_call`, `tool_result`, `repl_restart` or `repl_setup`, as in this table |
 | `hitl_request` | `TurnRunner` | the pending tool call awaiting approval |
 | `hitl_response` | `TurnRunner` | `interrupt_id`, the decision payload; its type is `stopped` when the turn was stopped instead |
-| `artifact` | `plot_julia` / `recapture_julia_plot` / `show` / a figure in `run_python` or `run_julia` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `task` (for a subagent's call, the `id` of the `task` call it works for), `format`, `kind` (`plot`, `report` and `page` are pinned in the side panel; `step` stays beside its call; `snapshot` shows in the conversation; `linked` is the copy of a picture a reply links; see [pictures and views](pictures.md)), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a shown or linked picture was copied from) |
+| `artifact` | `plot_julia` / `recapture_julia_plot` / `show` / a figure in `run_python` or `run_julia` / an MCP tool that returns a picture or file / a picture a reply links | `path` (relative to the session output dir), `mime`, `caption`, `tool_call_id`, `task` (for a subagent's call, the `id` of the `task` call it works for), `format`, `kind` (`plot` and `page` are pinned in the side panel, as is `report`, which only older sessions have; `step` stays beside its call; `snapshot` shows in the conversation; `linked` is the copy of a picture a reply links; see [pictures and views](pictures.md)), `size_px`, `dpi`, `slot`, `source_code`, `poster` (thumbnail for an interactive plot), `live_url`, `linked_from` (the file a shown or linked picture was copied from) |
 | `next_steps` | `SessionHost` | `stands` (where the work stands after the turn) and `requests` (what could follow), as the card under the reply shows them |
 | `upload` | web server | `path` of a file the user uploaded into the workspace |
 | `ui` | a plugin's user-interface tool | `action` and `payload`, forwarded to the front end as a `ui` message |
@@ -77,7 +77,10 @@ when somebody asks for it (see below).
 
 - `makker transcript` renders the trace as HTML or markdown, with
   `--bundle` zipping the referenced artifacts alongside.
-- Eval scorers read tool calls, arguments, artifacts, and attempts to
+- [Studies](studies.md): what was tried and what the answer rests on, the agent's
+  `history`, and the steps put in a page it writes. `trace/steps.py` reads a trace as numbered steps
+  for all three; a step's number is the id of its event.
+- Eval scorers read tool calls, arguments and artifacts to
   verify the agent did the work it claims
   ([evaluation](evaluation.md)).
 - [Session review](review.md) reads the rendered session, and checks

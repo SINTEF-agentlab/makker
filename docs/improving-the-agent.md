@@ -35,10 +35,11 @@ and prefer one worked example over prose. Keep frontmatter valid YAML.
 
 If a behavior matters, encode it in a tool instead of asking the model
 nicely. `plot_julia` rejects empty figures rather than instructing the model
-to check. `record_attempt` makes investigation structure a tool contract
-rather than a convention. Running code without a source path in the kernel
-makes relative paths just work instead of documenting a workaround. Prompt
-text asking for discipline is the weakest version of every one of these.
+to check. Running code without a source path in the kernel makes relative paths
+just work instead of documenting a workaround. Better still is what the model
+need not do at all: a [study](studies.md) is written from the trace when somebody
+opens it, so nothing depends on the agent keeping a log. Prompt text asking for
+discipline is the weakest version of every one of these.
 
 ## Subagents
 

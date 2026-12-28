@@ -57,8 +57,7 @@ fire only when the cheaper ones are not enough:
   compaction point, the oldest tool results (source reads, REPL output) are
   written to `large_tool_results/<id>` and replaced by a short preview and the
   file's path, until it is back under 45%. The newest six (three on a window
-  under 100K) always stay, and so does the attempt log, which the agent refers
-  back to by value. The agent reads a moved result back with `read_file`. The
+  under 100K) always stay. The agent reads a moved result back with `read_file`. The
   change is stored in the conversation, in one chunk per step, so the prompt
   stays the same between calls for provider caching; the trace keeps the full
   text. Each step is a `context_offload` trace event (`agent/offload.py`),
@@ -72,12 +71,12 @@ fire only when the cheaper ones are not enough:
   the compaction point (85% of the window by default, earlier for a model with
   a large output allowance), the older turns are replaced by a structured summary
   (session intent, key decisions, artifacts, next steps) while the newest turns
-  stay verbatim. The summarized turns are offloaded to
-  `conversation_history/<internal-session-id>.md` first, so they remain
-  recoverable, and the summary embeds that path. This is deepagents' stock
-  backend-recoverable `SummarizationMiddleware`, configured with the session's
-  compaction point and replacing the one `create_deep_agent` installs (same
-  name), and non-mutating; `TraceRecorder` records each compaction. We lean on
+  stay verbatim. What was summarized is all in the trace, and the summary says that
+  the agent's [`history`](studies.md#looking-back) has it. This is deepagents' stock
+  `SummarizationMiddleware`, which also saves the turns to
+  `conversation_history/<internal-session-id>.md`. It is configured with the
+  session's compaction point, replaces the one `create_deep_agent` installs (same
+  name), and is non-mutating; `TraceRecorder` records each compaction. We lean on
   the stock middleware so upstream improvements arrive without porting.
 
 Every consumer reads one context budget (`context_budget.py`), resolved when

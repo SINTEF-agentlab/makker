@@ -128,6 +128,9 @@ second is refused while the first is open.
 | `GET` | `/sessions/{id}/download?path=` | The same file as it is, of any kind and size, for the user to keep |
 | `GET` | `/sessions/{id}/where?path=` | Its full `path` on the server's machine, for the desktop app to open it |
 | `GET` | `/sessions/{id}/files?dir=` | One folder of the project for the file tree, by its path under the project folder (none for the folder itself): `entries` of `name`, `dir` and `changed` (written since the session started), folders first, up to 500, and `more` for how many were left out. Hidden entries are not listed, and nothing outside the project folder but what a link in it leads to |
+| `GET` | `/sessions/{id}/study` | The [study](studies.md) the session is, as it was last written: `study` (`null` before the first time), `behind`, whether the session went on since, `writing`, whether it is being written now, `problem`, why the last writing failed (else `null`), and `local`, whether the session's model runs on this computer, which takes minutes for it. `study` has `question`, `answer`, `parts` (each `id`, `question`, `from`, `measures`, `answer`, `pictures`, the numbers of those to show with it, and `tries`, each with `id`, `name`, `from`, `values`, a number for each measure, `numbers`, the same as they are shown, `outcome`, `why`, `picture` and `steps`), `assumptions` (`id`, `what`, `by`, `why`, `effect`, `steps`), `open` (each `question` and `by`, whether the `agent` or the `user` can settle it), and by number the `steps` (`kind`, `call`, `task`, `said`) and `pictures` (`title`, `url`) they name. While one is written from the start, it is what has come so far |
+| `POST` | `/sessions/{id}/study` | Begin to bring it up to date with the session, or with `?anew=true` to write it again from the whole of it: one call to the session's model, a few seconds to a minute. It answers at once, as the `GET` does; ask that again until `writing` is false |
+| `GET` | `/sessions/{id}/study/page` | The study as it was last written, as one HTML file: what was tried, the assumptions, the pictures and the steps they name. `404` before the first time |
 | `GET` | `/sessions/{id}/transcript` | The transcript as a download (`?format=html` or `md`), or with `?view=true` as a page to read |
 | `GET` | `/sessions/{id}/archive` | The session as one zip: its transcript as HTML and Markdown, and what it made |
 | `GET` | `/sessions/{id}/memory` | The session's workspace memory, as a page |
@@ -157,7 +160,7 @@ second is refused while the first is open.
 | `GET` | `/models/settings?model=` | What a model can be set to: `settings` (the saved `effort`, `output`, `context`), and `effort` (levels, default, current), `output` (choices, default) and `context` (sizes from `min` to `max` and `auto`, the size used when none is chosen; for a local model, `local` is true and each size has its memory and whether it stays on the GPU once `measured`), each `null` when the model does not support it |
 | `POST` | `/models/settings` | Save a model's settings, `{"model", "effort", "output", "context"}` (an omitted one runs at its default), and return them as `GET` does. A running session picks them up when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/models/measure` | Measure a local model's memory at each context size by loading it in Ollama (seconds to a minute, once per model version): `{"model"}`, returned as `GET /models/settings` |
-| `GET` | `/settings?workspace=` | What the user's and a project's config files hold (the server's own folder when `workspace` is left out): `file` (the user's), `cores`, `user` (`model`, `approval_mode`, `compact_at`, `julia_threads`, `job_cores`, `max_live_sessions`, `update_check`, and `computer_use`, `null` on a computer without a desktop), `programs` (each `name`, `used_by`, `path` where it was found, `saved`, and `project`, the path the project's config names) and `project` (`folder`, `file`, `model`, `python`, `python_for` (the plugins that need Python), `sysimage`, `start_model` (the model of a new session there); `null` with no project). Each setting is `{"value", "default", "set_by"}`: the saved value or `null`, what counts without one, and the flag or variable that fixed it at launch. Every change below answers with this |
+| `GET` | `/settings?workspace=` | What the user's and a project's config files hold (the server's own folder when `workspace` is left out): `file` (the user's), `cores`, `user` (`model`, `approval_mode`, `compact_at`, `julia_threads`, `job_cores`, `max_live_sessions`, `update_check`, `next_steps`, and `computer_use`, `null` on a computer without a desktop), `programs` (each `name`, `used_by`, `path` where it was found, `saved`, and `project`, the path the project's config names) and `project` (`folder`, `file`, `model`, `python`, `python_for` (the plugins that need Python), `sysimage`, `start_model` (the model of a new session there); `null` with no project). Each setting is `{"value", "default", "set_by"}`: the saved value or `null`, what counts without one, and the flag or variable that fixed it at launch. Every change below answers with this |
 | `POST` | `/settings?workspace=` | Save any of the `user` settings, by name; `null` goes back to the default. They count from the next session. A running one takes a new `compact_at` when its agent is rebuilt: send `set_model` with an empty `arg` |
 | `POST` | `/settings/project?workspace=` | Save any of the project's `model`, `python` and `sysimage` |
 | `POST` | `/settings/programs?workspace=` | Save where a program is on this machine, `{"name", "path"}`, or forget it (`"path": null`). The sessions with a plugin that uses it look again (`plugins_changed`). 400 for a path that is no program |
@@ -191,10 +194,10 @@ Messages from the server to the front end:
 | `reasoning` | A piece of the assistant's reasoning |
 | `tool` | A step in a tool call: composing (the model has begun writing it), requested (with its arguments), started, its output so far (`delta`), finished, or failed (`error`). A replayed one can be `stopped`: its turn ended before it did. One replayed, or kept for a page that attaches mid-turn, carries `at`, when it happened (epoch ms) |
 | `subagent` | What a [subagent](subagents.md) said or did, live and replayed: `task`, the `tool_call_id` of the `task` call it works for, and `message`, the `assistant`, `reasoning`, `tool` or `repl_start` message it is in a replayed conversation. The `task` call's own `tool` messages say when the subagent started and ended, and carry its task and report |
-| `interrupt` | A request for approval: the actions, the decisions allowed, and per action a markdown `body` with the same detail the terminal shows (the command, a content preview, or the on-disk diff) |
+| `interrupt` | What the turn waits for: the `actions` that need an approval, each with a markdown `body` that has the detail the terminal shows (the command, a content preview, or the on-disk diff), the decisions allowed, and the `questions` the agent asks the user ([below](#questions-to-the-user)) |
 | `interrupt_resolved` | The pending approval was resolved without a decision from this client (a change of mode now allows it): drop its card, the turn is running again |
 | `artifact` | A file the session produced, given as a URL, with the `tool_call_id` of the call that made it and, for a subagent's call, the `task` it works for. `kind` `step` is a picture that stays beside that call; `source` is the file a shown picture is a copy of |
-| `viz` | A view to pin in the side panel: a plot, a report or a page, given as a URL, with a `poster` (its still picture), and the `tool_call_id` and `task` of its call |
+| `viz` | A view to pin in the side panel: a plot or a page, given as a URL, with a `poster` (its still picture), and the `tool_call_id` and `task` of its call |
 | `popout_ready` | The answer to a popout `replot`: the popup's independent live view URL, or why there is none |
 | `refit_done` | The answer to a `refit`: the figure's size now |
 | `page` | The agent wants to see or use a page ([below](#pages-the-agent-uses)): an `id`, the page (`file`, the full path of an HTML file it showed, or `url`), and the `script` to run on it, empty for a look |
@@ -205,6 +208,7 @@ Messages from the server to the front end:
 | `user` | A message that waited joined the running turn: its `text` and `id` |
 | `returned` | Messages that waited, taken out of the queue unsent (`text`): put them back in the message box |
 | `turn_end` | The turn has finished |
+| `next_steps` | A few seconds after a turn, where the work stands (`stands`, a sentence or two) and up to three `requests` that could follow, to send as a prompt when the user picks one. In a replayed conversation it comes last, and only if the user has not gone on since |
 | `plugins_changed` | A change of the session's plugins that waited for a turn was applied, at the turn's end or once a stopped turn has ended: read its plugins, skills and MCP servers again |
 | `ui` | A command for the front end to apply to its interface |
 | `notice` | What came of a command (e.g. `/compact`, `/add-dir`): `text`, and `command`, the command it answers (`host_context` for a change of the application's selection) |
@@ -242,6 +246,24 @@ The bundled UI offers these as slash commands in the composer (see
 [the web UI](web-ui.md)), and renders each tool call in a form that fits it: a
 plan as a checklist, a file edit as a diff, and so on. None of that is part of
 the contract; it is how one front end chooses to present the same stream.
+
+### Questions to the user
+
+The tool `ask_user` pauses the turn as an approval does. Its `interrupt` has
+`questions`, each with `question`, `options` (`label`, whose end
+`(Recommended)` marks the agent's advice, and `description`; none where only the user
+has the answer) and `several`, whether more than one can be chosen. The front end
+sends all the answers with one decision, by question, and may leave out one the user
+skipped, or did not answer because they sent a message instead:
+
+```json
+{"type": "decision", "decision": "approve", "answers": {"Which rate should the pump run at?": "50 m³/h"}}
+```
+
+An approval and a question that wait together come in one `interrupt`, with `actions`
+and `questions`, and one decision answers both. Show both before it is sent: the
+bundled UI puts the questions, then shows the approval card, and sends the answers
+with what the user decides there. A question's answers count whatever the decision is.
 
 ### Pages the agent uses
 
@@ -398,8 +420,8 @@ self-contained static HTML export is also written as the durable record and the
 fallback when the live server cannot start.
 
 The server announces such a view with a `viz` message. Besides its URL it carries
-a `kind` (`plot`, `report`, or `page` for an HTML file the agent passed to
-`show`), a stable `slot`, an optional `poster` image URL, whether the URL is
+a `kind` (`plot`, or `page` for an HTML file the agent passed to `show`; older
+sessions also have `report`), a stable `slot`, an optional `poster` image URL, whether the URL is
 `live` (served by the session's figure server, so its widgets work), and the
 figure's own pixel size (`width`/`height`). When the plot's source code was
 recorded it also carries a `record` naming its trace entry. The bundled UI pins
@@ -449,11 +471,9 @@ resize waits for the current call. The popout wrapper does the same over
 `POST /popout/{session}/refit`, which answers the size as JSON (204 when there
 is nothing to re-fit).
 
-A written report is delivered the same way. `write_report` renders a
-self-contained HTML document into the session's artifacts and the server forwards
-it as a `viz` of kind `report`, so it lands in the same canvas next to the plots
-instead of opening a desktop window. A page the agent passes to `show` is pinned
-there too, closed off from the server (see [pictures and views](pictures.md)).
+A page the agent passes to `show` is delivered the same way: it is pinned in the
+canvas next to the plots, closed off from the server (see
+[pictures and views](pictures.md)).
 
 A plugin's own Makie plotters are covered as well: a native 3D viewer such as
 JutulDarcy's `plot_reservoir` builds a standard Makie scene, which `plot_julia`
@@ -462,8 +482,8 @@ the widgets are inert. The agent sets the same widgets and the camera from Julia
 (`figure_controls`, `set_figure_control!`, `set_figure_view!`), and a live view
 follows.
 
-The image form is kept as well. It is the record written to the session's history
-and report, the fallback when an interactive view is not available, and what
+The image form is kept as well. It is the record written to the session's
+history, the fallback when an interactive view is not available, and what
 headless and evaluation runs use. An application that owns its own visualization,
 such as a map, instead receives the underlying results through the plugin
 mechanism and draws them in its own stack.
