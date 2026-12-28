@@ -11,7 +11,7 @@ code runs, and goes on whenever the code waits for something. All other code run
 beside it. Which is which is read from the code, a statement at a time, before it
 runs (`uses_figures`).
 
-It takes Julia 1.12, for a thread that serves the event loop, and a second interactive
+It takes Julia 1.12, where the event loop has a thread of its own, and a second interactive
 thread. Without them nothing here is switched on (`start!`) and live figures wait for
 Julia.
 
@@ -530,9 +530,6 @@ function start!()
     isdefined(Base.Experimental, :make_io_thread) && isdefined(Main, :KernelThreads) || return false
     others = Main.KernelThreads.others()
     isempty(others) && return false
-    # The event loop is this thread's otherwise: no timer would end while it computes,
-    # and Makie's redraws wait for one.
-    Base.Experimental.make_io_thread()
     THREAD[], CODE[], LOADED[] = first(others), current_task(), 0
     Main.KernelThreads.serve(THREAD[])
     schedule(Task(share))

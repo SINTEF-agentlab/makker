@@ -547,6 +547,21 @@ async def test_undisplayable_value_reports_its_type() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_what_code_prints_is_heard_while_it_computes() -> None:
+    """Served on the thread that computes, the last line was heard with the next one."""
+    async with JuliaKernel(KernelConfig()) as k:
+        if (await k.eval("isdefined(Base.Experimental, :make_io_thread)")).output != "true":
+            pytest.skip("the event loop has no thread of its own before Julia 1.12")
+        heard: list[tuple[float, str]] = []
+        code = 'println("step ", 1); t = time(); while time() - t < 3; end; time() - t'
+        started = time.monotonic()
+        await k.eval(code, on_chunk=lambda c: heard.append((time.monotonic() - started, c.text)))
+        before = "".join(text for at, text in heard if at < 2.5)
+        assert before == "step 1\n"
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_interrupt_survives_and_recovers() -> None:
     async with JuliaKernel(KernelConfig()) as k:
         task = asyncio.create_task(
@@ -912,20 +927,20 @@ async def test_ccall_output_is_captured() -> None:
 @pytest.mark.integration
 @needs_julia
 async def test_interrupt_during_heavy_printing_repeatedly() -> None:
-    """SIGINT lands in the eval; never swallowed by the output pumps; under load.
+    """A call that floods its output is stopped, and the session stays in step.
 
-    Regression test for interrupt misdelivery: the pumps live on the default
-    thread pool, away from the eval loop's interactive thread, so an interrupt
-    arriving mid-flood must reliably stop the eval and leave the session in
-    protocol sync. Repeated because misdelivery was a race, not a certainty.
+    Repeated because an interrupt that misses the eval is a race, not a certainty.
+    Stopped as the app does it: by itself, a SIGINT that finds Julia's thread at a
+    garbage collection can crash the process on macOS.
     """
     async with JuliaKernel(KernelConfig()) as k:
         for i in range(3):
             task = asyncio.create_task(k.eval("for i in 1:10_000_000; println(i); end"))
             await asyncio.sleep(0.4)
-            await k.interrupt()
-            r = await asyncio.wait_for(task, timeout=15)
-            assert r.interrupted, f"iteration {i}: expected an interrupt result"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=15)
+            assert k.cancel_preserved_state, f"iteration {i}: the session was lost"
             clean = await asyncio.wait_for(k.eval('"clean"'), timeout=15)
             assert clean.value_repr == '"clean"', f"iteration {i}: protocol out of sync"
 
@@ -1006,8 +1021,10 @@ async def test_an_interrupt_reaches_a_hook_that_takes_long() -> None:
         await k.eval("push!(AFTER_EVAL, v -> v == 1 && sleep(60)); nothing")
         task = asyncio.create_task(k.eval("1"))
         await asyncio.sleep(1.0)
-        await k.interrupt()
-        assert (await asyncio.wait_for(task, timeout=15)).interrupted
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=15)
+        assert k.cancel_preserved_state
         assert (await k.eval("21 * 2")).output == "42"  # the session lives on
 
 

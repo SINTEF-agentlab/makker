@@ -450,13 +450,13 @@ in `tests/test_mcp_servers.py` checks each one.
 `Base.workqueue_for`. Its `KernelThreads` has a thread stand still with
 `jl_set_task_tid`, `jl_task_get_next` and `jl_wakeup_thread`, and passes on a wakeup
 meant for any interactive thread with `Base.checktaskempty` (Julia 1.13 wakes only
-one); every session keeps its second interactive thread idle that way.
-`julia_runtime/Makker/src/live.jl` gives that thread to the live figures, with
-`Base.Experimental.make_io_thread` (Julia 1.12), and decides from the same run queue
-what runs next on the session's thread. To tell which code uses figures it reads
-lowered code (`Base.uncompressed_ast`, where `Package.name` is a `getproperty` call of
-its own), `Base._methods_by_ftype`, `Base.binding_module`, `Base.get_extension` and
-`Base.identify_package`. It hears of HYPRE and Polyester being loaded from
+one); every session keeps its second interactive thread idle that way. The event loop
+gets a thread of its own there with `Base.Experimental.make_io_thread` (Julia 1.12).
+`julia_runtime/Makker/src/live.jl` gives the idle thread to the live figures, and
+decides from the same run queue what runs next on the session's thread. To tell which
+code uses figures it reads lowered code (`Base.uncompressed_ast`, where `Package.name`
+is a `getproperty` call of its own), `Base._methods_by_ftype`, `Base.binding_module`,
+`Base.get_extension` and `Base.identify_package`. It hears of HYPRE and Polyester being loaded from
 `Base.package_callbacks`, and takes the worker Polyester has on that thread out of use
 with `PolyesterWeave.request_threads`.
 All of them are in Julia 1.12 and 1.13 as used, and those of
