@@ -531,7 +531,8 @@ function main()
                 status = "int"
             else
                 status = "err"
-                payload = format_error(e, catch_backtrace())
+                # With the methods and names the session has by now, as `value_repr`.
+                payload = Base.invokelatest(format_error, e, catch_backtrace())
             end
         end
         # Atomic w.r.t. interrupts: a late SIGINT can't tear output from result.

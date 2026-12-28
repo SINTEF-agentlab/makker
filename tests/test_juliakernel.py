@@ -865,6 +865,22 @@ async def test_the_kernel_hides_no_exported_name() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_an_error_is_printed_with_what_the_session_defined() -> None:
+    """Printed as of the server's start, a trace with a function of the session's in it
+    came with Julia's warning of a binding used before it was defined."""
+    async with JuliaKernel() as k:
+        await k.eval(
+            "struct Mine <: Exception end\n"
+            'Base.showerror(io::IO, ::Mine) = print(io, "in my words")\n'
+            "mine(x) = throw(Mine())"
+        )
+        result = await k.eval("mine(1)")
+        assert result.error is not None and result.error.startswith("in my words")
+        assert "mine(x::Int64)" in result.error and result.stderr == ""
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_reset_and_restart_clear_state() -> None:
     async with JuliaKernel(KernelConfig()) as k:
         await k.eval("y = 7")
