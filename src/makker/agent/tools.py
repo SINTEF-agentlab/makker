@@ -208,12 +208,15 @@ async def _repl_reply(
     except Exception as exc:
         from makker.julia.env_setup import EnvSetupError
         from makker.julia.requirements import JuliaRequirementError
+        from makker.kernel.connection import KernelEnded
         from makker.python.env import PythonEnvError
 
         if isinstance(exc, (EnvSetupError, JuliaRequirementError, PythonEnvError)):
             # The project's environment could not be made ready, which a reset
             # does not change; the next call tries again.
             return f"ERROR: {language} could not be set up for this project: {exc}"
+        if isinstance(exc, KernelEnded):
+            return f"ERROR: {exc}, so it has no result."
         # The environment could not be made, or the process died (killed or
         # crashed): a recoverable error rather than a raw traceback, with the
         # way out. The kernel explains what it can about the death; keep that
@@ -324,11 +327,9 @@ def make_reset_julia_tool(session: Session):
             environment: "project", the name of a plugin with an environment of its own, or
                 a folder with a Julia project. Empty restarts on the current one.
         """
-        from makker.agent.job_tools import julia_jobs
+        from makker.agent.job_tools import stopped_with
 
-        ended = [job.id for job in julia_jobs(session)]
-        were = "was" if len(ended) == 1 else "were"
-        note = f"\n\nThis stopped {' and '.join(ended)}, which {were} still running." * bool(ended)
+        note = stopped_with(session, session.julia)
         if environment:
             switched = await _switch_julia(session, environment)
             return switched if switched.startswith("ERROR") else switched + note
@@ -446,7 +447,10 @@ def make_reset_python_tool(session: Session):
             environment: "project", the folder of a virtual or Conda environment, or an
                 interpreter. Empty restarts on the current one.
         """
+        from makker.agent.job_tools import stopped_with
+
         repl = session.python
+        note = stopped_with(session, repl)
         if environment:
             try:
                 where = await repl.use(_python_environment(session, environment))
@@ -454,13 +458,13 @@ def make_reset_python_tool(session: Session):
                 return f"ERROR: Python was not started on {environment}: {exc}"
             return (
                 f"Python started again with {where}, with a fresh session. Your "
-                "variables, results and imports were cleared."
+                "variables, results and imports were cleared." + note
             )
         if failed := await _fresh(repl, "Python"):
             return failed
         return (
             "Python restarted with a fresh session. Your variables, results and "
-            "imports were cleared: run the imports you need again."
+            "imports were cleared: run the imports you need again." + note
         )
 
     return reset_python

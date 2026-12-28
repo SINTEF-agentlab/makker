@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import ApprovalPolicy, build_resume_payload, parse_approval_mode
-from makker.agent.job_tools import julia_busy, julia_jobs
+from makker.agent.job_tools import jobs_on, julia_busy
 from makker.agent.memory import ensure_memory_dir
 from makker.agent.pictures import keep_linked_pictures
 from makker.agent.turns import TurnRunner, TurnUserMessage
@@ -707,7 +707,7 @@ class SessionHost:
         """
         name, julia = plugin.label, self.session.julia
         on_ours = running(julia) and on_project(julia)
-        if on_ours and julia_jobs(self.session, within_wait=True):
+        if on_ours and jobs_on(self.session, julia, within_wait=True):
             # Julia is asked what it has loaded, which would wait for the code
             # it runs, with every other plugin change behind: even a call still
             # within its wait can run for hours.
@@ -951,13 +951,11 @@ class SessionHost:
         repl = getattr(self.session, language.lower(), None) if name else None
         if name is None or repl is None or getattr(repl, "kernel", None) is None:
             return f"{name or language} is not running in this session."
-        jobs = self.session.jobs
-        for job in jobs.eval_jobs() if jobs is not None else ():
-            if job.repl is repl and not job.task.done():
-                raise HostBusy(
-                    f"{name} is still running {job.id} ({duration(job.seconds())} so far), "
-                    "which a restart would end: ask the agent to stop it, or wait for it"
-                )
+        for job in jobs_on(self.session, repl, within_wait=True):
+            raise HostBusy(
+                f"{name} is still running {job.id} ({duration(job.seconds())} so far), "
+                "which a restart would end: ask the agent to stop it, or wait for it"
+            )
         if failed := await _fresh(repl, name):
             return failed.removeprefix("ERROR: ").capitalize()
         if name == "Julia":

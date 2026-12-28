@@ -45,6 +45,11 @@ class KernelDied(RuntimeError):
     """
 
 
+class KernelEnded(KernelDied):
+    """The process an eval ran on, or waited for, was ended on purpose, by a reset or
+    because the session closed."""
+
+
 @dataclass
 class PendingEval:
     """One in-flight eval: its frame id, completion future, and output."""

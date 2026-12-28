@@ -22,6 +22,7 @@ from makker.kernel import (
     PythonKernel,
     PythonKernelConfig,
 )
+from makker.kernel.connection import KernelEnded
 
 
 def test_build_launch_runs_the_server_unbuffered_in_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +360,20 @@ async def test_ending_a_kernel_ends_the_programs_its_code_started(tmp_path: Path
     last = beat.stat().st_mtime_ns
     await asyncio.sleep(0.5)
     assert beat.stat().st_mtime_ns == last, f"the child ran on after the {how}"
+
+
+async def test_a_run_that_a_reset_ends_and_one_waiting_behind_it_say_so() -> None:
+    """Told as a crash, it had the agent look for one, or for what filled the memory."""
+    async with PythonKernel() as k:
+        running = asyncio.create_task(k.eval("import time\ntime.sleep(60)"))
+        await asyncio.sleep(0.4)
+        waiting = asyncio.create_task(k.eval("1 + 1"))
+        await asyncio.sleep(0)
+        await k.reset()
+        for each in (running, waiting):
+            with pytest.raises(KernelEnded, match="the Python session was started again before"):
+                await each
+        assert (await k.eval("1 + 1")).value_repr == "2"
 
 
 async def test_code_that_catches_one_interrupt_and_goes_on_keeps_the_session(

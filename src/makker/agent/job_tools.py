@@ -77,26 +77,32 @@ def _note_subagents(jobs: Jobs, job_id: str) -> None:
         jobs.from_subagents.append(job_id)
 
 
-def julia_jobs(session, *, within_wait: bool = False) -> list[EvalJob]:
-    """The calls into the caller's Julia that became jobs and are still running.
+def jobs_on(session, repl: Any, *, within_wait: bool = False) -> list[EvalJob]:
+    """The calls into ``repl`` that became jobs and are still running.
 
     Not a call still within its wait, such as one made beside this one in the
     same turn: a call behind it waits its turn, as two `run_julia` calls do.
     ``within_wait`` counts those too, for what must not wait behind any.
     """
-    jobs, julia = getattr(session, "jobs", None), session.julia
-    running = jobs.eval_jobs() if jobs is not None else []
+    jobs = getattr(session, "jobs", None)
     return [
         job
-        for job in running
-        if job.repl is julia and (within_wait or job.outlasted_wait) and not job.task.done()
+        for job in (jobs.eval_jobs() if jobs is not None else [])
+        if job.repl is repl and (within_wait or job.outlasted_wait) and not job.task.done()
     ]
+
+
+def stopped_with(session, repl: Any) -> str:
+    """What a restart of ``repl`` says of the jobs it ends, asked before it."""
+    ended = [job.id for job in jobs_on(session, repl)]
+    were = "was" if len(ended) == 1 else "were"
+    return f"\n\nThis stopped {' and '.join(ended)}, which {were} still running." * bool(ended)
 
 
 def julia_busy(session) -> str | None:
     """The reply of a Julia tool that would wait behind a Julia call that
     became a job; ``None`` when there is none."""
-    for job in julia_jobs(session):
+    for job in jobs_on(session, session.julia):
         return (
             f"ERROR: Julia is still running {job.id} ({duration(job.seconds())} so far), "
             "and this would wait for it. `wait_job` waits for it; `stop_job` interrupts it."

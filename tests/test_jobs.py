@@ -664,6 +664,23 @@ async def test_a_plot_does_not_wait_behind_a_long_julia_call_and_a_reset_says_it
         await session.jobs.aclose()
 
 
+async def test_a_reset_of_python_says_which_run_it_stopped(tmp_path: Path) -> None:
+    from makker.agent.tools import make_reset_python_tool
+
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run, reset = make_run_python_tool(session), make_reset_python_tool(session)
+    try:
+        assert await _call(run, code="6 * 7") == "42"
+        assert "stopped" not in await _call(reset)
+        session.jobs.eval_wait = 0.3
+        assert (await _call(run, code="import time; time.sleep(60)")).startswith("Still")
+        assert (await _call(reset)).endswith("This stopped eval-2, which was still running.")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
+
+
 async def test_a_plot_made_beside_a_julia_call_within_its_wait_is_not_refused(
     tmp_path: Path,
 ) -> None:
