@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import re
 from typing import Any
@@ -37,6 +38,8 @@ def error_reply_tool(fn):
             raise ToolException(reply)
         return reply
 
+    # Before Python 3.13 a docstring keeps its indentation, and the model would be sent it.
+    run.__doc__ = inspect.getdoc(fn)
     built = tool(run)
     built.handle_tool_error = True
     return built
