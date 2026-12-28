@@ -6,7 +6,6 @@ import base64
 import hashlib
 import html
 import json
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,7 +16,7 @@ from makker.preview import WORTH_TIMING, format_seconds, step_what
 from makker.tool_labels import activity_summary, tool_label
 from makker.trace import Event, schema
 from makker.trace.subagents import by_task
-from makker.transcript.embed import image_data_uri
+from makker.transcript.embed import image_src, inline_images
 from makker.transcript.events import ArtifactPayload, model_line, offload_line
 from makker.transcript.highlight import (
     PLAIN_OUTPUT_TOOLS,
@@ -469,20 +468,6 @@ def _render_prose(text: str) -> str:
     return f'<div class="prose-plain">{_nl2br(stripped)}</div>'
 
 
-_IMG_SRC = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")')
-
-
-def _inline_images(rendered: str, artifact_dirs: Sequence[Path]) -> str:
-    """``rendered`` with the pictures a reply links (by the path its tool gave)
-    inlined, as the artifacts' own previews are."""
-    if not artifact_dirs:
-        return rendered
-    return _IMG_SRC.sub(
-        lambda m: m[1] + _esc_attr(_image_src(html.unescape(m[2]), artifact_dirs)) + m[3],
-        rendered,
-    )
-
-
 def _render_tool_content(content: str, *, tool_name: str | None = None) -> str:
     stripped = content.strip()
     if not stripped:
@@ -835,27 +820,13 @@ def _index_hitl_responses(events: list[Event]) -> dict[str, dict[str, Any]]:
     return indexed
 
 
-def _image_src(path: str, artifact_dirs: Sequence[Path]) -> str:
-    """A self-contained ``<img>`` src for an artifact path: a base64 data URI when
-    the file resolves under the run's artifact dirs, else the path unchanged.
-
-    Embedding makes the transcript show its plots regardless of where it's opened
-    (a sidecar inside ``artifacts/``, a standalone download, or a bundle); the
-    plain-path fallback still works when the file sits beside the transcript.
-    Containment and size limits live in ``transcript.embed``.
-    """
-    if not path or path.startswith(("data:", "http:", "https:")):
-        return path
-    return image_data_uri(path, artifact_dirs) or path
-
-
 def _inline_artifact_preview(
     artifact: ArtifactPayload | None, artifact_dirs: Sequence[Path] = ()
 ) -> str:
     if artifact is None or not artifact.path or not artifact.is_image:
         return ""
     meta = _artifact_meta_html(artifact)
-    src = _image_src(artifact.path, artifact_dirs)
+    src = image_src(artifact.path, artifact_dirs)
     return (
         f'<div class="inline-artifact">'
         f"{meta}"
@@ -1016,7 +987,7 @@ def _render_timeline(
             parts.append(
                 f'<article class="event" {_event_attrs(kind)}>'
                 f"{_event_header(kind, 'Assistant', ts, 'assistant')}"
-                f"{_inline_images(_render_prose(content), artifact_dirs)}"
+                f"{inline_images(_render_prose(content), artifact_dirs)}"
                 f"</article>"
             )
             continue
@@ -1133,7 +1104,7 @@ def _render_timeline(
                     f"{_event_header(kind, 'Artifact', ts, 'artifact')}"
                     f"{meta_html}"
                     f"<figure>"
-                    f'<img src="{_esc_attr(_image_src(artifact.path, artifact_dirs))}"'
+                    f'<img src="{_esc_attr(image_src(artifact.path, artifact_dirs))}"'
                     f' alt="{_esc_attr(artifact.caption)}">'
                     f"<figcaption>{_esc(artifact.caption)}</figcaption>"
                     f"</figure>"

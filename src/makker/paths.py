@@ -214,14 +214,14 @@ def tilde(path: Path | str) -> str:
         return str(path)
 
 
-def write_text(path: Path, text: str) -> None:
+def write_text(path: Path, text: str, *, errors: str | None = None) -> None:
     """Write ``text`` whole or not at all: a reader never sees half of it, and two
     writers do not mix. A link stays a link, and the file keeps its permissions.
     Standard library only: the job runner uses it."""
     path = path.resolve()
     partial = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        partial.write_text(text, encoding="utf-8")
+        partial.write_text(text, encoding="utf-8", errors=errors)
         if path.exists():
             shutil.copymode(path, partial)
         os.replace(partial, path)

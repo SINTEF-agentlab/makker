@@ -121,7 +121,7 @@ def fake_adapter(tmp_path: Path) -> Plugin:
 
 @pytest.fixture
 def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: Plugin) -> Session:
-    return Session.create(julia=fake_julia, state_root=tmp_path)
+    return Session.create(julia=fake_julia, state_root=tmp_path, workspace=tmp_path)
 
 
 @pytest.fixture
