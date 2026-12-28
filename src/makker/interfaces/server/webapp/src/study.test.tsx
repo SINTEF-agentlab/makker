@@ -403,11 +403,24 @@ describe("the study in the side panel", () => {
     expect(written).toHaveBeenLastCalledWith("Change this, and update the results: The metal conducts 205 W/m·K →");
   });
 
-  it("asks for after the turn that runs", async () => {
+  it("gives the message box what is to be finished once the box shows again", async () => {
+    const { controller, store, container } = open(plate());
+    const full = () => container.querySelector(".canvas.full") !== null;
+    const seen: boolean[] = [];
+    controller.setComposerSink(() => seen.push(full()));
+    fireEvent.click(screen.getByText("Investigation"));
+    act(() => store.getState().setCanvasFull(true));
+    expect(full()).toBe(true);
+    await act(async () => void fireEvent.click(await screen.findByText("Answer…")));
+    expect(seen).toEqual([false]);
+  });
+
+  it("asks for after the turn that runs, with the chat there to see it", async () => {
     const { controller, store } = look(plate());
-    act(() => store.setState({ busy: true }));
+    act(() => store.setState({ busy: true, canvasFull: true }));
     fireEvent.click(await screen.findByTitle("Does the air flow evenly?"));
     expect(store.getState().queue).toMatchObject([{ text: "Does the air flow evenly?", after: true }]);
+    expect(store.getState().canvasFull).toBe(false);
     expect(controller).toBeTruthy();
   });
 

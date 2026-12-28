@@ -18,7 +18,7 @@ import { ProjectChip } from "./Projects";
 import { Queue } from "./Queue";
 import { SendButton } from "./Send";
 import { cleanPaste, isLongPaste, NO_DRAFT, readDraft, sizeOf, writeDraft } from "../draft";
-import { AttachIcon, CloseIcon, FileIcon, StopIcon, TallIcon } from "../icons";
+import { AttachIcon, CloseIcon, ExpandIcon, FileIcon, StopIcon } from "../icons";
 import { isTouch } from "../screen";
 import { replyDecision } from "../store";
 
@@ -340,7 +340,7 @@ export function Composer() {
                 focus();
               }}
             >
-              <TallIcon tall={tall} />
+              <ExpandIcon on={tall} />
             </button>
           ) : null}
           {canSend || underWay ? (

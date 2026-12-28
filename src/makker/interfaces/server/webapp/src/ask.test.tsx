@@ -121,6 +121,20 @@ describe("a question of the agent's", () => {
     expect(asked()).toBeTruthy();
   });
 
+  it("is not hidden behind the side panel", () => {
+    const { setCanvasFull, openStudy } = store.getState();
+    act(() => (openStudy("investigation"), setCanvasFull(true)));
+    waits([YEARS]);
+    expect(store.getState()).toMatchObject({ canvasFull: false, canvasOpen: true });
+    get({ type: "turn_end", text: "" });
+    // Where there is no room beside it, the panel lies over the chat.
+    const matches = (media: string) => media === "(max-width: 1024px)";
+    vi.stubGlobal("matchMedia", (media: string) => ({ matches: matches(media), addEventListener() {}, removeEventListener() {} }));
+    waits([YEARS]);
+    expect(store.getState().canvasOpen).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("comes one at a time when there are several, and the answers go together", () => {
     waits([POROSITY, YEARS, OUTPUTS]);
     const before = socket.sent.length;

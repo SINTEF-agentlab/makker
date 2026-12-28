@@ -511,7 +511,7 @@ button.line:hover .line-chevron {
 }
 .thumb-peek {
   position: fixed;
-  z-index: 40;
+  z-index: 86; /* over a side panel with the window to itself */
   max-width: min(440px, 60vw);
   max-height: 45vh;
   border: 1px solid var(--border);

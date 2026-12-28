@@ -594,6 +594,50 @@ describe("reset", () => {
   });
 });
 
+describe("the side panel over a reconnect", () => {
+  const plot = { type: "viz" as const, url: "/live/s1/viz/res", kind: "plot", slot: "res", live: true, poster: "/res.png" };
+  const other = { type: "viz" as const, url: "/other.png", kind: "plot", slot: "other" };
+  const snapshot = (...messages: (typeof plot | typeof other)[]) =>
+    state().handle({ type: "snapshot", messages, turn: [], busy: false, model: "m" });
+
+  it("stays as the user had it, with what came meanwhile behind a tab of its own", () => {
+    state().setSession("s1", "");
+    snapshot(plot);
+    state().setViewMode("slot:res", "fill");
+    state().openStudy("assumptions");
+    state().setCanvasFull(true);
+    state().setSession("s1", "");
+    snapshot({ ...plot, url: "/live/s1/viz/res2" }, other);
+    expect(state()).toMatchObject({ canvasOpen: true, canvasFull: true, activeView: "study" });
+    expect(state().study.tab).toBe("assumptions");
+    expect(state().viewOrder).toEqual(["slot:res", "study", "slot:other"]);
+    expect(state().views["slot:res"]).toMatchObject({ url: "/live/s1/viz/res2", mode: "fill" });
+
+    // Closed is closed: the panel, and a tab of it.
+    state().removeView("slot:res");
+    state().closeCanvas();
+    snapshot(plot, other);
+    expect(state().canvasOpen).toBe(false);
+    expect(state().viewOrder).toEqual(["study", "slot:other"]);
+    expect(state().views["slot:res"]).toMatchObject({ closed: true, live: false });
+  });
+
+  it("is another chat's own, also where the page comes back from one that never arrived", () => {
+    state().setSession("s1", "");
+    snapshot(plot);
+    state().openFiles();
+    state().setSession("s2", "");
+    snapshot(other);
+    expect(state().viewOrder).toEqual(["slot:other"]);
+    expect(state().activeView).toBe("slot:other");
+    // A new chat, left before it was there.
+    state().reset();
+    state().setSession("s2", "");
+    snapshot(other);
+    expect(state()).toMatchObject({ canvasOpen: true, activeView: "slot:other" });
+  });
+});
+
 describe("api-keys modal", () => {
   it("opens with a required provider and closes back to empty", () => {
     const required = { provider: "openai", label: "OpenAI", env_var: "OPENAI_API_KEY" };

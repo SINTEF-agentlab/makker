@@ -35,7 +35,7 @@ import type {
   ServerMessage,
 } from "./protocol";
 import { answersAside, HISTORY_CHANGED, SIDE_OUTPUT_TYPES, STUDY_LINK } from "./protocol";
-import { isNarrow } from "./screen";
+import { isNarrow, isOverlaid } from "./screen";
 import { taskTitle } from "./steps";
 import type { StudyListing } from "./study";
 import { toolNote } from "./toolPolicy";
@@ -360,6 +360,8 @@ export interface SessionState {
   viewOrder: string[];
   activeView: string | null;
   canvasOpen: boolean;
+  /** The panel has the window to itself. */
+  canvasFull: boolean;
   // approval
   pending: PendingInterrupt | null;
   // what the user sent while a turn runs, until the agent gets it
@@ -470,6 +472,10 @@ export interface SessionActions {
    *  the panel still has it, else the picture as an image tab. */
   openPicture: (picture: Picture) => void;
   closeCanvas: () => void;
+  /** Give the side panel the window to itself, or put it back beside the chat. */
+  setCanvasFull: (full: boolean) => void;
+  /** Have the chat show where the side panel covers it. */
+  showChat: () => void;
   removeView: (id: string) => void;
   /** Show a page in the side panel; `chip` also puts its card in the conversation. */
   pinDoc: (url: string, title: string, slot: string, chip?: boolean) => void;
@@ -511,6 +517,7 @@ const initialState: SessionState = {
   viewOrder: [],
   activeView: null,
   canvasOpen: false,
+  canvasFull: false,
   pending: null,
   queue: [],
   next: null,
@@ -545,6 +552,19 @@ const initialState: SessionState = {
   settings: null,
 };
 
+/** The side panel as the user had it before the chat's connection broke, with its views
+ *  as the server has them now. What came meanwhile waits behind its tab. */
+function panelAsBefore(before: SessionState, now: SessionState): Partial<SessionState> {
+  const { viewOrder, activeView, canvasOpen, canvasFull, study } = before;
+  const views = { ...now.views };
+  for (const view of Object.values(before.views)) {
+    const again = views[view.id];
+    views[view.id] = again && !view.closed ? { ...again, mode: view.mode } : view;
+  }
+  const more = now.viewOrder.filter((id) => !before.views[id]);
+  return { views, viewOrder: [...viewOrder, ...more], activeView, canvasOpen, canvasFull, study };
+}
+
 /** A page shown again takes the place of what was shown of it before. */
 function viewIdOf(msg: { slot?: string | null; file?: string | null; url: string }): string {
   if (msg.slot) return `slot:${msg.slot}`;
@@ -553,7 +573,7 @@ function viewIdOf(msg: { slot?: string | null; file?: string | null; url: string
 
 
 /** The view of this session that shows the file a link names: a plot by its
- *  still, a report by itself, a page by the file it was copied from. A file of
+ *  still, a page by itself or by the file it was copied from. A file of
  *  the session's own is named as its tools name it (`artifacts/<name>`) or in
  *  its output folder; a page's file as the agent names files, in full or under
  *  the project (not a file of the same name further down in it). */
@@ -588,6 +608,9 @@ export function createSessionStore() {
   // What the user had said to a chat's questions when the page let go of it, or lost it, or
   // sent the answers, which the server can refuse: by the interrupt that asked.
   const said = new Map<string, Asking>();
+  // The chat the thread and the side panel are of. `sessionId` is ahead of it while the page
+  // goes to another.
+  let shown: string | null = null;
 
   return createStore<SessionStore>()((set, get) => {
     const keepSaid = (asking = get().pending?.asking) => {
@@ -817,6 +840,7 @@ export function createSessionStore() {
         busy: false, // the turn is paused on the user; free the composer
         pending: addInterrupt(s.pending, msg, said.get(msg.interrupt_id)),
       }));
+      get().showChat(); // the user is asked there
     };
 
     const onContext = (msg: Extract<ServerMessage, { type: "context" }>) => {
@@ -933,11 +957,18 @@ export function createSessionStore() {
     };
 
     // The session as the server has it, the first message on every connection. It
-    // replaces what the page showed (a reconnect or a switch rebuilds from it), and
-    // a running turn carries on from where it has got to.
+    // replaces what the page showed (a reconnect or a switch rebuilds from it).
     const onSnapshot = (msg: Extract<ServerMessage, { type: "snapshot" }>) => {
-      const { sessionId, meta } = get();
-      get().reset();
+      const before = get();
+      const again = before.sessionId === shown;
+      before.reset();
+      shown = before.sessionId;
+      rebuild(msg, before);
+      if (again) set((s) => panelAsBefore(before, s));
+    };
+
+    // A running turn carries on from where it has got to.
+    const rebuild = (msg: Extract<ServerMessage, { type: "snapshot" }>, { sessionId, meta }: SessionState) => {
       set({
         sessionId,
         meta,
@@ -1107,6 +1138,7 @@ export function createSessionStore() {
 
       reset: () => {
         keepSaid();
+        shown = null;
         set((s) => ({
           ...initialState,
           // keep the connection-independent config
@@ -1217,8 +1249,8 @@ export function createSessionStore() {
       },
 
       openFile: (url, title) => {
-        // A link to a plot's still, or to a page, opens the view that shows it.
         if (url === STUDY_LINK) return get().openStudy("investigation");
+        // A link to a plot's still, or to a page, opens the view that shows it.
         const shown = viewOfFile(get().views, get().sessionId, get().project, url);
         if (shown) return get().openView(shown);
         if (/\/picture\?path=/.test(url)) return get().openImage(url, title);
@@ -1282,7 +1314,11 @@ export function createSessionStore() {
         else get().openImage(picture.url, picture.title);
       },
 
-      closeCanvas: () => set({ canvasOpen: false }),
+      closeCanvas: () => set({ canvasOpen: false, canvasFull: false }),
+
+      setCanvasFull: (canvasFull) => set({ canvasFull }),
+
+      showChat: () => (isOverlaid() ? get().closeCanvas() : set({ canvasFull: false })),
 
       removeView: (id) => {
         // Removing the tab releases its live frame too; the figure's recorded
@@ -1303,14 +1339,15 @@ export function createSessionStore() {
               : { ...v, live: false, expired: true };
           const views = { ...s.views, [id]: { ...downgraded, closed: true } };
           const viewOrder = s.viewOrder.filter((x) => x !== id);
-          let { activeView, canvasOpen } = s;
+          let { activeView, canvasOpen, canvasFull } = s;
           if (activeView === id) {
             activeView = viewOrder[viewOrder.length - 1] ?? null;
             // Fall back to another view if the canvas was open; never re-open one the
             // user had closed.
             canvasOpen = canvasOpen && activeView !== null;
+            canvasFull = canvasFull && canvasOpen;
           }
-          return { views, viewOrder, activeView, canvasOpen };
+          return { views, viewOrder, activeView, canvasOpen, canvasFull };
         });
       },
 

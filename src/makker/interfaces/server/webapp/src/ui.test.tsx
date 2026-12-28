@@ -829,6 +829,64 @@ describe("canvas interaction", () => {
   });
 });
 
+describe("the panel with the window to itself", () => {
+  const full = () => document.querySelector(".canvas")!.classList.contains("full");
+  const maximise = () => fireEvent.click(screen.getByRole("button", { name: "Maximise the panel" }));
+  const opened = () => {
+    const made = renderWithStore(<Canvas />);
+    const hint = vi.spyOn(made.controller.plots, "sendCanvasHint");
+    act(() => made.store.getState().openStudy("investigation"));
+    maximise();
+    expect(full()).toBe(true);
+    return { ...made, hint };
+  };
+
+  it("goes back beside the chat at a click or on Escape, and has plots made for its new size", () => {
+    const { hint } = opened();
+    expect(hint).toHaveBeenCalledTimes(1);
+    maximise();
+    expect(full()).toBe(false);
+    maximise();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(full()).toBe(false);
+    expect(hint).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets Escape close a dialog over it first", () => {
+    opened();
+    const dialog = document.body.appendChild(document.createElement("div"));
+    dialog.setAttribute("aria-modal", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(full()).toBe(true);
+    dialog.remove();
+  });
+
+  it("gives way to the chat when the user writes there, or is asked something", () => {
+    const { store, controller } = opened();
+    act(() => controller.write("What if"));
+    expect(full()).toBe(false);
+    maximise();
+    act(() =>
+      store.getState().handle({
+        type: "interrupt",
+        interrupt_id: "i",
+        questions: [{ question: "How deep?", options: [] }],
+        actions: [],
+        allowed_decisions: ["approve"],
+        allowlist: [],
+      }),
+    );
+    expect(full()).toBe(false);
+  });
+
+  it("is beside the chat again when it is next opened", () => {
+    const { store } = opened();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Study" }));
+    act(() => store.getState().openStudy("investigation"));
+    expect(full()).toBe(false);
+  });
+});
+
 describe("a part that fails to render", () => {
   it("shows a note in its place and leaves the rest of the thread", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);

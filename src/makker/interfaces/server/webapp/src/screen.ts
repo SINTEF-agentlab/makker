@@ -19,6 +19,9 @@ export const NARROW =
 
 export const isNarrow = () => query(NARROW)?.matches ?? false;
 
+/** Whether the side panel lies over the chat, and not beside it (layout.css). */
+export const isOverlaid = () => isNarrow() || (query("(max-width: 1024px)")?.matches ?? false);
+
 export const useNarrow = () =>
   useSyncExternalStore(
     (changed) => {

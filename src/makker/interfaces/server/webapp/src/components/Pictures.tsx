@@ -55,9 +55,10 @@ export function Thumbs({ steps }: { steps: Step[] }) {
 function Peek({ url, box }: { url: string; box: DOMRect }) {
   const above = box.top > window.innerHeight / 2;
   const place = above ? { bottom: window.innerHeight - box.top + 6 } : { top: box.bottom + 6 };
-  const right = Math.max(8, window.innerWidth - box.right);
+  const left = box.left < window.innerWidth / 2;
+  const side = left ? { left: Math.max(8, box.left) } : { right: Math.max(8, window.innerWidth - box.right) };
   return createPortal(
-    <img className="thumb-peek" src={url} alt="" style={{ right, ...place }} />,
+    <img className="thumb-peek" src={url} alt="" style={{ ...side, ...place }} />,
     document.body,
   );
 }

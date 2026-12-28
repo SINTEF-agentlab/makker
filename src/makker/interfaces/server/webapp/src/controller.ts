@@ -34,7 +34,6 @@ import { type ClientMessage, HISTORY_CHANGED, type ServerMessage } from "./proto
 import { credentialRequiredOf, failureMessage, sleep } from "./requests";
 import { Setup, type Refusal } from "./setup";
 import { SLASH_COMMANDS, callableSkills, isCommand } from "./slash";
-import { isNarrow } from "./screen";
 import { readStored, writeStored } from "./storage";
 import { StudyKeeper } from "./study";
 import {
@@ -643,9 +642,11 @@ export class Controller {
     return true;
   }
 
-  /** Send `text` from the side panel. While a turn runs, or waits for the user, it is for
-   *  when that has ended. */
+  /** Send what a card or the side panel offers, with the chat there to see what comes of it.
+   *  A model wrote it, so it is a message and never a command. While a turn runs, or waits
+   *  for the user, it is for when that has ended. */
   ask(text: string): void {
+    this.s.showChat();
     this.say(text.trim(), [], true);
   }
 
@@ -1252,8 +1253,9 @@ export class Controller {
 
   /** Put `text` in the message box, for the user to go on from and send. */
   write(text: string): void {
-    if (isNarrow()) this.s.closeCanvas(); // a phone shows the panel or the chat
-    this.composerSink?.(text.trim());
+    this.s.showChat();
+    // Once the box shows: one that is hidden behind the side panel takes no keys.
+    queueMicrotask(() => this.composerSink?.(text));
   }
 
   async upload(file: File): Promise<string | null> {

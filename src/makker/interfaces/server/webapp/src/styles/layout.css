@@ -187,6 +187,10 @@ button.works-with[aria-expanded="true"] {
   gap: 0.5rem;
   align-items: center;
 }
+/* On a phone the plugins' names give way, not a button, which would lie under the next one. */
+.actions:not(:has(.getting-ready)) {
+  flex: none;
+}
 .views-btn {
   display: inline-flex;
   align-items: center;
@@ -621,7 +625,7 @@ button.works-with[aria-expanded="true"] {
   position: fixed;
   bottom: auto;
   right: auto;
-  z-index: 45; /* over the canvas when that overlays, under a dialog */
+  z-index: 87; /* over the panels, one with the window to itself too, and under a dialog */
   min-width: 9rem;
 }
 .menu-over .model-row {
@@ -698,6 +702,25 @@ button.works-with[aria-expanded="true"] {
   display: flex;
   flex-direction: column;
   position: relative;
+}
+/* With the window to itself. What it covers keeps its place, as the chat its scroll. */
+.canvas.full {
+  position: absolute;
+  inset: 0;
+  z-index: 85; /* over the panels' buttons, under a dialog */
+  width: auto;
+  max-width: none;
+  border: 0;
+}
+.canvas.full .canvas-head {
+  padding-right: 0.55rem;
+  padding-left: max(0.55rem, env(titlebar-area-x, 0px));
+}
+.canvas.full .canvas-grip {
+  display: none;
+}
+.workspace:has(> .canvas.full:not([hidden])) > :is(.sidebar, .sidebar-grip, .sidebar-toggle, .main) {
+  visibility: hidden;
 }
 /* `display: flex` above beats the browser's default [hidden] rule, so re-assert it
    when the panel is closed (the React component toggles the `hidden` attribute). */
