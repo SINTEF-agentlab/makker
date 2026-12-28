@@ -436,7 +436,13 @@ _SESSION_MARKER_KINDS = frozenset(
 # but which is not part of the conversation: dropped entirely from the human
 # transcript (no card, no filter chip).
 _INTERNAL_KINDS = frozenset(
-    {schema.MODEL_USAGE, schema.EVAL_TARGET, schema.UI_EVENT, schema.REPL_SETUP}
+    {
+        schema.MODEL_USAGE,
+        schema.EVAL_TARGET,
+        schema.UI_EVENT,
+        schema.REPL_SETUP,
+        schema.NEXT_STEPS,
+    }
 )
 
 _KIND_LABELS: dict[str, str] = {

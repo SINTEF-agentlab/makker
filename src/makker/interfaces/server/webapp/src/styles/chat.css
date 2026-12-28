@@ -782,6 +782,30 @@ button.option[aria-pressed="true"] .option-mark,
   color: var(--text);
 }
 
+/* After a turn: where the work stands, and what could follow. */
+.next-steps {
+  padding: 0.95rem 1.1rem 1.05rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--muted);
+}
+.next-requests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+}
+.next-requests .btn {
+  border-color: transparent;
+  background: var(--surface-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.next-requests .btn:first-child {
+  background: var(--text);
+  color: var(--bg);
+}
+
 /* The question and its answer once it is given: a decision that stays to be read. */
 .asked {
   display: flex;

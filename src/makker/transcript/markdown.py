@@ -135,7 +135,7 @@ def render_markdown(events: Iterable[Event]) -> str:
                 lines += [f"> {line}".rstrip() for line in render_markdown(did).splitlines()]
                 lines.append("")
         elif (
-            kind in (schema.SUBAGENT, schema.REPL_SETUP)
+            kind in (schema.SUBAGENT, schema.REPL_SETUP, schema.NEXT_STEPS)
             or str(payload.get("tool_call_id")) in answered
             or payload.get("interrupt_id") in asked
         ):

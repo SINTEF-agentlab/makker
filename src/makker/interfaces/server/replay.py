@@ -177,6 +177,11 @@ def replay_events(
                     base_path=base_path,
                 )
             )
+    # What could follow the last turn, unless the user has gone on since.
+    kinds = (schema.MESSAGE_USER, schema.NEXT_STEPS)
+    last = next((ev for ev in reversed(events) if ev.kind in kinds), None)
+    if last is not None and last.kind == schema.NEXT_STEPS:
+        items.append(protocol.next_steps_to_wire(last.payload))
     return items
 
 

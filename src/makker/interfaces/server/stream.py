@@ -167,8 +167,6 @@ class _SessionStream:
         # Whether this turn has already nudged the client to re-read its session
         # list; see ``_announce_history_once``.
         self._announced = True
-        # Held so the fire-and-forget titling task isn't garbage-collected mid-run.
-        self._title_task: asyncio.Task[None] | None = None
         # High-water mark over trace event ids for side outputs (artifacts, ui),
         # so each is forwarded exactly once whether flushed mid-turn or at the end.
         self._side_output_id = 0
@@ -952,7 +950,9 @@ class _SessionStream:
         for setup, (name, task) in self._host.setups.items():
             setups.append(self._setup_wire(name, task, setup, whole=True))
         if busy:
-            events = [event for event in events if event.id <= self._turn_start_id]
+            # Without the card of the turn before: the user has gone on.
+            began, card = self._turn_start_id, schema.NEXT_STEPS
+            events = [event for event in events if event.id <= began and event.kind != card]
         live = session.web_plot_port is not None
         messages = replay_events(
             events,
@@ -1135,9 +1135,11 @@ class _SessionStream:
         await self._end_turn(protocol.turn_end_to_wire(result.messages))
         with contextlib.suppress(Exception):
             await self._flush_host_context()
-            task = self._host.maybe_title(self._on_titled)
-            if task is not None:
-                self._title_task = task
+            self._host.maybe_title(self._on_titled)
+            self._host.suggest_next(self._on_next_steps)
+
+    async def _on_next_steps(self, card: dict[str, Any]) -> None:
+        await self._send(protocol.next_steps_to_wire(card))
 
     async def _on_titled(self, title: str) -> None:
         """Nudge the front end to refresh its history list with the new title."""

@@ -364,6 +364,8 @@ export interface SessionState {
   pending: PendingInterrupt | null;
   // what the user sent while a turn runs, until the agent gets it
   queue: QueuedItem[];
+  /** Where the work stands after the last turn, and what could follow. */
+  next: { stands: string; requests: string[] } | null;
   // how full the context is, and the context view when it is open
   context: ContextMeter | null;
   contextView: { open: boolean; report: ContextReport | null };
@@ -511,6 +513,7 @@ const initialState: SessionState = {
   canvasOpen: false,
   pending: null,
   queue: [],
+  next: null,
   context: null,
   contextView: { open: false, report: null },
   history: [],
@@ -912,6 +915,13 @@ export function createSessionStore() {
         return { setups, plugins: { ...s.plugins, repls } };
       });
 
+    // One that arrives when the user has sent the next message is out of date. One that
+    // arrives while a command runs (/compact) shows when that is done.
+    const onNextSteps = ({ stands, requests }: Extract<ServerMessage, { type: "next_steps" }>) => {
+      const said = get().items.filter((it) => it.kind === "user" || it.kind === "assistant");
+      if (!get().busy || said.at(-1)?.kind !== "user") set({ next: { stands, requests } });
+    };
+
     const onNotice = (text: string) => {
       // A command the page waited for (/compact, a REPL's restart) has finished.
       set((s) => ({
@@ -1013,6 +1023,8 @@ export function createSessionStore() {
             return onReplStart(msg);
           case "repl_setup":
             return onReplSetup(msg);
+          case "next_steps":
+            return onNextSteps(msg);
           case "error":
             return aside ? addError(msg.message, null) : onError(msg.message, msg.command);
         }
@@ -1055,6 +1067,9 @@ export function createSessionStore() {
               break;
             case "repl_start":
               onReplStart(m);
+              break;
+            case "next_steps":
+              onNextSteps(m);
               break;
           }
         }
@@ -1134,6 +1149,7 @@ export function createSessionStore() {
           working: true,
           turnStartedAt: Date.now(),
           lastPrompt: text,
+          next: null,
           liveAssistantId: null,
           items: [...s.items, { kind: "user", id: nextId(), text, sent }],
         })),

@@ -305,8 +305,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         )
         if host is not None and approval_mode is not None:
             host.set_approval_mode(str(approval_mode))
-        # Held so the fire-and-forget titling task isn't garbage-collected mid-run.
-        self._title_task: Any | None = None
         self._turn_worker: Any = None
         # When a message was last put in the queue: see ``_SECOND_ENTER_S``.
         self._queued_at = 0.0
@@ -502,6 +500,9 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
                 blocks.append(MessageBlock("Assistant", "assistant", content, markdown=True))
         await self._log.mount_all(blocks)
         self._jump_to_latest()
+        last = self._session.trace.last_event((schema.MESSAGE_USER, schema.NEXT_STEPS))
+        if last is not None and last.kind == schema.NEXT_STEPS:
+            self._offer(last.payload)
 
     async def _handle_empty_prompt_key(self, key: str) -> bool:
         """A key pressed in an empty prompt: it moves in the menu of a question or an
@@ -821,6 +822,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
 
     async def _begin_turn(self, text: str, *, cut_in: bool = False) -> None:
         self._session.adopt_title(text)
+        self._prompt.offer("")
         self._busy = True
         self._turn_started = time.monotonic()
         self.query_one("#plan", PlanView).set_plan(None)
@@ -858,11 +860,16 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._refresh_prompt_guide()
 
     async def action_complete_prompt(self) -> None:
-        """Tab: complete a command, or while a turn runs send the message for later."""
+        """Tab: complete a command, take up what is offered in the empty prompt, or while
+        a turn runs send the message for later."""
         prompt_input = self._prompt
         if self.focused is not prompt_input:
             return
         value = prompt_input.value
+        if not value and prompt_input.offered:
+            self._set_prompt_value(prompt_input.offered)
+            self._refresh_prompt_guide()
+            return
         if self._under_way and (not looks_like_command(value) or self._calls_skill(value)):
             await self._submit(value, after=True)
             return
@@ -1018,6 +1025,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._render_interrupts(result.interrupts)
             return
         self._active_approval_blocks = []
+        self._host.suggest_next(self._offer)
 
     def _should_auto_approve_pending(self) -> bool:
         return self._approval.approves(self._pending_interrupts)
@@ -1072,6 +1080,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._refresh_prompt_guide()
         # A worker of its own: the next turn's worker cancels this one.
         self.run_worker(self._go_on(), name="queue")
+
+    def _offer(self, card: dict[str, Any]) -> None:
+        """Show the first of what could follow in the empty prompt."""
+        self._prompt.offer(card["requests"][0])
+        self._refresh_prompt_guide()
 
     def _show_approval_menu(self) -> None:
         allowed = self._pending_allowed_decisions()
@@ -1447,6 +1460,8 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             tool_hint = " · Ctrl+O show all steps"
         else:
             tool_hint = ""
+        if not value and self._prompt.offered:
+            return f"Tab take this up{tool_hint}"
         # The current mode lives in the top status bar (always visible); the
         # footer only needs to say how to change it, not repeat its value.
         return (

@@ -69,6 +69,9 @@ PLUGINS = "plugins"
 # A command the session ran as a job: one event when it starts and one when it
 # is seen to have ended, with how (``jobs.manager.trace_payload``).
 JOB = "job"
+# Where the work stood after a turn and what could follow (``agent.next_steps``): a front
+# end shows it until the user goes on.
+NEXT_STEPS = "next_steps"
 
 EVAL_TARGET = "eval_target"
 EVAL_RESULT = "eval_result"
@@ -102,6 +105,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         MCP_SERVERS,
         PLUGINS,
         JOB,
+        NEXT_STEPS,
         EVAL_TARGET,
         EVAL_RESULT,
     }

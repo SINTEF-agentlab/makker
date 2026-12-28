@@ -162,6 +162,12 @@ function General({ settings: { user, file }, save }: PageProps) {
           name={(id) => MODES.find((m) => m.mode === id)?.name ?? id}
           onChange={(approval_mode) => save(controller.saveSettings({ approval_mode }))}
         />
+        <Toggle
+          label="Next steps"
+          note="Where the work stands and what could follow, written after a turn by the chat's model"
+          setting={user.next_steps}
+          onChange={(next_steps) => save(controller.saveSettings({ next_steps }))}
+        />
         {user.computer_use ? (
           <Toggle
             label="Computer use"

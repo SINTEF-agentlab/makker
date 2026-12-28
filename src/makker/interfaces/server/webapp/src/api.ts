@@ -192,6 +192,7 @@ export interface UserSettings {
   job_cores: Setting<number>;
   max_live_sessions: Setting<number>;
   update_check: Setting<boolean>;
+  next_steps: Setting<boolean>;
   /** Null where the computer Makker runs on has no desktop. */
   computer_use: Setting<boolean> | null;
 }

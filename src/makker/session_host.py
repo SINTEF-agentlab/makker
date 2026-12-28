@@ -24,7 +24,7 @@ import shutil
 import sqlite3
 import sys
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -51,7 +51,7 @@ from makker.mcp_servers import (
     load_servers,
     start_notes,
 )
-from makker.models import DEFAULT_MODEL
+from makker.models import DEFAULT_MODEL, runs_here
 from makker.paths import workspace_memory_dir
 from makker.plugins import environments, listing, requirements
 from makker.plugins import folder as plugin_folder
@@ -72,6 +72,7 @@ from makker.session_julia import (
     running,
 )
 from makker.trace import schema
+from makker.trace.messages import content_to_str
 from makker.trace.schema import (
     JOB,
     MCP_SERVERS,
@@ -1130,8 +1131,7 @@ class SessionHost:
         shows in listings, so this only improves it from what the exchange was
         actually about. Runs only when exactly one user message is recorded and
         is wholly best-effort. ``on_titled`` (sync or async) is called with the
-        new title so a front end can refresh its display. Returns the task so
-        the caller can hold a reference.
+        new title so a front end can refresh its display.
         """
         if self.titled:
             return None
@@ -1146,7 +1146,7 @@ class SessionHost:
         replies = trace.events_of(schema.MESSAGE_ASSISTANT)
         first_reply = str(replies[0].payload.get("content", "")).strip() if replies else ""
         conversation = f"User: {first_user}\n\nAssistant: {first_reply}"
-        return asyncio.create_task(self._retitle(conversation, on_titled))
+        return self._start_behind(self._retitle(conversation, on_titled))
 
     async def _retitle(self, conversation: str, on_titled: Any) -> None:
         from makker.agent.titling import generate_session_title
@@ -1158,9 +1158,51 @@ class SessionHost:
         with contextlib.suppress(Exception):  # session may be closing; never raise here
             self.session.retitle(title)
         if on_titled is not None:
-            outcome = on_titled(title)
-            if inspect.isawaitable(outcome):
-                await outcome
+            await _told(on_titled, title)
+
+    def suggest_next(self, on_ready: Callable[[dict[str, Any]], Any]) -> asyncio.Task[None] | None:
+        """After a turn that ran something, write the card with what could follow
+        (``agent.next_steps``), where something does, and give it, as the trace has it,
+        to ``on_ready`` (sync or async).
+
+        Best-effort like the title, and dropped when the user has gone on meanwhile. Only
+        where somebody watches, and not with a local model: the call would take the
+        conversation's place in its memory, and the next answer would wait for that.
+        """
+        from makker.user_config import load_user_config
+
+        off = self._model is None or runs_here(self._model)
+        off = off or load_user_config().next_steps is False
+        if off or not self.approval.attended or self.session.queue.items:
+            return None
+        trace = self.session.trace
+        asked = [e for e in trace.events_of(schema.MESSAGE_USER) if not e.payload.get("note")]
+        began = max((e.id for e in asked if not e.payload.get("joined")), default=0)
+        replies = trace.events_after(began, kinds=(MESSAGE_ASSISTANT,))
+        if not (began and replies and trace.events_after(began, kinds=(schema.TOOL_CALL,))):
+            return None
+        said = [content_to_str(e.payload.get("content") or "") for e in [*asked, replies[-1]]]
+        cards = trace.events_of(schema.NEXT_STEPS)
+        offered = [request for e in cards for request in e.payload["requests"]]
+        return self._start_behind(self._suggest_next(said, offered, self._turns, on_ready))
+
+    async def _suggest_next(
+        self, said: list[str], offered: list[str], turn: int, on_ready: Any
+    ) -> None:
+        from makker.agent.next_steps import propose
+
+        *asked, reply = said
+        with contextlib.suppress(Exception):  # the user can do without
+            card = await propose(self._model, asked, reply, offered)
+            if card is not None and self._turns == turn:
+                self.session.trace.append(schema.NEXT_STEPS, card.model_dump())
+                await _told(on_ready, card.model_dump())
+
+    def _start_behind(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+        return task
 
     @property
     def runner(self) -> TurnRunner:

@@ -213,7 +213,10 @@ export type ServerMessage =
   /** A model switch took effect: the session now runs `model`. */
   | { type: "model"; model: string | null }
   /** The session's approval mode changed; a turn that runs goes on in it. */
-  | { type: "approval_mode"; mode: string };
+  | { type: "approval_mode"; mode: string }
+  /** After a turn: where the work stands, and requests that could follow. Shown until
+   *  the user goes on; on replay, only when nobody has. */
+  | { type: "next_steps"; stands: string; requests: string[] };
 
 export interface ReplSetupMessage {
   type: "repl_setup";
@@ -295,7 +298,10 @@ export type ReplayMessage =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "reasoning"; text: string }
-  | Extract<ServerMessage, { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" | "repl_start" }>;
+  | Extract<
+      ServerMessage,
+      { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" | "repl_start" | "next_steps" }
+    >;
 
 /** Parse a raw WebSocket text frame, or return null if it is not a typed message. */
 export function parseServerMessage(data: string): ServerMessage | null {
@@ -330,6 +336,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "credential_required",
   "repl_start",
   "repl_setup",
+  "next_steps",
 ]);
 
 /** Whether a message answers a command the page did not wait for: it adds a line

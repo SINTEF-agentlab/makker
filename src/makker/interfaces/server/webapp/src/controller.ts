@@ -605,6 +605,11 @@ export class Controller {
       this.runSlash(typed);
       return SLASH_COMMANDS.some((c) => c.name === typed.split(/\s+/)[0]);
     }
+    return this.say(typed, pastes, after);
+  }
+
+  /** Send a message, whatever it begins with. */
+  private say(text: string, pastes: string[], after: boolean): boolean {
     const trimmed = messageOf({ text, pastes });
     if (!trimmed) return false;
     const size = tooLarge(trimmed);
@@ -631,7 +636,7 @@ export class Controller {
       this.sendDecision(decision, trimmed);
       return true;
     }
-    this.pushPrompt({ text: typed, pastes });
+    this.pushPrompt({ text, pastes });
     void this.requestNotifyPermission();
     this.prompt(trimmed, after);
     if (asking) this.settleQuestions(withNoMore(asking));
@@ -641,7 +646,7 @@ export class Controller {
   /** Send `text` from the side panel. While a turn runs, or waits for the user, it is for
    *  when that has ended. */
   ask(text: string): void {
-    this.send(text, [], true);
+    this.say(text.trim(), [], true);
   }
 
   retry(text: string): void {
@@ -777,7 +782,7 @@ export class Controller {
       case "/help":
         return this.s.addHelp();
       case "/clear":
-        return this.store.setState({ items: [], pictures: [], viewing: null });
+        return this.store.setState({ items: [], pictures: [], viewing: null, next: null });
       case "/new":
         void this.newChat();
         return;

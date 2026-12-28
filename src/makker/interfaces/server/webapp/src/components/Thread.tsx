@@ -26,6 +26,7 @@ import {
   UserBubble,
   VizChip,
 } from "./messages";
+import { NextSteps } from "./NextSteps";
 import { Asked, QuestionCard } from "./Question";
 import { useFollow } from "./useFollow";
 
@@ -160,6 +161,7 @@ export function Thread() {
   const liveAssistantId = useSel((s) => s.liveAssistantId);
   const pending = useSel((s) => s.pending);
   const asking = unanswered(pending?.asking);
+  const next = useSel((s) => s.next);
   const bottomPin = useSel((s) => s.bottomPin);
   const blocks = useMemo(() => groupSteps(items), [items]);
   // A new chat keeps its welcome and examples until the first message; a note
@@ -178,7 +180,7 @@ export function Thread() {
   const since = busy && marks.length ? Math.max(...marks) : null;
 
   // A new chat's welcome is read from its top.
-  const { stick, scrolls } = useFollow([items, busy, pending], { on: started });
+  const { stick, scrolls } = useFollow([items, busy, pending, next], { on: started });
   // Force the view to the bottom when the user sends a message, even if they had
   // scrolled up, so their prompt and the incoming reply are visible.
   useLayoutEffect(() => {
@@ -203,6 +205,8 @@ export function Thread() {
           <QuestionCard asking={asking} />
         ) : pending ? (
           <Approval />
+        ) : next && !busy ? (
+          <NextSteps {...next} />
         ) : null}
       </div>
     </main>

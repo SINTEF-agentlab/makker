@@ -33,6 +33,7 @@ export function settingsListing(user: Partial<UserSettings> = {}): SettingsListi
       job_cores: unset(8),
       max_live_sessions: unset(4),
       update_check: unset(true),
+      next_steps: unset(true),
       computer_use: unset(false),
       ...user,
     },

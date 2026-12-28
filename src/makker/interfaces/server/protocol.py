@@ -47,6 +47,7 @@ __all__ = [
     "error_to_wire",
     "interrupt_to_wire",
     "model_to_wire",
+    "next_steps_to_wire",
     "note_to_wire",
     "notice_to_wire",
     "page_to_wire",
@@ -625,6 +626,12 @@ def note_to_wire(text: str) -> dict[str, Any]:
     """
 
     return {"type": "note", "text": text}
+
+
+def next_steps_to_wire(card: dict[str, Any]) -> dict[str, Any]:
+    """Where the work stands after a turn (``stands``) and the ``requests`` that could
+    follow: shown until the user goes on."""
+    return {"type": "next_steps", "stands": card["stands"], "requests": card["requests"]}
 
 
 def notice_to_wire(text: str, command: str) -> dict[str, Any]:
