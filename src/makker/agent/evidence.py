@@ -16,10 +16,10 @@ from collections.abc import Collection
 from functools import cache
 from pathlib import Path
 
-from makker.paths import resolve_agent_path, write_text
+from makker.paths import resolve_agent_path, workspace_root, write_text
 from makker.session import Session, existing_output_dir, list_sessions
 from makker.tool_labels import tool_label
-from makker.trace.steps import AGENT, SUBAGENT, USER, Step, cut, read_steps
+from makker.trace.steps import AGENT, SUBAGENT, USER, Step, cut, read_steps, whole
 from makker.transcript.embed import image_data_uri, inline_images
 from makker.transcript.markdown_html import render_markdown_html
 
@@ -39,7 +39,24 @@ def attach(page: Path, session: Session) -> str:
     """Put the steps ``page`` links to at its end, in place of those put there before.
     Returns what the agent should know of it."""
     was = page.read_text(encoding="utf-8", errors="surrogateescape")
-    text = _PUT_IN.sub("", was)
+    text, n, missing = with_steps(was, session)
+    if text != was:
+        write_text(page, text, errors="surrogateescape")
+    if missing:
+        return f"There is no {', '.join(missing)}: `history` has the steps' numbers."
+    if n:
+        return f"The {n} steps it links to are in it now." if n > 1 else "The step is in it now."
+    return (
+        'It links no step: link each finding to the step that shows it (`<a href="#step-12">`, '
+        "numbered as in `history`), and show it again."
+    )
+
+
+def with_steps(page: str, session: Session) -> tuple[str, int, list[str]]:
+    """The text of ``page`` with the steps it links to at its end, how many they are, and
+    the links that name none."""
+    text = _PUT_IN.sub("", page)
+    workspace = session.workspace or workspace_root()
     sessions = {info.session_id: info for info in list_sessions(session.state_dir.parent.parent)}
 
     @cache
@@ -55,10 +72,10 @@ def attach(page: Path, session: Session) -> str:
         if step is None:
             missing.append(name)
             continue
-        made = existing_output_dir(whose[0], session.workspace) if of else session.output_dir
-        folders = [*([made, made / "artifacts"] if made else []), session.workspace]
+        made = existing_output_dir(whose[0], workspace) if of else session.output_dir
+        folders = [*([made, made / "artifacts"] if made else []), workspace]
         ran = _ran(step, steps(whose[0]).values())
-        files = _files(ran, steps(whose[0]).values(), session.workspace)
+        files = _files(ran, steps(whose[0]).values(), workspace)
         put_in.append(_section(name, step, ran, files, folders))
     if put_in:
         block = (
@@ -66,17 +83,7 @@ def attach(page: Path, session: Session) -> str:
         )
         end = max((tag.start() for tag in _BODY_END.finditer(text)), default=len(text))
         text = text[:end] + block + text[end:]
-    if text != was:
-        write_text(page, text, errors="surrogateescape")
-    if missing:
-        return f"There is no {', '.join(missing)}: `history` has the steps' numbers."
-    if put_in:
-        n = len(put_in)
-        return f"The {n} steps it links to are in it now." if n > 1 else "The step is in it now."
-    return (
-        'It links no step: link each finding to the step that shows it (`<a href="#step-12">`, '
-        "numbered as in `history`), and show it again."
-    )
+    return text, len(put_in), missing
 
 
 # What the steps are put in: how they look, and the box a link opens one in.
@@ -154,24 +161,24 @@ def _section(
     name: str, step: Step, ran: Step, files: list[tuple[str, str]], folders: list[Path]
 ) -> str:
     who = _WHO.get(ran.kind) or tool_label(ran.kind)
-    said, about, result = map(_for_others, (ran.said, ran.about, step.result or ""))
+    said, about, result = map(for_others, (ran.said, ran.about, step.result or ""))
     at = f"{step.when:%d %b %Y %H:%M}"
     title = " · ".join(filter(None, (f"Step {step.id}", about, who, at)))
     if step.kind == USER:
         parts = [f'<pre class="prose">{_text(said, _GIVEN)}</pre>']
     elif step.is_message:
-        parts = [_for_others(inline_images(render_markdown_html(step.said), folders))]
+        parts = [for_others(inline_images(render_markdown_html(step.said), folders))]
     else:
         parts = [f"<pre>{_text(said.removeprefix(about), _GIVEN)}</pre>"]
     for file, held in files:
-        code = f"<pre>{_text(_for_others(held), _GIVEN)}</pre>"
+        code = f"<pre>{_text(for_others(held), _GIVEN)}</pre>"
         parts.append(f"<details><summary>{html.escape(file)}</summary>{code}</details>")
     if result:
         parts.append(f"<p>{'It failed' if step.failed else 'Output'}</p>")
         parts.append(f"<pre>{_text(result, _OUTPUT)}</pre>")
     for shot in dict.fromkeys([*ran.pictures, *step.pictures]):
         if data := image_data_uri(shot.path, folders):
-            parts.append(f'<img alt="{html.escape(_for_others(shot.caption))}" src="{data}">')
+            parts.append(f'<img alt="{html.escape(for_others(shot.caption))}" src="{data}">')
     body = "\n".join(parts)
     return f'<details id="{name}"><summary>{html.escape(title)}</summary>\n{body}\n</details>\n'
 
@@ -180,11 +187,10 @@ def _text(text: str, most: int) -> str:
     return html.escape(cut(text, most))
 
 
-def _for_others(text: str) -> str:
-    """``text`` as a page can hold it that is sent on: with ``~`` for the user's folder, and
-    whole characters only (a text cut in the middle of an emoji has half of one)."""
+def for_others(text: str) -> str:
+    """``text`` as a page can hold it that is sent on: with ``~`` for the user's folder."""
     home = Path.home()
     if home != Path(home.anchor):
         ways = {str(home), home.as_posix(), str(home).replace("\\", "\\\\")}
         text = re.sub(rf"(?:{'|'.join(map(re.escape, ways))})(?![\w-]|\.\w)", "~", text)
-    return text.encode("utf-8", "replace").decode("utf-8")
+    return whole(text)

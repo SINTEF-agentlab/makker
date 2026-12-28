@@ -7,7 +7,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
 
 from makker.interfaces.server.deps import BasePathDep, ManagerDep, require_host
 from makker.interfaces.server.replay import _artifact_url
@@ -54,3 +55,17 @@ async def write_study(
     host = require_host(manager, session_id)
     host.write_study(anew=anew)
     return await _told(host, base_path)
+
+
+@router.get("/sessions/{session_id}/study/page")
+def download_study(session_id: str, manager: ManagerDep) -> HTMLResponse:
+    """The study as it was last written, as one HTML file to keep or send on
+    (``makker.study_page``)."""
+    from makker import study
+    from makker.study_page import study_page
+
+    session = require_host(manager, session_id).session
+    written = study.load(session.state_dir)
+    if written is None:
+        raise HTTPException(status_code=404, detail="the study has not been written yet")
+    return HTMLResponse(study_page(written, session), headers={"Content-Disposition": "attachment"})

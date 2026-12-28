@@ -14,7 +14,7 @@ import {
 
 import type { PanelProps } from "../canvas/registry";
 import { useController, useSel } from "../context";
-import { ChevronRight, RegenerateIcon } from "../icons";
+import { ChevronRight, MoreIcon } from "../icons";
 import { snippet, type ToolStep } from "../steps";
 import { atWork, type StudyState } from "../store";
 import {
@@ -30,6 +30,7 @@ import {
   type StudyStep,
   type Try,
 } from "../study";
+import { MenuButton, MenuItem } from "./Menu";
 import { Line, Prose, StepGroup } from "./messages";
 
 export function StudyPanel({ active, onLoaded }: PanelProps) {
@@ -91,9 +92,10 @@ function Nothing({ behind, writing, problem, local, busy }: StudyState & { busy:
   );
 }
 
-function Whole({ study, tab, behind, writing, problem, busy }: StudyState & { study: Study; busy: boolean }) {
+function Whole({ study, tab, behind, writing, problem, local, busy }: StudyState & { study: Study; busy: boolean }) {
   const setStudy = useSel((s) => s.setStudy);
-  const { study: keeper } = useController();
+  const controller = useController();
+  const { study: keeper } = controller;
   const tabs = [
     ["investigation", "Investigation", null],
     ["assumptions", "Assumptions", study.assumptions.length],
@@ -102,34 +104,56 @@ function Whole({ study, tab, behind, writing, problem, busy }: StudyState & { st
     <>
       <header className="study-head">
         <h2>{study.question}</h2>
-        <p>{study.answer}</p>
-      </header>
-      <div className="study-bar">
-        <div className="study-tabs">
-          {tabs.map(([name, label, count]) => (
-            <button key={name} aria-pressed={tab === name} onClick={() => setStudy({ tab: name })}>
-              {label}
-              {count ? <span className="study-count">{count}</span> : null}
-            </button>
-          ))}
-        </div>
         {writing ? (
           <span className="study-state">
             <span className="spinner" /> Updating
           </span>
-        ) : behind && !busy ? (
-          <button className="study-ask" onClick={() => void keeper.write()}>
-            Bring up to date <RegenerateIcon />
+        ) : behind && (busy || local || problem) ? (
+          // Otherwise it is brought up to date by itself.
+          <button className="study-ask" title="Add what the chat has done since" onClick={() => void keeper.write()}>
+            Update
           </button>
-        ) : (
-          <button
+        ) : null}
+        {writing ? null : (
+          <MenuButton
             className="icon-btn"
-            title={busy ? "Bring it up to date with the chat" : "Write it again from the whole chat"}
-            onClick={() => void keeper.write(!busy)}
+            label="Download, or write it again"
+            menuLabel="Study"
+            items={(close) => (
+              <>
+                <MenuItem
+                  title="One HTML file, with the pictures and the steps it rests on"
+                  onClick={() => {
+                    close();
+                    controller.downloadStudy(study.question);
+                  }}
+                >
+                  Download
+                </MenuItem>
+                <MenuItem
+                  title="From the whole chat, in place of this one"
+                  onClick={() => {
+                    close();
+                    void keeper.write(true);
+                  }}
+                >
+                  Write it again
+                </MenuItem>
+              </>
+            )}
           >
-            <RegenerateIcon />
-          </button>
+            <MoreIcon />
+          </MenuButton>
         )}
+        <p>{study.answer}</p>
+      </header>
+      <div className="study-tabs">
+        {tabs.map(([name, label, count]) => (
+          <button key={name} aria-pressed={tab === name} onClick={() => setStudy({ tab: name })}>
+            {label}
+            {count ? <span className="study-count">{count}</span> : null}
+          </button>
+        ))}
       </div>
       {problem ? <p className="study-problem">{problem}</p> : null}
       {tab === "assumptions" ? (

@@ -268,9 +268,10 @@ describe("the study in the side panel", () => {
     await act(async () => store.setState({ busy: true }));
     await act(async () => store.setState({ busy: false }));
     expect(write).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Bring up to date"));
+    fireEvent.click(screen.getByText("Update"));
     await screen.findByText("Updating");
     expect(screen.queryByText("No key")).toBeNull();
+    expect(write.mock.calls).toEqual([["s", false]]);
   });
 
   it("says so when it could not be read", async () => {
@@ -285,11 +286,43 @@ describe("the study in the side panel", () => {
 
   it("waits for the user to ask for it with a local model, which the chat would wait for", async () => {
     const { write } = look(plate(), { behind: true, local: true });
-    const update = await screen.findByText("Bring up to date");
+    const update = await screen.findByText("Update");
     expect(write).not.toHaveBeenCalled();
     fireEvent.click(update);
     await screen.findByText("Updating");
-    expect(screen.queryByText("Bring up to date")).toBeNull();
+    expect(screen.queryByText("Update")).toBeNull();
+  });
+
+  it("can be brought up to date while a turn runs, and says nothing of it where there is nothing new", async () => {
+    const { server, write, store } = open(plate(), { behind: true });
+    act(() => store.setState({ busy: true }));
+    fireEvent.click(screen.getByText("Investigation"));
+    fireEvent.click(await screen.findByText("Update"));
+    await screen.findByText("Updating");
+    expect(write.mock.calls).toEqual([["s", false]]);
+    server.says = told(plate());
+    act(() => store.getState().setStudy({ ...server.says }));
+    expect(screen.queryByText("Update")).toBeNull();
+  });
+
+  it("is downloaded as a file named after its question, or written again, from its menu", async () => {
+    const { write } = open(plate({ question: "Which is best: 1/2 or 3?" }));
+    const files: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      files.push(`${this.getAttribute("href")} ${this.download}`);
+    });
+    fireEvent.click(screen.getByText("Investigation"));
+    const choose = async (what: string) => {
+      fireEvent.click(await screen.findByLabelText("Download, or write it again"));
+      fireEvent.click(screen.getByRole("menuitem", { name: what }));
+    };
+    await choose("Download");
+    expect(files).toEqual(["/sessions/s/study/page Which is best 1 2 or 3.html"]);
+    await choose("Write it again");
+    expect(write.mock.calls).toEqual([["s", true]]);
+    await screen.findByText("Updating");
+    // Neither goes while it is written.
+    expect(screen.queryByLabelText("Download, or write it again")).toBeNull();
   });
 
   it("opens a try to its reason, its picture and the chat's own steps", async () => {

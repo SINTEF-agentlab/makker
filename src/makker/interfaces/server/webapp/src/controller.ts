@@ -1144,6 +1144,12 @@ export class Controller {
     download(api.sessionArchiveUrl(sessionId));
   }
 
+  /** The open chat's study as one HTML file, named after its `question`. */
+  downloadStudy(question: string): void {
+    const name = question.replace(/[\s\\/:*?"<>|]+/g, " ").trim();
+    download(api.studyPageUrl(this.s.sessionId!), `${name || "Study"}.html`);
+  }
+
   /** The transcript as it stands, to read in the canvas. */
   openTranscript(): void {
     const { sessionId } = this.s;

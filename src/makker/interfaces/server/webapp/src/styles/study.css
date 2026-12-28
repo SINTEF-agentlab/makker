@@ -20,8 +20,6 @@
   text-align: left;
 }
 /* What is read keeps to a width that reads well. */
-.study-head,
-.study-bar,
 .study-assumptions,
 .study-open,
 .study-tree:not(.wide) {
@@ -34,7 +32,15 @@
   vertical-align: -2px;
   margin-right: 0.4rem;
 }
+.study-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 0.7rem;
+}
 .study-head h2 {
+  flex: 1 1 0;
+  min-height: var(--btn); /* what is under it stays in place while the menu is away */
   margin: 0;
   font-size: 1.08rem;
   line-height: 1.4;
@@ -42,26 +48,19 @@
   text-wrap: pretty;
 }
 .study-head p {
+  width: 100%;
   margin: 0.35rem 0 0;
+  padding-right: max(0px, 100% - 860px);
   text-wrap: pretty;
 }
-.study-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  margin: 1rem 0 0.9rem;
-  border-bottom: 1px solid var(--border);
+.study-head :is(.study-ask, .study-state) {
+  line-height: 1.7;
 }
 .study-tabs {
   display: flex;
   gap: 1.2rem;
-  margin-right: auto;
-}
-.study-bar .study-ask {
-  color: var(--muted);
-}
-.study-bar .study-ask:hover {
-  color: var(--text);
+  margin: 1rem 0 0.9rem;
+  border-bottom: 1px solid var(--border);
 }
 .study-tabs button {
   margin-bottom: -1px;

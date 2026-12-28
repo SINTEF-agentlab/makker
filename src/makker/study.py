@@ -187,7 +187,7 @@ class Study(_Part):
             effect = item.effect and f"Tried otherwise: {item.effect}"
             said = [
                 f"{each.rstrip('.')}."
-                for each in (item.what, _BY[item.by], item.why, effect)
+                for each in (item.what, SAID_BY[item.by], item.why, effect)
                 if each
             ]
             out.append(f"- {' '.join(said)}{_named(item.steps)}")
@@ -197,8 +197,20 @@ class Study(_Part):
         return "\n".join(out).strip()
 
 
-_BY = {"user": "Given by the user", "agent": "Chosen by the agent", "default": "Taken for granted"}
+# How the words of the record read to a person.
+SAID_BY = {
+    "agent": "Chosen by the agent",
+    "default": "Taken for granted",
+    "user": "Given by the user",
+}
 SETTLED_BY = {"agent": "", "user": "(Needs a measurement or a decision.)"}
+CAME_OF_IT = {
+    "kept": "Kept",
+    "dropped": "Dropped",
+    "open": "Not settled",
+    "failed": "Did not finish",
+    "shown": "",
+}
 
 
 def _line(item: Try, measures: Sequence[Measure]) -> str:
@@ -209,7 +221,7 @@ def _line(item: Try, measures: Sequence[Measure]) -> str:
         if measure.name in item.values
     ]
     told = ", ".join([item.name, *values])
-    outcome = "" if item.outcome == "shown" else f" {item.outcome.capitalize()}."
+    outcome = CAME_OF_IT[item.outcome] and f" {CAME_OF_IT[item.outcome]}."
     return f"- {told}.{outcome} {item.why}".rstrip() + _named(item.steps)
 
 

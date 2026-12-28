@@ -37,8 +37,9 @@ BASE_COMMANDS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec("/context", "show how much of the model's context is used"),
     SlashCommandSpec(
         "/study",
-        "show what was tried and what the answer rests on; 'anew' writes it from the start",
-        "[anew]",
+        "show what was tried and what the answer rests on; 'page' saves it as an HTML file, "
+        "'anew' writes it from the start",
+        "[page | anew]",
     ),
     SlashCommandSpec("/copy", "copy the last assistant message to the clipboard"),
     SlashCommandSpec("/clear", "clear the visible log"),

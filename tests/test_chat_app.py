@@ -1508,7 +1508,7 @@ async def test_study_command_shows_the_session_as_a_study(session: Session, monk
     from makker.session_host import SessionHost
     from makker.study import Study
 
-    written = Study(question="Where should the metal go?", answer="In the middle.")
+    written = Study()
 
     async def write_study(self, anew: bool) -> Study:
         if anew:
@@ -1516,17 +1516,28 @@ async def test_study_command_shows_the_session_as_a_study(session: Session, monk
         return written
 
     monkeypatch.setattr(SessionHost, "_write_study", write_study)
+    opened: list[Path] = []
+    monkeypatch.setattr("makker.interfaces.tui.command_handlers.open_path", opened.append)
     app = TUIApp(agent=_stub_agent(), session=session)
     async with app.run_test() as pilot:
         await wait_until_ready(app)
-        await app._handle_command("/study")
+        await app._handle_command("/study page")
         await app.workers.wait_for_complete()
-        await app._handle_command("/study anew")
-        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.query(MessageBlock).last().content_text == "Nothing was tried yet."
+        assert not opened
+
+        written = Study(question="Where should the metal go?", answer="In the middle.")
+        for how in ("", " anew", " page"):
+            await app._handle_command(f"/study{how}")
+            await app.workers.wait_for_complete()
         await pilot.pause()
         blocks = [(b.border_title, b.content_text) for b in app.query(MessageBlock)]
         assert ("Study", "**Where should the metal go?** In the middle.") in blocks
         assert ("System", "the study could not be written: no key") in blocks
+        saved = session.output_dir / "study.html"
+        assert opened == [saved] and ("System", f"study written to {saved}") in blocks
+        assert "Where should the metal go?" in saved.read_text(encoding="utf-8")
 
 
 async def test_compact_command_handles_stub_agent(session: Session, monkeypatch) -> None:

@@ -652,6 +652,7 @@ export const api = {
 
   jobs: (id: string) => getJSON<JobsListing | null>(`/sessions/${id}/jobs`, null),
 
+  studyPageUrl: (id: string) => withBase(`/sessions/${id}/study/page`),
   /** The study a chat is, as it was last written. */
   study: (id: string) => sendJSON<StudyListing>("GET", `/sessions/${id}/study`),
 

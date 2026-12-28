@@ -509,7 +509,10 @@ def test_the_server_tells_it_and_has_it_written(tmp_path, model, monkeypatch):
                 time.sleep(0.01)
             return now
 
-        assert told() == nothing
+        def page():
+            return client.get(f"/sessions/{sid}/study/page")
+
+        assert told() == nothing and page().status_code == 404
 
         say(log, "Where should the metal go?")
         ran = call(log, "run_python", {"code": "solve()"}, "175.5")
@@ -523,6 +526,8 @@ def test_the_server_tells_it_and_has_it_written(tmp_path, model, monkeypatch):
         assert now["study"]["pictures"] == {
             str(shot): {"url": f"/sessions/{sid}/artifacts/a.png", "title": "The taper"}
         }
+        assert page().headers["Content-Disposition"] == "attachment"
+        assert f'<a href="#step-{ran}">' in page().text
 
         # One that cannot be written says why, and the one there was stays.
         refused = written("?anew=true")
