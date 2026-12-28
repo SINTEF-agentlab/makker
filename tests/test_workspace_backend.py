@@ -43,6 +43,22 @@ def test_workspace_backend_relative_and_absolute_resolve_to_the_same_file(tmp_pa
         assert "x = 1" in result.file_data["content"]
 
 
+def test_a_picture_inside_a_page_is_left_out_of_what_is_read(tmp_path: Path) -> None:
+    picture = "data:image/png;base64," + "iVBORw0KGgo" * 9000
+    page = f"<h1>Result</h1>\n<img src='{picture}'>\n<p>57.7 %</p>\n"
+    (tmp_path / "page.html").write_text(page, encoding="utf-8")
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, env=dict(os.environ))
+    read = backend.read("page.html").file_data["content"]
+    short = "<h1>Result</h1>\n<img src='data:image/png;base64,[99 kB left out]'>\n<p>57.7 %</p>"
+    assert read.strip() == short
+    assert (
+        short
+        in backend.execute(f'"{sys.executable}" -c "print(open(\'page.html\').read())"').output
+    )
+    backend.edit("page.html", "57.7", "57.8")  # what is on disk keeps its picture
+    assert (tmp_path / "page.html").read_text(encoding="utf-8") == page.replace("57.7", "57.8")
+
+
 def test_what_a_command_prints_is_read_with_all_its_letters(tmp_path: Path) -> None:
     (tmp_path / "målinger æøå.csv").touch()
     (tmp_path / "say.py").write_text("print('høyde → 2')", encoding="utf-8")

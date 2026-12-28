@@ -26,6 +26,7 @@ from deepagents.backends.protocol import (
     EditResult,
     ExecuteResponse,
     GlobResult,
+    ReadResult,
     WriteResult,
 )
 from deepagents.backends.utils import sanitize_tool_call_id
@@ -236,6 +237,15 @@ if os.name == "nt":
     local_shell.subprocess = SimpleNamespace(**{**vars(subprocess), "Popen": _Popen})
 
 
+# A picture inside a page, as the letters that encode it: tens of thousands of tokens
+# that tell a model nothing.
+_ENCODED = re.compile(r"(data:[\w.+/-]+;base64,)[A-Za-z0-9+/=]{400,}")
+
+
+def _without_pictures(text: str) -> str:
+    return _ENCODED.sub(lambda found: f"{found[1]}[{len(found[0]) // 1000} kB left out]", text)
+
+
 class WorkspaceShellBackend(LocalShellBackend):
     """Workspace default backend: real paths, a guard against a plain shell ``julia``,
     and the project's own ``python`` and ``pip``.
@@ -323,6 +333,12 @@ class WorkspaceShellBackend(LocalShellBackend):
                     return message.format(path=file_path, cwd=self.cwd)
         return None
 
+    def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
+        result = super().read(file_path, offset, limit)
+        if result.file_data and result.file_data["encoding"] == "utf-8":
+            result.file_data["content"] = _without_pictures(result.file_data["content"])
+        return result
+
     def write(self, file_path: str, content: str) -> WriteResult:
         reason = self._readonly_reason(file_path)
         if reason is not None:
@@ -371,7 +387,7 @@ class WorkspaceShellBackend(LocalShellBackend):
         if made and stopped is not None and stopped.is_set():  # while it was made
             return ExecuteResponse(output=made, exit_code=130)
         response = super()._execute(command, **kwargs)
-        output = response.output
+        output = _without_pictures(response.output)
         if self._jobs and output.startswith(_TIMED_OUT):
             output += _JOB_HINT
         if made:

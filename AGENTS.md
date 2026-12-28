@@ -386,7 +386,7 @@ The contacts:
   Windows drive patterns, and `write` so that a subagent's large results, which
   deepagents writes to `large_tool_results/`, get a folder of their own) and
   `LocalShellBackend` (overriding `write`/`edit`/`delete` to refuse depot
-  writes, and the private `_execute` to refuse a plain
+  writes, `read` to leave out the pictures encoded in a page, and the private `_execute` to refuse a plain
   `julia` (one without `--project`) and, in a session with a Python REPL, to make
   the project's Python environment for a bare `python` or `pip`, reading `cwd` to
   resolve relative paths). `_env`, which `_execute` reads for each command, is a
