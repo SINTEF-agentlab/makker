@@ -58,6 +58,12 @@ before(async () => {
   mkdirSync(join(folder, "app"));
   writeFileSync(join(folder, "app", "makker.log"), "The start before.\n");
   app = await launch("app");
+  await app.evaluate(({ app: electron }) => {
+    globalThis.loads = [];
+    electron.once("web-contents-created", (_event, contents) =>
+      contents.on("did-start-navigation", ({ url }) => loads.push(url)),
+    );
+  });
   page = await app.firstWindow();
   // First: on a first start the UI asks for a folder by itself.
   await app.evaluate(({ dialog, shell }) => {
@@ -86,6 +92,12 @@ after(async () => {
 test("shows Makker's UI", async () => {
   await page.waitForSelector(".topbar");
   assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\//);
+});
+
+// Asked for again while it is still on its way, a page can crash in an app that is steered, as here.
+test("loads its start page once", async () => {
+  const loads = await app.evaluate(() => globalThis.loads.filter((url) => url.startsWith("file:")));
+  assert.ok(loads.length < 2, loads.join());
 });
 
 test("keeps the log of the start before", () => {
@@ -297,6 +309,7 @@ test("says when its page crashed, and opens it again", async () => {
     process.kill(BrowserWindow.getAllWindows()[0].webContents.getOSProcessId(), "SIGKILL"),
   );
   await until(`document.querySelector("h1")?.textContent === "The page has crashed"`);
+  assert.match(readFileSync(join(folder, "app", "makker.log"), "utf8"), /^The page has crashed: \w/m);
   await inPage(`document.querySelector("button").click()`);
   await until(`Boolean(document.querySelector(".topbar"))`);
 });
