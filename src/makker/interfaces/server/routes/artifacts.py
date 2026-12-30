@@ -68,7 +68,7 @@ def _workspace(session_id: str, host: Any) -> Path | None:
 
 def _output_dir(session_id: str, host: Any) -> Path | None:
     """The session's output folder: the live session's when it is loaded, else
-    the one on disk, so a plot or report stays fetchable after the session left
+    the one on disk, so a plot or page stays fetchable after the session left
     the live registry or the server restarted."""
     from makker.session import existing_output_dir
 
@@ -276,7 +276,7 @@ def _transcript(session_id: str, host: Any, *, markdown: bool) -> str:
 @router.get("/sessions/{session_id}/archive")
 def download_session(session_id: str, manager: ManagerDep) -> Response:
     """The session as one zip: its transcript, written now, and what it made
-    (its figures, reports and other output)."""
+    (its figures, pages and other output)."""
     from makker.interfaces.server.archive import download
 
     host = manager.get(session_id)

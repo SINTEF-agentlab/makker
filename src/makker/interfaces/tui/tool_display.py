@@ -52,8 +52,6 @@ def step_note(tool_name: str, args: dict[str, Any], output: str) -> str:
     if tool_name == "edit_file":
         added, removed = (_line_count(args.get(k)) for k in ("new_string", "old_string"))
         return f"+{added} {_MINUS}{removed}"
-    if tool_name == "record_attempt":
-        return text.split(" · id=")[0].splitlines()[0] if text else ""
     return ""
 
 

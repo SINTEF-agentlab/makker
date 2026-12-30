@@ -1140,8 +1140,8 @@ class _SessionStream:
 
     async def _flush_side_outputs(self) -> None:
         """Forward side outputs produced since the last flush: artifacts (plots,
-        reports) and UI commands a tool emitted. Tracks a high-water mark over trace
-        event ids, so a plot or report appears inline the moment its tool finishes
+        pages) and UI commands a tool emitted. Tracks a high-water mark over trace
+        event ids, so a plot or page appears inline the moment its tool finishes
         (flushed from ``_on_message``) rather than all at once at turn end. Only the
         events since the last flush are read, so a long turn does not re-scan the
         whole trace on every tool completion."""
@@ -1201,7 +1201,7 @@ class _SessionStream:
                 self._end_tool_stream(cid)
         await self._send(wire)
         # A tool just finished, the agent's or a subagent's: surface any artifacts/ui it
-        # produced right away, so a plot or report appears inline as it happens instead
+        # produced right away, so a plot or page appears inline as it happens instead
         # of all at turn end.
         done = wire["message"] if wire.get("type") == "subagent" else wire
         if done.get("type") == "tool" and done.get("event") in ("finished", "error"):

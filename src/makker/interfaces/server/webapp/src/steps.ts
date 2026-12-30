@@ -139,8 +139,6 @@ const DID: Record<string, [one: string, many: string]> = {
   edit_file: ["Edited a file", "Made {n} edits"],
   delete: ["Deleted a file", "Deleted {n} files"],
   task: ["Ran a subagent", "Ran {n} subagents"],
-  record_attempt: ["Recorded an attempt", "Recorded {n} attempts"],
-  write_report: ["Wrote a report", "Wrote {n} reports"],
   reset_julia: ["Restarted Julia", "Restarted Julia {n} times"],
   reset_python: ["Restarted Python", "Restarted Python {n} times"],
   remember: ["Saved a note", "Saved {n} notes"],

@@ -1,4 +1,4 @@
-"""Math in transcript and report prose, read the way the web UI reads it.
+"""Math in a transcript's prose, read the way the web UI reads it.
 
 Models write ``$…$``, ``$$…$$``, ``\\(…\\)`` and ``\\[…\\]``. A single-dollar pair
 counts as math by pandoc's rule: no space just inside either dollar and no digit
@@ -9,7 +9,7 @@ markdown's, so math rules never see them.
 The terminal UI shows math as code, as written, so markdown cannot mangle it. Elsewhere
 the TeX renders with the same KaTeX the web UI ships (``katex/katex.min.js``), run
 in dukpy, to MathML: the browser lays it out with no script or font, so the
-transcript and report stay single offline files under their script-free CSPs.
+transcript stays a single offline file under its script-free CSP.
 KaTeX escapes what it emits and, untrusted, renders no links.
 """
 

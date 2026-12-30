@@ -86,12 +86,10 @@ async def test_leaves_the_conversation_alone_below_the_mark(tmp_path: Path) -> N
     assert await middleware.abefore_model({"messages": _conversation(3)}, runtime=None) is None
 
 
-async def test_skips_small_results_and_ones_referred_to_by_value() -> None:
+async def test_skips_small_results() -> None:
     middleware = ToolResultOffloadMiddleware(_BUDGET, _Backend(), None)
     small = ToolMessage(content="ok", tool_call_id="s", name="run_julia", id="s")
-    attempt = ToolMessage(content="x" * 9_000, tool_call_id="r", name="record_attempt", id="r")
     assert await middleware._move(small) is None
-    assert await middleware._move(attempt) is None
 
 
 async def test_only_the_newest_pictures_stay_once_there_are_many() -> None:

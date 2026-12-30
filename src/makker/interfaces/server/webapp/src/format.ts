@@ -44,10 +44,3 @@ export function decoded(text: string): string {
     return text;
   }
 }
-
-/** Round long floats to a few significant digits so a metrics grid stays readable. */
-export function fmtNum(v: unknown): string {
-  return typeof v === "number" && Number.isFinite(v)
-    ? String(Number(v.toPrecision(4)))
-    : String(v);
-}

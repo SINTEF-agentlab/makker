@@ -9,7 +9,6 @@ workspace backend.
 from __future__ import annotations
 
 import re
-import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from contextvars import ContextVar
@@ -17,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
-from langchain_core.tools import BaseTool, InjectedToolCallId, ToolException, tool
+from langchain_core.tools import BaseTool, InjectedToolCallId, ToolException
 
 from makker.agent.pages import make_use_page_tool
 from makker.agent.pictures import model_image_block, saved_note, show_figures
@@ -29,10 +28,8 @@ from makker.agent.plot_julia import (
 from makker.agent.show import make_show_tool
 from makker.agent.tool_output import error_reply_tool
 from makker.kernel.result import OnChunk, OutputChunk
-from makker.paths import resolve_agent_path, resolve_in_workspace, workspace_root
+from makker.paths import resolve_agent_path, workspace_root
 from makker.session import Session
-from makker.surfaces import renders_in_browser
-from makker.trace.schema import ARTIFACT, ATTEMPT, artifact_payload
 from makker.trace.subagents import current_task
 
 # Where the tool call in progress sends its live output. Set around each call by
@@ -470,188 +467,8 @@ def make_reset_python_tool(session: Session):
     return reset_python
 
 
-def make_record_attempt_tool(session: Session):
-    @tool
-    async def record_attempt(
-        rationale: str,
-        metrics: dict[str, float] | None = None,
-        parameters_changed: dict[str, Any] | None = None,
-        parent_attempt_id: str | None = None,
-        candidate_path: str | None = None,
-        plot_artifact_path: str | None = None,
-        notes: str | None = None,
-    ) -> str:
-        """Record one tried configuration of an iterative investigation (a calibration, a
-        sweep): what changed, why, and how it scored. One call for each configuration, the
-        baseline first. A report draws its tree of attempts from these. The
-        `investigation-loop` skill shows the pattern.
-
-        Args:
-            rationale: Why this step, in a sentence.
-            metrics: Named numbers that score it.
-            parameters_changed: Parameter names with their new values, or (old, new) pairs.
-            parent_attempt_id: The id an earlier call returned. Leave out for the baseline.
-            candidate_path: The file being changed.
-            plot_artifact_path: This attempt's figure, as `plot_julia` saved it.
-            notes: A short label.
-
-        Returns a line that ends with `id=<id>`: pass that id as the next call's
-        `parent_attempt_id`.
-        """
-        attempt_id = str(uuid.uuid4())
-        # Numbered from 1 by the session's record, so the agent can speak of
-        # "attempt #N": the tool is made again each time the agent is rebuilt.
-        recorded = [event.payload.get("id") for event in session.trace.events_of(ATTEMPT)]
-        index = len(recorded) + 1
-        parent_index = (
-            recorded.index(parent_attempt_id) + 1 if parent_attempt_id in recorded else None
-        )
-
-        session.trace.append(
-            ATTEMPT,
-            {
-                "id": attempt_id,
-                "parent_id": parent_attempt_id,
-                "rationale": rationale,
-                "parameters_changed": dict(parameters_changed or {}),
-                "metrics": dict(metrics or {}),
-                "candidate_path": candidate_path,
-                "plot_artifact_path": plot_artifact_path,
-                "notes": notes,
-            },
-        )
-
-        metric_str = (
-            ", ".join(f"{k}={_fmt_metric(v)}" for k, v in (metrics or {}).items()) or "no metrics"
-        )
-        parent_str = f" (parent #{parent_index})" if parent_index else ""
-        return f"attempt #{index}{parent_str} · {metric_str} · id={attempt_id}"
-
-    return record_attempt
-
-
-def _fmt_metric(value: Any) -> str:
-    try:
-        f = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    return f"{f:.4g}"
-
-
-def make_write_report_tool(session: Session, *, surface: str | None = None):
-    web = renders_in_browser(surface or session.surface)
-
-    @tool
-    async def write_report(
-        narrative: str = "",
-        title: str | None = None,
-        blocks: list[dict] | None = None,
-        custom_css: str = "",
-        output_path: str | None = None,
-    ) -> str:
-        """Write an HTML report of the session's work and open it for the user. Use it when
-        they ask for a written summary.
-
-        Args:
-            narrative: The report as Markdown. `![caption](path)` embeds a figure. Attempts
-                recorded with `record_attempt` are added as a section.
-            title: The page heading.
-            blocks: In place of `narrative`, a list of blocks to lay the page out yourself.
-                The `investigation-loop` skill lists the block types.
-            custom_css: CSS added to the page.
-            output_path: Where to write it. The session's output folder by default.
-        """
-        from makker.open_file import open_path
-        from makker.transcript.report import render_report
-
-        note = ""
-        # On the web surface the report is pinned into the app's canvas, so it
-        # must live under the session's artifacts dir (where the server serves
-        # it from) rather than open in a desktop browser.
-        if web:
-            out = session.output_dir / "artifacts" / "report.html"
-            if output_path:
-                note = " (shown in the app; the report lives in the session artifacts)"
-        else:
-            out = (
-                resolve_in_workspace(output_path, workspace=session.workspace)
-                if output_path
-                else None
-            )
-            if out is None:
-                out = session.output_dir / "report.html"
-                if output_path:
-                    note = (
-                        f" (requested path {output_path!r} is outside the workspace; "
-                        "wrote to the session output directory instead)"
-                    )
-            elif _replaces_other_files(out, session.reports):
-                out = session.output_dir / "report.html"
-                note = (
-                    f" (writing to {output_path!r} would replace a file this session's "
-                    "reports did not write; wrote to the session output directory instead)"
-                )
-        out.parent.mkdir(parents=True, exist_ok=True)
-
-        ws = session.workspace or workspace_root()
-        artifact_dirs = [
-            ws,
-            ws / "artifacts",
-            session.output_dir / "artifacts",
-            session.state_dir / "artifacts",
-        ]
-
-        render_report(
-            session.trace.iter_events(),
-            out,
-            narrative_markdown=narrative,
-            title=title,
-            session_id=session.session_id,
-            works_with=session.display_name,
-            artifact_dirs=artifact_dirs,
-            blocks=blocks,
-            custom_css=custom_css,
-        )
-        session.note_report(out)
-        if web:
-            # Surface it to the app as a report view (pinned to the canvas) rather
-            # than opening a desktop browser window the web user would never see.
-            rel = out.relative_to(session.output_dir).as_posix()
-            session.trace.append(
-                ARTIFACT,
-                artifact_payload(
-                    path=rel,
-                    mime="text/html",
-                    caption=title or f"{session.display_name} report",
-                    format="html",
-                    kind="report",
-                    slot="report",
-                ),
-            )
-            return f"wrote the report and showed it in the app ({rel})" + note
-        open_path(out)
-        return str(out) + note
-
-    return write_report
-
-
-def _replaces_other_files(out: Path, reports: set[Path]) -> bool:
-    """Whether a report at ``out`` would replace a file none of ``reports`` wrote.
-
-    A report writes ``out`` and the transcript beside it; ``reports`` are the
-    ones this session wrote.
-    """
-    from makker.transcript.report import TRANSCRIPT_FILENAME
-
-    out = out.resolve()
-    if out in reports:
-        return False
-    beside_a_report = any(report.parent == out.parent for report in reports)
-    return out.exists() or (not beside_a_report and (out.parent / TRANSCRIPT_FILENAME).exists())
-
-
 def session_tools(session: Session, *, surface: str | None = None) -> list[BaseTool]:
-    """The REPL, plotting and record-keeping tools every front end offers.
+    """The REPL, plotting and looking-up tools every front end offers.
 
     ``build_agent`` gives them to the agent, and a front end that exposes the
     session to someone else's agent (the MCP server) serves the same list, so the
@@ -690,8 +507,6 @@ def session_tools(session: Session, *, surface: str | None = None) -> list[BaseT
         make_show_tool(session),
         # Where there is a window to have the page open in.
         *([make_use_page_tool(session)] if surface == "web" else []),
-        make_record_attempt_tool(session),
-        make_write_report_tool(session, surface=surface),
         *jobs,
         *plugins,
     ]

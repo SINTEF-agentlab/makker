@@ -69,11 +69,9 @@ agent's own calls, replies and token use never takes a subagent's for them.
 `trace/subagents.py` unwraps them: `with_subagents` for all that was done in a
 session in order, `by_task` for each subagent's own events.
 
-Two kinds carry the domain structure that makes the trace more than a
-chat log. `artifact` ties every figure to the exact code that produced it.
-`attempt` records one step of a parameter investigation, with a
-`parent_id` so calibration runs form a tree. The investigation report and
-the eval's process scorers both read that structure.
+`artifact` ties every figure to the exact code that produced it. What was tried
+and what an answer rests on is not recorded as such: it is written from the trace
+when somebody asks for it (see below).
 
 ## Consumers
 

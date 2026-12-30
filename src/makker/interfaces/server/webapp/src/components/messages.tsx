@@ -2,12 +2,12 @@
 // store's render model; the streaming ones (assistant, steps) are memoized so only
 // what changed re-renders during a turn.
 
-import { Fragment, memo, useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 
 import { terminalSegments } from "../ansi";
 import { useController, useSel } from "../context";
 import { isLongMessage } from "../draft";
-import { fmtNum, formatElapsed } from "../format";
+import { formatElapsed } from "../format";
 import { KindIcon, ChevronRight } from "../icons";
 import { languageOf, type Language } from "../highlight";
 import { Code, Markdown } from "../markdown";
@@ -26,7 +26,7 @@ import {
   type Todo,
   type ToolStep,
 } from "../steps";
-import { argPreview, asObject, summarizeArgs } from "../toolPolicy";
+import { argPreview, summarizeArgs } from "../toolPolicy";
 import { KIND_LABEL, type ViewKind } from "../store";
 import { CopyablePre } from "./CopyablePre";
 import { Thumbs } from "./Pictures";
@@ -134,22 +134,6 @@ function Diff({ oldStr, newStr }: { oldStr: string; newStr: string }) {
   );
 }
 
-function KV({ obj, label }: { obj: Record<string, unknown>; label?: string }) {
-  return (
-    <div className="tool-kv">
-      {label && <div className="kv-label">{label}</div>}
-      <div className="kv-grid">
-        {Object.entries(obj).map(([k, v]) => (
-          <Fragment key={k}>
-            <span className="kv-key">{k}</span>
-            <span className="kv-val">{Array.isArray(v) ? v.map(fmtNum).join(", ") : fmtNum(v)}</span>
-          </Fragment>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function ToolBody({ name, args }: { name: string | null; args: Record<string, unknown> | null }) {
   if (!args) return null;
   if (name === "edit_file" && (args.old_string != null || args.new_string != null)) {
@@ -168,18 +152,6 @@ function ToolBody({ name, args }: { name: string | null; args: Record<string, un
       </>
     );
   }
-  if (name === "record_attempt") {
-    const metrics = asObject(args.metrics);
-    const params = asObject(args.parameters_changed);
-    return (
-      <>
-        {args.rationale ? <div className="attempt-rationale">{String(args.rationale)}</div> : null}
-        {params ? <KV obj={params} label="changed" /> : null}
-        {metrics ? <KV obj={metrics} label="metrics" /> : null}
-        {args.notes ? <div className="attempt-notes">{String(args.notes)}</div> : null}
-      </>
-    );
-  }
   if (args.code != null) {
     return <CodeBlock text={String(args.code)} language={name === "run_python" ? "python" : "julia"} />;
   }
@@ -189,7 +161,7 @@ function ToolBody({ name, args }: { name: string | null; args: Record<string, un
 }
 
 // Tools whose arguments are the content: their reply only confirms it.
-const CONFIRMS = new Set(["write_file", "edit_file", "record_attempt"]);
+const CONFIRMS = new Set(["write_file", "edit_file"]);
 
 /** Milliseconds since `since`, re-rendered once a second while `active`.
  *

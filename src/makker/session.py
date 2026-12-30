@@ -291,7 +291,7 @@ def delete_session_record(state_dir: Path) -> None:
     """Remove a closed session's record: its conversation, its trace and what
     else it kept in its state folder.
 
-    The output folder under the workspace (figures, reports, files the session
+    The output folder under the workspace (figures, pages, files the session
     wrote) is the user's and stays. Raises ``OSError`` when a file is still held
     open, which leaves the record in place.
     """
@@ -310,9 +310,9 @@ def existing_output_dir(session_id: str, workspace: Path | None = None) -> Path 
     resumed session finds its folder by prefix. Both names can end up on disk (a
     stray empty ``<sid>/`` next to the real ``<sid>-<slug>/``); prefer the one that
     actually holds the session's output — its ``artifacts/`` for a plotting session,
-    else any non-empty dir (a chat-only session keeps ``report.html`` at the root,
-    not under ``artifacts/``) — so a resumed plot or report still resolves rather
-    than the empty stray dir winning just because it sorts first.
+    else any non-empty dir (a transcript is at the root, not under ``artifacts/``)
+    — so a resumed plot or page still resolves rather than the empty stray dir
+    winning just because it sorts first.
     """
     base = session_output_dir(session_id, workspace)
     candidates: list[Path] = []
@@ -328,7 +328,7 @@ def existing_output_dir(session_id: str, workspace: Path | None = None) -> Path 
         return art.is_dir() and any(art.iterdir())
 
     def _has_output(d: Path) -> bool:
-        # Real output: a file at the root (e.g. report.html) or a non-empty subdir.
+        # Real output: a file at the root (e.g. transcript.html) or a non-empty subdir.
         # A stray dir whose only entry is an empty ``artifacts/`` must not count.
         return any(e.is_file() or (e.is_dir() and any(e.iterdir())) for e in d.iterdir())
 
@@ -341,7 +341,7 @@ def existing_output_dir(session_id: str, workspace: Path | None = None) -> Path 
 
 def _ensure_makker_gitignore(output_dir: Path) -> None:
     """Drop a ``.gitignore`` at the root of ``<workspace>/makker-output/``
-    so generated sessions, transcripts, and reports stay out of the user's repo.
+    so generated sessions and transcripts stay out of the user's repo.
 
     ``output_dir`` is ``<workspace>/makker-output/sessions/<date>-<sid>/``;
     the gitignore goes two levels up at
@@ -467,10 +467,6 @@ class Session:
     # (``agent/pages.py``) and gives its answer. ``None`` where no window can.
     ask_window: Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]] | None = None
     _ephemeral_memory_dir: Path | None = field(default=None, repr=False)
-    # Reports written this session (resolved paths). ``write_report`` may replace
-    # them, and the transcript beside each is refreshed at turn end (see
-    # ``refresh_report_transcripts``).
-    reports: set[Path] = field(default_factory=set, repr=False)
     # The session's use of the first warm-up package of its plugins, shared by
     # the background warm-up and the plot tool so neither repeats a failed load.
     warm: WarmPackage = field(default_factory=lambda: WarmPackage(""), repr=False)
@@ -679,34 +675,6 @@ class Session:
                 path.write_text(json.dumps(context, indent=2, sort_keys=True), encoding="utf-8")
         self.trace.append(HOST_CONTEXT, {"session_id": self.session_id, "context": context})
         return True
-
-    def note_report(self, report_path: Path) -> None:
-        """Remember a report so its sidecar transcript is refreshed at turn end.
-
-        ``write_report`` runs mid-turn, before the model's closing message, so
-        the transcript it writes beside the report is a snapshot. Recording the
-        report here lets the turn loop rewrite it from the complete trace once
-        the turn settles.
-        """
-        self.reports.add(Path(report_path).resolve())
-
-    def refresh_report_transcripts(self) -> None:
-        """Rewrite the transcript beside each report written this session.
-
-        Called when a turn settles (no pending interrupts), so the linked
-        transcript includes the model's closing message. Best-effort: a write
-        failure must never disturb the turn loop. Runs in a thread, so it reads
-        the trace through a connection of its own.
-        """
-        if not self.reports:
-            return
-        from makker.transcript.report import write_sidecar_transcript
-
-        with TraceLog.open_readonly(self.trace.path) as trace:
-            events = trace.iter_events()
-        for directory in {report.parent for report in self.reports}:
-            with contextlib.suppress(OSError):
-                write_sidecar_transcript(directory, events)
 
     def finalize(self) -> None:
         self.trace.append(SESSION_END, {"session_id": self.session_id})

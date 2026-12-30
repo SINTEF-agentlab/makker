@@ -314,7 +314,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         # When the running turn started, for the clock on the status line.
         self._turn_started: float | None = None
         # The newest trace event whose artifact is on screen: what a tool makes
-        # (a figure, a report) after it gets a line of its own.
+        # (a figure, a page) after it gets a line of its own.
         self._artifact_mark = session.trace.max_id()
         self._artifact_lock = asyncio.Lock()
         self._active_approval_blocks: list[ApprovalBlock] = []
@@ -1032,8 +1032,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._set_status("approval required" if self._pending_interrupts else "ready")
         if not self._pending_interrupts:
             self.query_one("#plan", PlanView).set_plan(None)
-            # Settle duties (report sidecar refresh) run in the host's turn
-            # loop; here only the UI reset and the one-time title upgrade.
+            # Only the UI reset and the one-time title upgrade.
             task = self._host.maybe_title()
             if task is not None:
                 self._title_task = task
@@ -1159,7 +1158,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._show_new_artifacts()
 
     async def _show_new_artifacts(self) -> None:
-        """Give each figure, image or report a tool has just made a line of its
+        """Give each figure, image or page a tool has just made a line of its
         own in the log, as the web UI gives it a card."""
         async with self._artifact_lock:  # two calls can end at the same time
             for event in self._session.trace.events_after(

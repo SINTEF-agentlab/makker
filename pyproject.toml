@@ -71,7 +71,7 @@ dependencies = [
     "httpx2>=2.18",
     "py-key-value-aio>=0.5",
     # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
-    # and reports render math to MathML without a browser (transcript/math.py).
+    # render math to MathML without a browser (transcript/math.py).
     "dukpy>=0.6",
     # The eval runner (`makker eval`, `makker skills test`). GPT-6 support landed in
     # 0.3.263; <0.4 guards the next breaking line.

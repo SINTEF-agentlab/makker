@@ -24,9 +24,7 @@ def _markdown_renderer() -> MarkdownIt:
     # through. The prose we render is untrusted (LLM output, tool results, files
     # the agent read), so a literal ``<script>`` or ``<img onerror=...>`` must
     # show as text, never execute. Markdown syntax (headings, tables, code,
-    # links, images) is unaffected. Intentional HTML goes through the report's
-    # explicit ``html`` block instead, which is backed by a strict CSP. Math
-    # renders to MathML (see math.py).
+    # links, images) is unaffected. Math renders to MathML (see math.py).
     return MarkdownIt("gfm-like", {"html": False}).use(math_plugin)
 
 

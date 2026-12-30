@@ -3132,7 +3132,7 @@ def test_a_number_json_cannot_say_reaches_the_page_as_text(tmp_path: Path) -> No
     with TestClient(create_app(manager)) as client:
         sid = client.post("/sessions", json={}).json()["session_id"]
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
-        call = {"id": "c1", "name": "record_attempt", "args": {"metrics": metrics}}
+        call = {"id": "c1", "name": "mcp__lab__log", "args": {"metrics": metrics}}
         with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
             log.append("message_user", {"content": "calibrate"})
             log.append("tool_call", call)

@@ -51,7 +51,6 @@ TURN_NO_REPLY = "turn_no_reply"
 NO_REPLY_NOTE = "The model stopped without a reply."
 
 ARTIFACT = "artifact"
-ATTEMPT = "attempt"
 UPLOAD = "upload"
 # The two directions of the user-interface channel: a tool appends UI_COMMAND to
 # drive the front end, the front end reports back as UI_EVENT.
@@ -96,7 +95,6 @@ ALL_KINDS: frozenset[str] = frozenset(
         CONTEXT_OFFLOAD,
         TURN_NO_REPLY,
         ARTIFACT,
-        ATTEMPT,
         UPLOAD,
         UI_COMMAND,
         UI_EVENT,

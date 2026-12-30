@@ -174,7 +174,7 @@ def session_output_dir(session_id: str, workspace: Path | None = None) -> Path:
     id sorts chronologically; a legacy UUID session gets a folder by its id too,
     the same on every day it is resumed.
 
-    This directory holds user-facing outputs (plots, transcripts, reports).
+    This directory holds user-facing outputs (plots, pages, transcripts).
     Internal state (SQLite trace, REPL log) stays in ``workspace_state_dir``.
     """
     return workspace_output_dir(workspace) / "sessions" / session_id

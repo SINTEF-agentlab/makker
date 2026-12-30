@@ -106,12 +106,8 @@ def _resolve_lexer(language: str | None, code: str):
         return TextLexer()
 
 
-@lru_cache(maxsize=512)
 def highlight_code(code: str, language: str | None = None) -> str:
-    """Return a ``<div class="highlight">`` fragment for ``code``.
-
-    Cached: it is most of a transcript's cost, and the transcript beside a report is
-    written again after every turn."""
+    """Return a ``<div class="highlight">`` fragment for ``code``."""
     lexer = _resolve_lexer(language, code)
     formatter = HtmlFormatter(
         cssclass="highlight",

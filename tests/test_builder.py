@@ -383,8 +383,6 @@ def test_agent_tool_surface_is_pinned(tmp_path) -> None:
         "recapture_julia_plot",
         "close_julia_plots",
         "show",
-        "record_attempt",
-        "write_report",
         "remember",
         # The framework's.
         "ls",

@@ -1103,7 +1103,7 @@ class SessionHost:
             with contextlib.suppress(Exception):
                 self._keep_linked_pictures(said)
             if not result.interrupts:
-                await self._settle_turn()
+                self.approval.settled()
                 if self.plugins_waiting:
                     await self._apply_changed_plugins()
             return result
@@ -1115,17 +1115,6 @@ class SessionHost:
         """Keep a copy of the pictures the agent's replies since ``since`` link."""
         for event in self.session.trace.events_after(since, kinds=(MESSAGE_ASSISTANT,)):
             keep_linked_pictures(self.session, str(event.payload.get("content") or ""))
-
-    async def _settle_turn(self) -> None:
-        """End-of-turn duties once no approval is pending (best-effort).
-
-        Rewrites any report's sidecar transcript so it includes the model's
-        closing message (``write_report`` runs mid-turn).
-        """
-        self.approval.settled()
-        with contextlib.suppress(Exception):
-            # Off the event loop: it reads and renders the whole session.
-            await asyncio.to_thread(self.session.refresh_report_transcripts)
 
     def maybe_title(self, on_titled: Any = None) -> asyncio.Task[None] | None:
         """After the first turn, upgrade the first-prompt title to an LLM one.

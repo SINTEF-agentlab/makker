@@ -14,7 +14,7 @@ jobs (``start_job``) are another thing: commands that run beside the calls.
 
 A call goes through the session's own tools (``session_tools``, the list the
 bundled agent is given) and is recorded in the trace as the agent's calls are,
-so a transcript or report of an MCP session reads like any other.
+so the transcript of an MCP session reads like any other.
 """
 
 from __future__ import annotations

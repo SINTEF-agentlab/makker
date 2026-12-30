@@ -12,7 +12,7 @@ Treat it like a project: read, write, and execute files here freely. The
 workspace owns its Julia environment under `.makker/julia-env/` (or the
 user's own `Project.toml` at the workspace root).
 
-What a session makes (pictures, reports, transcripts) is saved under
+What a session makes (pictures, pages, transcripts) is saved under
 `makker-output/sessions/`, on its own. Its trace and Makker's logs live outside the
 workspace, in the user's state home; don't write logs of your own there or here.
 

@@ -1,7 +1,7 @@
 """Resolve and inline artifact files, contained to the run's directories.
 
-Transcripts and reports inline file *bytes* (base64 data URIs) so they stay
-single, shareable files. That makes containment load-bearing: a recorded or
+A transcript, a study or a page with its steps inlines file *bytes* (base64 data
+URIs) so it stays one shareable file. That makes containment load-bearing: a recorded or
 agent-authored path must resolve to a file inside one of the run's artifact
 dirs, and an absolute or ``..`` path that escapes every dir is rejected, so a
 stray or crafted reference can never pull arbitrary files into a shared
@@ -49,8 +49,8 @@ def image_data_uri(path: str, artifact_dirs: Sequence[Path]) -> str | None:
     resolved = resolve_artifact_file(path, artifact_dirs)
     if resolved is None:
         return None
-    # Images only. The workspace is one of a report's run dirs, so without this a
-    # reference such as `![fig](.env)` would copy that file into a shared document.
+    # Images only: a reference such as `![fig](.env)` must not copy that file into a
+    # shared document.
     mime = mimetypes.guess_type(resolved.name)[0] or ""
     if not mime.startswith("image/"):
         return None

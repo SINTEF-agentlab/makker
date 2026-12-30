@@ -30,8 +30,6 @@ const NOTE: Record<string, (content: string, args: Args) => string> = {
   ls: (c) => listingNote(c),
   write_file: (_c, a) => `${lineCount(a.content)} ${lineCount(a.content) === 1 ? "line" : "lines"}`,
   edit_file: (_c, a) => `+${lineCount(a.new_string)} −${lineCount(a.old_string)}`,
-  // "attempt #3 (parent #2) · rmse=0.12 · id=<uuid>": the id is not for reading.
-  record_attempt: (c) => c.split(" · id=")[0].split("\n")[0],
 };
 
 /** The note for a finished call, or "" when its tool has none. */
@@ -92,18 +90,4 @@ export function summarizeArgs(args: Args): string {
   return Object.entries(args)
     .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
     .join("\n");
-}
-
-/** Parse a value that may be a dict or a JSON string into an object, else null. */
-export function asObject(v: unknown): Record<string, unknown> | null {
-  if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-  if (typeof v === "string") {
-    try {
-      const o = JSON.parse(v);
-      return o && typeof o === "object" && !Array.isArray(o) ? o : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
