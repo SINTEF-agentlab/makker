@@ -34,6 +34,7 @@ from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_con
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
 from makker.agent.call_controls import CallControls
 from makker.agent.call_order import CallsInOrder
+from makker.agent.history import other_sessions, point_to_history
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -649,6 +650,7 @@ def build_agent(
     # The file tools run on real paths: stop deepagents' path validation from
     # rooting a relative path at "/" or rejecting a Windows ``C:\\...`` path.
     enable_real_paths()
+    point_to_history()
 
     memory_dir = ensure_memory_dir(
         session.memory_dir(workspace_memory=workspace_memory_dir(session.workspace))
@@ -717,6 +719,7 @@ def build_agent(
         apart=_apart(session),
         surface=surface,
         jobs=jobs,
+        others=other_sessions(session),
     )
 
     def sending() -> list[Any]:

@@ -64,6 +64,14 @@ def test_prompt_states_working_directory_when_given(tmp_path: Path) -> None:
     assert "Working directory" not in without
 
 
+def test_the_agent_is_told_of_the_projects_other_sessions(tmp_path: Path) -> None:
+    others = "2026-12-26-0900-1940 “The plate”"
+    assert f"look things up in with `history`: {others}." in _prompt(tmp_path, others=others)
+    assert "`history`" not in _prompt(tmp_path)
+    # A subagent has its task from the agent, which knows of them.
+    assert others not in _prompt(tmp_path, others=others, subagent=True)
+
+
 def test_session_prompt_resume_note(tmp_path: Path) -> None:
     fresh = _prompt(tmp_path)
     resumed = _prompt(tmp_path, resumed=True)

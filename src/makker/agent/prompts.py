@@ -30,6 +30,7 @@ def assemble_session_prompt(
     apart: Mapping[str, Path] | None = None,
     surface: str = "tui",
     jobs: bool = True,
+    others: str = "",
     subagent: bool = False,
 ) -> str:
     """The session's system prompt, or with ``subagent`` its general-purpose subagent's.
@@ -37,7 +38,8 @@ def assemble_session_prompt(
     ``python`` and ``julia`` say which REPLs the session has, ``jobs`` whether
     it keeps jobs (``start_job``). ``package_sources`` is where each Julia
     package's source is, by package name, once Julia has said; ``apart`` the
-    environment of each plugin that has one of its own, by plugin name.
+    environment of each plugin that has one of its own, by plugin name;
+    ``others`` names the project's other sessions, for the agent itself.
     ``workspace`` is left out for the attribution hash, as are the paths, so
     that a per-session path does not move it.
     """
@@ -46,7 +48,7 @@ def assemble_session_prompt(
     sections = [
         _role(repls),
         _how_to_work(),
-        _where_you_work(workspace, repls, jobs=jobs),
+        _where_you_work(workspace, repls, jobs=jobs, others="" if subagent else others),
         _julia(plugins, web=web, open_windows=open_windows, subagent=subagent)
         if julia
         else NO_JULIA,
@@ -110,7 +112,9 @@ def _how_to_work() -> str:
     return "## How to work\n\n" + "\n".join(f"- {rule}" for rule in rules)
 
 
-def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool) -> str:
+def _where_you_work(
+    workspace: Path | None, repls: Sequence[str], *, jobs: bool, others: str
+) -> str:
     folder = str(workspace) if workspace is not None else None
     example = "model.jl" if repls[:1] == ["Julia"] else "model.py"
     project_file = f"`{folder.rstrip('/')}/{example}`" if folder else "under it"
@@ -145,6 +149,10 @@ def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool)
             f"Work that takes minutes runs as a job. {running} `execute` is for short commands."
         )
     lines.append("Installed packages are read-only.")
+    if others:
+        lines.append(
+            f"Other sessions of this project, to look things up in with `history`: {others}."
+        )
     head = "## Where you work\n\n"
     if folder:
         head += f"Working directory: {folder}\n"

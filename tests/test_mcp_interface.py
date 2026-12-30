@@ -336,7 +336,7 @@ async def test_a_plugin_change_that_could_not_be_applied_keeps_its_answer_and_is
         monkeypatch.setattr(runtime.host, "apply_plugins", fail_once)
         added = await client.call_tool("add_plugin", {"name": str(plugin)})
         before = _text(await client.call_tool("read_guide", {}))
-        later = _text(await client.call_tool("reset_julia", {}))
+        later = _text(await client.call_tool("history", {}))
         after = _text(await client.call_tool("read_guide", {}))
 
     # The tool's own answer comes back, with what waits.
