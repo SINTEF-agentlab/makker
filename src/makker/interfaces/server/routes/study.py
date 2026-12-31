@@ -18,7 +18,6 @@ router = APIRouter()
 
 async def _told(host: Any, base_path: str) -> dict[str, Any]:
     from makker import study
-    from makker.models import runs_here
 
     task, writing = host.study_task, host.writing_study
     ended = task is not None and not writing and not task.cancelled()
@@ -33,7 +32,6 @@ async def _told(host: Any, base_path: str) -> dict[str, Any]:
         "behind": behind,
         "writing": writing,
         "problem": (str(failed) or type(failed).__name__) if failed else None,
-        "local": runs_here(host.model or ""),
     }
 
 
@@ -41,8 +39,7 @@ async def _told(host: Any, base_path: str) -> dict[str, Any]:
 async def show_study(session_id: str, manager: ManagerDep, base_path: BasePathDep) -> dict:
     """The study as it was last written, and whether the session went on since. While one is
     ``writing`` from the start, as far as it has come, and with ``problem`` where the last
-    writing failed. ``local`` where the model runs on this computer: it takes minutes then,
-    and the chat waits for it."""
+    writing failed."""
     return await _told(require_host(manager, session_id), base_path)
 
 

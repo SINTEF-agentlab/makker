@@ -51,7 +51,7 @@ from makker.mcp_servers import (
     load_servers,
     start_notes,
 )
-from makker.models import DEFAULT_MODEL, runs_here
+from makker.models import DEFAULT_MODEL
 from makker.paths import workspace_memory_dir
 from makker.plugins import environments, listing, requirements
 from makker.plugins import folder as plugin_folder
@@ -201,6 +201,7 @@ class SessionHost:
         # What is written behind a turn, a title and a card: held, so that none is
         # garbage-collected before it is done.
         self._behind: set[asyncio.Task[None]] = set()
+        self._card: asyncio.Task[None] | None = None  # writes what could follow
         # The last writing of the study, and how far one has come that is written from the
         # start.
         self.study_task: asyncio.Task[Study] | None = None
@@ -1091,6 +1092,8 @@ class SessionHost:
         """
         self._driving += 1
         self._turns += 1
+        if self._card is not None:
+            self._card.cancel()  # the user has gone on, and a local model may do one at a time
         # Not awaited where the agent takes a message up: a stop that came in
         # there would lose the message.
         telling: set[asyncio.Future[Any]] = set()
@@ -1121,14 +1124,13 @@ class SessionHost:
 
     def _prepare_linked(self, since: int) -> None:
         """Have ready what the agent's replies since ``since`` link: a copy of the pictures,
-        and the study, unless a local model would keep the chat waiting for it."""
+        and the study."""
         from makker.study import sends_to
 
-        hosted = not runs_here(self._model or DEFAULT_MODEL)
         for event in self.session.trace.events_after(since, kinds=(MESSAGE_ASSISTANT,)):
             reply = str(event.payload.get("content") or "")
             keep_linked_pictures(self.session, reply)
-            if sends_to(reply) and hosted and self.approval.attended:
+            if sends_to(reply) and self.approval.attended:
                 self.write_study()
 
     def maybe_title(self, on_titled: Any = None) -> asyncio.Task[None] | None:
@@ -1172,14 +1174,11 @@ class SessionHost:
         (``agent.next_steps``), where something does, and give it, as the trace has it,
         to ``on_ready`` (sync or async).
 
-        Best-effort like the title, and dropped when the user has gone on meanwhile. Only
-        where somebody watches, and not with a local model: the call would take the
-        conversation's place in its memory, and the next answer would wait for that.
+        Best-effort like the title, and only where somebody watches. The next turn ends it.
         """
         from makker.user_config import load_user_config
 
-        off = self._model is None or runs_here(self._model)
-        off = off or load_user_config().next_steps is False
+        off = self._model is None or load_user_config().next_steps is False
         if off or not self.approval.attended or self.session.queue.items:
             return None
         trace = self.session.trace
@@ -1191,17 +1190,16 @@ class SessionHost:
         said = [content_to_str(e.payload.get("content") or "") for e in [*asked, replies[-1]]]
         cards = trace.events_of(schema.NEXT_STEPS)
         offered = [request for e in cards for request in e.payload["requests"]]
-        return self._start_behind(self._suggest_next(said, offered, self._turns, on_ready))
+        self._card = self._start_behind(self._suggest_next(said, offered, on_ready))
+        return self._card
 
-    async def _suggest_next(
-        self, said: list[str], offered: list[str], turn: int, on_ready: Any
-    ) -> None:
+    async def _suggest_next(self, said: list[str], offered: list[str], on_ready: Any) -> None:
         from makker.agent.next_steps import propose
 
         *asked, reply = said
         with contextlib.suppress(Exception):  # the user can do without
             card = await propose(self._model, asked, reply, offered)
-            if card is not None and self._turns == turn:
+            if card is not None:
                 self.session.trace.append(schema.NEXT_STEPS, card.model_dump())
                 await _told(on_ready, card.model_dump())
 
@@ -1227,7 +1225,7 @@ class SessionHost:
         """Tear down the kernel and checkpointer, then close the session."""
         self.session.queue.clear()
         self.stop_rewarming()
-        for task in (self._applying, self.study_task):
+        for task in (self._applying, self.study_task, self._card):
             if task is not None:
                 task.cancel()
         if self.warmup_task is not None and not self.warmup_task.done():

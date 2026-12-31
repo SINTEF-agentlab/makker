@@ -543,7 +543,7 @@ const initialState: SessionState = {
   pluginChangeSlow: false,
   jobs: null,
   // `behind` until the server has said what there is.
-  study: { study: null, behind: true, writing: false, problem: null, local: false, tab: "investigation" },
+  study: { study: null, behind: true, writing: false, problem: null, tab: "investigation" },
   panelOpen: false,
   panelOver: false,
   pictures: [],

@@ -64,16 +64,17 @@ from then on.
 
 One call to the session's model reads the trace, with long output cut short, and
 answers with the questions, the tries and the assumptions, each with the numbers of
-the steps that show it. It takes up to a minute, and the lines show as they come. It
-costs a few cents with a large model and about one with a small one.
+the steps that show it. It takes up to a minute, or some minutes with a model that runs on
+your computer, and the lines show as they come. It costs a few cents with a large model
+and about one with a small one.
 
 That is done when you open it, and not before: most chats need none. Where the agent
 sends you there in a reply, it is written as the turn ends, to be ready at your click.
 
 While the study is open it is kept up to date: after each turn, a call reads only the
-steps since the last one, beside the chat and without holding it up. A model that runs on
-your computer takes minutes, and the chat waits for it, so there the study is brought up
-to date when you click **Update**.
+steps since the last one, beside the chat. A model on your computer often takes one call
+at a time, and answers what you send meanwhile when the study is done (see
+[local models](models.md#local-models-ollama)).
 
 It is a summary by a model, so it can be wrong: the steps under each line are the
 record. What you know better, say in the chat ("the cold water is 6 °C, not 10"). The
@@ -125,5 +126,4 @@ get no card: what was asked for is done, or the work waits for something that on
 have. In the terminal, the first request stands in the empty prompt, and `Tab` takes it up.
 The card is written by a small call to the chat's model, apart from the conversation, after
 a turn in which something was run. Turn it off under **Settings**, or with
-`next_steps = false` in the [user config](configuration.md#user-config). A model that
-runs on your computer writes none, since the chat would wait for it.
+`next_steps = false` in the [user config](configuration.md#user-config).

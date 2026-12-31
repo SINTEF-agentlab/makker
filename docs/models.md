@@ -199,6 +199,12 @@ handles for you:
   parse error is fed back and the model retries (see
   [turns](turns.md)). Parallel calls themselves are normal and kept.
 
+Ollama mostly answers one call at a time, so what you send while a
+[study](studies.md#how-it-is-written) is being written waits until that is done. Started
+with [`OLLAMA_NUM_PARALLEL=2`](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests)
+it does both at once, for twice the memory of the context. Delete `ollama-context.json`
+after such a change, so that Makker measures again what fits.
+
 Expect local models to be noticeably weaker at multi-step tool use than the
 hosted ones. They are best for cheap iteration and offline work, with the
 bench as the honest comparison.

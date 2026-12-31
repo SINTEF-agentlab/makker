@@ -106,29 +106,33 @@ async def test_what_was_passed_over_is_not_to_be_offered_again(
     assert "\n\nOFFERED BEFORE\nCompare two roofs\n\nLAST REPLY\n9 m³." in second
 
 
-@pytest.mark.parametrize("without", ["a person", "the setting", "a hosted model"])
+@pytest.mark.parametrize("without", ["a person", "the setting"])
 async def test_there_is_no_card(session: Session, asked: list[str], without: str) -> None:
-    host = start(
-        session,
-        LOOKS,
-        scripted_final("8 m³."),
-        attended=without != "a person",
-        model="ollama:qwen" if without == "a hosted model" else "openai:gpt-6",
-    )
+    host = start(session, LOOKS, scripted_final("8 m³."), attended=without != "a person")
     if without == "the setting":
         update_user_config(next_steps=False)
     assert await turn(host) == []
     assert asked == []
 
 
-async def test_a_card_that_comes_too_late_is_dropped(session: Session, asked: list[str]) -> None:
+async def test_the_next_turn_ends_a_card_that_is_being_written(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its call would keep a model that takes one at a time from answering the user."""
+    asked = asyncio.Event()
+
+    class Writing:
+        async def ainvoke(self, _messages):
+            asked.set()
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr("makker.agent.builder.chat_model", lambda _id: Writing())
     host = start(session, LOOKS, scripted_final("8 m³."), scripted_final("Sure."))
     await host.drive_turn(lambda: host.runner.run_prompt("How big a tank?"))
-    cards: list[dict] = []
-    task = host.suggest_next(cards.append)
-    host._turns += 1  # the user's next message has begun a turn
-    await task
-    assert asked and cards == []
+    card = host.suggest_next(lambda _card: None)
+    await asyncio.wait_for(asked.wait(), 5)
+    await host.drive_turn(lambda: host.runner.run_prompt("Thanks"))
+    assert card.cancelled()
 
 
 async def test_the_card_is_of_no_transcript(session: Session, asked: list[str]) -> None:

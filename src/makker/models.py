@@ -150,17 +150,6 @@ def is_ollama_cloud(model_id: str) -> bool:
     return provider_of(model_id) == "ollama" and model_id.endswith((":cloud", "-cloud"))
 
 
-def runs_here(model_id: str) -> bool:
-    """Whether a model runs on this computer, in Ollama or another server the user has: a
-    second call then waits for the first, and takes its place in memory."""
-    from makker.ollama_client import is_here
-
-    info = provider_info(model_id)
-    if info is None or is_ollama_cloud(model_id):
-        return False
-    return info.local or is_here(info.base_url or "")
-
-
 def resolve_model(
     explicit: str | None = None,
     *,

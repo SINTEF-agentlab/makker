@@ -70,7 +70,7 @@ export function StudyPanel({ active, onLoaded }: PanelProps) {
 
 const UNTRIED = "Nothing has been tried in this chat yet.";
 
-function Nothing({ behind, writing, problem, local, busy }: StudyState & { busy: boolean }) {
+function Nothing({ behind, writing, problem, busy }: StudyState & { busy: boolean }) {
   const { study: keeper } = useController();
   if (problem) {
     return (
@@ -83,16 +83,15 @@ function Nothing({ behind, writing, problem, local, busy }: StudyState & { busy:
     );
   }
   if (!behind) return <p className="study-first">{busy ? "What this turn tries is shown when it ends." : UNTRIED}</p>;
-  const wait = local ? "A local model takes minutes, and the chat waits for it." : "This can take a minute.";
   return (
     <p className="study-first">
       <span className="spinner" />
-      {writing ? ` Going through the chat to see what was tried. ${wait}` : null}
+      {writing ? " Going through the chat to see what was tried. This can take a minute or more." : null}
     </p>
   );
 }
 
-function Whole({ study, tab, behind, writing, problem, local, busy }: StudyState & { study: Study; busy: boolean }) {
+function Whole({ study, tab, behind, writing, problem, busy }: StudyState & { study: Study; busy: boolean }) {
   const setStudy = useSel((s) => s.setStudy);
   const controller = useController();
   const { study: keeper } = controller;
@@ -108,7 +107,7 @@ function Whole({ study, tab, behind, writing, problem, local, busy }: StudyState
           <span className="study-state">
             <span className="spinner" /> Updating
           </span>
-        ) : behind && (busy || local || problem) ? (
+        ) : behind && (busy || problem) ? (
           // Otherwise it is brought up to date by itself.
           <button className="study-ask" title="Add what the chat has done since" onClick={() => void keeper.write()}>
             Update

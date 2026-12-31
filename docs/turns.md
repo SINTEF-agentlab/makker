@@ -133,8 +133,9 @@ solver, which runs in `auto`, treats an interrupt as a failed sample. See
 once a turn has ended (`agent/next_steps.py`): a small call to the session's model, which
 gets what the user asked and the reply, and nothing of it reaches the conversation. It is
 made for a turn that ran something, in a session with a person at it, and not when a
-message waits or the model runs on this computer. Where nothing useful follows it answers
-with no requests, and there is no card.
+message waits. The next turn ends it, so that a model that takes one call at a time, as in
+Ollama, answers the user first. Where nothing useful follows it answers with no requests,
+and there is no card.
 
 ## The trace contract
 

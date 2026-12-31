@@ -82,8 +82,6 @@ export interface StudyListing {
   writing: boolean;
   /** Why it could not be written the last time. */
   problem: string | null;
-  /** The chat's model runs on this computer: writing takes minutes, and the chat waits for it. */
-  local: boolean;
 }
 
 /** Reads the open chat's study, and has the server write it when somebody looks. */
@@ -94,13 +92,12 @@ export class StudyKeeper {
   ) {}
 
   /** Read it, and have it brought up to date with the chat. While a turn is under way that
-   *  waits for its end, and with a model on this computer for the user to ask for it, unless
-   *  there is nothing to show yet. Where it failed, the user says when to try again. A page
-   *  that has lost the chat hears of no turn's end. */
+   *  waits for its end, unless there is nothing to show yet. Where it failed, the user says
+   *  when to try again. A page that has lost the chat hears of no turn's end. */
   async catchUp(): Promise<void> {
     const read = await this.hear((id) => api.study(id), "The study could not be read.");
     if (!read?.behind || read.writing || read.problem) return;
-    if (read.study && (read.local || !this.connected() || atWork(this.store.getState()))) return;
+    if (read.study && (!this.connected() || atWork(this.store.getState()))) return;
     await this.write();
   }
 

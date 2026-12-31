@@ -129,7 +129,6 @@ describe("the study in the side panel", () => {
     behind: false,
     writing: false,
     problem: null,
-    local: false,
     ...rest,
   });
 
@@ -289,15 +288,6 @@ describe("the study in the side panel", () => {
     server.says = told(plate());
     fireEvent.click(screen.getByText("Try again"));
     await screen.findByText("Where should the metal go?");
-  });
-
-  it("waits for the user to ask for it with a local model, which the chat would wait for", async () => {
-    const { write } = look(plate(), { behind: true, local: true });
-    const update = await screen.findByText("Update");
-    expect(write).not.toHaveBeenCalled();
-    fireEvent.click(update);
-    await screen.findByText("Updating");
-    expect(screen.queryByText("Update")).toBeNull();
   });
 
   it("can be brought up to date while a turn runs, and says nothing of it where there is nothing new", async () => {
