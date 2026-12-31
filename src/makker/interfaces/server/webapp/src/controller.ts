@@ -21,6 +21,7 @@ import {
   type SettingsListing,
   type UserSettings,
 } from "./api";
+import { answersOf, unanswered, withAnswer, withNoMore, type Asking } from "./ask";
 import { framePool } from "./canvas/framePool";
 import { Pages } from "./canvas/pages";
 import { copyText } from "./clipboard";
@@ -34,6 +35,7 @@ import { credentialRequiredOf, failureMessage, sleep } from "./requests";
 import { Setup, type Refusal } from "./setup";
 import { SLASH_COMMANDS, callableSkills, isCommand } from "./slash";
 import { readStored, writeStored } from "./storage";
+import { StudyKeeper } from "./study";
 import {
   chatStarted,
   replyDecision,
@@ -108,6 +110,7 @@ export class Controller {
   readonly plots: Plots;
   readonly setup: Setup;
   readonly overview: Overview;
+  readonly study: StudyKeeper;
   readonly updates: Updates;
   private readonly pages: Pages;
   private notifyAsked = false;
@@ -132,6 +135,8 @@ export class Controller {
   private othersPoll: ReturnType<typeof setTimeout> | undefined;
   // Chats that finished a turn after the page left them, until they are opened.
   private unseen = new Set<string>();
+  /** What the agent waits for, that the user has been told of. */
+  private announced = new Set<string>();
   // True while a reconnect is in flight, so a second trigger does not start another.
   private recovering = false;
   // The chat whose connection could not be got back.
@@ -179,6 +184,7 @@ export class Controller {
     this.pages = new Pages(store, (msg) => this.transport.send(msg));
     this.setup = new Setup(store, (text) => this.composerSink?.(text));
     this.overview = new Overview(store, this.setup);
+    this.study = new StudyKeeper(store, () => this.transport.isOpen());
     this.updates = new Updates(store, {
       leaveSession: () => {
         this.returnHeld();
@@ -545,6 +551,10 @@ export class Controller {
       // Not while more waits: the agent goes straight on with it.
       const waits = this.s.queue.some((item) => !item.command);
       if (!msg.cancelled && !waits) this.notifyDone("The agent finished your turn.");
+    } else if (msg.type === "interrupt") {
+      // It comes again with every new connection.
+      if (!this.announced.has(msg.interrupt_id)) this.notifyDone("The agent waits for your answer.");
+      this.announced.add(msg.interrupt_id);
     } else if (msg.type === "returned") {
       this.giveBack(msg.text);
     } else if (msg.type === "tool" && (msg.event === "finished" || msg.event === "error")) {
@@ -594,6 +604,11 @@ export class Controller {
       this.runSlash(typed);
       return SLASH_COMMANDS.some((c) => c.name === typed.split(/\s+/)[0]);
     }
+    return this.say(typed, pastes, after);
+  }
+
+  /** Send a message, whatever it begins with. */
+  private say(text: string, pastes: string[], after: boolean): boolean {
     const trimmed = messageOf({ text, pastes });
     if (!trimmed) return false;
     const size = tooLarge(trimmed);
@@ -604,7 +619,11 @@ export class Controller {
       );
       return false;
     }
-    if (this.s.pending && !after) {
+    // Questions are answered on their card. A message sent instead goes to the agent, which
+    // waits for no answer then: it reads the message at its next step.
+    const asking = after ? null : unanswered(this.s.pending?.asking);
+    if (asking && !this.connected()) return false;
+    if (this.s.pending && !asking && !after) {
       const decision = replyDecision(this.s.pending.allowed);
       if (!decision) {
         this.s.addSysNote("This request can't take a reply. Choose an option above.");
@@ -616,10 +635,19 @@ export class Controller {
       this.sendDecision(decision, trimmed);
       return true;
     }
-    this.pushPrompt({ text: typed, pastes });
+    this.pushPrompt({ text, pastes });
     void this.requestNotifyPermission();
     this.prompt(trimmed, after);
+    if (asking) this.settleQuestions(withNoMore(asking));
     return true;
+  }
+
+  /** Send what a card or the side panel offers, with the chat there to see what comes of it.
+   *  A model wrote it, so it is a message and never a command. While a turn runs, or waits
+   *  for the user, it is for when that has ended. */
+  ask(text: string): void {
+    this.s.showChat();
+    this.say(text.trim(), [], true);
   }
 
   retry(text: string): void {
@@ -711,10 +739,37 @@ export class Controller {
     this.transport.send({ type: "call", id, action });
   }
 
+  /** Answer the question the card shows, or skip it (null). After the last one the
+   *  answers go to the server, with the decision on what else waits. */
+  answer(answer: string | null): void {
+    const asking = this.s.pending?.asking;
+    if (asking && this.connected()) this.settleQuestions(withAnswer(asking, answer));
+  }
+
+  private settleQuestions(asking: Asking): void {
+    this.keepQuestion(asking);
+    // In auto, which the user may have switched to meanwhile, nothing else waits for them.
+    const more = this.s.pending?.actions.length && this.s.approvalMode !== "auto";
+    if (!unanswered(asking) && !more) this.sendDecision("approve");
+  }
+
+  /** Keep the card as the user has it now: at another question, or with something ticked
+   *  or written on it. */
+  keepQuestion(asking: Asking): void {
+    const pending = this.s.pending;
+    if (pending?.asking) this.store.setState({ pending: { ...pending, asking } });
+  }
+
   sendDecision(decision: string, message?: string): void {
-    if (!this.s.pending || !this.connected()) return;
-    this.transport.send({ type: "decision", decision, ...(message ? { message } : {}) });
-    if (decision === "reject") this.s.markRejected(this.s.pending.actions);
+    const pending = this.s.pending;
+    if (!pending || !this.connected()) return;
+    this.transport.send({
+      type: "decision",
+      decision,
+      ...(message ? { message } : {}),
+      ...(pending.asking ? { answers: answersOf(pending.asking) } : {}),
+    });
+    if (decision === "reject") this.s.markRejected(pending.actions);
     this.s.clearInterrupt();
     this.s.beginWorking();
   }
@@ -728,7 +783,7 @@ export class Controller {
       case "/help":
         return this.s.addHelp();
       case "/clear":
-        return this.store.setState({ items: [], pictures: [], viewing: null });
+        return this.store.setState({ items: [], pictures: [], viewing: null, next: null });
       case "/new":
         void this.newChat();
         return;
@@ -1134,6 +1189,12 @@ export class Controller {
     download(api.sessionArchiveUrl(sessionId));
   }
 
+  /** The open chat's study as one HTML file, named after its `question`. */
+  downloadStudy(question: string): void {
+    const name = question.replace(/[\s\\/:*?"<>|]+/g, " ").trim();
+    download(api.studyPageUrl(this.s.sessionId!), `${name || "Study"}.html`);
+  }
+
   /** The transcript as it stands, to read in the canvas. */
   openTranscript(): void {
     const { sessionId } = this.s;
@@ -1188,6 +1249,13 @@ export class Controller {
   ): void {
     this.composerSink = sink;
     this.returnSink = returned;
+  }
+
+  /** Put `text` in the message box, for the user to go on from and send. */
+  write(text: string): void {
+    this.s.showChat();
+    // Once the box shows: one that is hidden behind the side panel takes no keys.
+    queueMicrotask(() => this.composerSink?.(text));
   }
 
   async upload(file: File): Promise<string | null> {
@@ -1386,7 +1454,7 @@ export class Controller {
       this.unseen.add(chat.id);
       this.notifyDone(
         chat.waiting
-          ? `"${chat.title}" waits for your approval.`
+          ? `"${chat.title}" waits for your answer.`
           : `The agent finished in "${chat.title}".`,
       );
     }

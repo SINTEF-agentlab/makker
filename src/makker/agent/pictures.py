@@ -284,8 +284,8 @@ def keep_linked_pictures(session: Session, text: str) -> None:
     """Copy the pictures ``text`` links into the session and record them.
 
     The reply shows the picture where it stands, from the file it names. The
-    copy is the record: the transcript and the report have it, the TUI lists
-    it, and the reply keeps its picture when the file is gone. A picture that
+    copy is the record: the transcript has it, the TUI lists it, and the
+    reply keeps its picture when the file is gone. A picture that
     is already the session's, or the same as the last copy of that file (one
     ``show`` made counts), is not copied again.
     """

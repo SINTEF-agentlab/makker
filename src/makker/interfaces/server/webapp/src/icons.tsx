@@ -82,6 +82,7 @@ export function KindIcon({ kind }: { kind: ViewKind }) {
   if (kind === "files") return <FolderIcon />;
   if (kind === "subagent") return <SubagentIcon />;
   if (kind === "repl") return <ReplIcon />;
+  if (kind === "study") return <StudyIcon />;
   if (kind === "site") return <SiteIcon />;
   return <PlotIcon />;
 }
@@ -91,6 +92,28 @@ export function SiteIcon() {
     <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c5 5.5 5 12.5 0 18c-5-5.5-5-12.5 0-18" />
+    </svg>
+  );
+}
+
+/** A line with a branch: what was tried, and what the work went on with. */
+export function StudyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
+      <path d="M7 6.5v11M7 8.5c0 4 2.5 4.5 8 4.5" />
+      <circle cx="7" cy="4.5" r="2" />
+      <circle cx="7" cy="19.5" r="2" />
+      <circle cx="17" cy="13" r="2" />
+    </svg>
+  );
+}
+
+/** The assumptions: a list, each with its mark. */
+export function AssumptionsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
+      <path d="M10 6.5h10M10 12h10M10 17.5h10" />
+      <path d="M4 6.5h2M4 12h2M4 17.5h2" />
     </svg>
   );
 }
@@ -254,11 +277,11 @@ export function BackIcon() {
   );
 }
 
-/** Makes the message box tall, or small again. */
-export function TallIcon({ tall }: { tall: boolean }) {
+/** Makes the message box or the side panel large, or small again. */
+export function ExpandIcon({ on }: { on: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" {...stroke}>
-      {tall ? <path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7" /> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
+      {on ? <path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7" /> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
     </svg>
   );
 }

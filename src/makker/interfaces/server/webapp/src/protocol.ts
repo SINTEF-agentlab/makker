@@ -3,6 +3,8 @@
 // ends now code against one explicit contract, so a renamed or reshaped field is
 // a compile error here instead of a silent runtime bug.
 
+import type { Question } from "./ask";
+
 /** A pending approval's individual action (one tool call awaiting a decision). */
 export interface InterruptAction {
   name: string;
@@ -85,6 +87,8 @@ export type ServerMessage =
       type: "interrupt";
       interrupt_id: string;
       actions: InterruptAction[];
+      /** What the agent asks the user, answered with the decision. */
+      questions?: Question[];
       allowed_decisions: string[];
       allowlist: string[];
     }
@@ -209,7 +213,10 @@ export type ServerMessage =
   /** A model switch took effect: the session now runs `model`. */
   | { type: "model"; model: string | null }
   /** The session's approval mode changed; a turn that runs goes on in it. */
-  | { type: "approval_mode"; mode: string };
+  | { type: "approval_mode"; mode: string }
+  /** After a turn: where the work stands, and requests that could follow. Shown until
+   *  the user goes on; on replay, only when nobody has. */
+  | { type: "next_steps"; stands: string; requests: string[] };
 
 export interface ReplSetupMessage {
   type: "repl_setup";
@@ -238,7 +245,8 @@ export type ClientMessage =
   | { type: "prompt"; text: string; id?: string; after?: boolean }
   /** Change what waits: back into the message box, away, or when it is due. */
   | { type: "queued"; id: string; action: "edit" | "remove" | "now" }
-  | { type: "decision"; decision: string; message?: string }
+  /** `answers` are those to the questions that waited, by question. */
+  | { type: "decision"; decision: string; message?: string; answers?: Record<string, string> }
   | { type: "cancel" }
   /** Stop one call that runs, or have the agent go on while it runs. */
   | { type: "call"; id: string; action: "stop" | "background" }
@@ -290,7 +298,10 @@ export type ReplayMessage =
   | { type: "user"; text: string }
   | { type: "assistant"; text: string }
   | { type: "reasoning"; text: string }
-  | Extract<ServerMessage, { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" | "repl_start" }>;
+  | Extract<
+      ServerMessage,
+      { type: "tool" | "subagent" | "viz" | "artifact" | "compaction" | "note" | "repl_start" | "next_steps" }
+    >;
 
 /** Parse a raw WebSocket text frame, or return null if it is not a typed message. */
 export function parseServerMessage(data: string): ServerMessage | null {
@@ -325,6 +336,7 @@ export const SIDE_OUTPUT_TYPES: ReadonlySet<ServerMessageType> = new Set([
   "credential_required",
   "repl_start",
   "repl_setup",
+  "next_steps",
 ]);
 
 /** Whether a message answers a command the page did not wait for: it adds a line
@@ -340,3 +352,6 @@ export function answersAside(msg: ServerMessage): boolean {
  *  suppresses the thread item) and the controller (which runs the refresh) reference
  *  the same action and can't drift apart on a rename. */
 export const HISTORY_CHANGED = "history_changed";
+
+/** The address the agent links the chat's study by (`agent/prompts.py`). */
+export const STUDY_LINK = "#study";

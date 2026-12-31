@@ -238,7 +238,7 @@ def draw(palette: dict) -> str:
         84,
         "makker",
         "From the trace",
-        "transcripts, reports,\nreview, evaluation",
+        "transcripts, studies,\nreview, evaluation",
     )
     s.arrow([(a, 704), (LEFT + LEFT_W, 704)])
 

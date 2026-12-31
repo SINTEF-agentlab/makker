@@ -18,6 +18,7 @@ from makker.jobs.manager import (
     StillRunning,
     describe,
     duration,
+    getting_ready,
     interrupted,
     lost_note,
     quiet_note,
@@ -28,6 +29,9 @@ from makker.trace.subagents import current_task
 
 # How long `wait_job` holds its caller when it is not told.
 DEFAULT_WAIT = 120.0
+# How long `start_job` waits for a command that is over at once: one with a mistake in it,
+# or a small run.
+A_MOMENT = 2.0
 
 MOVED = (
     "The user moved it to the background. Go on with what does not need its result, or tell "
@@ -39,13 +43,12 @@ def still_running(still: StillRunning) -> str:
     """The reply of a REPL call that became a job."""
     job = still.job
     text = f"Still running after {duration(job.seconds())} ({job.id}: {job.title})."
-    if output := job.output():
-        text += f"\n\nOutput so far:\n{output}"
+    text += job.so_far()
     if still.released:
         text += f"\n\n{MOVED}"
     note = quiet_note(job.repl, "stop_job") or (
         "The code keeps running in the session and other calls to this REPL wait their "
-        "turn. `wait_job` waits for its result; `stop_job` interrupts it."
+        "turn. `wait_job` waits for its result; `stop_job` interrupts it." + getting_ready(job.repl)
     )
     return f"{text}\n\n{note}"
 
@@ -77,26 +80,32 @@ def _note_subagents(jobs: Jobs, job_id: str) -> None:
         jobs.from_subagents.append(job_id)
 
 
-def julia_jobs(session, *, within_wait: bool = False) -> list[EvalJob]:
-    """The calls into the caller's Julia that became jobs and are still running.
+def jobs_on(session, repl: Any, *, within_wait: bool = False) -> list[EvalJob]:
+    """The calls into ``repl`` that became jobs and are still running.
 
     Not a call still within its wait, such as one made beside this one in the
     same turn: a call behind it waits its turn, as two `run_julia` calls do.
     ``within_wait`` counts those too, for what must not wait behind any.
     """
-    jobs, julia = getattr(session, "jobs", None), session.julia
-    running = jobs.eval_jobs() if jobs is not None else []
+    jobs = getattr(session, "jobs", None)
     return [
         job
-        for job in running
-        if job.repl is julia and (within_wait or job.outlasted_wait) and not job.task.done()
+        for job in (jobs.eval_jobs() if jobs is not None else [])
+        if job.repl is repl and (within_wait or job.outlasted_wait) and not job.task.done()
     ]
+
+
+def stopped_with(session, repl: Any) -> str:
+    """What a restart of ``repl`` says of the jobs it ends, asked before it."""
+    ended = [job.id for job in jobs_on(session, repl)]
+    were = "was" if len(ended) == 1 else "were"
+    return f"\n\nThis stopped {' and '.join(ended)}, which {were} still running." * bool(ended)
 
 
 def julia_busy(session) -> str | None:
     """The reply of a Julia tool that would wait behind a Julia call that
     became a job; ``None`` when there is none."""
-    for job in julia_jobs(session):
+    for job in jobs_on(session, session.julia):
         return (
             f"ERROR: Julia is still running {job.id} ({duration(job.seconds())} so far), "
             "and this would wait for it. `wait_job` waits for it; `stop_job` interrupts it."
@@ -138,11 +147,11 @@ def make_job_tools(session) -> list[BaseTool]:
         keep: bool = False,
         time_limit: float | None = None,
     ) -> str:
-        """Start a shell command as a background job and return at once with its id and the
-        file its output goes to. For a command that runs for minutes or longer: a
-        simulator's executable, a script, a build. `julia` and `python` in a job are the
-        project's, as in its sessions. Jobs run together as far as their `cores` fit on the
-        machine, and the rest wait their turn.
+        """Start a shell command as a background job and return with its id and the file its
+        output goes to, or with how it ended if that is within two seconds. For a command
+        that runs for minutes or longer: a simulator's executable, a script, a build. `julia`
+        and `python` in a job are the project's, as in its sessions. Jobs run together as far
+        as their `cores` fit on the machine, and the rest wait their turn.
 
         Args:
             command: The command, run in the working directory. One line on Windows.
@@ -153,9 +162,24 @@ def make_job_tools(session) -> list[BaseTool]:
         """
         if refusal := line_break_refusal(command):
             return f"ERROR: {refusal}"
+        made = None
+        if session.python is not None:
+            from makker.agent.backend import projects_python
+            from makker.python.env import PythonEnvError
+
+            try:
+                made = await asyncio.to_thread(
+                    projects_python, command, workspace, session.python.chosen
+                )
+            except (PythonEnvError, OSError) as exc:
+                return f"ERROR: {exc}"
         job = jobs.start(command, title=description, cores=cores, keep=keep, limit=time_limit)
         _note_subagents(jobs, job.id)
-        return f"Started {describe(job, workspace)}"
+        if job.state == "running":
+            await jobs.hold([job.id], A_MOMENT)
+            job = jobs.get(job.id) or job
+        text = f"Started {describe(job, workspace)}" if job.running else report(job)
+        return text + (f"\n\n[{made}]" if made else "")
 
     @error_reply_tool
     async def list_jobs() -> str:

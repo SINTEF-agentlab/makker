@@ -96,9 +96,15 @@ Two details make delivery reliable:
   and a pump sharing that thread could swallow it inside one of its own
   uninterruptible windows. The second runs nothing until live figures take it
   (below): a web server that the code starts answers while the code waits, not
-  beside it.
+  beside it. The one exception is what a package puts on that very thread, as
+  Polyester does with a worker for its threaded loops.
 - The result handoff runs with interrupts deferred, so a late interrupt cannot
   tear an eval's output apart from its result frame.
+
+From Julia 1.12 the event loop has a thread of its own
+(`Base.Experimental.make_io_thread`), so a line that the code prints reaches the
+parent while the code goes on to compute. On the eval loop's thread, where older
+versions have it, a line leaves only when the code prints the next one or waits.
 
 Cancelling an eval interrupts it in two steps, because the signal alone is not
 reliable for an eval that is waiting. Julia raises the `InterruptException` in

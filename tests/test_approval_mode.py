@@ -6,7 +6,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from makker.agent.approval import (
     ALLOWLIST_FILE_EDITS,
@@ -16,7 +15,7 @@ from makker.agent.approval import (
     parse_approval_mode,
 )
 from makker.agent.turns import final_assistant_text
-from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final
+from makker.lab.fakes import FakeJulia, make_scripted_model, scripted_final, scripted_tool_calls
 from makker.session import Session
 from makker.session_host import SessionHost
 
@@ -165,14 +164,6 @@ def _host(tmp_path: Path, responses: list, mode: str = "ask") -> SessionHost:
     )
 
 
-def _calls(*calls: tuple[str, str, dict]) -> AIMessage:
-    """One model message asking for several tool calls at once."""
-    return AIMessage(
-        content="",
-        tool_calls=[{"id": cid, "name": name, "args": args} for cid, name, args in calls],
-    )
-
-
 def _asked(result) -> list[str]:
     return [a["name"] for i in result.interrupts for a in i.value["action_requests"]]
 
@@ -182,7 +173,7 @@ async def test_an_allowed_edit_never_carries_a_delete_with_it(tmp_path: Path) ->
     host = _host(
         tmp_path,
         [
-            _calls(
+            scripted_tool_calls(
                 ("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}),
                 ("d1", "delete", {"file_path": "scratch"}),
             )
@@ -210,7 +201,7 @@ async def test_a_change_while_a_card_waits_does_not_break_the_resume(tmp_path: P
     host = _host(
         tmp_path,
         [
-            _calls(
+            scripted_tool_calls(
                 ("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}),
                 ("d1", "delete", {"file_path": "scratch"}),
             )
@@ -258,7 +249,7 @@ async def test_a_card_left_pending_is_answered_as_shown_after_a_restart(tmp_path
 
     # Asked under "ask", rejected after a restart in "auto": it must not run.
     first, saver = session(), InMemorySaver()
-    write = _calls(("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}))
+    write = scripted_tool_calls(("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}))
     host = _started(tmp_path, first, saver, [write], "ask")
     result = await host.drive_turn(lambda: host.runner.run_prompt("write"))
     assert _asked(result) == ["write_file"]
@@ -273,7 +264,7 @@ async def test_a_card_left_pending_is_answered_as_shown_after_a_restart(tmp_path
     # An edit let through under "accept edits" beside a shell command that asked,
     # approved after a restart in "ask": one decision for the one card.
     second, saver = session(), InMemorySaver()
-    both = _calls(
+    both = scripted_tool_calls(
         ("w2", "write_file", {"file_path": "notes.txt", "content": "hi"}),
         ("e2", "execute", {"command": "echo hi"}),
     )
@@ -289,7 +280,7 @@ async def test_a_card_left_pending_is_answered_as_shown_after_a_restart(tmp_path
 
 
 async def test_a_turn_dropped_at_a_card_is_over(tmp_path: Path) -> None:
-    write = _calls(("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}))
+    write = scripted_tool_calls(("w1", "write_file", {"file_path": "notes.txt", "content": "hi"}))
     host = _host(tmp_path, [write])
     result = await host.drive_turn(lambda: host.runner.run_prompt("write"))
     assert _asked(result) == ["write_file"]
@@ -308,7 +299,7 @@ async def test_accept_edits_asks_for_a_file_outside_the_workspace(tmp_path: Path
     host = _host(
         tmp_path,
         [
-            _calls(
+            scripted_tool_calls(
                 ("w1", "write_file", {"file_path": "inside.txt", "content": "a"}),
                 ("w2", "write_file", {"file_path": str(outside), "content": "b"}),
             )
@@ -332,7 +323,7 @@ async def test_accept_edits_asks_for_an_outside_file_spelt_with_backslashes(
     spelt = str(outside).replace("/", "\\")
     host = _host(
         tmp_path,
-        [_calls(("w1", "write_file", {"file_path": spelt, "content": "b"}))],
+        [scripted_tool_calls(("w1", "write_file", {"file_path": spelt, "content": "b"}))],
         mode="workspace",
     )
 
@@ -347,7 +338,7 @@ async def test_accept_edits_asks_for_an_outside_file_spelt_with_backslashes(
 async def test_a_mode_change_applies_without_a_rebuild(tmp_path: Path) -> None:
     host = _host(
         tmp_path,
-        [_calls(("e1", "execute", {"command": "echo hi"}))],
+        [scripted_tool_calls(("e1", "execute", {"command": "echo hi"}))],
         mode="auto",
     )
     agent = host.agent

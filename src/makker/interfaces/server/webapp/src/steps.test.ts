@@ -138,6 +138,8 @@ describe("failures and time", () => {
 describe("snippet", () => {
   it("is the first line without markdown marks, names intact, cut at a word", () => {
     expect(snippet("\n**Plan** the `run_julia` call\nmore")).toBe("Plan the run_julia call");
+    expect(snippet("I read [the *BMJ* report](https://a.b/c).")).toBe("I read the BMJ report.");
+    expect(snippet("**It carries *most* of the heat.** So")).toBe("It carries most of the heat. So");
     expect(snippet("word ".repeat(40))).toMatch(/^(word ){17}word…$/);
   });
 
@@ -152,6 +154,15 @@ describe("liveActivity", () => {
   it("is the step under way, by its label and what it acts on", () => {
     const running = tool("run_julia", { label: "Julia", status: "running", args: { code: "x", description: "Run the base case" } });
     expect(liveActivity([tool("read_file"), running])).toMatchObject({ label: "Julia", what: "Run the base case", step: running });
+  });
+
+  it("is the first of a message's calls that has not ended, as they run in its order", () => {
+    const call = (name: string) => tool(name, { label: name, status: "running", args: {} });
+    expect(liveActivity([tool("write_file"), call("execute"), call("read_file")]).label).toBe("execute");
+    // One the model was still writing when its reply broke off has no arguments, and never runs.
+    const cutOff = tool("show", { label: "show", status: "running", args: null });
+    expect(liveActivity([cutOff, call("execute")]).label).toBe("execute");
+    expect(liveActivity([tool("read_file"), cutOff]).label).toBe("show");
   });
 
   it("is the newest line of a thought still growing", () => {

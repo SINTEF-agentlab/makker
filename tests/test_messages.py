@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from makker.trace.messages import content_to_str, reasoning_to_str
+import pytest
+
+from makker.trace.messages import content_to_str, json_in, reasoning_to_str
 
 
 def test_content_to_str_plain_string() -> None:
@@ -33,3 +35,25 @@ def test_reasoning_to_str_extracts_reasoning_blocks() -> None:
 
 def test_reasoning_to_str_non_list_returns_empty() -> None:
     assert reasoning_to_str("plain") == ""
+
+
+@pytest.mark.parametrize(
+    ("reply", "held"),
+    [
+        ('Sure. {"a": 1} Done.', {"a": 1}),
+        ('The {parts} are:\n```json\n{"a": 1}\n```\nand so on {…}', {"a": 1}),
+        (
+            r'{"a": "\(R_0\) is 3.6", "b": "\underline{x}"}',
+            {"a": r"\(R_0\) is 3.6", "b": r"\underline{x}"},
+        ),
+        (r'{"a": "\\(R_0\\)", "b": "5 \u00b0C\n"}', {"a": r"\(R_0\)", "b": "5 °C\n"}),
+    ],
+)
+def test_json_in_reads_the_object_a_model_wrote(reply: str, held: dict) -> None:
+    assert json_in(reply) == held
+
+
+@pytest.mark.parametrize("reply", ["No.", "[1]", '{"a": '])
+def test_json_in_refuses_what_is_no_object(reply: str) -> None:
+    with pytest.raises(ValueError):
+        json_in(reply)

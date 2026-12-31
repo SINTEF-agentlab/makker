@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fmtNum, formatElapsed, formatTokens, timeAgo } from "./format";
+import { formatElapsed, formatTokens, timeAgo } from "./format";
 
 describe("formatTokens", () => {
   it("compacts thousands", () => {
@@ -19,14 +19,6 @@ describe("formatTokens", () => {
     expect(formatTokens(65_500)).toBe("66k");
     expect(formatTokens(128_000)).toBe("128k");
     expect(formatTokens(111_616)).toBe("112k");
-  });
-});
-
-describe("fmtNum", () => {
-  it("rounds floats to four significant digits, passes through non-numbers", () => {
-    expect(fmtNum(3.14159)).toBe("3.142");
-    expect(fmtNum(42)).toBe("42");
-    expect(fmtNum("label")).toBe("label");
   });
 });
 

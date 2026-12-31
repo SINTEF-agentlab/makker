@@ -336,7 +336,7 @@ async def test_a_plugin_change_that_could_not_be_applied_keeps_its_answer_and_is
         monkeypatch.setattr(runtime.host, "apply_plugins", fail_once)
         added = await client.call_tool("add_plugin", {"name": str(plugin)})
         before = _text(await client.call_tool("read_guide", {}))
-        later = _text(await client.call_tool("record_attempt", {"rationale": "baseline"}))
+        later = _text(await client.call_tool("history", {}))
         after = _text(await client.call_tool("read_guide", {}))
 
     # The tool's own answer comes back, with what waits.
@@ -558,7 +558,10 @@ def test_a_projects_folder_does_not_stand_in_for_the_plugin_that_named_the_serve
     assert not darcy().held_back and darcy().julia_env is not None
 
 
-async def test_a_job_runs_beside_the_calls(tmp_path) -> None:
+async def test_a_job_runs_beside_the_calls(tmp_path, monkeypatch) -> None:
+    from makker.agent import job_tools
+
+    monkeypatch.setattr(job_tools, "A_MOMENT", 0.0)
     workspace = tmp_path / "ws"
     workspace.mkdir()
     jobs = Jobs(workspace, session_id="s1")

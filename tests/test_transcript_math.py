@@ -1,4 +1,4 @@
-"""Math in transcript and report prose (makker.transcript.math)."""
+"""Math in transcript prose (makker.transcript.math)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from makker.transcript import html as transcript_html
-from makker.transcript import report
 from makker.transcript.markdown_html import render_markdown_html
 from makker.transcript.math import KATEX_JS
 
@@ -108,10 +107,6 @@ def test_transcript_renders_math_in_plain_prose() -> None:
     assert transcript_html._render_prose("It costs $5 and $10.").startswith(
         '<div class="prose-plain">'
     )
-
-
-def test_report_narrative_renders_math() -> None:
-    assert maths(report._render_narrative("Darcy:\n\\[ q = -k \\nabla p \\]")) == ["block"]
 
 
 def test_katex_matches_the_web_ui() -> None:

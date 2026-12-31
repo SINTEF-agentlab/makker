@@ -13,7 +13,7 @@ from makker.review.findings import (
     load_reports,
     now_iso,
 )
-from makker.review.reviewer import _coerce_text, _extract_json, review_transcript
+from makker.review.reviewer import review_transcript
 from makker.review.settings import review_enabled, review_model
 
 
@@ -71,25 +71,6 @@ def test_finding_from_dict_tolerates_missing_keys():
     assert f.category == "other"
     assert f.severity == "medium"
     assert f.fix_target == "other"
-
-
-def test_extract_json_handles_fences_and_prose():
-    bare = '{"summary": "a", "findings": []}'
-    assert _extract_json(bare)["summary"] == "a"
-    fenced = "Here you go:\n```json\n" + bare + "\n```\nthanks"
-    assert _extract_json(fenced)["summary"] == "a"
-    prose = "Sure. " + bare + " Done."
-    assert _extract_json(prose)["findings"] == []
-
-
-def test_extract_json_raises_without_object():
-    with pytest.raises(ValueError):
-        _extract_json("no json here")
-
-
-def test_coerce_text_flattens_parts():
-    assert _coerce_text("plain") == "plain"
-    assert _coerce_text([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "ab"
 
 
 def test_settings_env(monkeypatch):

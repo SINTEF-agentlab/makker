@@ -18,6 +18,7 @@ import { CopyablePre } from "./components/CopyablePre";
 import { decoded } from "./format";
 import { languageOf, tokenize, type Language } from "./highlight";
 import { normalizeMath, renderTex } from "./math";
+import { STUDY_LINK } from "./protocol";
 
 // KaTeX fetches a font only when a formula first uses it, and every formula on screen
 // reflows as it arrives. Fetching them all at startup keeps an opened reply still.
@@ -66,8 +67,8 @@ export function Code({ text, language }: { text: string; language?: Language }) 
   );
 }
 
-// What opens a file of the session that a link names: its address there, and
-// the file's name. Without one, the link opens that address in a new tab.
+// What opens a file of the session that a link names, or the chat's study: its
+// address, and the file's name. Without one, the link opens that address in a new tab.
 const OpenFile = createContext<((url: string, name: string) => void) | null>(null);
 
 /** The path a session address serves (`…/file?path=…`), or null for any other
@@ -82,14 +83,14 @@ function sessionFile(href: string | undefined): string | null {
 
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const open = useContext(OpenFile);
-  const path = sessionFile(href);
+  const path = href === STUDY_LINK ? "" : sessionFile(href);
   return (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
       onClick={(e) => {
-        // A plain click on a file opens it here; with a modifier it is the
+        // A plain click opens it here; with a modifier it is the
         // browser's own new tab or window, at the same address.
         if (!open || !href || path === null || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();

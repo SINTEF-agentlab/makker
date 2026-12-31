@@ -21,7 +21,7 @@ from makker.review.issues import (
     save_curated,
     save_issues,
 )
-from makker.review.reviewer import _coerce_text, _extract_json
+from makker.trace.messages import content_to_str, json_in
 
 _SYSTEM = """\
 You maintain a deduplicated list of recurring issues found while reviewing an AI \
@@ -86,7 +86,7 @@ async def _match_findings(
                 HumanMessage(content=_decisions_prompt(findings, issues)),
             ]
         )
-        data = _extract_json(_coerce_text(reply.content))
+        data = json_in(content_to_str(reply.content))
     except Exception:
         return _fallback_decisions(findings, issues)
 

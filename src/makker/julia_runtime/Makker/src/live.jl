@@ -11,7 +11,7 @@ code runs, and goes on whenever the code waits for something. All other code run
 beside it. Which is which is read from the code, a statement at a time, before it
 runs (`uses_figures`).
 
-It takes Julia 1.12, for a thread that serves the event loop, and a second interactive
+It takes Julia 1.12, where the event loop has a thread of its own, and a second interactive
 thread. Without them nothing here is switched on (`start!`) and live figures wait for
 Julia.
 
@@ -499,13 +499,25 @@ end
 # ---- libraries with threads of their own -----------------------------------
 
 const HYPRE = Base.PkgId(Base.UUID("b5ffcf37-a2bd-41ab-a3da-4bd9bc8ad771"), "HYPRE")
+const POLYESTER = Base.PkgId(Base.UUID("1d0040c9-8b98-4ee7-8388-3f51789ca0ad"), "PolyesterWeave")
 
-"""Have HYPRE, JutulDarcy's linear solver, compute on one core for a simulation that a
+"""Set a library that has just been loaded to leave the figures' thread to them.
+
+HYPRE, JutulDarcy's linear solver, is to compute on one core for a simulation that a
 figure's callback runs, as HYPRE.jl does unless told otherwise. That holds only for the
-thread that says so, and on any other HYPRE takes every core there is."""
-function limit_hypre(id = HYPRE)
-    hypre = id == HYPRE ? get(Base.loaded_modules, HYPRE, nothing) : nothing
-    hypre === nothing || on_figures_thread(() -> Base.invokelatest(() -> hypre.SetNumThreads(1)))
+thread that says so, and on any other HYPRE takes every core there is.
+
+Polyester threads the loops of BattMo and many other packages with a worker on every thread
+from the second on. The one on the figures' thread waits for the next loop without letting
+the figures go on. Taken here and never given back, no loop uses it."""
+function limit(id)
+    library = get(Base.loaded_modules, id, nothing)
+    library === nothing && return
+    if id == HYPRE
+        on_figures_thread(() -> Base.invokelatest(() -> library.SetNumThreads(1)))
+    elseif id == POLYESTER
+        Base.invokelatest(() -> library.request_threads(1, UInt(1) << (THREAD[] - 2)))
+    end
     return
 end
 
@@ -518,16 +530,13 @@ function start!()
     isdefined(Base.Experimental, :make_io_thread) && isdefined(Main, :KernelThreads) || return false
     others = Main.KernelThreads.others()
     isempty(others) && return false
-    # The event loop is this thread's otherwise: no timer would end while it computes,
-    # and Makie's redraws wait for one.
-    Base.Experimental.make_io_thread()
     THREAD[], CODE[], LOADED[] = first(others), current_task(), 0
     Main.KernelThreads.serve(THREAD[])
     schedule(Task(share))
     Threads.@spawn :default watch()
     Main.RUN_CODE[], Main.RUN_HOOK[] = run_call, run_hook
-    limit_hypre()
-    push!(Base.package_callbacks, limit_hypre)  # when it is loaded later
+    foreach(limit, (HYPRE, POLYESTER))
+    push!(Base.package_callbacks, limit)  # when they are loaded later
     return true
 end
 

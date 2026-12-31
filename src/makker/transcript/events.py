@@ -7,8 +7,12 @@ so a thin parsing layer keeps that shared knowledge in one place.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
+
+from makker.agent.approval import approvals_of
+from makker.trace import Event, schema
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,19 @@ class ArtifactPayload:
     @property
     def is_image(self) -> bool:
         return self.mime.startswith("image/")
+
+
+def questions_over(events: Iterable[Event]) -> set[Any]:
+    """The ids of the interrupts that put nothing but the agent's own questions, and are
+    over: the calls show the questions then, with their answers."""
+    put, over = set(), set()
+    for event in events:
+        name, value = event.payload.get("interrupt_id"), event.payload.get("value")
+        if event.kind == schema.HITL_RESPONSE:
+            over.add(name)
+        elif isinstance(value, dict) and value.get("action_requests") and not approvals_of(value):
+            put.add(name)
+    return (put & over) - {None}
 
 
 def _basename(path: str) -> str:

@@ -138,8 +138,9 @@ class Place {
     });
   }
 
+  /** Where the window is. One just opened does not say so until the start page is there. */
   #at() {
-    return this.win?.webContents.getURL();
+    return this.win && (this.win.webContents.getURL() || START_PAGE);
   }
 
   showStatus() {
@@ -194,8 +195,9 @@ class Place {
       this.showStatus();
       this.showNewer();
     });
-    webContents.on("render-process-gone", (_event, { reason }) => {
+    webContents.on("render-process-gone", (_event, { reason, exitCode }) => {
       if (reason === "clean-exit" || quitting) return;
+      log.write(`The page has crashed: ${reason} (${exitCode})\n`);
       this.crashed = true;
       this.show();
     });

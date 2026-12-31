@@ -38,7 +38,7 @@ def artifact_wire_events(
 ) -> list[dict[str, Any]]:
     """Wire events for produced artifacts: interactive HTML as ``viz``, the rest as ``artifact``.
 
-    An HTML artifact (an interactive plot, or a written report) becomes a ``viz``
+    An HTML artifact (an interactive plot, or a page) becomes a ``viz``
     the front end pins to its canvas, carrying the artifact's ``kind``, ``slot``,
     and a ``poster`` image URL when one was saved alongside.
 
@@ -66,8 +66,8 @@ def artifact_wire_events(
         poster = payload.get("poster")
         poster_url = _artifact_url(session_id, str(poster), base_path=base_path) if poster else None
         kind = payload.get("kind")
-        # A plot or report is a canvas view; a bare image or file is a plain artifact.
-        if live_url or payload.get("mime") == "text/html" or kind in ("plot", "report"):
+        # A plot or a page is a canvas view; a bare image or file is a plain artifact.
+        if live_url or payload.get("mime") == "text/html" or kind == "plot":
             # What to embed: the live Bonito server while it's up, else the static
             # HTML record, else the saved poster image. On resume the live server is
             # gone, so a live plot falls back to its still-on-disk PNG poster instead
@@ -177,6 +177,11 @@ def replay_events(
                     base_path=base_path,
                 )
             )
+    # What could follow the last turn, unless the user has gone on since.
+    kinds = (schema.MESSAGE_USER, schema.NEXT_STEPS)
+    last = next((ev for ev in reversed(events) if ev.kind in kinds), None)
+    if last is not None and last.kind == schema.NEXT_STEPS:
+        items.append(protocol.next_steps_to_wire(last.payload))
     return items
 
 

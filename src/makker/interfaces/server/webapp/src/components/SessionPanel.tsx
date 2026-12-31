@@ -11,6 +11,7 @@ import { useController, useSel } from "../context";
 import { desktop } from "../desktop";
 import { formatElapsed, formatTokens } from "../format";
 import {
+  AssumptionsIcon,
   DownloadIcon,
   FolderIcon,
   KindIcon,
@@ -21,6 +22,7 @@ import {
   SessionIcon,
   SiteIcon,
   SkillsIcon,
+  StudyIcon,
 } from "../icons";
 import { counted as howFar, gettingReady } from "../repl";
 import { madePicture, subagentTasks, taskTitle, withSubagents, type ToolStep } from "../steps";
@@ -97,6 +99,7 @@ export function SessionPanel() {
         {sessionId ? (
           <>
             <ContextPart />
+            <StudyPart />
             <SubagentsPart />
             <JobsPart />
             <OutputsPart />
@@ -458,6 +461,34 @@ function LegendLine({
         </ul>
       ) : null}
     </li>
+  );
+}
+
+/** What was tried in the chat and what its answer rests on, once something has been
+ *  run: written when it is opened, so a count shows only once it has been. */
+function StudyPart() {
+  const ran = useSel((s) => s.items.some((item) => item.kind === "tool"));
+  const study = useSel((s) => s.study.study);
+  const openStudy = useSel((s) => s.openStudy);
+  if (!ran) return null;
+  const tries = study?.parts.reduce((n, part) => n + part.tries.length, 0);
+  return (
+    <Part title="Study">
+      <Row
+        icon={<StudyIcon />}
+        name="Investigation"
+        detail={tries ? `${tries} tried` : undefined}
+        title="What was tried, and what came of it"
+        onClick={() => openStudy("investigation")}
+      />
+      <Row
+        icon={<AssumptionsIcon />}
+        name="Assumptions"
+        detail={study?.assumptions.length}
+        title="What the answer rests on that was not measured or asked for"
+        onClick={() => openStudy("assumptions")}
+      />
+    </Part>
   );
 }
 

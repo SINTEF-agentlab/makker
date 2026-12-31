@@ -60,8 +60,8 @@ your own folders ([skills](skills.md)). Rules that must always hold go in the pr
 - `start_job`, `wait_job`, `list_jobs` and `stop_job` run a command, or a long
   REPL call, as a [job](jobs.md).
 - `add_plugin` and `remove_plugin` change the session's plugins.
-- `record_attempt` keeps one step of a parameter study (why, the numbers, a
-  plot), and `write_report` makes a report from them.
+- `history` looks up what was said and run before, in this session and in the
+  project's others ([studies](studies.md)).
 - `remember` adds a note to the folder's memory.
 - `task` hands a task to a [subagent](subagents.md), which has the same tools,
   REPLs of its own, and answers with a report.
@@ -173,8 +173,8 @@ is in the prompt; each note is a file the agent reads when it needs it
 
 Every session writes a trace (`trace.sqlite` in its folder in Makker's data
 folder): messages, reasoning, every tool call with its arguments and result,
-token use, pictures, attempts and approvals. The recorder is middleware, so it
-sees what the model sees. Transcripts, reports, [review](review.md) and
+token use, pictures and approvals. The recorder is middleware, so it
+sees what the model sees. Transcripts, [studies](studies.md), [review](review.md) and
 [evaluation](evaluation.md) all read the trace, not the model's last message.
 The conversation itself, for resuming and switching models, is kept apart in
 `checkpoints.sqlite` ([the trace database](trace.md)).

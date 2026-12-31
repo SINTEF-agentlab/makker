@@ -27,9 +27,10 @@
 # The first has the root task, this eval loop; the second runs nothing until code in
 # the session takes it for tasks that must answer while an eval computes (Makker's
 # live figures), see `KernelThreads`. The pumps and the control reader run on the
-# default pool. SIGINT -> InterruptException is delivered on the root task's thread,
-# so a pump can never swallow an interrupt meant for the eval (its own sigatomic
-# windows would otherwise eat it).
+# default pool, the event loop on a thread of its own (from Julia 1.12). SIGINT ->
+# InterruptException is delivered on the root task's thread, so a pump can never
+# swallow an interrupt meant for the eval (its own sigatomic windows would otherwise
+# eat it).
 #
 # Interrupts: SIGINT raises the exception in whichever task is running on that
 # thread when it arrives. While the eval computes, that is the eval. While it
@@ -102,9 +103,17 @@ end
 
 others() = filter(!=(Threads.threadid()), Threads.threadpooltids(:interactive))
 
-"Have the other interactive threads run nothing until they are to `serve`."
+"""Have the other interactive threads run nothing until they are to `serve`, but what was
+put on that very thread. Polyester, with which many packages thread their loops, has a
+worker on every thread from the second on, and its loops wait for them."""
 rest_others() = for thread in others()
-    on_thread(() -> keep_until(() -> SERVING[] == thread), thread)
+    on_thread(thread) do
+        queue = Base.workqueue_for(thread)
+        while SERVING[] != thread
+            keep_until(() -> SERVING[] == thread || !isempty(queue))
+            isempty(queue) || yield()  # this task is in the queue then, so no other is looked for
+        end
+    end
 end
 
 function serve(thread)
@@ -328,6 +337,9 @@ function main()
         end
     end
 
+    # The event loop gets a thread of its own, from Julia 1.12 on. On the root's, a line
+    # that an eval prints while it computes would leave only with the next one it prints.
+    isdefined(Base.Experimental, :make_io_thread) && Base.Experimental.make_io_thread()
     root = current_task()
     KernelThreads.rest_others()
     # The id of the eval the root task is running, "" between evals; and the id
@@ -371,9 +383,8 @@ function main()
             # interrupt it: end the process now rather than when the code ends,
             # which for a simulation can be hours. `_exit` works from this thread
             # while the eval's thread computes, where `exit` would wait for it.
-            # The EOF is only seen once the eval yields (printing does), as the
-            # socket is served by the event loop: a loop that never yields still
-            # runs to its end.
+            # Before Julia 1.12 the EOF is only seen once the eval yields (printing
+            # does): the event loop, which serves the socket, has no thread of its own.
             computing[] && ccall(:_exit, Cvoid, (Cint,), 0)
         end
     end
@@ -523,7 +534,8 @@ function main()
                 status = "int"
             else
                 status = "err"
-                payload = format_error(e, catch_backtrace())
+                # With the methods and names the session has by now, as `value_repr`.
+                payload = Base.invokelatest(format_error, e, catch_backtrace())
             end
         end
         # Atomic w.r.t. interrupts: a late SIGINT can't tear output from result.

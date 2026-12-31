@@ -33,8 +33,8 @@ beside them.
   Envs instantiate from `Project.toml` + `[sources]`.
   `tests/test_simulators_smoke.py` loads each simulator with `using <Sim>`.
 - Live LLM (humans only, needs an API key and Julia): `uv run pytest tests/live/`
-- Update transcript / report snapshots after renderer changes:
-  `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py`
+- Update transcript snapshots after renderer changes:
+  `uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py`
 - Python style (matches CI): `uv run ruff check .` then `uv run ruff format .`
 - After editing Python, run `uv run ruff format` on touched paths (or rely on
   format-on-save / pre-commit if installed).
@@ -133,6 +133,7 @@ and check on staged `.py` files. To verify the whole tree like CI:
   alongside (`tools.py`, `plot_julia.py`, `memory.py`, `approval.py`,
   `turns.py`, `tool_events.py`, which puts tool calls on the turn's stream,
   `call_controls.py`, by which the user stops one call and not the turn,
+  `call_order.py`, which runs the calls of one message in its order unless they only read,
   `replies.py`, which keeps each reply in LangChain's standard blocks, and
   `added_dirs.py`, which records `/add-dir` folders). `recovery.py` asks again
   after a reply that was cut off or left a tool call broken, and `rate_limit.py`
@@ -251,9 +252,27 @@ and check on staged `.py` files. To verify the whole tree like CI:
   `SessionHost.change_plugins` changes for the agent's `add_plugin` and
   `remove_plugin` (`agent/plugin_tools.py`), the TUI's `/plugins` and the web
   dialog (`server/routes/plugins.py`).
-- `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware.
+- `src/makker/trace/`: SQLite event log and `TraceRecorder` middleware. `steps.py` reads
+  a trace as numbered steps (a message, or a call with its result and pictures; the
+  number is the event's id) for all that looks back: `study.py`, `history`, a page's steps.
+- `src/makker/study.py`: the study a session is, its questions with what was tried for
+  each and what the answer rests on. The agent keeps no log for it: one call to the
+  session's model writes it from the trace when somebody opens it or a reply sends the
+  user there, and again after each turn while it is open (`SessionHost.write_study`;
+  `server/routes/study.py`, `webapp/src/components/Study.tsx`; `/study` in the TUI). It
+  lies beside the trace as `study.json`, and `study_page.py` makes one HTML file of it.
+  `readable.py` writes the numbers of both.
+- `src/makker/agent/history.py`: the `history` tool, a search in this session and the
+  project's others, of which the prompt names the newest. `agent/evidence.py` puts the
+  steps a page links (`#step-12`), with the session's own files they ran, in its file, when
+  `show` is asked for them (`with_steps`).
+  `agent/ask.py` is `ask_user`: a question pauses the turn as an approval does
+  (`agent/approval.py`), and only where somebody is there to answer
+  (`ApprovalPolicy.attended`); the front end leaves the answers in `Session.answers`.
+  `agent/next_steps.py` writes the card after a turn from which something follows, where
+  the work stands and what could be next, in a call of its own (`SessionHost.suggest_next`).
 - `src/makker/transcript/`: renderers that consume a trace
-  (HTML transcript, markdown transcript, investigation report).
+  (HTML transcript, markdown transcript).
 - `src/makker/approval_preview.py`: the approval card body every surface
   renders for a pending tool call.
 - `src/makker/session_host.py`: the one session bootstrap and turn-policy
@@ -375,6 +394,9 @@ The contacts:
 - `agent/summarization.py`: manual `/compact` composes the summarization
   middleware's private engine methods. Guarded by a `hasattr` sweep that
   degrades to a clear "unavailable" message.
+- `agent/history.py`: wraps the summarization middleware's
+  `_build_new_messages_with_path`, so that a compacted conversation says that `history`
+  has the rest instead of naming deepagents' file. `tests/test_history.py` drives it.
 - `agent/replies.py`: takes the provider a model is from `_get_ls_params`.
   `tests/test_switched_chats.py` sends a Claude reply through the real OpenAI client.
 - `agent/openrouter.py`: overrides `ChatOpenRouter._create_message_dicts` to
@@ -385,11 +407,11 @@ The contacts:
   Windows drive patterns, and `write` so that a subagent's large results, which
   deepagents writes to `large_tool_results/`, get a folder of their own) and
   `LocalShellBackend` (overriding `write`/`edit`/`delete` to refuse depot
-  writes, and the private `_execute` to refuse a plain
-  `julia` (one without `--project`) and, in a session with a Python REPL, a
-  bare `python` or `pip` that is not the project's, reading `cwd` to resolve
-  relative paths). `_env`, which `_execute` reads for each command, is a property
-  there, so the project's Python environment is on the path once it is made.
+  writes, `read` to leave out the pictures encoded in a page, and the private `_execute` to refuse a plain
+  `julia` (one without `--project`) and, in a session with a Python REPL, to make
+  the project's Python environment for a bare `python` or `pip`, reading `cwd` to
+  resolve relative paths). `_env`, which `_execute` reads for each command, is a
+  property there, so that environment is on the path once it is made.
   The guard is on `_execute`, not `execute`, because upstream only kills a
   cancelled command when `execute` is not overridden; a canary checks both. A
   subclass breaks loudly if a base method's signature moves, but a narrowed override degrades quietly, which is
@@ -450,13 +472,15 @@ in `tests/test_mcp_servers.py` checks each one.
 `Base.workqueue_for`. Its `KernelThreads` has a thread stand still with
 `jl_set_task_tid`, `jl_task_get_next` and `jl_wakeup_thread`, and passes on a wakeup
 meant for any interactive thread with `Base.checktaskempty` (Julia 1.13 wakes only
-one); every session keeps its second interactive thread idle that way.
-`julia_runtime/Makker/src/live.jl` gives that thread to the live figures, with
-`Base.Experimental.make_io_thread` (Julia 1.12), and decides from the same run queue
-what runs next on the session's thread. To tell which code uses figures it reads
-lowered code (`Base.uncompressed_ast`, where `Package.name` is a `getproperty` call of
-its own), `Base._methods_by_ftype`, `Base.binding_module`, `Base.get_extension` and
-`Base.identify_package`. It hears of HYPRE being loaded from `Base.package_callbacks`.
+one); every session keeps its second interactive thread idle that way. The event loop
+gets a thread of its own there with `Base.Experimental.make_io_thread` (Julia 1.12).
+`julia_runtime/Makker/src/live.jl` gives the idle thread to the live figures, and
+decides from the same run queue what runs next on the session's thread. To tell which
+code uses figures it reads lowered code (`Base.uncompressed_ast`, where `Package.name`
+is a `getproperty` call of its own), `Base._methods_by_ftype`, `Base.binding_module`,
+`Base.get_extension` and `Base.identify_package`. It hears of HYPRE and Polyester being loaded from
+`Base.package_callbacks`, and takes the worker Polyester has on that thread out of use
+with `PolyesterWeave.request_threads`.
 All of them are in Julia 1.12 and 1.13 as used, and those of
 `KernelThreads` in 1.10 too; `tests/test_juliakernel.py` and
 `tests/test_live_figures.py` drive them, and CI runs both on each supported Julia.

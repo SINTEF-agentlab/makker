@@ -30,6 +30,7 @@ def assemble_session_prompt(
     apart: Mapping[str, Path] | None = None,
     surface: str = "tui",
     jobs: bool = True,
+    others: str = "",
     subagent: bool = False,
 ) -> str:
     """The session's system prompt, or with ``subagent`` its general-purpose subagent's.
@@ -37,7 +38,8 @@ def assemble_session_prompt(
     ``python`` and ``julia`` say which REPLs the session has, ``jobs`` whether
     it keeps jobs (``start_job``). ``package_sources`` is where each Julia
     package's source is, by package name, once Julia has said; ``apart`` the
-    environment of each plugin that has one of its own, by plugin name.
+    environment of each plugin that has one of its own, by plugin name;
+    ``others`` names the project's other sessions, for the agent itself.
     ``workspace`` is left out for the attribution hash, as are the paths, so
     that a per-session path does not move it.
     """
@@ -46,7 +48,7 @@ def assemble_session_prompt(
     sections = [
         _role(repls),
         _how_to_work(),
-        _where_you_work(workspace, repls, jobs=jobs),
+        _where_you_work(workspace, repls, jobs=jobs, others="" if subagent else others),
         _julia(plugins, web=web, open_windows=open_windows, subagent=subagent)
         if julia
         else NO_JULIA,
@@ -56,7 +58,7 @@ def assemble_session_prompt(
     if subagent:
         sections.append(_as_a_subagent(repls))
     else:
-        sections.append(_what_the_user_sees(web, windows=web or open_windows))
+        sections.append(_what_the_user_sees(surface, windows=web or open_windows))
         if resumed and repls:
             sections.append(_resume_note(repls))
     sections += plugin_sections(
@@ -110,7 +112,9 @@ def _how_to_work() -> str:
     return "## How to work\n\n" + "\n".join(f"- {rule}" for rule in rules)
 
 
-def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool) -> str:
+def _where_you_work(
+    workspace: Path | None, repls: Sequence[str], *, jobs: bool, others: str
+) -> str:
     folder = str(workspace) if workspace is not None else None
     example = "model.jl" if repls[:1] == ["Julia"] else "model.py"
     project_file = f"`{folder.rstrip('/')}/{example}`" if folder else "under it"
@@ -145,6 +149,10 @@ def _where_you_work(workspace: Path | None, repls: Sequence[str], *, jobs: bool)
             f"Work that takes minutes runs as a job. {running} `execute` is for short commands."
         )
     lines.append("Installed packages are read-only.")
+    if others:
+        lines.append(
+            f"Other sessions of this project, to look things up in with `history`: {others}."
+        )
     head = "## Where you work\n\n"
     if folder:
         head += f"Working directory: {folder}\n"
@@ -218,8 +226,8 @@ def _python(*, subagent: bool) -> str:
     )
 
 
-def _what_the_user_sees(web: bool, *, windows: bool) -> str:
-    if web:
+def _what_the_user_sees(surface: str, *, windows: bool) -> str:
+    if surface == "web":
         text = (
             "The user reads your replies in a web app. A picture a call makes comes back "
             "to you and appears small beside that step: check that it shows what you "
@@ -231,6 +239,18 @@ def _what_the_user_sees(web: bool, *, windows: bool) -> str:
             "The user reads your replies in a terminal. A picture a call makes comes back "
             "to you: check that it shows what you meant before you describe it. `show` "
             "hands the user a picture or a film in a file, or opens an HTML page."
+        )
+    study = "what was tried in this chat, what came of it and what the answers rest on"
+    if surface == "web":
+        text += (
+            f"\n\nUnder Study in the side panel the user finds {study}. It is written from "
+            "the chat, so what is said here comes into it by itself, and its menu saves it "
+            "as one HTML file. `[the study](#study)` opens it."
+        )
+    elif surface == "tui":
+        text += (
+            f"\n\n`/study` shows the user {study}. It is written from the chat, so what is "
+            "said here comes into it by itself. `/study page` makes one HTML file of it."
         )
     if not windows:
         # Said apart and as what to tell the user: put as a property of the plot
@@ -415,7 +435,7 @@ def assemble_mcp_instructions(*, workspace: Path, layers: Sequence[Plugin] = ())
         "and `julia_interrupt` stops it. Long simulations are normal: wait for them, do "
         "not start them again.",
         "- A command that runs for minutes (a simulator's executable, a build) can run "
-        "as a job: `start_job` returns at once, `wait_job` and `list_jobs` follow it, "
+        "as a job: `start_job` starts it, `wait_job` and `list_jobs` follow it, "
         "and its output goes to a log file.",
         "- Print summaries rather than whole arrays or logs. Long output reaches you as "
         "its start and end, and the result names a file holding all of it.",

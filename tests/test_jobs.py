@@ -22,14 +22,17 @@ from makker.interfaces.server.routes.jobs import _entry
 from makker.jobs import runner
 from makker.jobs.manager import (
     EvalJob,
+    Job,
     Jobs,
     StillRunning,
+    describe,
     interrupted,
     read_jobs,
     request_stop,
     tail,
 )
 from makker.lab.fakes import FakeJulia
+from makker.progress import Setup
 from makker.python.repl import PythonRepl
 from makker.session import Session
 
@@ -575,7 +578,23 @@ async def _call(tool, **args) -> str:
     return str(getattr(msg, "content", msg))
 
 
-async def test_the_job_tools_start_list_wait_and_stop(tmp_path: Path) -> None:
+async def test_a_command_that_ends_at_once_is_answered_in_full(tmp_path: Path) -> None:
+    session = _session(tmp_path)
+    start = {tool.name: tool for tool in make_job_tools(session)}["start_job"]
+    try:
+        failed = await _call(start, command=_py("import sys; print('no DATES'); sys.exit(3)"))
+        assert "job-1  failed (exit code 3)" in failed and failed.endswith("no DATES")
+        assert session.jobs.news() == []  # told already
+    finally:
+        await session.jobs.aclose()
+
+
+async def test_the_job_tools_start_list_wait_and_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.agent import job_tools
+
+    monkeypatch.setattr(job_tools, "A_MOMENT", 0.0)
     session = _session(tmp_path)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
@@ -664,6 +683,23 @@ async def test_a_plot_does_not_wait_behind_a_long_julia_call_and_a_reset_says_it
         await session.jobs.aclose()
 
 
+async def test_a_reset_of_python_says_which_run_it_stopped(tmp_path: Path) -> None:
+    from makker.agent.tools import make_reset_python_tool
+
+    session = _session(tmp_path, eval_wait=60)
+    session.python = PythonRepl(tmp_path, prepare=lambda ws: (Path(sys.executable), None))
+    run, reset = make_run_python_tool(session), make_reset_python_tool(session)
+    try:
+        assert await _call(run, code="6 * 7") == "42"
+        assert "stopped" not in await _call(reset)
+        session.jobs.eval_wait = 0.3
+        assert (await _call(run, code="import time; time.sleep(60)")).startswith("Still")
+        assert (await _call(reset)).endswith("This stopped eval-2, which was still running.")
+    finally:
+        await session.jobs.aclose()
+        await session.python.aclose()
+
+
 async def test_a_plot_made_beside_a_julia_call_within_its_wait_is_not_refused(
     tmp_path: Path,
 ) -> None:
@@ -741,12 +777,18 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     found = re.fullmatch(pattern["STILL_RUNNING"], still_running(StillRunning(job)))
     assert found.groups() == ("eval-3", None)
     job.write("step 1\n\nstep 2\n")
-    for repl in (None, SimpleNamespace(quiet_for=lambda: 60.0)):  # one at work, one stuck
+    compiling = Setup(step="Compiling Julia packages", total=341, left=["A", "B", "C"])
+    getting_ready = SimpleNamespace(progress=SimpleNamespace(setup=compiling))
+    stuck = SimpleNamespace(quiet_for=lambda: 60.0)
+    for repl in (None, stuck, getting_ready):
         job.repl = repl
         for released in (False, True):
             reply = still_running(StillRunning(job, released=released))
             found = re.fullmatch(pattern["STILL_RUNNING"], reply)
             assert found.groups() == ("eval-3", "step 1\n\nstep 2")
+            job._heard -= 100  # and with output that is some minutes old
+    assert "so far, the last of it 8 min 20 s ago:" in reply
+    assert reply.endswith("is not ready yet: Compiling Julia packages, 338 of 341.")
 
     kept = interrupted("eval-3", "run_julia", 5, True, "step 1")
     assert re.search(pattern["AT_STOP"], kept)[1] == "step 1"
@@ -754,6 +796,16 @@ def test_the_web_ui_finds_a_long_calls_result_in_the_replies() -> None:
     session = SimpleNamespace(surface="web", output_dir=webapp, workspace=webapp)
     noted = f"42\n{saved_note(session, 'a.png', 'figure')}\n\n[harness] The environment is new."
     assert re.sub(pattern["FOR_THE_AGENT"], "", noted) == "42"
+
+
+def test_a_running_job_tells_when_its_last_output_came(tmp_path: Path) -> None:
+    log = tmp_path / "output.log"
+    log.write_text("step 1\n")
+    now = time.time()
+    job = Job("job-1", "process", "sweep", "running", started=now - 300, log=log)
+    assert describe(job, tmp_path) == "job-1  running  5 min 0 s  sweep  log: output.log"
+    os.utime(log, (now - 240, now - 240))
+    assert "5 min 0 s  last output 4 min 0 s ago  sweep" in describe(job, tmp_path)
 
 
 async def test_a_wait_ends_early_once_the_repl_does_nothing(tmp_path: Path, monkeypatch) -> None:
@@ -1025,17 +1077,14 @@ def test_a_session_without_jobs_is_not_sent_to_start_job(tmp_path: Path) -> None
     from makker.agent.backend import WorkspaceShellBackend
     from makker.agent.prompts import assemble_session_prompt
 
-    def refused(command: str, jobs: bool) -> str:
-        shell = WorkspaceShellBackend(
-            root_dir=tmp_path, virtual_mode=False, refuse_python=True, jobs=jobs
-        )
-        reply = shell.execute(command)
+    def refused(jobs: bool) -> str:
+        shell = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, jobs=jobs)
+        reply = shell.execute("julia run.jl")
         assert reply.exit_code == 2
         return reply.output
 
-    for command in ("julia run.jl", "python run.py"):
-        assert refused(command, jobs=True).endswith("A long run goes to `start_job`.")
-        assert "start_job" not in refused(command, jobs=False)
+    assert refused(jobs=True).endswith("A long run goes to `start_job`.")
+    assert "start_job" not in refused(jobs=False)
 
     assert "`start_job` runs a shell command" in assemble_session_prompt([], julia=True)
     without = assemble_session_prompt([], julia=True, python=True, jobs=False)
@@ -1056,8 +1105,8 @@ async def test_a_job_is_approved_like_a_shell_command_and_may_run_julia(tmp_path
     session = _session(tmp_path)
     tools = {tool.name: tool for tool in make_job_tools(session)}
     try:
-        started = await _call(tools["start_job"], command="julia --version")
-        assert started.startswith("Started job-")
+        # Refused in the shell, where it would be another Julia beside the session's.
+        assert "job-1" in await _call(tools["start_job"], command="julia --version")
     finally:
         await session.jobs.aclose()
 
@@ -1090,6 +1139,34 @@ async def test_a_jobs_python_and_julia_are_the_projects(
         assert env["JULIA_PROJECT"] == str(julia)
     finally:
         await jobs.aclose()
+
+
+async def test_a_job_that_names_python_has_the_projects_made_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from makker.agent import backend
+    from makker.python.env import PythonEnvError
+
+    asked: list[tuple[str, Path, Path | None]] = []
+
+    def make(command: str, workspace: Path, chosen: Path | None) -> str | None:
+        asked.append((command, workspace, chosen))
+        if len(asked) > 1:
+            raise PythonEnvError("no uv")
+        return "Made the environment."
+
+    monkeypatch.setattr(backend, "projects_python", make)
+    session = _session(tmp_path)
+    start = next(tool for tool in make_job_tools(session) if tool.name == "start_job")
+    try:
+        assert "[Made" not in await _call(start, command="echo 1") and not asked
+        session.python = SimpleNamespace(chosen=None)
+        assert (await _call(start, command="echo 2")).endswith("\n\n[Made the environment.]")
+        assert await _call(start, command="echo 3") == "ERROR: no uv"
+        assert asked == [("echo 2", tmp_path, None), ("echo 3", tmp_path, None)]
+    finally:
+        session.python = None
+        await session.jobs.aclose()
 
 
 async def test_a_job_runs_as_the_repls_do(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

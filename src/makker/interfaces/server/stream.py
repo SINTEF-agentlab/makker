@@ -167,8 +167,6 @@ class _SessionStream:
         # Whether this turn has already nudged the client to re-read its session
         # list; see ``_announce_history_once``.
         self._announced = True
-        # Held so the fire-and-forget titling task isn't garbage-collected mid-run.
-        self._title_task: asyncio.Task[None] | None = None
         # High-water mark over trace event ids for side outputs (artifacts, ui),
         # so each is forwarded exactly once whether flushed mid-turn or at the end.
         self._side_output_id = 0
@@ -577,6 +575,8 @@ class _SessionStream:
             await self._send(protocol.error_to_wire("a turn is already running"))
             return
         if await self._refused_while_rebuilding():
+            for interrupt in self._pending:  # the page has taken the card away
+                await self._send_interrupt(interrupt)
             return
         if not self._pending:
             await self._send(protocol.error_to_wire("no approval is pending"))
@@ -603,6 +603,12 @@ class _SessionStream:
             # (unlike reject, which uses .get), so it must always be present; an empty
             # reply is valid.
             decision["message"] = ""
+        # What the user answered the questions that waited with it, by question.
+        answers = message.get("answers")
+        self._host.session.answers = {
+            str(question): str(answer)
+            for question, answer in (answers if isinstance(answers, dict) else {}).items()
+        }
         payload = build_resume_payload(self._pending, decision)
         self._pending = []
         runner = self._host.runner
@@ -944,7 +950,9 @@ class _SessionStream:
         for setup, (name, task) in self._host.setups.items():
             setups.append(self._setup_wire(name, task, setup, whole=True))
         if busy:
-            events = [event for event in events if event.id <= self._turn_start_id]
+            # Without the card of the turn before: the user has gone on.
+            began, card = self._turn_start_id, schema.NEXT_STEPS
+            events = [event for event in events if event.id <= began and event.kind != card]
         live = session.web_plot_port is not None
         messages = replay_events(
             events,
@@ -1127,9 +1135,11 @@ class _SessionStream:
         await self._end_turn(protocol.turn_end_to_wire(result.messages))
         with contextlib.suppress(Exception):
             await self._flush_host_context()
-            task = self._host.maybe_title(self._on_titled)
-            if task is not None:
-                self._title_task = task
+            self._host.maybe_title(self._on_titled)
+            self._host.suggest_next(self._on_next_steps)
+
+    async def _on_next_steps(self, card: dict[str, Any]) -> None:
+        await self._send(protocol.next_steps_to_wire(card))
 
     async def _on_titled(self, title: str) -> None:
         """Nudge the front end to refresh its history list with the new title."""
@@ -1140,8 +1150,8 @@ class _SessionStream:
 
     async def _flush_side_outputs(self) -> None:
         """Forward side outputs produced since the last flush: artifacts (plots,
-        reports) and UI commands a tool emitted. Tracks a high-water mark over trace
-        event ids, so a plot or report appears inline the moment its tool finishes
+        pages) and UI commands a tool emitted. Tracks a high-water mark over trace
+        event ids, so a plot or page appears inline the moment its tool finishes
         (flushed from ``_on_message``) rather than all at once at turn end. Only the
         events since the last flush are read, so a long turn does not re-scan the
         whole trace on every tool completion."""
@@ -1201,7 +1211,7 @@ class _SessionStream:
                 self._end_tool_stream(cid)
         await self._send(wire)
         # A tool just finished, the agent's or a subagent's: surface any artifacts/ui it
-        # produced right away, so a plot or report appears inline as it happens instead
+        # produced right away, so a plot or page appears inline as it happens instead
         # of all at turn end.
         done = wire["message"] if wire.get("type") == "subagent" else wire
         if done.get("type") == "tool" and done.get("event") in ("finished", "error"):
@@ -1318,10 +1328,7 @@ class _SessionStream:
         """Leave the approval a stopped turn waits at unanswered, if it waits at one."""
         if not self._pending:
             return
-        with contextlib.suppress(Exception):
-            await self._host.runner.drop_interrupts()
-        if (repls := self._host.session.subagent_repls) is not None:
-            repls.end_all()
+        await self._host.drop_interrupts()
         self._pending = []
         await self._send(protocol.interrupt_resolved_to_wire())
 

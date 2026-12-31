@@ -18,18 +18,19 @@ import contextlib
 import importlib
 import inspect
 import itertools
+import logging
 import os
 import shutil
 import sqlite3
 import sys
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from makker.agent.added_dirs import AddDirError, add_dir, added_dirs
 from makker.agent.approval import ApprovalPolicy, build_resume_payload, parse_approval_mode
-from makker.agent.job_tools import julia_busy, julia_jobs
+from makker.agent.job_tools import jobs_on, julia_busy
 from makker.agent.memory import ensure_memory_dir
 from makker.agent.pictures import keep_linked_pictures
 from makker.agent.turns import TurnRunner, TurnUserMessage
@@ -71,6 +72,7 @@ from makker.session_julia import (
     running,
 )
 from makker.trace import schema
+from makker.trace.messages import content_to_str
 from makker.trace.schema import (
     JOB,
     MCP_SERVERS,
@@ -89,7 +91,9 @@ if TYPE_CHECKING:
 
     from makker.plugins.base import Plugin
     from makker.session import Session
+    from makker.study import Study
 
+_log = logging.getLogger(__name__)
 
 # Sizing a local model is worth a note once it has taken this long: a model
 # measured before, or any other model, is through in milliseconds.
@@ -194,6 +198,14 @@ class SessionHost:
         self._rebuilding = False
         # One change of the plugin list at a time: the agent may add two at once.
         self._plugins_lock = asyncio.Lock()
+        # What is written behind a turn, a title and a card: held, so that none is
+        # garbage-collected before it is done.
+        self._behind: set[asyncio.Task[None]] = set()
+        self._card: asyncio.Task[None] | None = None  # writes what could follow
+        # The last writing of the study, and how far one has come that is written from the
+        # start.
+        self.study_task: asyncio.Task[Study] | None = None
+        self.study_draft: Study | None = None
         # The change under way: the plugin as it was asked for, and whether it
         # is turned on.
         self.changing_plugin: dict[str, Any] | None = None
@@ -285,6 +297,11 @@ class SessionHost:
         turn goes on in this session's REPLs once someone does."""
         stream = self.turn_stream
         return bool(stream is not None and stream.waiting)
+
+    @property
+    def writing_study(self) -> bool:
+        """Whether its study is being written, which would be lost if the session closed."""
+        return self.study_task is not None and not self.study_task.done()
 
     @property
     def holds_work(self) -> bool:
@@ -707,7 +724,7 @@ class SessionHost:
         """
         name, julia = plugin.label, self.session.julia
         on_ours = running(julia) and on_project(julia)
-        if on_ours and julia_jobs(self.session, within_wait=True):
+        if on_ours and jobs_on(self.session, julia, within_wait=True):
             # Julia is asked what it has loaded, which would wait for the code
             # it runs, with every other plugin change behind: even a call still
             # within its wait can run for hours.
@@ -926,6 +943,37 @@ class SessionHost:
             )
         return schema.COMPACTION_NOTE, result
 
+    def write_study(self, *, anew: bool = False) -> asyncio.Task[Study]:
+        """Have the session's study (``makker.study``) brought up to date with the trace,
+        or written ``anew``, beside whatever runs. One that is being written already is the
+        one the caller gets."""
+        if not self.writing_study:
+            self.study_task = asyncio.create_task(self._write_study(anew))
+            # Nobody may ask what came of it: the log has a failure.
+            self.study_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+        return self.study_task
+
+    async def _write_study(self, anew: bool) -> Study:
+        from makker import study
+
+        def drafted(draft: Study) -> None:
+            self.study_draft = draft
+
+        model = self._model or DEFAULT_MODEL
+        try:
+            return await study.write(
+                self.session.state_dir,
+                model,
+                window=context_budget(model).window,
+                anew=anew,
+                drafted=drafted,
+            )
+        except Exception:
+            _log.warning("the study could not be written", exc_info=True)
+            raise
+        finally:
+            self.study_draft = None
+
     def add_dir(self, path: str) -> str:
         """Give the agent read/write access to another folder; return a result note."""
         from makker.paths import workspace_root
@@ -951,13 +999,11 @@ class SessionHost:
         repl = getattr(self.session, language.lower(), None) if name else None
         if name is None or repl is None or getattr(repl, "kernel", None) is None:
             return f"{name or language} is not running in this session."
-        jobs = self.session.jobs
-        for job in jobs.eval_jobs() if jobs is not None else ():
-            if job.repl is repl and not job.task.done():
-                raise HostBusy(
-                    f"{name} is still running {job.id} ({duration(job.seconds())} so far), "
-                    "which a restart would end: ask the agent to stop it, or wait for it"
-                )
+        for job in jobs_on(self.session, repl, within_wait=True):
+            raise HostBusy(
+                f"{name} is still running {job.id} ({duration(job.seconds())} so far), "
+                "which a restart would end: ask the agent to stop it, or wait for it"
+            )
         if failed := await _fresh(repl, name):
             return failed.removeprefix("ERROR: ").capitalize()
         if name == "Julia":
@@ -1022,6 +1068,13 @@ class SessionHost:
         """
         return await self.runner.pending_interrupts()
 
+    async def drop_interrupts(self) -> None:
+        """End the turn that waits for the user, with what it asked unanswered."""
+        with contextlib.suppress(Exception):
+            await self.runner.drop_interrupts()
+        if (repls := self.session.subagent_repls) is not None:
+            repls.end_all()
+
     async def drive_turn(
         self,
         start_turn: Callable[[], Awaitable[Any]],
@@ -1039,6 +1092,8 @@ class SessionHost:
         """
         self._driving += 1
         self._turns += 1
+        if self._card is not None:
+            self._card.cancel()  # the user has gone on, and a local model may do one at a time
         # Not awaited where the agent takes a message up: a stop that came in
         # there would lose the message.
         telling: set[asyncio.Future[Any]] = set()
@@ -1057,9 +1112,9 @@ class SessionHost:
                 payload = build_resume_payload(result.interrupts, {"type": "approve"})
                 result = await self.runner.resume(payload, on_message=on_message)
             with contextlib.suppress(Exception):
-                self._keep_linked_pictures(said)
+                self._prepare_linked(said)
             if not result.interrupts:
-                await self._settle_turn()
+                self.approval.settled()
                 if self.plugins_waiting:
                     await self._apply_changed_plugins()
             return result
@@ -1067,21 +1122,16 @@ class SessionHost:
             self._driving -= 1
             self.session.queue.on_joined = None
 
-    def _keep_linked_pictures(self, since: int) -> None:
-        """Keep a copy of the pictures the agent's replies since ``since`` link."""
+    def _prepare_linked(self, since: int) -> None:
+        """Have ready what the agent's replies since ``since`` link: a copy of the pictures,
+        and the study."""
+        from makker.study import sends_to
+
         for event in self.session.trace.events_after(since, kinds=(MESSAGE_ASSISTANT,)):
-            keep_linked_pictures(self.session, str(event.payload.get("content") or ""))
-
-    async def _settle_turn(self) -> None:
-        """End-of-turn duties once no approval is pending (best-effort).
-
-        Rewrites any report's sidecar transcript so it includes the model's
-        closing message (``write_report`` runs mid-turn).
-        """
-        self.approval.settled()
-        with contextlib.suppress(Exception):
-            # Off the event loop: it reads and renders the whole session.
-            await asyncio.to_thread(self.session.refresh_report_transcripts)
+            reply = str(event.payload.get("content") or "")
+            keep_linked_pictures(self.session, reply)
+            if sends_to(reply) and self.approval.attended:
+                self.write_study()
 
     def maybe_title(self, on_titled: Any = None) -> asyncio.Task[None] | None:
         """After the first turn, upgrade the first-prompt title to an LLM one.
@@ -1090,8 +1140,7 @@ class SessionHost:
         shows in listings, so this only improves it from what the exchange was
         actually about. Runs only when exactly one user message is recorded and
         is wholly best-effort. ``on_titled`` (sync or async) is called with the
-        new title so a front end can refresh its display. Returns the task so
-        the caller can hold a reference.
+        new title so a front end can refresh its display.
         """
         if self.titled:
             return None
@@ -1106,7 +1155,7 @@ class SessionHost:
         replies = trace.events_of(schema.MESSAGE_ASSISTANT)
         first_reply = str(replies[0].payload.get("content", "")).strip() if replies else ""
         conversation = f"User: {first_user}\n\nAssistant: {first_reply}"
-        return asyncio.create_task(self._retitle(conversation, on_titled))
+        return self._start_behind(self._retitle(conversation, on_titled))
 
     async def _retitle(self, conversation: str, on_titled: Any) -> None:
         from makker.agent.titling import generate_session_title
@@ -1118,9 +1167,47 @@ class SessionHost:
         with contextlib.suppress(Exception):  # session may be closing; never raise here
             self.session.retitle(title)
         if on_titled is not None:
-            outcome = on_titled(title)
-            if inspect.isawaitable(outcome):
-                await outcome
+            await _told(on_titled, title)
+
+    def suggest_next(self, on_ready: Callable[[dict[str, Any]], Any]) -> asyncio.Task[None] | None:
+        """After a turn that ran something, write the card with what could follow
+        (``agent.next_steps``), where something does, and give it, as the trace has it,
+        to ``on_ready`` (sync or async).
+
+        Best-effort like the title, and only where somebody watches. The next turn ends it.
+        """
+        from makker.user_config import load_user_config
+
+        off = self._model is None or load_user_config().next_steps is False
+        if off or not self.approval.attended or self.session.queue.items:
+            return None
+        trace = self.session.trace
+        asked = [e for e in trace.events_of(schema.MESSAGE_USER) if not e.payload.get("note")]
+        began = max((e.id for e in asked if not e.payload.get("joined")), default=0)
+        replies = trace.events_after(began, kinds=(MESSAGE_ASSISTANT,))
+        if not (began and replies and trace.events_after(began, kinds=(schema.TOOL_CALL,))):
+            return None
+        said = [content_to_str(e.payload.get("content") or "") for e in [*asked, replies[-1]]]
+        cards = trace.events_of(schema.NEXT_STEPS)
+        offered = [request for e in cards for request in e.payload["requests"]]
+        self._card = self._start_behind(self._suggest_next(said, offered, on_ready))
+        return self._card
+
+    async def _suggest_next(self, said: list[str], offered: list[str], on_ready: Any) -> None:
+        from makker.agent.next_steps import propose
+
+        *asked, reply = said
+        with contextlib.suppress(Exception):  # the user can do without
+            card = await propose(self._model, asked, reply, offered)
+            if card is not None:
+                self.session.trace.append(schema.NEXT_STEPS, card.model_dump())
+                await _told(on_ready, card.model_dump())
+
+    def _start_behind(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        self._behind.add(task)
+        task.add_done_callback(self._behind.discard)
+        return task
 
     @property
     def runner(self) -> TurnRunner:
@@ -1138,8 +1225,9 @@ class SessionHost:
         """Tear down the kernel and checkpointer, then close the session."""
         self.session.queue.clear()
         self.stop_rewarming()
-        if self._applying is not None:
-            self._applying.cancel()
+        for task in (self._applying, self.study_task, self._card):
+            if task is not None:
+                task.cancel()
         if self.warmup_task is not None and not self.warmup_task.done():
             self.warmup_task.cancel()
             # Await the cancellation before closing the kernel: warm-up may be mid-eval,
@@ -1178,6 +1266,7 @@ class SessionHost:
         virtual_display: bool = True,
         allow_missing_credential: bool = False,
         with_agent: bool = True,
+        attended: bool = False,
         plugins: Sequence[Plugin] = (),
         sysimage: bool | None = None,
         mcp: bool = True,
@@ -1212,7 +1301,8 @@ class SessionHost:
         with no agent when the model's provider key is missing, so the user can
         supply it in-app and rebuild via ``reconfigure``. ``with_agent=False``
         builds no agent at all, for a front end whose agent is someone else's and
-        only calls the session's tools (the MCP server). ``sysimage`` overrides
+        only calls the session's tools (the MCP server). ``attended`` says that a
+        person can answer what the agent asks (``agent/ask.py``). ``sysimage`` overrides
         the workspace's own on/off setting for this session. ``mcp=False`` starts
         none of the user's MCP servers; ``mcp_config`` adds config files for this
         launch. Neither applies without an agent or with ``discover=False``.
@@ -1452,6 +1542,7 @@ class SessionHost:
                 workspace=ws,
                 store=session.state_dir / "approval-gate.json",
                 allowed_servers=lasting_allows(mcp_statuses),
+                attended=attended,
             )
             if not with_agent:
                 agent, backend = None, None

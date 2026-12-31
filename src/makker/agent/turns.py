@@ -18,6 +18,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.constants import END
 from langgraph.types import Command
 
+from makker.agent.ask import ASK_USER
 from makker.agent.recovery import is_nudge
 from makker.agent.skills import pinned_skill_names
 from makker.trace import Event, TraceLog
@@ -30,7 +31,9 @@ from makker.trace.schema import (
     MESSAGE_USER,
     MODEL_USAGE,
     NO_REPLY_NOTE,
+    TOOL_CALL,
     TURN_NO_REPLY,
+    tool_call_payload,
 )
 from makker.trace.subagents import task_of, tasks_under_way, unwrapped
 
@@ -232,8 +235,9 @@ class TurnRunner:
         return [i for i in pending if i.interrupt_id not in answered]
 
     async def drop_interrupts(self) -> None:
-        """End a turn that is paused on an approval, with the approval unanswered."""
+        """End a turn that is paused on an approval or a question, with it unanswered."""
         pending = await self.pending_interrupts()
+        last = (await self.messages())[-1:] if pending else []
         await self._agent.aupdate_state(self._config, None, as_node=END)
         if self._trace is not None:
             # Else a subagent that asked would still be waiting, as the trace has it.
@@ -242,6 +246,14 @@ class TurnRunner:
                 self._trace.append(
                     HITL_RESPONSE, {"interrupt_id": interrupt.interrupt_id, "payload": stopped}
                 )
+            # A call is recorded when it runs, which these never will. What the user was
+            # asked is part of the session all the same.
+            for call in [c for m in last for c in getattr(m, "tool_calls", ())]:
+                if call["name"] == ASK_USER:
+                    self._trace.append(
+                        TOOL_CALL,
+                        tool_call_payload(id=call["id"], name=ASK_USER, args=call["args"]),
+                    )
 
     async def messages(self) -> list[BaseMessage]:
         """The conversation as checkpointed, which is what a stopped turn leaves."""

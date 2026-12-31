@@ -81,6 +81,7 @@ julia_threads = 8                  # or "auto" for all logical cores
 job_cores = 8                      # cores the jobs of one session may use together
 max_live_sessions = 4              # how many chats the web server keeps open
 update_check = true                # look for a new release once a day
+next_steps = true                  # after a turn, say where the work stands and what could follow
 computer_use = false               # let the agent use the programs open on this computer
 ollama_host = "http://gpu-server:11434"  # where Ollama answers, if not on this machine
 
@@ -147,7 +148,6 @@ so a stale shell variable can't silently override a key you just changed.
 | `MAKKER_SYSIMAGE` | Start from the folder's [system image](sysimage.md) when the workspace config says nothing (`1`/`true` to enable). The `--sysimage` / `--no-sysimage` flags override it |
 | `MAKKER_JOBS` | Set to `0` to turn off [jobs](jobs.md) |
 | `MAKKER_EVAL_WAIT` | Seconds a REPL call waits before it answers that the code is still running (default 120) |
-| `MAKKER_SHELL_PYTHON` | Set to `allow` to let the shell run `python` and `pip` in a session that has a Python REPL before the project's Python environment is made |
 | `MAKKER_MAX_LIVE_SESSIONS` | How many sessions the web server keeps open at once; beyond that it closes the oldest, which can be resumed. Overrides `max_live_sessions` in the user config (default 4) |
 | `MAKKER_NO_OPEN` | Never open the web UI in a browser or artifacts in the OS default application (CI, tests) |
 | `MAKKER_NO_UPDATE_CHECK` | Skip the once-a-day release check at launch |
@@ -174,7 +174,7 @@ In the workspace:
   .agents/skills/        # skills that belong to the folder
   makker-output/
     sessions/<date>-<id>/
-      artifacts/         # plots and reports the agent saved
+      artifacts/         # the plots, pictures and pages of the session
 ```
 
 In the state home (default `~/.local/share/makker/`, created owner-only):

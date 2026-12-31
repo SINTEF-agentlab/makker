@@ -2,6 +2,7 @@
 // things it says or shows (its tool calls and its reasoning) is one group: a single
 // line once it is done, with the steps one click away. Pure functions, unit-tested.
 
+import { askedOf } from "./ask";
 import { decoded } from "./format";
 import type { Picture, SessionState, ThreadItem } from "./store";
 import { argPreview } from "./toolPolicy";
@@ -11,7 +12,7 @@ export type Step = ToolStep | Extract<ThreadItem, { kind: "reasoning" }>;
 
 export type Block =
   | { kind: "group"; id: string; steps: Step[] }
-  | { kind: "item"; item: Exclude<ThreadItem, Step | { kind: "repl-start" }> };
+  | { kind: "item"; item: Exclude<ThreadItem, { kind: "reasoning" | "repl-start" }> };
 
 const isStep = (item: ThreadItem): item is Step => item.kind === "tool" || item.kind === "reasoning";
 const isPlan = (item: ThreadItem): boolean => item.kind === "tool" && item.name === "write_todos";
@@ -63,7 +64,9 @@ export function groupSteps(items: ThreadItem[]): Block[] {
   for (const item of items) {
     if (item.kind === "repl-start" || isPlan(item) || folded.has(item.id)) continue;
     const last = blocks[blocks.length - 1];
-    if (!isStep(item)) blocks.push({ kind: "item", item });
+    // A question the user has dealt with stays to be read.
+    const asked = item.kind === "tool" && item.name === "ask_user" && askedOf(item).length > 0;
+    if (asked || !isStep(item)) blocks.push({ kind: "item", item });
     else if (last?.kind === "group") last.steps.push(item);
     else blocks.push({ kind: "group", id: item.id, steps: [item] });
   }
@@ -78,7 +81,7 @@ export function openGroup(blocks: Block[]): Extract<Block, { kind: "group" }> | 
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];
     if (block.kind === "group") return !shown || block.steps.some(isRunning) ? block : undefined;
-    if (block.item.kind === "user") return undefined;
+    if (block.item.kind === "user" || block.item.kind === "tool") return undefined;
     if (block.item.kind !== "sys-note") shown = true;
   }
   return undefined;
@@ -139,8 +142,8 @@ const DID: Record<string, [one: string, many: string]> = {
   edit_file: ["Edited a file", "Made {n} edits"],
   delete: ["Deleted a file", "Deleted {n} files"],
   task: ["Ran a subagent", "Ran {n} subagents"],
-  record_attempt: ["Recorded an attempt", "Recorded {n} attempts"],
-  write_report: ["Wrote a report", "Wrote {n} reports"],
+  history: ["Looked back", "Looked back {n} times"],
+  ask_user: ["Asked you", "Asked you {n} times"],
   reset_julia: ["Restarted Julia", "Restarted Julia {n} times"],
   reset_python: ["Restarted Python", "Restarted Python {n} times"],
   remember: ["Saved a note", "Saved {n} notes"],
@@ -196,15 +199,18 @@ export function groupDuration(steps: Step[]): number | null {
 // preview.py.
 const LINE_MARK = /^(?:(?:#{1,6}|>|[-*+])\s+)+/;
 const EMPHASIS = /(^|\W)(\*{1,3})(\S(?:[^*]*[^\s*])?)\2(?=\W|$)/g;
+const LINK = /!?\[([^\]]+)\]\([^)]*\)/g;
 
 /** The first line of some text that has words, without markdown marks, cut at a
  *  word. An underscore stays: it is far more often part of a name than emphasis. */
 export function snippet(text: string, max = 90): string {
+  const plain = (line: string) => line.replace(EMPHASIS, "$1$3");
   const clean =
     text
       .split("\n")
       .filter((l) => !l.trim().startsWith("```"))
-      .map((l) => l.trim().replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replaceAll("`", ""))
+      // Twice, as one emphasis can stand in another.
+      .map((l) => plain(plain(l.trim().replace(LINE_MARK, "").replace(LINK, "$1"))).replaceAll("`", ""))
       .find((l) => /[\p{L}\p{N}]/u.test(l)) ?? "";
   return clean.length > max ? clean.slice(0, max).replace(/\s+\S*$/, "") + "…" : clean;
 }
@@ -214,9 +220,12 @@ export const isRunning = (step: Step): boolean =>
   step.kind === "tool" ? step.status === "running" : step.live;
 
 /** What the agent is doing now, for the status line: the step under way, else
- *  just that it is working (the model does not say when it is writing a call). */
+ *  just that it is working (the model does not say when it is writing a call). The calls
+ *  of a message run in its order, so that is the first that has not ended; one without
+ *  arguments is still being written. */
 export function liveActivity(steps: Step[]): { label: string; what: string; step?: ToolStep } {
-  const running = [...steps].reverse().find(isRunning);
+  const going = steps.filter(isRunning);
+  const running = going.find((s) => s.kind === "tool" && s.args) ?? going[going.length - 1];
   if (running?.kind === "tool") {
     return {
       label: running.label || running.name || "Tool",

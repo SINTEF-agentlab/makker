@@ -48,6 +48,8 @@ class UserConfig:
     max_live_sessions: int | None = None
     # Whether to look for a new release; see ``update_check``.
     update_check: bool | None = None
+    # Whether a finished turn ends with what could follow; see ``agent.next_steps``.
+    next_steps: bool | None = None
     # Whether the agent may use the programs open on the computer; see
     # ``plugins.listing.with_settings``.
     computer_use: bool | None = None
@@ -99,6 +101,7 @@ def load_user_config() -> UserConfig:
         job_cores=count("job_cores"),
         max_live_sessions=count("max_live_sessions"),
         update_check=switch("update_check"),
+        next_steps=switch("next_steps"),
         computer_use=switch("computer_use"),
         ollama_host=ollama if isinstance(ollama, str) else None,
         disabled_skills=names("disabled_skills"),

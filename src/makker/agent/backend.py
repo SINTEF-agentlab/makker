@@ -14,7 +14,7 @@ import re
 import shlex
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
@@ -26,6 +26,7 @@ from deepagents.backends.protocol import (
     EditResult,
     ExecuteResponse,
     GlobResult,
+    ReadResult,
     WriteResult,
 )
 from deepagents.backends.utils import sanitize_tool_call_id
@@ -33,11 +34,10 @@ from deepagents.backends.utils import sanitize_tool_call_id
 from makker.agent.real_paths import split_windows_glob
 from makker.jobs.runner import in_shell, line_break_refusal
 from makker.procgroup import kill_known
-from makker.python.env import activated, env_python, python_env_dir
+from makker.python.env import PythonEnvError, activated, ensure_python_env
 from makker.trace.subagents import current_task
 
-_BLOCKED_INTERPRETERS = frozenset({"julia"})
-# What the shell refuses when it is told to keep Python in the session's REPL.
+# What the shell runs from the project's own environment, in a session with a Python REPL.
 PYTHON_INTERPRETERS = frozenset({"python", "python3", "pip", "pip3"})
 
 
@@ -48,6 +48,7 @@ _BEFORE_A_PROGRAM = frozenset(
 )
 # After `command`: it looks the program up (`command -v julia`) and runs nothing.
 _LOOKUP = re.compile(r"-p?[vV]")
+_ACTIVATE = re.compile(r"activate(\.\w+)?", re.IGNORECASE)
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _OPTION = re.compile(r"-|\d+(\.\d+)?[smhd]?$")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1(.*?\n).*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
@@ -112,19 +113,44 @@ def plain_invocations(command: str) -> list[str]:
     """The interpreters a shell command starts without naming an environment of
     this project: ``julia`` with no ``--project``, or ``python`` and ``pip`` by
     their bare names. ``julia --project=<folder>`` and a ``python`` by its path
-    name theirs."""
-    found = []
+    name theirs, and so does one after ``source <folder>/bin/activate``."""
+    found, activated = [], False
     for program, *arguments in _commands(command):
+        activated |= any(
+            _ACTIVATE.fullmatch(PureWindowsPath(word).name) for word in (program, *arguments[:1])
+        )
         # As either system writes a program: `julia`, `C:\Julia\bin\julia.exe`.
         path = PureWindowsPath(program)
         name = (path.stem if path.suffix.lower() == ".exe" else path.name).lower()
-        if name in _BLOCKED_INTERPRETERS and not any(
-            argument.startswith("--project") for argument in arguments
-        ):
+        if name == "julia" and not any(argument.startswith("--project") for argument in arguments):
             found.append(name)
-        if name in PYTHON_INTERPRETERS and not re.search(r"[\\/]", program):
+        if name in PYTHON_INTERPRETERS and not (activated or re.search(r"[\\/]", program)):
             found.append(name)
     return found
+
+
+def projects_python(command: str, workspace: Path, chosen: Path | None = None) -> str | None:
+    """Have a plain ``python`` or ``pip`` in ``command`` be the project's: make its
+    environment, as the first ``run_python`` does. Returns what to say of it when this
+    made it, and raises ``PythonEnvError`` when the command would find another than
+    ``run_python`` is on, which is ``chosen`` where the agent chose one."""
+    named = [name for name in plain_invocations(command) if name in PYTHON_INTERPRETERS]
+    if not named:
+        return None
+    if chosen is not None:
+        raise PythonEnvError(
+            f"`{named[0]}` in the shell is the project's Python, and `run_python` is on "
+            f"another. Name that one by its path: `{chosen}`, and `{chosen} -m pip`."
+        )
+    python, made = ensure_python_env(workspace)
+    for name in named:
+        found = shutil.which(name, path=activated(dict(os.environ), workspace)["PATH"])
+        if found is None or Path(found).parent != python.parent:
+            raise PythonEnvError(
+                f"`{name}` in the shell is not from this project's Python environment, which "
+                "has `python`. `%pip install <name>` in `run_python` adds a package to it."
+            )
+    return made
 
 
 _NO_JULIA_SHELL_MSG = (
@@ -133,14 +159,7 @@ _NO_JULIA_SHELL_MSG = (
     'shared state, streamed output, no cold start; `include("file.jl")` there '
     "runs a script."
 )
-
-_NO_PYTHON_SHELL_MSG = (
-    "Error: a plain `{name}` in the shell is refused: it is not the project's. "
-    "Python code runs in the session via `run_python`: shared state, streamed "
-    'output, the project\'s own environment; `runpy.run_path("file.py")` there '
-    "runs a script, a `%pip install <name>` line there adds a package."
-)
-# Said after either, in a session that keeps jobs.
+# Said after it, in a session that keeps jobs.
 _LONG_RUN = " A long run goes to `start_job`."
 
 _READ_ONLY_MSG = (
@@ -218,9 +237,18 @@ if os.name == "nt":
     local_shell.subprocess = SimpleNamespace(**{**vars(subprocess), "Popen": _Popen})
 
 
+# A picture inside a page, as the letters that encode it: tens of thousands of tokens
+# that tell a model nothing.
+_ENCODED = re.compile(r"(data:[\w.+/-]+;base64,)[A-Za-z0-9+/=]{400,}")
+
+
+def _without_pictures(text: str) -> str:
+    return _ENCODED.sub(lambda found: f"{found[1]}[{len(found[0]) // 1000} kB left out]", text)
+
+
 class WorkspaceShellBackend(LocalShellBackend):
-    """Workspace default backend: real paths, with a guard against a plain shell
-    ``julia``, ``python`` or ``pip``.
+    """Workspace default backend: real paths, a guard against a plain shell ``julia``,
+    and the project's own ``python`` and ``pip``.
 
     Constructed with ``virtual_mode=False`` so the file tools speak the real
     filesystem: a relative path resolves against the workspace (the backend's
@@ -244,8 +272,9 @@ class WorkspaceShellBackend(LocalShellBackend):
     shell julia is a cold process that shares nothing with the session. A
     prompt rule alone does not reliably stop models from shelling out; the tool
     guaranteeing it does. A call that names its environment goes through, and
-    so does any command in a job. A plain ``python`` or ``pip`` is refused only
-    while it is not the project's.
+    so does any command in a job.
+
+    A plain ``python`` or ``pip`` is the project's (:func:`projects_python`).
     """
 
     def __init__(
@@ -253,7 +282,7 @@ class WorkspaceShellBackend(LocalShellBackend):
         *args,
         readonly_roots: tuple[Path, ...] = (),
         install: Path | None = None,
-        refuse_python: bool = False,
+        own_python: Callable[[], Path | None] | None = None,
         refuse_julia: bool = True,
         jobs: bool = False,
         **kwargs,
@@ -264,16 +293,15 @@ class WorkspaceShellBackend(LocalShellBackend):
         )
         if install is not None:
             self._readonly_roots += ((Path(install).resolve(), _OWN_INSTALL_MSG),)
-        # For a session with a Python REPL: until its first call has made the
-        # project's environment, the shell's `python` is some other interpreter,
-        # and its `pip` installs there.
-        self._refuse_python = refuse_python
+        # For a session with a Python REPL: any other `python` than the project's lacks
+        # what the session has installed, and its `pip` installs elsewhere.
+        self._own_python = own_python
         # Off in a session without a Julia REPL, where the shell is the only way.
         self._refuse_julia = refuse_julia
         self._jobs = jobs
 
     # The stock `_execute` reads `_env` for each command. The project's Python
-    # environment is made in mid-session, by the first `run_python`, so whether
+    # environment is made in mid-session, by the first call that needs it, so whether
     # it is there is looked up each time.
     @property
     def _env(self) -> dict[str, str]:
@@ -282,13 +310,6 @@ class WorkspaceShellBackend(LocalShellBackend):
     @_env.setter
     def _env(self, env: dict[str, str]) -> None:
         self._given_env = env
-
-    def _refuses_python(self, name: str) -> bool:
-        """Whether ``name`` is kept out of the shell: not once the shell finds it
-        in the project's own environment."""
-        found = shutil.which(name, path=self._env.get("PATH"))
-        programs = env_python(python_env_dir(self.cwd)).parent
-        return self._refuse_python and (found is None or Path(found).parent != programs)
 
     def _readonly_reason(self, file_path: str) -> str | None:
         """Corrective message if ``file_path`` lands inside a read-only root, else ``None``."""
@@ -311,6 +332,12 @@ class WorkspaceShellBackend(LocalShellBackend):
                 ):
                     return message.format(path=file_path, cwd=self.cwd)
         return None
+
+    def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
+        result = super().read(file_path, offset, limit)
+        if result.file_data and result.file_data["encoding"] == "utf-8":
+            result.file_data["content"] = _without_pictures(result.file_data["content"])
+        return result
 
     def write(self, file_path: str, content: str) -> WriteResult:
         reason = self._readonly_reason(file_path)
@@ -348,16 +375,21 @@ class WorkspaceShellBackend(LocalShellBackend):
         # Windows, which would run only its first line.
         if refusal := line_break_refusal(command):
             return ExecuteResponse(output=refusal, exit_code=2)
-        for name in plain_invocations(command):
-            refusal = None
-            if name in _BLOCKED_INTERPRETERS and self._refuse_julia:
-                refusal = _NO_JULIA_SHELL_MSG
-            elif name in PYTHON_INTERPRETERS and self._refuses_python(name):
-                refusal = _NO_PYTHON_SHELL_MSG.format(name=name)
-            if refusal is not None:
-                hint = _LONG_RUN if self._jobs else ""
-                return ExecuteResponse(output=refusal + hint, exit_code=2)
+        if self._refuse_julia and "julia" in plain_invocations(command):
+            hint = _LONG_RUN if self._jobs else ""
+            return ExecuteResponse(output=_NO_JULIA_SHELL_MSG + hint, exit_code=2)
+        try:
+            own = self._own_python
+            made = projects_python(command, self.cwd, own()) if own is not None else None
+        except (PythonEnvError, OSError) as exc:
+            return ExecuteResponse(output=f"Error: {exc}", exit_code=2)
+        stopped = kwargs.get("cancellation_event")
+        if made and stopped is not None and stopped.is_set():  # while it was made
+            return ExecuteResponse(output=made, exit_code=130)
         response = super()._execute(command, **kwargs)
-        if self._jobs and response.output.startswith(_TIMED_OUT):
-            response = replace(response, output=response.output + _JOB_HINT)
-        return response
+        output = _without_pictures(response.output)
+        if self._jobs and output.startswith(_TIMED_OUT):
+            output += _JOB_HINT
+        if made:
+            output = f"{output.rstrip()}\n\n[{made}]"
+        return replace(response, output=output)

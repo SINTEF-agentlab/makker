@@ -104,7 +104,9 @@ class PromptTextArea(TextArea):
 
     def __init__(self, *, placeholder: str = "", id: str | None = None) -> None:
         super().__init__(id=id, soft_wrap=True, show_line_numbers=False)
-        self.placeholder = placeholder
+        self.placeholder = self._invitation = placeholder
+        # What the user could send next, shown in the empty prompt: Tab takes it up.
+        self.offered = ""
         self._in_history = False
         self._skip_changed_events = 0
         # The pasted text by its mark. Kept for the session, so a prompt recalled
@@ -117,6 +119,12 @@ class PromptTextArea(TextArea):
         handler: Callable[[str], bool | Awaitable[bool]] | None,
     ) -> None:
         self._empty_key_handler = handler
+
+    def offer(self, text: str) -> None:
+        """Show ``text`` in the empty prompt as what the user could send, or with ""
+        the invitation again."""
+        self.offered = text
+        self.placeholder = text or self._invitation
 
     @property
     def value(self) -> str:
@@ -222,7 +230,7 @@ class PromptTextArea(TextArea):
 
     async def _on_key(self, event: events.Key) -> None:
         if self._empty_key_handler is not None and not self.text:
-            nav_keys = {"up", "down", "enter", "escape"}
+            nav_keys = {"up", "down", "left", "right", "space", "enter", "escape"}
             if event.key in nav_keys:
                 result = self._empty_key_handler(event.key)
                 if inspect.isawaitable(result):

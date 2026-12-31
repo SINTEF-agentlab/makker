@@ -17,6 +17,7 @@ from typing import Any
 from makker.agent.approval import (
     SUPPORTED_APPROVAL_DECISIONS,
     allowed_decisions_for_interrupt,
+    approvals_of,
     review_config_map,
 )
 from makker.paths import resolve_agent_path
@@ -51,7 +52,8 @@ def render_interrupt_cards(
     *,
     workspace_root: Path,
 ) -> list[ApprovalCard]:
-    """Render one approval card per action in a LangGraph interrupt payload.
+    """Render one approval card per action in a LangGraph interrupt payload that waits
+    for one (a question has a card of its own in each front end).
 
     Assumes deepagents' interrupt contract: ``value`` is a dict with an
     ``action_requests`` list (each item carrying ``name`` and ``args``) and
@@ -60,7 +62,7 @@ def render_interrupt_cards(
 
     config_map = review_config_map(value.get("review_configs"))
     cards: list[ApprovalCard] = []
-    for action in value["action_requests"]:
+    for action in approvals_of(value):
         tool_name = str(action.get("name") or "tool")
         tool_args = action.get("args") if isinstance(action.get("args"), dict) else {}
         description = action.get("description")

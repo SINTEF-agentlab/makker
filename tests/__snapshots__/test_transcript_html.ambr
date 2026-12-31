@@ -300,6 +300,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -834,6 +835,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -1366,6 +1368,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -1900,6 +1903,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -2439,6 +2443,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -2971,6 +2976,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -3507,6 +3513,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -4039,6 +4046,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -4571,6 +4579,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -5107,6 +5116,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -5639,6 +5649,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -6171,6 +6182,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -6703,6 +6715,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;
@@ -7238,6 +7251,7 @@
     border-top: 1px solid var(--border);
   }
   .approval-outcome p { margin: 0; }
+  .asked { color: var(--muted); }
   figure { margin: 0.5rem 0 0; }
   figure img {
     max-width: 100%;

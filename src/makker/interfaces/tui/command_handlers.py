@@ -138,6 +138,38 @@ class CommandHandlers:
         await self._log.mount(MessageBlock("Context", "system", body, markdown=True))
         self._jump_to_latest()
 
+    async def _command_study(self, arg: str) -> None:
+        """Show the study this session is, brought up to date by its model."""
+        if arg not in ("", "anew", "page"):
+            await self._note("usage: /study [page | anew]")
+            return
+        # Beside a turn that runs: it takes up to a minute, and stops nothing.
+        self.run_worker(self._show_study(arg), group="study", exclusive=True)
+
+    async def _show_study(self, how: str) -> None:
+        await self._note("Going through the session. This can take a minute.")
+        try:
+            # Asked for again, it is the same writing that is waited for.
+            study = await asyncio.shield(self._host.write_study(anew=how == "anew"))
+        except Exception as exc:
+            await self._note(f"the study could not be written: {exc}")
+            return
+        body = study.text()
+        if not body:
+            await self._note("Nothing was tried yet.")
+            return
+        if how == "page":
+            from makker.study_page import study_page
+
+            target = self._session.output_dir / "study.html"
+            page = await asyncio.to_thread(study_page, study, self._session)
+            target.write_text(page, encoding="utf-8")
+            open_path(target)
+            await self._note(f"study written to {target}")
+            return
+        await self._log.mount(MessageBlock("Study", "system", body, markdown=True))
+        self._jump_to_latest()
+
     async def _command_compact(self, _arg: str) -> None:
         """Summarize older turns of the live thread on request."""
         if not self._model_label or self._agent is None:

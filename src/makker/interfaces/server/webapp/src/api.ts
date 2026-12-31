@@ -3,6 +3,7 @@
 
 import type { HostContext } from "./hostContext";
 import type { ContextReport, ReplayMessage } from "./protocol";
+import type { StudyListing } from "./study";
 import { withBase } from "./basePath";
 
 export interface ModelInfo {
@@ -191,6 +192,7 @@ export interface UserSettings {
   job_cores: Setting<number>;
   max_live_sessions: Setting<number>;
   update_check: Setting<boolean>;
+  next_steps: Setting<boolean>;
   /** Null where the computer Makker runs on has no desktop. */
   computer_use: Setting<boolean> | null;
 }
@@ -650,6 +652,14 @@ export const api = {
     postJSON<PluginsListing>(`/sessions/${id}/plugins`, { name, on }),
 
   jobs: (id: string) => getJSON<JobsListing | null>(`/sessions/${id}/jobs`, null),
+
+  studyPageUrl: (id: string) => withBase(`/sessions/${id}/study/page`),
+  /** The study a chat is, as it was last written. */
+  study: (id: string) => sendJSON<StudyListing>("GET", `/sessions/${id}/study`),
+
+  /** Bring it up to date with the chat, or write it again from the start. */
+  writeStudy: (id: string, anew: boolean) =>
+    postJSON<StudyListing>(`/sessions/${id}/study${anew ? "?anew=true" : ""}`, {}),
 
   /** One job with the end of its output. */
   job: (id: string, jobId: string) =>

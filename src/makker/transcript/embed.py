@@ -1,7 +1,7 @@
 """Resolve and inline artifact files, contained to the run's directories.
 
-Transcripts and reports inline file *bytes* (base64 data URIs) so they stay
-single, shareable files. That makes containment load-bearing: a recorded or
+A transcript, a study or a page with its steps inlines file *bytes* (base64 data
+URIs) so it stays one shareable file. That makes containment load-bearing: a recorded or
 agent-authored path must resolve to a file inside one of the run's artifact
 dirs, and an absolute or ``..`` path that escapes every dir is rejected, so a
 stray or crafted reference can never pull arbitrary files into a shared
@@ -12,7 +12,9 @@ document. One resolver, used by every renderer, mirroring the server's
 from __future__ import annotations
 
 import base64
+import html
 import mimetypes
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -49,8 +51,8 @@ def image_data_uri(path: str, artifact_dirs: Sequence[Path]) -> str | None:
     resolved = resolve_artifact_file(path, artifact_dirs)
     if resolved is None:
         return None
-    # Images only. The workspace is one of a report's run dirs, so without this a
-    # reference such as `![fig](.env)` would copy that file into a shared document.
+    # Images only: a reference such as `![fig](.env)` must not copy that file into a
+    # shared document.
     mime = mimetypes.guess_type(resolved.name)[0] or ""
     if not mime.startswith("image/"):
         return None
@@ -61,3 +63,27 @@ def image_data_uri(path: str, artifact_dirs: Sequence[Path]) -> str | None:
     except OSError:
         return None
     return f"data:{mime};base64,{data}"
+
+
+def image_src(path: str, artifact_dirs: Sequence[Path]) -> str:
+    """A self-contained ``<img>`` src for an artifact path: a base64 data URI when
+    the file resolves under the run's artifact dirs, else the path unchanged.
+
+    Embedding makes a document show its plots wherever it is opened; the plain
+    path still works when the file sits beside the document.
+    """
+    if not path or path.startswith(("data:", "http:", "https:")):
+        return path
+    return image_data_uri(path, artifact_dirs) or path
+
+
+_IMG_SRC = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]*)(")')
+
+
+def inline_images(rendered: str, artifact_dirs: Sequence[Path]) -> str:
+    """``rendered`` with the pictures a reply links (by the path its tool gave)
+    inlined, as the artifacts' own previews are."""
+    return _IMG_SRC.sub(
+        lambda m: m[1] + html.escape(image_src(html.unescape(m[2]), artifact_dirs)) + m[3],
+        rendered,
+    )

@@ -37,6 +37,7 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.widget import Widget
 from textual.widgets import Markdown, Static
 from textual.worker import Worker, WorkerState
 
@@ -44,9 +45,12 @@ from makker.agent.approval import (
     ApprovalMode,
     ApprovalPolicy,
     always_allow_label,
+    approvals_of,
     build_resume_payload,
     pending_allowed_decisions,
+    pending_questions,
 )
+from makker.agent.ask import ANSWERED, ASK_USER, answered_in
 from makker.agent.skills import Skill, skill_index
 from makker.agent.turns import (
     TurnCompaction,
@@ -79,6 +83,7 @@ from makker.interfaces.tui.commands import (
 )
 from makker.interfaces.tui.model_switch import ModelSwitch
 from makker.interfaces.tui.prompt import PromptTextArea
+from makker.interfaces.tui.question_menu import AnswersBlock, QuestionMenu
 from makker.interfaces.tui.steps import (
     Activity,
     ArtifactLine,
@@ -300,8 +305,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         )
         if host is not None and approval_mode is not None:
             host.set_approval_mode(str(approval_mode))
-        # Held so the fire-and-forget titling task isn't garbage-collected mid-run.
-        self._title_task: Any | None = None
         self._turn_worker: Any = None
         # When a message was last put in the queue: see ``_SECOND_ENTER_S``.
         self._queued_at = 0.0
@@ -314,7 +317,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         # When the running turn started, for the clock on the status line.
         self._turn_started: float | None = None
         # The newest trace event whose artifact is on screen: what a tool makes
-        # (a figure, a report) after it gets a line of its own.
+        # (a figure, a page) after it gets a line of its own.
         self._artifact_mark = session.trace.max_id()
         self._artifact_lock = asyncio.Lock()
         self._active_approval_blocks: list[ApprovalBlock] = []
@@ -329,10 +332,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._resize_timer: Timer | None = None
         self._quit_armed = False
         self._quit_timer: Timer | None = None
-        # Resolved in ``on_mount``; both widgets are always present.
+        # Resolved in ``on_mount``; the widgets are always present.
         self._log: VerticalScroll = None  # type: ignore[assignment]
         self._prompt: PromptTextArea = None  # type: ignore[assignment]
         self._approval_menu: ApprovalMenu = None  # type: ignore[assignment]
+        self._question_menu: QuestionMenu = None  # type: ignore[assignment]
 
     @property
     def _session_label(self) -> str:
@@ -354,6 +358,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             yield LiveStatus(self._live_activity, id="live-status")
             yield QueueView(id="queue")
             yield ApprovalMenu(id="approval-menu")
+            yield QuestionMenu(id="question-menu")
             with Horizontal(id="input-row"):
                 yield Static(">", id="prompt-glyph", markup=False)
                 yield PromptTextArea(
@@ -373,6 +378,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._log.anchor()
         self._prompt = self.query_one("#prompt", PromptTextArea)
         self._approval_menu = self.query_one("#approval-menu", ApprovalMenu)
+        self._question_menu = self.query_one("#question-menu", QuestionMenu)
         self._prompt.set_empty_key_handler(self._handle_empty_prompt_key)
         self._session.queue.on_change = self._show_queue
         self._set_status("ready")
@@ -408,11 +414,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._note(note)
 
     async def _resync_pending(self) -> None:
-        """Re-surface an approval the session was paused on when it was left.
+        """Re-surface an approval or a question the session was paused on when it was left.
 
-        A turn that pauses on an approval persists the interrupt in the graph
-        state. Without this, resuming that session would orphan the paused
-        turn: nothing would show, and a new prompt would be refused.
+        A turn that pauses persists the interrupt in the graph state. Without this,
+        resuming that session would orphan the paused turn: nothing would show, and
+        a new prompt would be refused.
         """
         try:
             pending = await self._host.pending_interrupts()
@@ -426,8 +432,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._mount_tool_call(call, started=True)
         self._pending_interrupts = list(pending)
         await self._render_interrupts(self._pending_interrupts)
-        self._set_status("approval required")
-        self._refresh_prompt_guide()
 
     def _show_setup(self) -> None:
         """Say in the status bar what a REPL is at that gets ready."""
@@ -447,15 +451,21 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
     async def _replay_history(self) -> None:
         """Mount the resumed conversation's prior exchanges from the trace.
 
-        Only the user/assistant prose is replayed; tool calls and reasoning
-        stay in the trace (``/transcript`` renders everything). Long sessions
-        replay just the newest messages so startup stays instant.
+        Only the user/assistant prose is replayed, with the questions the user
+        answered; tool calls and reasoning stay in the trace (``/transcript`` renders
+        everything). Long sessions replay just the newest messages so startup stays
+        instant.
         """
+        recorded = self._session.trace.iter_events()
+        answered = answered_in(recorded)
         events = [
             event
-            for event in self._session.trace.iter_events()
-            if event.kind in (schema.MESSAGE_USER, schema.MESSAGE_ASSISTANT)
-            and not event.payload.get("note")  # said to the agent for the user
+            for event in recorded
+            if (
+                event.kind in (schema.MESSAGE_USER, schema.MESSAGE_ASSISTANT)
+                and not event.payload.get("note")  # said to the agent for the user
+            )
+            or (event.kind == schema.TOOL_CALL and event.payload.get("id") in answered)
         ]
         shown = events[-_REPLAY_MAX_MESSAGES:]
 
@@ -476,8 +486,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
                 f"The {which} restarted with this session: variables and loaded "
                 "packages from earlier turns are gone (files on disk remain)."
             )
-        blocks: list[MessageBlock] = [MessageBlock("System", "system", "\n".join(note))]
+        blocks: list[Widget] = [MessageBlock("System", "system", "\n".join(note))]
         for event in shown:
+            if event.kind == schema.TOOL_CALL:
+                blocks.append(AnswersBlock(answered[event.payload["id"]]))
+                continue
             content = str(event.payload.get("content") or "")
             if not content.strip():
                 continue
@@ -487,34 +500,28 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
                 blocks.append(MessageBlock("Assistant", "assistant", content, markdown=True))
         await self._log.mount_all(blocks)
         self._jump_to_latest()
+        last = self._session.trace.last_event((schema.MESSAGE_USER, schema.NEXT_STEPS))
+        if last is not None and last.kind == schema.NEXT_STEPS:
+            self._offer(last.payload)
 
     async def _handle_empty_prompt_key(self, key: str) -> bool:
-        """A key pressed in an empty prompt: it moves in the approval menu, or while
-        something waits, up takes back the newest and enter has the agent read it now."""
-        if not self._approval_menu.visible or self._busy:
-            waiting = [item for item in self._session.queue.items if not item.running]
-            messages = [item for item in waiting if item.run is None]
-            if key == "up" and waiting:
-                self._session.queue.remove(waiting[-1].id)
-                self._put_back(waiting[-1].text)
-                return True
-            if key == "enter" and messages:
-                if time.monotonic() - self._queued_at > _SECOND_ENTER_S:
-                    now = self._host.send_now(messages[-1].id, self._stop_turn)
-                    self.run_worker(now, name="send now")
-                return True
-            return False
-        if key == "up":
-            self._approval_menu.action_move_up()
+        """A key pressed in an empty prompt: it moves in the menu of a question or an
+        approval, or while something waits, up takes back the newest and enter has the
+        agent read it now."""
+        if self._question_menu.visible:
+            return self._question_menu.press(key)
+        if self._approval_menu.visible and not self._busy:
+            return self._approval_menu.press(key)
+        waiting = [item for item in self._session.queue.items if not item.running]
+        messages = [item for item in waiting if item.run is None]
+        if key == "up" and waiting:
+            self._session.queue.remove(waiting[-1].id)
+            self._put_back(waiting[-1].text)
             return True
-        if key == "down":
-            self._approval_menu.action_move_down()
-            return True
-        if key == "enter":
-            self._approval_menu.action_confirm()
-            return True
-        if key == "escape":
-            self._approval_menu.action_select_reject()
+        if key == "enter" and messages:
+            if time.monotonic() - self._queued_at > _SECOND_ENTER_S:
+                now = self._host.send_now(messages[-1].id, self._stop_turn)
+                self.run_worker(now, name="send now")
             return True
         return False
 
@@ -538,10 +545,11 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
 
         Priority:
         1. A turn is running → interrupt it (same as Ctrl+G).
-        2. Idle with a text selection → copy it (OSC 52). Textual turns mouse
+        2. A text selection → copy it (OSC 52). Textual turns mouse
            drags into a selection; this is what lets the user actually copy it
            instead of quitting. (No mouse? Use ``/copy`` for the last reply.)
-        3. Idle, nothing selected → first press arms exit and shows a hint, a
+        3. A turn waits for an answer or an approval → stop it (same as Ctrl+G).
+        4. Idle, nothing selected → first press arms exit and shows a hint, a
            second press within the window quits.
         """
         if self._busy:
@@ -558,6 +566,10 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
                 self.screen.selections = {}
             self._disarm_quit()
             self.notify("Copied selection to clipboard.", timeout=2.0)
+            return
+
+        if self._pending_interrupts:
+            await self.action_cancel_turn()
             return
 
         if self._quit_armed:
@@ -596,8 +608,21 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         for category in option.allowlist_categories:
             self._approval.allow(category)
             await self._note(f"Always allow {always_allow_label([category])} for this session.")
-        self._hide_approval_menu()
+        self._hide_menus()
         await self._resume_pending(option.decision)
+
+    async def on_question_menu_answered(self, event: QuestionMenu.Answered) -> None:
+        """What the agent asked is answered: it goes on, once what waits for an approval
+        beside the questions has it."""
+        if not self._pending_interrupts or self._busy:
+            return
+        self._session.answers = {q: answer for q, answer in event.answers if answer}
+        await self._log.mount(AnswersBlock(event.answers))
+        self._jump_to_latest()
+        if self._approval.approves(self._pending_interrupts, answered=True):
+            await self._resume_pending({"type": "approve"})
+        else:
+            await self._render_approvals(self._pending_interrupts)
 
     def on_markdown_link_clicked(self, event: Markdown.LinkClicked) -> None:
         """Open file:// links in the OS default application (see ``_open_file``)."""
@@ -669,7 +694,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
     def _set_status(self, text: str) -> None:
         self._status_text = text
         self.query_one("#status", StatusBar).set_state(
-            pending_count=len(self._pending_interrupts),
+            pending_count=sum(bool(approvals_of(i.value)) for i in self._pending_interrupts),
             tool_toggle_available=any(block.expandable for block in self._tool_blocks),
             tools_expanded=self._tools_expanded,
             approval_mode_label=self._approval.mode.display_label(),
@@ -709,6 +734,10 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._handle_command(shown)
             return
 
+        if self._question_menu.visible and not after:
+            self._question_menu.say(text)
+            return
+
         if self._pending_interrupts and not after:
             # Typing a message while approval is pending is the "No, and tell the
             # agent what to do differently" path: decline the action and send the
@@ -738,8 +767,8 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
 
     @property
     def _under_way(self) -> bool:
-        """Whether a turn runs or has stopped at an approval, or a command that
-        waited for one is being carried out."""
+        """Whether a turn runs or has stopped at an approval or a question, or a command
+        that waited for one is being carried out."""
         return self._busy or bool(self._pending_interrupts) or self._session.queue.busy
 
     async def _at_rest(self, text: str, run: Command) -> None:
@@ -793,6 +822,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
 
     async def _begin_turn(self, text: str, *, cut_in: bool = False) -> None:
         self._session.adopt_title(text)
+        self._prompt.offer("")
         self._busy = True
         self._turn_started = time.monotonic()
         self.query_one("#plan", PlanView).set_plan(None)
@@ -830,11 +860,16 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._refresh_prompt_guide()
 
     async def action_complete_prompt(self) -> None:
-        """Tab: complete a command, or while a turn runs send the message for later."""
+        """Tab: complete a command, take up what is offered in the empty prompt, or while
+        a turn runs send the message for later."""
         prompt_input = self._prompt
         if self.focused is not prompt_input:
             return
         value = prompt_input.value
+        if not value and prompt_input.offered:
+            self._set_prompt_value(prompt_input.offered)
+            self._refresh_prompt_guide()
+            return
         if self._under_way and (not looks_like_command(value) or self._calls_skill(value)):
             await self._submit(value, after=True)
             return
@@ -933,7 +968,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._jump_to_latest()
 
     async def action_cancel_turn(self) -> None:
-        if self._busy and not self._cancel_requested:
+        if (self._busy or self._pending_interrupts) and not self._cancel_requested:
             self._hand_back()
             await self._stop_turn()
 
@@ -944,7 +979,13 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             self.notify("Nothing here can go on in the background.", timeout=2.0)
 
     async def _stop_turn(self) -> bool:
-        """Stop the running turn; whether there is one."""
+        """Stop the turn that runs, or that waits for the user; whether there is one."""
+        if self._pending_interrupts and not self._busy:
+            await self._host.drop_interrupts()
+            await self._clear_approval_blocks()
+            await self._render_turn_cancelled()
+            await self._finish_turn()
+            return True
         if not self._busy or self._cancel_requested:
             return False
         self._cancel_requested = True
@@ -967,13 +1008,13 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
 
     async def _mark_running_tools_cancelled(self) -> None:
         for block in self._tool_blocks:
-            if block.status == "running":
+            if block.status in ("running", "approval"):
                 await block.set_cancelled("turn cancelled")
 
     def _reset_approval_state(self) -> None:
         self._pending_interrupts = []
         self._active_approval_blocks = []
-        self._hide_approval_menu()
+        self._hide_menus()
 
     async def _apply_turn_result(self, result: TurnRunResult) -> None:
         await self._flush_stream()
@@ -984,6 +1025,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._render_interrupts(result.interrupts)
             return
         self._active_approval_blocks = []
+        self._host.suggest_next(self._offer)
 
     def _should_auto_approve_pending(self) -> bool:
         return self._approval.approves(self._pending_interrupts)
@@ -1029,19 +1071,20 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         for group in self._log.query(StepGroup):
             if group.live:
                 group.settle()
-        self._set_status("approval required" if self._pending_interrupts else "ready")
+        self._set_status(self._activity_label())
         if not self._pending_interrupts:
             self.query_one("#plan", PlanView).set_plan(None)
-            # Settle duties (report sidecar refresh) run in the host's turn
-            # loop; here only the UI reset and the one-time title upgrade.
-            task = self._host.maybe_title()
-            if task is not None:
-                self._title_task = task
-            self._hide_approval_menu()
+            self._host.maybe_title()
+            self._hide_menus()
             self._prompt.focus()
         self._refresh_prompt_guide()
         # A worker of its own: the next turn's worker cancels this one.
         self.run_worker(self._go_on(), name="queue")
+
+    def _offer(self, card: dict[str, Any]) -> None:
+        """Show the first of what could follow in the empty prompt."""
+        self._prompt.offer(card["requests"][0])
+        self._refresh_prompt_guide()
 
     def _show_approval_menu(self) -> None:
         allowed = self._pending_allowed_decisions()
@@ -1055,9 +1098,10 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         self._prompt.focus()
         self._refresh_prompt_guide()
 
-    def _hide_approval_menu(self) -> None:
+    def _hide_menus(self) -> None:
         if self._approval_menu is not None:
             self._approval_menu.hide_menu()
+            self._question_menu.hide()
 
     async def _render_message(self, msg: Any) -> None:
         # TurnRunner emits exactly these event types (see agent/turns.py);
@@ -1118,6 +1162,10 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             # call is complete. While it still writes the call, more of that may
             # be arriving, and belongs where it started.
             await self._flush_stream()
+        if msg.tool_name == ASK_USER and (
+            msg.event in {"composing", "requested", "started"} or msg.content.startswith(ANSWERED)
+        ):
+            return  # the question is at the prompt, then in the log with its answer
         if msg.event == "delta":
             block = self._matching_tool_block(
                 tool_call_id=msg.tool_call_id,
@@ -1159,7 +1207,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._show_new_artifacts()
 
     async def _show_new_artifacts(self) -> None:
-        """Give each figure, image or report a tool has just made a line of its
+        """Give each figure, image or page a tool has just made a line of its
         own in the log, as the web UI gives it a card."""
         async with self._artifact_lock:  # two calls can end at the same time
             for event in self._session.trace.events_after(
@@ -1235,6 +1283,18 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         )
 
     async def _render_interrupts(self, interrupts: list[TurnInterrupt]) -> None:
+        """Put what the turn waits for: the agent's questions first, then what needs an
+        approval beside them."""
+        questions = pending_questions(interrupts)
+        if not questions:
+            await self._render_approvals(interrupts)
+            return
+        self._question_menu.ask(questions)
+        self._set_status(self._activity_label())
+        self._prompt.focus()
+        self._jump_to_latest()
+
+    async def _render_approvals(self, interrupts: list[TurnInterrupt]) -> None:
         self._active_approval_blocks = []
         rendered_cards = 0
         for interrupt in interrupts:
@@ -1260,7 +1320,6 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             )
         self._show_approval_menu()
         self._set_status("approval required")
-        self._refresh_prompt_guide()
         self._jump_to_latest()
 
     async def _resume_pending(self, decision: dict[str, str]) -> None:
@@ -1275,7 +1334,7 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             await self._note(f"`{decision_type}` is not allowed here. Allowed: {rendered}.")
             return
 
-        self._hide_approval_menu()
+        self._hide_menus()
         resume_payload = self._build_resume_payload(decision)
         # Decided: the interrupts are consumed by the payload. Clearing now
         # keeps the status bar and activity label from reporting an approval
@@ -1362,6 +1421,8 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
         # Lives in the bottom bar next to the input. What a REPL is at that gets
         # ready is a separate chip in the top status bar, so neither line ever
         # replaces the other.
+        if self._question_menu.visible:
+            return "waiting for your answer"
         if self._pending_interrupts:
             return "approval required"
         if self._busy:
@@ -1378,11 +1439,12 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             value = self._prompt.value
             if looks_like_command(value):
                 return self._command_guide(value)
+            if value.strip() and self._question_menu.visible:
+                return "Enter sends this as your answer"
             if value.strip():
                 return "Enter sends this to the agent as what to do instead"
-            # The approval menu beneath the prompt owns the key map (↑/↓ move,
-            # enter confirm, type to reply); don't repeat it in the footer.
-            return ""
+            # The menu above the prompt says what its own keys do.
+            return "Ctrl+G cancel"
         value = self._prompt.value
         if looks_like_command(value):
             return self._command_guide(value)
@@ -1398,6 +1460,8 @@ class TUIApp(CommandHandlers, ModelSwitch, App[None]):
             tool_hint = " · Ctrl+O show all steps"
         else:
             tool_hint = ""
+        if not value and self._prompt.offered:
+            return f"Tab take this up{tool_hint}"
         # The current mode lives in the top status bar (always visible); the
         # footer only needs to say how to change it, not repeat its value.
         return (

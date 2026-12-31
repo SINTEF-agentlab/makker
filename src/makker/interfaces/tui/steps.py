@@ -339,11 +339,11 @@ class QueueView(Static):
         self.update(Content.assemble(*parts))
 
 
-_ARTIFACT_KIND = {"plot": "Plot", "report": "Report", "snapshot": "Snapshot", "page": "Page"}
+_ARTIFACT_KIND = {"plot": "Plot", "snapshot": "Snapshot", "page": "Page"}
 
 
 class ArtifactLine(Static):
-    """A figure, image or report the agent made: a line of its own in the log,
+    """A figure, image or page the agent made: a line of its own in the log,
     like what the agent says, which opens the file when clicked."""
 
     DEFAULT_CSS = """

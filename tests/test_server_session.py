@@ -923,6 +923,16 @@ async def test_eviction_skips_attached_sessions(tmp_path: Path) -> None:
     a.turn_stream = SimpleNamespace(working=False, waiting=True)
     await manager.create()
     assert a.session_id in manager.list_ids()
+
+    # So is one whose study is being written, until that is done.
+    a.turn_stream, written = None, asyncio.Event()
+    a.study_task = asyncio.create_task(written.wait())
+    await manager.create()
+    assert a.session_id in manager.list_ids()
+    written.set()
+    await a.study_task
+    await manager.create()
+    assert a.session_id not in manager.list_ids()
     assert c.session_id not in manager.list_ids()
 
 
@@ -3122,7 +3132,7 @@ def test_a_number_json_cannot_say_reaches_the_page_as_text(tmp_path: Path) -> No
     with TestClient(create_app(manager)) as client:
         sid = client.post("/sessions", json={}).json()["session_id"]
         state_dir = manager.get(sid).session.state_dir  # type: ignore[union-attr]
-        call = {"id": "c1", "name": "record_attempt", "args": {"metrics": metrics}}
+        call = {"id": "c1", "name": "mcp__lab__log", "args": {"metrics": metrics}}
         with TraceLog(state_dir / "trace.sqlite") as log:  # own connection (test thread)
             log.append("message_user", {"content": "calibrate"})
             log.append("tool_call", call)

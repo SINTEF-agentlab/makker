@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
+from makker.julia import run as julia_run
 from makker.julia.requirements import check_julia as _check_julia
 from makker.lab.fakes import FakeJulia, make_fake_plugin
 from makker.paths import set_state_home, set_workspace_root
@@ -121,7 +122,7 @@ def fake_adapter(tmp_path: Path) -> Plugin:
 
 @pytest.fixture
 def session(tmp_path: Path, fake_julia: FakeJulia, fake_adapter: Plugin) -> Session:
-    return Session.create(julia=fake_julia, state_root=tmp_path)
+    return Session.create(julia=fake_julia, state_root=tmp_path, workspace=tmp_path)
 
 
 @pytest.fixture
@@ -155,6 +156,16 @@ def workspace(tmp_path: Path) -> Path:
 def _no_julia_unless_asked(request: pytest.FixtureRequest, monkeypatch) -> None:
     """A session without a simulator has a Julia REPL when the machine has
     Julia. The default suite runs the same with and without one, so there it has
-    none unless a test asks (``julia=True``)."""
-    if "integration" not in request.keywords:
-        monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: False)
+    none unless a test asks (``julia=True``). Nor does any step start the machine's
+    Julia, whose first start there can take longer than a test may."""
+    if "integration" in request.keywords:
+        return
+    run = julia_run._run
+
+    def without_julia(argv: list[str], **kwargs):
+        if any(Path(arg).stem == "julia" for arg in argv):
+            raise FileNotFoundError("the default suite starts no Julia")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr("makker.julia.requirements.julia_on_machine", lambda: False)
+    monkeypatch.setattr(julia_run, "_run", without_julia)

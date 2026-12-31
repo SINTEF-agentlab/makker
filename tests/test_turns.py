@@ -347,7 +347,7 @@ async def test_a_stopped_turn_keeps_the_calls_that_had_finished(tmp_path: Path) 
         reply = ToolMessage("planned", tool_call_id=tool_call_id)
         return Command(update={"todos": todos, "messages": [reply]})
 
-    tools = [endless, draw, plan]
+    tools = [draw, plan, endless]
     calls = [{"id": t.name, "name": t.name, "args": {}} for t in tools]
     script = [AIMessage(content="", tool_calls=calls), scripted_final("done")]
     session = Session.create(julia=FakeJulia(), state_root=tmp_path)

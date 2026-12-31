@@ -91,11 +91,11 @@ model in the middle of a session.
     <td><sub><i>"Run the Norne field model in decks/NORNE/NORNE_ATW2013.DATA with OPM Flow. Then show the oil saturation at the end of the history in an interactive 3D view with the wells, looking down on the field at an angle with the depth stretched five times, and plot the field oil and water production rates."</i></sub></td>
   </tr>
   <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/battery-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/battery-light.jpg" alt="Voltage curves of a battery cell at six discharge rates, with a written report"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/battery-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/battery-light.jpg" alt="A battery cell studied in BattMo: the answer in the chat, beside what was tried and what came of it, from the causes tested against each other to the one design change that was kept"></picture></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/examples/patterns-dark.jpg"><img src="https://sintef-agentlab.github.io/makker/images/examples/patterns-light.jpg" alt="A film of Gray-Scott patterns forming, made in Python"></picture></td>
   </tr>
   <tr>
-    <td><sub><i>"How does the discharge rate change the usable capacity of the Chen 2020 cell? Simulate constant-current discharges from 0.5C to 3C, plot the voltage curves together, record each run as an attempt and write me a short report."</i></sub></td>
+    <td><sub><i>"The Chen 2020 cell in BattMo gives much less of its capacity at 3C than at C/10. What holds it back? Test the likely causes against each other, then find the one design change that helps most at 3C and costs at most 5% of the energy at C/10. Show me the discharge curves."</i> Beside the chat is the study: what was tried and what came of it, which Makker writes of any session.</sub></td>
     <td><sub><i>"Simulate the Gray-Scott reaction-diffusion model in Python on a 256x256 grid with parameters that form spots and stripes, and show me a film of the pattern forming."</i> No plugin needed.</sub></td>
   </tr>
 </table>
@@ -141,7 +141,7 @@ loaded packages and compiled code stay where the agent left them. It reads the
 source of the packages installed in the project rather than relying on what
 the model remembers. Long runs go to jobs that outlive a turn. Every message,
 tool call and figure is written to a trace, from which Makker makes
-transcripts and reports, and against which its benchmark grades a run.
+transcripts and [studies](https://sintef-agentlab.github.io/makker/studies/), and against which its benchmark grades a run.
 [How it works](https://sintef-agentlab.github.io/makker/architecture/) has the
 details.
 

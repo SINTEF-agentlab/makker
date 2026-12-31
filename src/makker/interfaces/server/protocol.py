@@ -26,7 +26,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from makker.agent.approval import SupportsInterrupt, allowed_decisions_for_interrupt
+from makker.agent.approval import (
+    SupportsInterrupt,
+    allowed_decisions_for_interrupt,
+    approvals_of,
+    questions_put,
+)
 from makker.message_queue import Queued
 from makker.progress import Setup
 from makker.tool_labels import tool_label
@@ -42,6 +47,7 @@ __all__ = [
     "error_to_wire",
     "interrupt_to_wire",
     "model_to_wire",
+    "next_steps_to_wire",
     "note_to_wire",
     "notice_to_wire",
     "page_to_wire",
@@ -176,7 +182,8 @@ def interrupt_to_wire(
     always_allow: frozenset[str] = frozenset(),
     workspace: Path | None = None,
 ) -> dict[str, Any]:
-    """Serialize a pending approval interrupt: its id, actions, and allowed decisions.
+    """Serialize a pending interrupt: its id, what waits for an approval, with the
+    decisions allowed for it, and the agent's questions.
 
     ``always_allow`` is what the session's policy lets this card offer to always
     allow (``ApprovalPolicy.always_allow_offer``). ``workspace`` is the session's
@@ -184,22 +191,18 @@ def interrupt_to_wire(
     """
 
     value = interrupt.value if isinstance(interrupt.value, dict) else {}
-    raw_actions = value.get("action_requests")
     actions: list[dict[str, Any]] = []
-    if isinstance(raw_actions, list):
-        for action in raw_actions:
-            if not isinstance(action, dict):
-                continue
-            name = str(action.get("name") or "tool")
-            args = action.get("args")
-            actions.append(
-                {
-                    "name": name,
-                    "label": tool_label(name),
-                    "args": args if isinstance(args, dict) else {},
-                    "description": action.get("description"),
-                }
-            )
+    for action in approvals_of(value):
+        name = str(action.get("name") or "tool")
+        args = action.get("args")
+        actions.append(
+            {
+                "name": name,
+                "label": tool_label(name),
+                "args": args if isinstance(args, dict) else {},
+                "description": action.get("description"),
+            }
+        )
     # Each action also carries the same markdown body the TUI's approval card
     # shows (the command, a content preview, the on-disk diff). Approval is the
     # trust surface: the browser must not show less than the terminal.
@@ -218,6 +221,7 @@ def interrupt_to_wire(
         "type": "interrupt",
         "interrupt_id": interrupt.interrupt_id,
         "actions": actions,
+        "questions": [question.model_dump() for question in questions_put(interrupt.value)],
         "allowed_decisions": sorted(allowed_decisions_for_interrupt(interrupt.value)),
         # Categories a front end may offer to "always allow" this session: file
         # edits in the workspace, or nothing. The client turns these into a button.
@@ -286,7 +290,7 @@ def turn_end_to_wire(messages: list[Any]) -> dict[str, Any]:
 
 
 def artifact_to_wire(payload: dict[str, Any], *, url: str) -> dict[str, Any]:
-    """Serialize a produced artifact (plot PNG, report) as a fetchable URL.
+    """Serialize a produced artifact (a picture, a file) as a fetchable URL.
 
     ``payload`` is the trace ``artifact`` event payload; ``url`` is where the
     server exposes that file for this session. ``kind`` ``step`` is a picture
@@ -327,8 +331,8 @@ def viz_to_wire(
 ) -> dict[str, Any]:
     """Serialize an interactive view to pin in the front end's canvas.
 
-    ``kind`` is ``"plot"`` (an interactive figure) or ``"report"`` (a document);
-    a front end uses it only for the label/icon. ``poster`` is an optional image
+    ``kind`` is ``"plot"`` (an interactive figure) or ``"page"`` (an HTML file the
+    agent showed), or ``"report"`` in an older session. ``poster`` is an optional image
     URL for a lightweight inline thumbnail, and ``slot`` is the view's stable key
     so a refreshed view replaces the previous one in place rather than stacking.
 
@@ -622,6 +626,12 @@ def note_to_wire(text: str) -> dict[str, Any]:
     """
 
     return {"type": "note", "text": text}
+
+
+def next_steps_to_wire(card: dict[str, Any]) -> dict[str, Any]:
+    """Where the work stands after a turn (``stands``) and the ``requests`` that could
+    follow: shown until the user goes on."""
+    return {"type": "next_steps", "stands": card["stands"], "requests": card["requests"]}
 
 
 def notice_to_wire(text: str, command: str) -> dict[str, Any]:

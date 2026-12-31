@@ -8,7 +8,7 @@ off.
 
 | Tool | What it does |
 |---|---|
-| `start_job` | Starts a shell command in the background and returns at once |
+| `start_job` | Starts a shell command in the background. One that ends within two seconds is answered in full |
 | `wait_job` | Waits for a job, or for every running one, up to a time it names |
 | `list_jobs` | Running, waiting and ended jobs, each with its state, running time and output file |
 | `stop_job` | Ends a job and everything it started |
@@ -29,7 +29,7 @@ the code keeps running in the session, `wait_job` returns its result and
 ends its wait early in the same way, so that the agent can answer you. A
 subagent's wait goes on: the message is for the agent that started it.
 
-The wait also ends when the REPL has computed nothing and printed nothing for 10
+The wait also ends when the REPL has computed nothing and printed nothing for 30
 seconds. The code then waits for something, such as a download or a lock, or is
 stuck, and the agent is told so and decides which it is.
 

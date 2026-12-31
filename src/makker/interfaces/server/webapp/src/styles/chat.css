@@ -324,42 +324,6 @@ button.line:hover .line-chevron {
   color: var(--muted);
   word-break: break-all;
 }
-/* record_attempt: rationale + a compact metrics/params grid + notes. */
-.attempt-rationale {
-  font-size: 0.86rem;
-  color: var(--text);
-  margin-bottom: 0.4rem;
-}
-.attempt-notes {
-  font-size: 0.82rem;
-  color: var(--muted);
-  margin-top: 0.4rem;
-}
-.tool-kv {
-  margin: 0.35rem 0;
-}
-.kv-label {
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-  margin-bottom: 0.15rem;
-}
-.kv-grid {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.1rem 0.7rem;
-  font-family: var(--mono);
-  font-size: 0.78rem;
-}
-.kv-key {
-  color: var(--muted);
-}
-.kv-val {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  word-break: break-word;
-}
 /* Plan / todo list (write_todos). */
 .todos {
   list-style: none;
@@ -547,7 +511,7 @@ button.line:hover .line-chevron {
 }
 .thumb-peek {
   position: fixed;
-  z-index: 40;
+  z-index: 86; /* over a side panel with the window to itself */
   max-width: min(440px, 60vw);
   max-height: 45vh;
   border: 1px solid var(--border);
@@ -678,6 +642,188 @@ button.line:hover .line-chevron {
   margin-top: 0.5rem;
   font-size: 0.8rem;
   color: var(--muted);
+}
+
+/* A question of the agent's: its answers as rows to click, each with its letter (a box to
+   tick where several can be chosen), and a line for one in the user's own words. */
+.question {
+  width: min(100%, 36rem);
+  padding: 0.85rem 0.4rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  outline: none;
+  background: var(--surface);
+}
+.question-text {
+  padding: 0 0.7rem 0.4rem;
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.option:hover,
+.option:focus-within,
+button.option[aria-pressed="true"] {
+  background: var(--surface-2);
+}
+.option-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.option:hover .option-mark,
+.option:focus-within .option-mark {
+  background: color-mix(in srgb, var(--text) 12%, var(--surface-2));
+}
+button.option[aria-pressed="true"] .option-mark,
+.option.own[data-on="true"] .option-mark {
+  background: var(--accent);
+  color: #fff;
+}
+.option-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+  padding-top: 0.12rem;
+}
+.option-label {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.option-label small {
+  margin-left: 0.6rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+.option-about {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.option.own {
+  cursor: text;
+}
+/* A question with no answers to click: the line to write on shows as one. */
+.option.own[data-only="true"] {
+  width: auto;
+  margin: 0.15rem 0.7rem 0.1rem;
+  background: var(--surface-2);
+}
+.option.own textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 12rem;
+  padding: 0.12rem 0 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+}
+.option.own textarea::placeholder {
+  color: var(--muted);
+}
+.option.own .send {
+  align-self: flex-end;
+  width: 28px;
+  height: 28px;
+  margin: -0.05rem 0;
+}
+.question-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.7rem 0.3rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.question-pages {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.question-pages .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.question-pages .icon-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.question-skip {
+  margin-left: auto;
+  padding: 0.35rem 0.7rem;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.question-skip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* After a turn: where the work stands, and what could follow. */
+.next-steps {
+  padding: 0.95rem 1.1rem 1.05rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--muted);
+}
+.next-requests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+}
+.next-requests .btn {
+  border-color: transparent;
+  background: var(--surface-2);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.next-requests .btn:first-child {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* The question and its answer once it is given: a decision that stays to be read. */
+.asked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-left: 0.85rem;
+  border-left: 2px solid var(--border);
+}
+.asked-question,
+.asked-none {
+  color: var(--muted);
+}
+.asked-question {
+  font-size: 0.92rem;
+}
+.asked-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Error card (a failed turn) with an optional retry. */
@@ -1057,13 +1203,9 @@ button.line:hover .line-chevron {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  max-width: 100%;
   padding: 0.15rem 0.45rem;
   color: var(--muted);
   font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .project-chip-name svg {
   flex: none;
@@ -1071,13 +1213,19 @@ button.line:hover .line-chevron {
   height: 14px;
 }
 
-/* The model control: the current model, and its menu opening upwards. */
+/* The model control: the current model, and its menu opening upwards. In a narrow chat the
+   project's name gives way first. */
 .model-control {
   position: relative;
+  display: flex;
+  flex: none;
+  max-width: 70%;
 }
 .model-btn {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  white-space: nowrap;
   padding: 0.15rem 0.45rem;
   border: 0;
   border-radius: 6px;

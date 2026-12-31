@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -43,11 +44,11 @@ def test_the_agent_gets_the_tools_of_the_repls_it_has(tmp_path: Path) -> None:
     from makker.lab.fakes import make_scripted_model, scripted_final
 
     session = Session.create(julia=None, state_root=tmp_path)
-    session.python = object()
+    session.python = SimpleNamespace(chosen=None)
     agent, backend = build_agent(session, model=make_scripted_model([scripted_final("done")]))
     names = set(agent.nodes["tools"].bound.tools_by_name)
 
-    assert {"run_python", "reset_python", "record_attempt", "write_report"} <= names
+    assert {"run_python", "reset_python", "history", "show"} <= names
     # A Julia call says what brings Julia, so the user hears it whatever the model
     # makes of the prompt's note; nothing else of Julia's is there.
     assert {n for n in names if "julia" in n or "plot" in n} == {"run_julia"}

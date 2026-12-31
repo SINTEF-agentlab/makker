@@ -44,10 +44,12 @@ runs for a while shows the last lines it printed, so you can follow a
 simulation; click the status line for the full output. While the reply is being
 written, the reply itself shows the progress.
 
-The canvas is on the right. Interactive plots, written reports and pages the
-agent shows are pinned here as tabs, so results stay visible while the conversation continues. The canvas opens
+The canvas is on the right. Interactive plots and pages the agent shows are pinned
+here as tabs, so results stay visible while the conversation continues. The canvas opens
 when the first view is produced. You can switch tabs, resize the split, pop a view
 out into its own browser tab, or close the panel and reopen it from the top bar.
+**Maximise**, at its top right, gives it the whole window until you click it again or
+press **Esc**; a message sent from the panel brings the chat back.
 A picture the agent links in its reply shows in the reply, also one it saved to a
 file itself. A link to a file the agent names (a script it wrote, a result, a
 picture) opens that file in the canvas: a picture as a picture, Markdown as a
@@ -89,6 +91,12 @@ the turn to end too, and what you send after one waits for it. Messages and comm
 sent before a new chat is ready go to it in order once it is. **Stop**, or a
 turn or command that fails, puts the messages that wait back in the message box.
 
+When the agent needs something only you can say, its question stands in the chat,
+with answers to click and a line for your own. The message box stays free for
+anything else. And when something follows from what it did, a card under its reply
+says where the work stands and offers what to do next; a click sends it
+([questions and next steps](studies.md#questions-and-next-steps)).
+
 Under the message box are the chat's project, its model and its
 [approval mode](approval.md#modes): what the agent does without asking you
 first. A click on the mode changes it, also while the agent works.
@@ -121,13 +129,13 @@ A chat goes on working when you open another one, so you can start a task in
 one and work in another meanwhile. A green dot marks a chat whose session is
 still live: it comes back as it was, a running turn included. Its dot blinks
 while the agent works in it, turns amber when the agent waits for your
-approval, and blue when the agent finished while you were elsewhere, until you
+approval or an answer, and blue when the agent finished while you were elsewhere, until you
 open it.
 
 Each chat in the list has a menu (the three dots that show when you point at
 it). **Rename** edits the title in place. **Download** gives the chat as one
 zip: its transcript as it stands, as a page and as Markdown, with the figures,
-reports and other output it made. **Stop**, for a chat with a green dot,
+pages and other output it made. **Stop**, for a chat with a green dot,
 ends its session and frees its memory; the chat stays and its next message
 resumes it. **Delete** removes the chat for good, and leaves the files it wrote
 in the project folder.
@@ -169,6 +177,9 @@ panel shows:
 - **Context**: how full it is, split by what fills it, how much is left before
   it is compacted, and **Compact**. The tool results open to the largest of
   them; the memory and the skills open where they are.
+- **Study**, once something has been run: **Investigation**, what was tried and what came
+  of it, and **Assumptions**, what the answer rests on. Both are written from the chat when
+  you open them ([studies](studies.md)).
 - **Subagents**, once the agent has used one: those at work first, with what each
   does now, then those that ended. A click on one opens it in the canvas: its
   task, its steps and replies as they come, and its report
@@ -210,8 +221,9 @@ up. A change is saved as you make it:
 
 - **General**: light or dark appearance and notifications when a chat finishes
   (both for this browser), the [approval mode](approval.md#modes) new chats start
-  in, whether the agent may [use the programs open on your computer](computer-use.md),
-  and the check for updates.
+  in, the card with [next steps](studies.md#questions-and-next-steps), whether the agent
+  may [use the programs open on your computer](computer-use.md), and the check for
+  updates.
 - **Models**: the default [model](models.md), where a long conversation is
   [compacted](context.md#growth-and-its-limits), and the providers: their keys,
   where [Ollama](models.md#local-models-ollama) answers, and
@@ -281,9 +293,9 @@ hot reload that proxies to a running backend.
 ## Extending the canvas
 
 The canvas is the main place to extend the UI. Each pinned view has a `kind`
-(`plot`, `report`, `page`, and so on), and the canvas looks up a panel component
+(`plot`, `page`, `study`, and so on), and the canvas looks up a panel component
 for that kind (`canvas/registry.tsx`). The built-in kinds render in an iframe
-(live plots, reports and pages) or as an image. A new surface registers its own
+(live plots and pages), as an image, or with a component of their own. A new surface registers its own
 panel:
 
 ```ts

@@ -49,6 +49,7 @@ class UserSettings(BaseModel):
     job_cores: Count | None = None
     max_live_sessions: Count | None = None
     update_check: bool | None = None
+    next_steps: bool | None = None
     computer_use: bool | None = None
 
 
@@ -89,6 +90,7 @@ def _user(config: UserConfig, defaults: ServerDefaults) -> dict[str, Any]:
         "update_check": _setting(
             config.update_check, True, False if disabled_by_env() else None, DISABLE_ENV_VAR
         ),
+        "next_steps": _setting(config.next_steps, True),
         # A server without a desktop has no programs to use.
         "computer_use": _setting(config.computer_use, False) if has_display() else None,
     }

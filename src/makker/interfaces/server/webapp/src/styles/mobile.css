@@ -251,10 +251,6 @@
     z-index: 70;
     width: min(20rem, 88vw);
   }
-  /* A menu opened from the sidebar lies over it. */
-  .model-menu.menu-over {
-    z-index: 85;
-  }
   /* The bar keeps its place under the sidebar, and only the button of the panel
      that is open shows. */
   .topbar,
@@ -316,6 +312,9 @@
   /* The canvas covers it all, the buttons of the panels under it too. */
   .canvas {
     width: 100%;
+  }
+  .canvas-expand {
+    display: none;
   }
   .canvas-head {
     padding-right: 0.3rem;

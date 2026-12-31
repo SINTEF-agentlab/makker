@@ -102,7 +102,7 @@ export function ProjectChip() {
   if (!here) return null;
   const chip = (
     <>
-      <FolderIcon /> {here.name}
+      <FolderIcon /> <span className="model-name">{here.name}</span>
     </>
   );
   return (

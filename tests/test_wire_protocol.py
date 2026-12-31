@@ -145,6 +145,7 @@ def test_interrupt_wire() -> None:
         ],
         "allowed_decisions": ["approve", "reject"],
         "allowlist": [],  # shell approvals are one-off — no "always allow"
+        "questions": [],
     }
 
 

@@ -11,12 +11,12 @@ import { fileOf, isImageView, panelFor } from "../canvas/registry";
 import { CANVAS_W_KEY, clampFrac } from "../canvas/stageSize";
 import { useController, useSel } from "../context";
 import { desktop } from "../desktop";
-import { isNarrow } from "../screen";
 import { readStored, writeStored } from "../storage";
 import {
   BackIcon,
   CloseIcon,
   DownloadIcon,
+  ExpandIcon,
   FillIcon,
   FitIcon,
   KindIcon,
@@ -43,6 +43,9 @@ export function Canvas() {
   const openView = useSel((s) => s.openView);
   const removeView = useSel((s) => s.removeView);
   const closeCanvas = useSel((s) => s.closeCanvas);
+  const full = useSel((s) => s.canvasFull);
+  const setFull = useSel((s) => s.setCanvasFull);
+  const showChat = useSel((s) => s.showChat);
   const setViewMode = useSel((s) => s.setViewMode);
   const busy = useSel((s) => s.busy);
   const controller = useController();
@@ -68,7 +71,7 @@ export function Canvas() {
   const active = activeView ? views[activeView] : null;
   // Drawn from the chat by this page: no address of its own to read again or pop out.
   // A website has a bar of its own for both.
-  const drawnHere = !!active && ["subagent", "repl", "site"].includes(active.kind);
+  const drawnHere = !!active && (!active.url || active.kind === "site");
   const file = active && sessionId ? fileOf(active) : null;
   // The desktop app opens a file in the app the computer has for it.
   const inItsApp = file !== null && !!active && (active.kind === "file" || isImageView(active)) && desktop()?.openFile;
@@ -80,10 +83,9 @@ export function Canvas() {
   };
   const showLoading = !!active && !active.expired && !loaded.has(loadKey(active.id, tokenOf(active.id)));
 
-  // A plot being drawn again, which can take minutes. A phone shows only the panel,
-  // so the panel says so, and gives way to the chat, which says what went wrong.
+  // A plot being drawn again, which can take minutes. The panel may be all that shows,
+  // so it says so, and gives way to the chat, which says what went wrong.
   const [redrawn, setRedrawn] = useState<{ key: string; id: string } | null>(null);
-  const showChat = () => isNarrow() && closeCanvas();
   const regenerate = (id: string) => {
     if (controller.plots.regenerate(id)) setRedrawn({ key: loadKey(id, tokenOf(id)), id });
     else showChat();
@@ -96,6 +98,18 @@ export function Canvas() {
   }, [redrawn, busy]);
 
   useEffect(restoreCanvasWidth, []);
+
+  // With the window to itself, Escape brings the chat back, unless it closes something
+  // that lies over the panel. The next plot is made for the room there is now.
+  useEffect(() => {
+    controller.plots.sendCanvasHint();
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[aria-modal]")) setFull(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full]);
 
   // More tabs than fit scroll; the open one is among those that show.
   const tabs = useRef<HTMLDivElement>(null);
@@ -146,7 +160,7 @@ export function Canvas() {
   };
 
   return (
-    <aside className="canvas" hidden={!canvasOpen}>
+    <aside className={`canvas${full ? " full" : ""}`} hidden={!canvasOpen}>
       <div className="canvas-grip" title="Drag to resize" onPointerDown={onResizeStart} />
       <div className="canvas-head">
         <div className="canvas-tabs" ref={tabs}>
@@ -229,6 +243,15 @@ export function Canvas() {
               <PopoutIcon />
             </button>
           ) : null}
+          <button
+            className="icon-btn canvas-expand"
+            title={full ? "Show the chat again" : "Maximise"}
+            aria-label="Maximise the panel"
+            aria-pressed={full}
+            onClick={() => setFull(!full)}
+          >
+            <ExpandIcon on={full} />
+          </button>
           <button className="icon-btn" title="Close panel" onClick={closeCanvas}>
             <CloseIcon />
           </button>

@@ -59,6 +59,9 @@ dependencies = [
     "tomli-w>=1.2.0",
     # Settings files are changed in place, comments kept (settings_files.py).
     "tomlkit>=0.13",
+    # The agent's own patterns, which can take for ever, are searched with a time limit
+    # (agent/history.py); `re` has none.
+    "regex>=2024.11",
     # `makker mcp serve` serves the session's tools to another agent (interfaces/mcp).
     # Version 2 of the SDK speaks both the stateless protocol and the older ones.
     "mcp>=2.3,<3",
@@ -71,7 +74,7 @@ dependencies = [
     "httpx2>=2.18",
     "py-key-value-aio>=0.5",
     # A small JavaScript engine that runs the KaTeX the web UI uses, so transcripts
-    # and reports render math to MathML without a browser (transcript/math.py).
+    # render math to MathML without a browser (transcript/math.py).
     "dukpy>=0.6",
     # The eval runner (`makker eval`, `makker skills test`). GPT-6 support landed in
     # 0.3.263; <0.4 guards the next breaking line.

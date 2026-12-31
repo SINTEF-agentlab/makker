@@ -113,7 +113,7 @@ async def test_the_agent_hands_tasks_to_subagents_and_reads_their_reports(sessio
     # A subagent has the agent's tools, less those that are the agent's alone.
     agents, subagents = model.offered["go"], model.offered["Alpha\nRun a."]
     assert {"run_julia", "read_file", "execute"} <= subagents
-    assert agents - subagents == (agents & MAIN_AGENT_ONLY) | {"task", "write_todos"}
+    assert agents - subagents == (agents & MAIN_AGENT_ONLY) | {"task", "write_todos", "ask_user"}
 
 
 async def test_what_a_subagent_does_is_recorded_with_its_call(session) -> None:

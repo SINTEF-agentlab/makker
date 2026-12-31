@@ -2,7 +2,7 @@
 // allowed decisions and the "always allow" affordance come straight from the
 // server's interrupt message.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 
 import { useController, useSel } from "../context";
 import { Markdown } from "../markdown";
@@ -23,6 +23,8 @@ export function Approval() {
   }, []);
 
   if (!pending) return null;
+  // The second click of a double click was for the question that stood here before.
+  const decide = (e: MouseEvent, decision: string) => e.detail < 2 && controller.sendDecision(decision);
   const names = pending.actions.map((a) => a.label || a.name).join(", ");
   const canAlwaysAllow = pending.allowed.includes("approve") && pending.allowlist.length > 0;
   // What "always allow" covers: file edits, an MCP server (`mcp:<server>`) or a site.
@@ -52,7 +54,7 @@ export function Approval() {
             <button
               key={d}
               className={d === "approve" ? "btn primary" : "btn"}
-              onClick={() => controller.sendDecision(d)}
+              onClick={(e) => decide(e, d)}
             >
               {d}
             </button>
@@ -61,7 +63,7 @@ export function Approval() {
           <button
             className="btn"
             title="Approve, and don't ask again for this kind of action this session"
-            onClick={() => controller.sendDecision("always_allow")}
+            onClick={(e) => decide(e, "always_allow")}
           >
             {allowWhat ? `always allow ${allowWhat}` : "always allow"}
           </button>

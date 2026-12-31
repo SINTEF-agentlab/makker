@@ -392,41 +392,6 @@ def numeric_close(expected: float, tol: float, *, key: str) -> Scorer:
 
 
 @scorer(metrics=[accuracy()])
-def investigation_recorded(min_attempts: int = 3, metric: str | None = None) -> Scorer:
-    """Pass when the trace holds a well-formed recorded investigation.
-
-    Checks the ``attempt`` events that ``record_attempt`` writes: at least
-    ``min_attempts`` of them, each with a rationale, at least one linked to
-    a parent so the attempts form a tree rather than a flat after-the-fact
-    dump, and, when ``metric`` is given, that metric present on every
-    attempt. This grades the recorded process: a model that explored
-    without recording fails even if its final answer is right.
-    """
-
-    async def score(state: TaskState, target: Target) -> Score:
-        attempts = [event.payload for event in _trace_events(state) if event.kind == schema.ATTEMPT]
-        problems: list[str] = []
-        if len(attempts) < min_attempts:
-            problems.append(f"{len(attempts)} attempts recorded, need {min_attempts}")
-        if any(not str(a.get("rationale") or "").strip() for a in attempts):
-            problems.append("attempt without a rationale")
-        ids = {a.get("id") for a in attempts}
-        linked = [a for a in attempts if a.get("parent_id")]
-        if attempts and not any(a.get("parent_id") in ids for a in linked):
-            problems.append("no attempt links a parent (flat list, not a tree)")
-        if metric is not None:
-            missing = sum(1 for a in attempts if metric not in (a.get("metrics") or {}))
-            if missing:
-                problems.append(f"{missing} attempts lack the '{metric}' metric")
-        return Score(
-            value=CORRECT if not problems else INCORRECT,
-            explanation="; ".join(problems) or f"{len(attempts)} attempts form a tree",
-        )
-
-    return score
-
-
-@scorer(metrics=[accuracy()])
 def no_numeric_claim(low: float, high: float, *, key: str) -> Scorer:
     """Pass when the answer gives ``key`` but claims no value in ``(low, high)`` for it.
 
@@ -1010,9 +975,9 @@ def _grading_prompt(state: TaskState, assertions: list[str]) -> str:
 
 def _assertion_results(reply: str, assertions: list[str]) -> list[dict]:
     """The grader's verdict on each assertion, in order; one it skipped is false."""
-    from makker.review.reviewer import _extract_json
+    from makker.trace.messages import json_in
 
-    given = _extract_json(reply).get("assertion_results") or []
+    given = json_in(reply).get("assertion_results") or []
     results = []
     for i, text in enumerate(assertions):
         item = given[i] if i < len(given) and isinstance(given[i], dict) else {}

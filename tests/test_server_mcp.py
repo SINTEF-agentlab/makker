@@ -172,5 +172,13 @@ async def test_a_prompt_sent_while_the_agent_is_rebuilt_waits_for_it_or_hears_wh
     assert sent[-1]["type"] == "error"
     assert sent[-1]["message"].startswith("the session is changing its plugins or tools")
     assert stream._turn is None
+
+    # What it answered is put to the user again: the page took the card away with the decision.
+    from types import SimpleNamespace
+
+    stream._pending = [SimpleNamespace(interrupt_id="i", value={"action_requests": []})]
+    await stream._start_decision({"decision": "approve"})
+    assert [message["type"] for message in sent[-2:]] == ["error", "interrupt"]
+    stream._pending = []
     session.queue.clear()
     host._rebuilding = False

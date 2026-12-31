@@ -8,6 +8,7 @@ checkout is writable, and a type-filtered grep recurses into subdirectories.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -40,6 +41,22 @@ def test_workspace_backend_relative_and_absolute_resolve_to_the_same_file(tmp_pa
         result = backend.read(key)
         assert result.error is None
         assert "x = 1" in result.file_data["content"]
+
+
+def test_a_picture_inside_a_page_is_left_out_of_what_is_read(tmp_path: Path) -> None:
+    picture = "data:image/png;base64," + "iVBORw0KGgo" * 9000
+    page = f"<h1>Result</h1>\n<img src='{picture}'>\n<p>57.7 %</p>\n"
+    (tmp_path / "page.html").write_text(page, encoding="utf-8")
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False, env=dict(os.environ))
+    read = backend.read("page.html").file_data["content"]
+    short = "<h1>Result</h1>\n<img src='data:image/png;base64,[99 kB left out]'>\n<p>57.7 %</p>"
+    assert read.strip() == short
+    assert (
+        short
+        in backend.execute(f'"{sys.executable}" -c "print(open(\'page.html\').read())"').output
+    )
+    backend.edit("page.html", "57.7", "57.8")  # what is on disk keeps its picture
+    assert (tmp_path / "page.html").read_text(encoding="utf-8") == page.replace("57.7", "57.8")
 
 
 def test_what_a_command_prints_is_read_with_all_its_letters(tmp_path: Path) -> None:
@@ -347,51 +364,85 @@ def test_a_call_that_names_its_environment_is_not_plain() -> None:
         ("if command -v julia >/dev/null; then echo yes; fi", []),
         ("command -p -V julia && julia run.jl", ["julia"]),
         ("which julia || type julia", []),
+        ("python a.py; . my-env/bin/activate && python b.py; julia c.jl", ["python", "julia"]),
+        ("conda activate my-env && python run.py", []),
+        (r"my-env\Scripts\activate.bat && python run.py", []),
     ],
 )
 def test_an_interpreter_is_found_where_a_program_is_named(command: str, found: list[str]) -> None:
     from makker.agent.backend import interpreter_invocation, plain_invocations
 
     assert plain_invocations(command) == found
-    assert interpreter_invocation(command, ("julia",)) == ("julia" if found else None)
+    assert interpreter_invocation(command, ("julia",)) == ("julia" if "julia" in found else None)
 
 
-def test_execute_refuses_an_interpreter_wherever_it_is_in_the_command(tmp_path) -> None:
-    """One the session does not keep out of the shell hides none that it does."""
-    julia_kept_out = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)
+def test_execute_refuses_julia_wherever_it_is_in_the_command(tmp_path) -> None:
+    backend = WorkspaceShellBackend(root_dir=tmp_path, virtual_mode=False)
     for command in ("python prep.py && julia run.jl", "julia.exe run.jl"):
-        result = julia_kept_out.execute(command)
+        result = backend.execute(command)
         assert result.exit_code == 2 and "run_julia" in result.output, command
 
-    python_kept_out = WorkspaceShellBackend(
-        root_dir=tmp_path, virtual_mode=False, refuse_julia=False, refuse_python=True
-    )
-    for command in ("julia --version; python run.py", "python.exe run.py"):
-        result = python_kept_out.execute(command)
-        assert result.exit_code == 2 and "run_python" in result.output, command
 
+def test_the_shells_python_is_the_projects_from_the_first_command_that_names_it(
+    tmp_path, monkeypatch
+) -> None:
+    import threading
 
-def test_the_shell_finds_the_programs_in_the_projects_python_environment(tmp_path) -> None:
-    """From when it is made, in mid-session. Until then a plain `pip` is another's."""
-    from makker.python.env import env_python, python_env_dir
-
-    backend = build_backend(workspace=tmp_path, refuse_python=True)
-    assert backend.execute("makker-test-program").exit_code not in (0, 2)
-    assert "run_python" in backend.execute("pip --version").output
+    from makker.agent import backend as module
+    from makker.python.env import PythonEnvError, env_python, python_env_dir
 
     python = env_python(python_env_dir(tmp_path))
-    python.parent.mkdir(parents=True)
-    python.write_text("", encoding="utf-8")
     windows = sys.platform == "win32"
-    for name in ("makker-test-program", "pip"):
-        program = python.parent / (f"{name}.bat" if windows else name)
-        echo = "@echo" if windows else "#!/bin/sh\necho"
-        program.write_text(f"{echo} project {name}\n", encoding="utf-8")
-        program.chmod(0o755)
-        result = backend.execute(name)
-        assert (result.exit_code, result.output.strip()) == (0, f"project {name}")
-    # A name the environment does not have is still some other interpreter.
-    assert "run_python" in backend.execute("pip3 --version").output
+
+    def make(workspace):
+        if python.exists():
+            return python, None
+        python.parent.mkdir(parents=True)
+        python.write_text("", encoding="utf-8")
+        for name in ("makker-test-program", "pip"):
+            program = python.parent / (f"{name}.bat" if windows else name)
+            echo = "@echo" if windows else "#!/bin/sh\necho"
+            program.write_text(f"{echo} project {name}\n", encoding="utf-8")
+            program.chmod(0o755)
+        return python, "Made the environment."
+
+    monkeypatch.setattr(module, "ensure_python_env", make)
+    chosen = None
+    backend = build_backend(workspace=tmp_path, own_python=lambda: chosen)
+    # Neither another program nor a word makes it.
+    assert backend.execute("makker-test-program").exit_code not in (0, 2)
+    assert "python" in backend.execute("echo python").output and not python.exists()
+
+    first = backend.execute("pip")
+    assert (first.exit_code, first.output) == (0, "project pip\n\n[Made the environment.]")
+    assert backend.execute("pip").output.strip() == "project pip"
+    assert backend.execute("makker-test-program").output.strip() == "project makker-test-program"
+    # A name the environment does not have is some other interpreter's.
+    result = backend.execute("pip3 --version")
+    assert result.exit_code == 2 and "not from this project's" in result.output
+
+    # Where the agent has set its session on another one, that is named by its path.
+    chosen = tmp_path / "conda" / "bin" / "python"
+    result = backend.execute("pip install x")
+    assert result.exit_code == 2 and f"`{chosen} -m pip`" in result.output
+    chosen = None
+
+    # One that is stopped while the environment is made does not run.
+    shutil.rmtree(python.parent)
+    stop = threading.Event()
+    stop.set()
+    ended = backend.default._execute("pip > ran", timeout=5, cancellation_event=stop)
+    assert ended.exit_code == 130 and not (tmp_path / "ran").exists()
+
+    def fails(workspace):
+        raise PythonEnvError("`uv` is not on PATH")
+
+    monkeypatch.setattr(module, "ensure_python_env", fails)
+    result = backend.execute("python run.py")
+    assert (result.exit_code, result.output) == (2, "Error: `uv` is not on PATH")
+    # A session without a Python REPL has the user's.
+    (elsewhere := tmp_path / "elsewhere").mkdir()
+    assert "uv" not in build_backend(workspace=elsewhere).execute("python --version").output
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's first-line limit")

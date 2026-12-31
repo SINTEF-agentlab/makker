@@ -8,44 +8,16 @@ so a review never disturbs the run it is reviewing.
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 from makker.review.findings import Finding, ReviewReport, append_report, now_iso
 from makker.review.prompt import SYSTEM, build_user_message
+from makker.trace.messages import content_to_str, json_in
 
 # Keep the transcript we send bounded, since a runaway solve can print megabytes,
 # and the tail (results, the agent's conclusion) matters more than a flood of progress.
 _TRANSCRIPT_CAP = 120_000
-
-
-def _coerce_text(content: Any) -> str:
-    """Flatten a chat message's content (str, or a list of parts) to text."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                parts.append(item["text"])
-        return "".join(parts)
-    return str(content)
-
-
-def _extract_json(text: str) -> dict:
-    """Pull the report object out of a model reply that may wrap it in prose/fences."""
-    text = text.strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
-    if fence:
-        text = fence.group(1)
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("no JSON object in reviewer response")
-    return json.loads(text[start : end + 1])
 
 
 def _clip(transcript: str) -> str:
@@ -79,7 +51,7 @@ async def review_transcript(
     model = chat_model(model_id)
     user = build_user_message(_clip(transcript), plugins=plugins, ground_truth=ground_truth)
     reply = await model.ainvoke([SystemMessage(content=SYSTEM), HumanMessage(content=user)])
-    data = _extract_json(_coerce_text(reply.content))
+    data = json_in(content_to_str(reply.content))
     findings = [Finding.from_dict(f) for f in (data.get("findings") or []) if isinstance(f, dict)]
     findings += [write.finding() for write in ungrounded_writes(events)]
     return ReviewReport(

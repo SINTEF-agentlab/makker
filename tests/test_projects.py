@@ -174,7 +174,7 @@ class _Host:
     def __init__(self, session_id: str, workspace: Path | None) -> None:
         self.session_id, self.workspace, self.model = session_id, workspace, None
         self.attached = self.busy = self.rebuilding = self.changing = self.holds_work = False
-        self.awaits_approval = False
+        self.awaits_approval = self.writing_study = False
 
     def set_host_context(self, *_a: Any, **_k: Any) -> None:
         return None

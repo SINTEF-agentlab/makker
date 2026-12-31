@@ -1,0 +1,37 @@
+<style>
+  .makker-steps { margin: 56px auto 0; max-width: 90ch; font-size: 14px; }
+  .makker-steps h2 { font-size: 16px; }
+  .makker-steps > details { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: 7px 0; }
+  .makker-steps summary { cursor: pointer; }
+  .makker-steps pre {
+    white-space: pre; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height: 420px; overflow: auto;
+    background: color-mix(in srgb, currentColor 7%, transparent); padding: 10px 12px; border-radius: 6px;
+  }
+  .makker-steps pre.prose { white-space: pre-wrap; font: inherit; }
+  .makker-steps img { max-width: 100%; background: #fff; }
+  .makker-steps dialog {
+    color: CanvasText; background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+    border-radius: 10px; padding: 14px 18px; box-sizing: border-box; width: min(900px, 94vw); max-height: 84vh;
+    font: 14px/1.5 system-ui, sans-serif;
+  }
+  .makker-steps dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+  .makker-steps dialog b { display: block; margin-bottom: 8px; }
+</style>
+<script>
+  addEventListener("click", (event) => {
+    const box = document.querySelector(".makker-steps dialog");
+    if (event.target === box) return box.close();
+    const name = event.target.closest?.('a[href^="#step-"]')?.getAttribute("href").slice(1);
+    const step = name && document.getElementById(name);
+    if (!step?.closest(".makker-steps")) return;
+    event.preventDefault();
+    const title = Object.assign(document.createElement("b"), { textContent: step.querySelector("summary").textContent });
+    box.replaceChildren(title, ...[...step.children].slice(1).map((part) => part.cloneNode(true)));
+    box.showModal();
+    box.scrollTop = 0; // opened, it goes to its first link, which may be far down
+  });
+</script>
+<section class="makker-steps">
+<dialog></dialog>
+<h2>The steps this rests on</h2>
+<p>As they were recorded when they were run, put in by Makker.</p>

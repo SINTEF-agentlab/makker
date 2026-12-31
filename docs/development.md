@@ -53,7 +53,7 @@ src/makker/
   python_runtime/  the figure backend on the Python REPL's import path
   jobs/            work that outlives one tool call
   trace/           append-only SQLite event log + recorder middleware
-  transcript/      HTML / markdown / report renderers
+  transcript/      HTML / markdown renderers
   review/          session review (makker review)
   eval/            makker-bench: solver, scorers, runconfig, task suites
   lab/             fakes and the scripted-scenario lab
@@ -69,7 +69,7 @@ docs/              this documentation
 uv run pytest -m "not integration"   # the default suite: no Julia, no keys
 uv run pytest -m integration         # the tests that need Julia
 uv run pytest tests/live/            # one real-LLM smoke (needs a provider key)
-uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py tests/test_report_renderer.py
+uv run pytest --snapshot-update tests/test_transcript_html.py tests/test_transcript.py
 ```
 
 The last line accepts changed renderer snapshots, deliberately.

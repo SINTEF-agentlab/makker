@@ -51,7 +51,6 @@ TURN_NO_REPLY = "turn_no_reply"
 NO_REPLY_NOTE = "The model stopped without a reply."
 
 ARTIFACT = "artifact"
-ATTEMPT = "attempt"
 UPLOAD = "upload"
 # The two directions of the user-interface channel: a tool appends UI_COMMAND to
 # drive the front end, the front end reports back as UI_EVENT.
@@ -70,6 +69,9 @@ PLUGINS = "plugins"
 # A command the session ran as a job: one event when it starts and one when it
 # is seen to have ended, with how (``jobs.manager.trace_payload``).
 JOB = "job"
+# Where the work stood after a turn and what could follow (``agent.next_steps``): a front
+# end shows it until the user goes on.
+NEXT_STEPS = "next_steps"
 
 EVAL_TARGET = "eval_target"
 EVAL_RESULT = "eval_result"
@@ -96,7 +98,6 @@ ALL_KINDS: frozenset[str] = frozenset(
         CONTEXT_OFFLOAD,
         TURN_NO_REPLY,
         ARTIFACT,
-        ATTEMPT,
         UPLOAD,
         UI_COMMAND,
         UI_EVENT,
@@ -104,6 +105,7 @@ ALL_KINDS: frozenset[str] = frozenset(
         MCP_SERVERS,
         PLUGINS,
         JOB,
+        NEXT_STEPS,
         EVAL_TARGET,
         EVAL_RESULT,
     }
@@ -287,7 +289,7 @@ def artifact_payload(
     ``path`` is relative to the session output dir. ``task`` is the ``task``
     call of the subagent whose call made it, None for the agent's own: a call's
     id is not always its own across them. ``kind`` routes the
-    browser viz ("plot", "report"), while anything else ("snapshot", for
+    browser viz ("plot", "page"), while anything else ("snapshot", for
     what the agent shows) shows inline; ``poster`` and ``live_url`` carry the
     interactive plot's thumbnail and live view when they exist. Kind "step"
     is a picture a call made on the way, which stays beside that call. Kind

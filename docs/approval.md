@@ -31,6 +31,9 @@ one. A [subagent](subagents.md)'s call is gated as the agent's own, and its card
 names the subagent. Every request and decision is recorded in the trace (`hitl_request`,
 `hitl_response`).
 
+A question the agent asks you (`ask_user`) is no approval: it is put to you in every mode,
+`auto` too, since only you can answer it ([questions](studies.md#questions-and-next-steps)).
+
 A card that holds only edits to files inside the workspace offers "always
 allow file edits" for the rest of the session, and one that holds only calls to
 one MCP server or for one website offers "always allow" for that. Nothing else can be
@@ -78,11 +81,10 @@ boundary. Three honest limits:
   files and use the network like any program), so gating it would mean
   approving every working step. The design trusts the REPLs the way it
   trusts the user's own.
-- `remember` and `write_report` write files without asking. `remember` saves
-  or updates a note in the project's [memory](memory.md), which later sessions
-  read, and writes nowhere else. `write_report` writes the session's report,
-  inside the workspace or in the session's own folder, and replaces no file it
-  did not write.
+- `remember` and `show` write without asking. `remember` saves or updates a note in
+  the project's [memory](memory.md), which later sessions read, and writes nowhere
+  else. `show` can put the steps a page links to, with the session's own files they ran,
+  at the end of that page's file ([studies](studies.md#to-keep-or-send)).
 - Approval inspects intent, not effect. You approve the command the agent
   *says* it will run. A reviewer skimming `execute` arguments is the
   protection, and that protection is only as good as the attention given.

@@ -66,6 +66,7 @@ nav:
       - Skills: skills.md
       - Subagents: subagents.md
       - Jobs: jobs.md
+      - Studies: studies.md
       - Add MCP servers: mcp-servers.md
       - Use from another agent: mcp.md
       - Models: models.md

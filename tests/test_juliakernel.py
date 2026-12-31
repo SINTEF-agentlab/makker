@@ -488,6 +488,33 @@ async def test_a_servers_tasks_run_between_the_code_not_beside_it() -> None:
         assert (await k.eval("GC.gc(); served == fill(Threads.threadid(), 20)")).output == "true"
 
 
+# As Polyester, with which many packages thread their loops, has a worker on every thread
+# from the second on: a loop puts it in the thread's queue and waits for it.
+WORKER = """
+ran = Threads.Atomic{Int}(0)
+worker = Task(() -> while true; ran[] += 1; wait(); end)
+worker.sticky = true
+ccall(:jl_set_task_tid, Cint, (Any, Cint), worker, 1)
+function loop()
+    before = ran[]
+    push!(Base.workqueue_for(2), worker)
+    ccall(:jl_wakeup_thread, Cvoid, (Int16,), 1)
+    timedwait(() -> ran[] > before && worker.queue === nothing, 5; pollint = 0.001)
+end;
+"""
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_what_a_package_puts_on_the_second_thread_runs() -> None:
+    async with JuliaKernel(KernelConfig(threads="2")) as k:
+        assert (await k.eval(f"{WORKER} all(loop() === :ok for _ in 1:20)")).output == "true"
+        # What any thread may run still does not, once that has.
+        task = "Threads.@spawn :interactive (sleep(0.01); Threads.threadid())"
+        ran = await k.eval(f"unique(fetch.([{task} for _ in 1:50])) == [Threads.threadid()]")
+        assert ran.output == "true"
+
+
 @pytest.mark.integration
 @needs_julia
 async def test_error_keeps_output_printed_before_the_throw() -> None:
@@ -516,6 +543,21 @@ async def test_undisplayable_value_reports_its_type() -> None:
         assert r.error is None
         assert "_Unshowable" in r.output
         assert "cannot be displayed" in r.output
+
+
+@pytest.mark.integration
+@needs_julia
+async def test_what_code_prints_is_heard_while_it_computes() -> None:
+    """Served on the thread that computes, the last line was heard with the next one."""
+    async with JuliaKernel(KernelConfig()) as k:
+        if (await k.eval("isdefined(Base.Experimental, :make_io_thread)")).output != "true":
+            pytest.skip("the event loop has no thread of its own before Julia 1.12")
+        heard: list[tuple[float, str]] = []
+        code = 'println("step ", 1); t = time(); while time() - t < 3; end; time() - t'
+        started = time.monotonic()
+        await k.eval(code, on_chunk=lambda c: heard.append((time.monotonic() - started, c.text)))
+        before = "".join(text for at, text in heard if at < 2.5)
+        assert before == "step 1\n"
 
 
 @pytest.mark.integration
@@ -838,6 +880,22 @@ async def test_the_kernel_hides_no_exported_name() -> None:
 
 @pytest.mark.integration
 @needs_julia
+async def test_an_error_is_printed_with_what_the_session_defined() -> None:
+    """Printed as of the server's start, a trace with a function of the session's in it
+    came with Julia's warning of a binding used before it was defined."""
+    async with JuliaKernel() as k:
+        await k.eval(
+            "struct Mine <: Exception end\n"
+            'Base.showerror(io::IO, ::Mine) = print(io, "in my words")\n'
+            "mine(x) = throw(Mine())"
+        )
+        result = await k.eval("mine(1)")
+        assert result.error is not None and result.error.startswith("in my words")
+        assert "mine(x::Int64)" in result.error and result.stderr == ""
+
+
+@pytest.mark.integration
+@needs_julia
 async def test_reset_and_restart_clear_state() -> None:
     async with JuliaKernel(KernelConfig()) as k:
         await k.eval("y = 7")
@@ -869,20 +927,20 @@ async def test_ccall_output_is_captured() -> None:
 @pytest.mark.integration
 @needs_julia
 async def test_interrupt_during_heavy_printing_repeatedly() -> None:
-    """SIGINT lands in the eval; never swallowed by the output pumps; under load.
+    """A call that floods its output is stopped, and the session stays in step.
 
-    Regression test for interrupt misdelivery: the pumps live on the default
-    thread pool, away from the eval loop's interactive thread, so an interrupt
-    arriving mid-flood must reliably stop the eval and leave the session in
-    protocol sync. Repeated because misdelivery was a race, not a certainty.
+    Repeated because an interrupt that misses the eval is a race, not a certainty.
+    Stopped as the app does it: by itself, a SIGINT that finds Julia's thread at a
+    garbage collection can crash the process on macOS.
     """
     async with JuliaKernel(KernelConfig()) as k:
         for i in range(3):
             task = asyncio.create_task(k.eval("for i in 1:10_000_000; println(i); end"))
             await asyncio.sleep(0.4)
-            await k.interrupt()
-            r = await asyncio.wait_for(task, timeout=15)
-            assert r.interrupted, f"iteration {i}: expected an interrupt result"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=15)
+            assert k.cancel_preserved_state, f"iteration {i}: the session was lost"
             clean = await asyncio.wait_for(k.eval('"clean"'), timeout=15)
             assert clean.value_repr == '"clean"', f"iteration {i}: protocol out of sync"
 
@@ -963,8 +1021,10 @@ async def test_an_interrupt_reaches_a_hook_that_takes_long() -> None:
         await k.eval("push!(AFTER_EVAL, v -> v == 1 && sleep(60)); nothing")
         task = asyncio.create_task(k.eval("1"))
         await asyncio.sleep(1.0)
-        await k.interrupt()
-        assert (await asyncio.wait_for(task, timeout=15)).interrupted
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=15)
+        assert k.cancel_preserved_state
         assert (await k.eval("21 * 2")).output == "42"  # the session lives on
 
 

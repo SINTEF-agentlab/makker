@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { argPreview, asObject, listingNote, shortPath, summarizeArgs, toolNote, unitNote } from "./toolPolicy";
+import { argPreview, listingNote, shortPath, summarizeArgs, toolNote, unitNote } from "./toolPolicy";
 
 describe("argPreview", () => {
   it("prefers a description, then known keys, then the first scalar value", () => {
@@ -48,18 +48,7 @@ describe("notes", () => {
     expect(toolNote("glob", {}, "No files found")).toBe("0 files");
     expect(toolNote("write_file", { content: "a\nb\nc" }, "Updated file")).toBe("3 lines");
     expect(toolNote("edit_file", { old_string: "a", new_string: "b\nc" }, "ok")).toBe("+2 −1");
-    expect(toolNote("record_attempt", {}, "attempt #2 (parent #1) · rmse=0.1 · id=abc")).toBe("attempt #2 (parent #1) · rmse=0.1");
     expect(toolNote("run_julia", { code: "1" }, "2")).toBe("");
-  });
-});
-
-describe("asObject", () => {
-  it("accepts objects and JSON strings, rejects arrays and junk", () => {
-    expect(asObject({ a: 1 })).toEqual({ a: 1 });
-    expect(asObject('{"b":2}')).toEqual({ b: 2 });
-    expect(asObject("[1,2]")).toBeNull();
-    expect(asObject("nope")).toBeNull();
-    expect(asObject(42)).toBeNull();
   });
 });
 

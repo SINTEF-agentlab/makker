@@ -31,8 +31,11 @@ from langchain.agents.middleware import TodoListMiddleware
 
 from makker.agent.added_dirs import add_dir
 from makker.agent.approval import ApprovalMode, ApprovalPolicy, interrupt_on_config
+from makker.agent.ask import make_ask_user_tool
 from makker.agent.backend import WorkspaceCompositeBackend, WorkspaceShellBackend
 from makker.agent.call_controls import CallControls
+from makker.agent.call_order import CallsInOrder
+from makker.agent.history import other_sessions, point_to_history
 from makker.agent.memory import (
     build_memory_middleware,
     ensure_memory_dir,
@@ -159,8 +162,8 @@ def register_provider_profiles() -> None:
     of ``execute``'s description and has our own text for ``task``; the prompt's
     rules live in ``agent.prompts``.
 
-    Parallel tool calls are a first-class capability (the tool node runs them
-    concurrently) and we do not suppress them per provider: local models emit
+    Parallel tool calls are a first-class capability (``CallsInOrder`` says which of
+    them overlap) and we do not suppress them per provider: local models emit
     clean parallel calls the vast majority of the time, and the rare malformed
     one is caught generically by ``InvalidToolCallRecoveryMiddleware`` rather
     than by crippling the capability through the prompt.
@@ -573,7 +576,7 @@ def build_backend(
     package_sources: Sequence[PackageSource] | None = None,
     added_dirs: Sequence[str | Path] | None = None,
     artifacts_root: str | Path | None = None,
-    refuse_python: bool = False,
+    own_python: Callable[[], Path | None] | None = None,
     refuse_julia: bool = True,
     jobs: bool = False,
 ) -> CompositeBackend:
@@ -602,7 +605,7 @@ def build_backend(
             env=safe_environ(),
             readonly_roots=_depot_readonly_roots(package_sources),
             install=_own_install(ws),
-            refuse_python=refuse_python,
+            own_python=own_python,
             refuse_julia=refuse_julia,
             jobs=jobs,
         ),
@@ -648,6 +651,7 @@ def build_agent(
     # The file tools run on real paths: stop deepagents' path validation from
     # rooting a relative path at "/" or rejecting a Windows ``C:\\...`` path.
     enable_real_paths()
+    point_to_history()
 
     memory_dir = ensure_memory_dir(
         session.memory_dir(workspace_memory=workspace_memory_dir(session.workspace))
@@ -658,11 +662,8 @@ def build_agent(
         package_sources=package_sources,
         added_dirs=added_dirs,
         artifacts_root=session.state_dir,
-        # A session with a Python REPL keeps Python out of the shell while
-        # `python` there is some other interpreter than the project's. The
-        # variable is there to test the other way, until the rule is settled.
-        refuse_python=session.python is not None
-        and os.environ.get("MAKKER_SHELL_PYTHON") != "allow",
+        # With a Python REPL, `python` in the shell is the one it runs on.
+        own_python=(lambda: session.python.chosen) if session.python is not None else None,
         # Julia is kept out of the shell for the same reason, when there is a
         # Julia REPL to use instead.
         refuse_julia=session.julia is not None,
@@ -719,6 +720,7 @@ def build_agent(
         apart=_apart(session),
         surface=surface,
         jobs=jobs,
+        others=other_sessions(session),
     )
 
     def sending() -> list[Any]:
@@ -740,6 +742,7 @@ def build_agent(
         return [
             *sized,
             InvalidToolCallRecoveryMiddleware(),
+            CallsInOrder(),
             SubagentRecorder(session.trace),
             *sending(),
         ]
@@ -754,7 +757,8 @@ def build_agent(
     agent = create_deep_agent(
         model=resolved_model,
         backend=backend,
-        tools=tools,
+        # Only the agent itself asks the user: a subagent has its task from it.
+        tools=[*tools, make_ask_user_tool(session)],
         system_prompt=prompt(),
         skills=skills,
         subagents=subagents,
@@ -786,6 +790,7 @@ def build_agent(
                 # model call is traced before a recovery jump re-enters the model.
                 InvalidToolCallRecoveryMiddleware(),
                 EndsSubagentRepls(session.subagent_repls) if session.subagent_repls else None,
+                CallsInOrder(),
                 # Around the recorder: a tool that raises has its error result by then.
                 ToolEvents(),
                 # The skills index joins the prompt after this middleware runs; the

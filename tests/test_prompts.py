@@ -53,6 +53,13 @@ def test_prompt_says_where_a_figure_shows_on_each_surface(tmp_path: Path) -> Non
     assert "recapture_julia_plot" in web and "recapture_julia_plot" in windowed
 
 
+def test_the_agent_knows_where_the_user_finds_the_study(tmp_path: Path) -> None:
+    web, terminal, alone = (_prompt(tmp_path, surface=on) for on in ("web", "tui", "cli"))
+    assert "Under Study in the side panel" in web and "`[the study](#study)`" in web
+    assert "`/study` shows the user" in terminal and "#study" not in terminal
+    assert "what the answers rest on" not in alone  # where there are no commands
+
+
 def test_prompt_states_working_directory_when_given(tmp_path: Path) -> None:
     with_ws = _prompt(tmp_path, workspace=tmp_path)
     without = _prompt(tmp_path)
@@ -62,6 +69,14 @@ def test_prompt_states_working_directory_when_given(tmp_path: Path) -> None:
     # Omitted when not given (the RunConfig hash path) so a per-session path
     # does not destabilize the attribution hash.
     assert "Working directory" not in without
+
+
+def test_the_agent_is_told_of_the_projects_other_sessions(tmp_path: Path) -> None:
+    others = "2026-12-26-0900-1940 “The plate”"
+    assert f"look things up in with `history`: {others}." in _prompt(tmp_path, others=others)
+    assert "`history`" not in _prompt(tmp_path)
+    # A subagent has its task from the agent, which knows of them.
+    assert others not in _prompt(tmp_path, others=others, subagent=True)
 
 
 def test_session_prompt_resume_note(tmp_path: Path) -> None:

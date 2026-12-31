@@ -23,12 +23,11 @@ to open it. The rule itself is `paths.py:resolve_agent_path`.
 
 Everything is a real path. The file tools refuse to **write** into the shared
 Julia depot (below). The shell has the project's Python environment first on
-its path once the first `run_python` has made it, so `python`, `pip` and a
-program a package installs are the project's there. Until then it refuses a bare
-`python` or `pip` in a session with a Python REPL, and it always refuses a plain
-`julia`: code runs in `run_python` or `run_julia`. `julia --project=<folder>`,
-a Python named by its path, and any command in a [job](jobs.md) run as
-written. A bare leading slash
+its path, so `python`, `pip` and a program a package installs are the project's
+there, and in a [job](jobs.md). The first `run_python`, or the first command that
+names `python` or `pip`, makes that environment. The shell refuses a plain
+`julia`, whose code runs in `run_julia`. `julia --project=<folder>`, a Python
+named by its path, and a `julia` in a job run as written. A bare leading slash
 (`/model.jl`) is the machine root, not the workspace, in every tool. One path
 model across the file tools, the shell, and the REPLs means a path the agent
 reads or writes is the same path it can hand to `run_julia` or `run_python`. The

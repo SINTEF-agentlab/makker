@@ -66,7 +66,7 @@ export function ModelControl() {
         title={model ?? undefined}
         onClick={() => (open ? controller.closeModelMenu() : controller.openModelMenu())}
       >
-        {label}
+        <span className="model-name">{label}</span>
         {effort ? " " : null}
         {effort ? <span className="model-effort">{effortLabel(effort)}</span> : null}
       </button>

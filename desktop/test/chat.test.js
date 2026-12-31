@@ -33,10 +33,11 @@ function standIn() {
     let body = "";
     for await (const part of request) body += part;
     if (request.method === "GET") return answer.end(JSON.stringify({ data: [{ id: "told" }] }));
-    const { messages, stream } = JSON.parse(body);
+    const { messages, stream, tools } = JSON.parse(body);
     const { role, content } = messages.at(-1);
     const text = typeof content === "string" ? content : content.map((part) => part.text ?? "").join("");
-    const said = role === "user" && text.match(/\{"tool".*\}/s);
+    // The calls for a title and a card, which quote the user, come without tools.
+    const said = tools && role === "user" && text.match(/\{"tool".*\}/s);
     if (role === "tool") results.push(text);
     let delta = { role: "assistant", content: role === "tool" ? "It is done." : "Yes?" };
     if (said) {

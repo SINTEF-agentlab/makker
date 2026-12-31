@@ -45,9 +45,6 @@ def test_a_step_says_what_it_acted_on_and_how_it_went() -> None:
     assert step_note("ls", {}, "No files found") == "0 entries"
     assert step_note("write_file", {"content": "a\nb\nc"}, "Updated file") == "3 lines"
     assert step_note("edit_file", {"old_string": "a", "new_string": "b\nc"}, "ok") == "+2 −1"
-    assert step_note("record_attempt", {}, "attempt #2 (parent #1) · rmse=0.1 · id=ab") == (
-        "attempt #2 (parent #1) · rmse=0.1"
-    )
     assert step_note("run_julia", {"code": "1"}, "2") == ""
 
 

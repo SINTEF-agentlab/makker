@@ -36,7 +36,7 @@ from typing import IO, Self
 from makker.procgroup import Tree, spawn_kwargs
 
 from .config import KernelConfig, LaunchConfig
-from .connection import KernelConnection, KernelDied, PendingEval
+from .connection import KernelConnection, KernelDied, KernelEnded, PendingEval
 from .result import EvalResult, OnChunk, OutputChunk
 from .text import render_terminal_output
 from .work import WorkWatch
@@ -338,7 +338,7 @@ class Kernel:
                 # way the one that witnessed the death does; otherwise only the first
                 # caller learns why and the rest see a bare "not running".
                 raise await self._explain_death(
-                    KernelDied(f"the {self.language} kernel exited unexpectedly")
+                    KernelDied(f"the {self.language} kernel exited unexpectedly"), self._conn
                 )
             conn = self._conn
             assert conn is not None
@@ -357,13 +357,13 @@ class Kernel:
                 await asyncio.wait({pending.future})
                 status, payload = pending.future.result()
             except KernelDied as exc:
-                raise await self._explain_death(exc) from None
+                raise await self._explain_death(exc, conn) from None
             except (ConnectionError, OSError) as exc:
                 # A torn control socket mid-send or while waiting for the result frame
                 # is operationally the same as the kernel dying: callers need the
                 # supervised process context, not a bare socket error.
                 raise await self._explain_death(
-                    KernelDied(f"control connection failed ({type(exc).__name__}: {exc})")
+                    KernelDied(f"control connection failed ({type(exc).__name__}: {exc})"), conn
                 ) from None
             except asyncio.CancelledError:
                 # The caller was cancelled mid-eval. Interrupt the eval and wait
@@ -381,8 +381,10 @@ class Kernel:
                     pending.future.exception()  # seen, also where a restart ended it
         return self._build_result(status, payload, pending)
 
-    async def _explain_death(self, exc: KernelDied) -> KernelDied:
+    async def _explain_death(self, exc: KernelDied, conn: KernelConnection | None) -> KernelDied:
         """Restate a kernel death with the exit status and the process's last output.
+        ``conn`` is the connection the eval had: one that is no longer this kernel's was
+        taken down on purpose.
 
         The transport only knows that the connection went away, which leaves a
         crash, an out-of-memory kill and a plain exit indistinguishable to the
@@ -390,6 +392,9 @@ class Kernel:
         the process, so it can say which one happened and quote the output that
         came just before.
         """
+        if conn is None or conn is not self._conn:
+            how = "closed" if self._closed else "started again"
+            return KernelEnded(f"the {self.language} session was {how} before this was done")
         proc = self._proc
         code = proc.returncode if proc is not None else None
         if proc is not None and code is None:
@@ -397,7 +402,7 @@ class Kernel:
                 async with asyncio.timeout(_EXIT_STATUS_TIMEOUT):
                     code = await proc.wait()
         parts = [f"{exc}: {describe_exit(code)}"]
-        tail = self._conn.stderr_tail.decode("utf-8", "replace").strip() if self._conn else ""
+        tail = conn.stderr_tail.decode("utf-8", "replace").strip()
         if tail:
             parts.append(f"{self.language}'s last output:\n{tail[-self.death_tail_chars :]}")
         if self._config.stderr_file is not None:
@@ -643,9 +648,11 @@ class Kernel:
 
     async def _teardown(self, *, graceful: bool) -> None:
         proc = self._proc
+        # Let go of at once: an eval that this ends tells by it that nothing crashed.
+        conn, self._conn = self._conn, None
         if proc is not None and proc.returncode is None:
-            if graceful and self._conn is not None and self._conn.has_control:
-                self._conn.close_control()  # clean EOF exit for the server
+            if graceful and conn is not None and conn.has_control:
+                conn.close_control()  # clean EOF exit for the server
                 with contextlib.suppress(TimeoutError, Exception):
                     await asyncio.wait_for(proc.wait(), timeout=5)
             if self._tree is not None:
@@ -660,9 +667,8 @@ class Kernel:
             with contextlib.suppress(BaseException):
                 await self._watch_task
             self._watch_task = None
-        if self._conn is not None:
-            await self._conn.aclose()
-            self._conn = None
+        if conn is not None:
+            await conn.aclose()
         if self._listener is not None:
             with contextlib.suppress(Exception):
                 self._listener.close()

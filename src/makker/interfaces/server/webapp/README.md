@@ -50,6 +50,9 @@ backend at `http://127.0.0.1:8181` — run `makker --port 8181` (or set
   what `remark-math` reads (prices and code stay text), and renders it with KaTeX.
 - `src/steps.ts` — how the thread condenses the agent's work: the steps between
   two messages as one group, its summary, and what the status line says.
+- `src/ask.ts` — the questions a turn waits at, and the answers the user has given so far.
+- `src/study.ts` — the study a chat is: when it is read and brought up to date, and how its
+  questions hang together (`src/components/Study.tsx` draws them).
 - `src/repl.ts` — what ran in a REPL, from the chat's calls, the agent's or one subagent's:
   a long call joined to its result, where the REPL started again, and each time it got
   ready.

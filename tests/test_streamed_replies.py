@@ -107,6 +107,8 @@ async def test_results_are_sent_in_the_order_of_their_calls(
         await asyncio.sleep(60 if x == slow else 0)
         return f"{x} and one is {x + 1}"
 
+    # One that only reads, since other calls wait for those before them.
+    add.metadata = {"mcp": {"tool": {"annotations": {"read_only_hint": True}}}}
     with (
         stand_in(provider) as (model, requests),
         _chat(tmp_path, model, InMemorySaver(), tool=add) as chat,

@@ -32,8 +32,6 @@ from makker.trace.schema import CONTEXT_OFFLOAD, offload_payload
 
 # A result this short frees too little to be worth a file and a read-back.
 _MIN_CHARS = 2_000
-# Results the agent refers back to by value (an attempt id passed on as a parent).
-_NEVER_OFFLOAD = frozenset({"record_attempt"})
 _PREVIEW_LINES = 5
 _PREVIEW_LINE_CHARS = 200
 # Past the first number of pictures, only the newest few stay in the conversation.
@@ -98,7 +96,6 @@ class ToolResultOffloadMiddleware(AgentMiddleware):
             or len(content) < _MIN_CHARS
             or content.startswith(MOVED_PREFIX)
             or _EVICTED in content[:400]
-            or message.name in _NEVER_OFFLOAD
         ):
             return None
         path = f"{self._folder}/{sanitize_tool_call_id(message.id)}"

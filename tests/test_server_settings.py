@@ -109,6 +109,7 @@ def test_what_the_launch_fixes_is_said(tmp_path: Path, monkeypatch) -> None:
         "job_cores": (None, None),
         "max_live_sessions": (9, "MAKKER_MAX_LIVE_SESSIONS"),
         "update_check": (False, "MAKKER_NO_UPDATE_CHECK"),
+        "next_steps": (None, None),
         "computer_use": (None, None),
     }
 

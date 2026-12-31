@@ -1,7 +1,8 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
+import { vi } from "vitest";
 
-import type { SettingsListing, UserSettings } from "../api";
+import { api, type SettingsListing, type UserSettings } from "../api";
 import { SessionProvider } from "../context";
 import { Controller } from "../controller";
 import { createSessionStore } from "../store";
@@ -32,6 +33,7 @@ export function settingsListing(user: Partial<UserSettings> = {}): SettingsListi
       job_cores: unset(8),
       max_live_sessions: unset(4),
       update_check: unset(true),
+      next_steps: unset(true),
       computer_use: unset(false),
       ...user,
     },
@@ -90,3 +92,18 @@ export class FakeSocket {
 
 /** The first message of a session nothing runs in. */
 export const IDLE = { type: "snapshot", messages: [], turn: [], busy: false, model: null };
+
+/** Render `ui` on a chat that has been opened, with the messages it has. `get` has the page
+ *  receive one more from the server. */
+export async function renderChat(ui: ReactElement, messages: unknown[] = []) {
+  FakeSocket.all = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.spyOn(api, "createSession").mockResolvedValue({ session_id: "s1" });
+  const page = renderWithStore(ui);
+  await act(() => page.controller.startSession());
+  const [socket] = FakeSocket.all;
+  const get = (msg: Record<string, unknown>) => act(() => socket.receive(msg));
+  act(() => socket.connect());
+  get({ ...IDLE, messages });
+  return { ...page, socket, get };
+}

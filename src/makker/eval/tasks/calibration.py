@@ -1,9 +1,6 @@
-"""Calibration suite: an iterative investigation, graded on the recorded process.
+"""Calibration suite: a two-parameter model fitted to workspace data in the Julia session.
 
-No simulator environment is needed: the agent fits a two-parameter model
-to workspace data through the Julia session. The scorers read the
-``attempt`` events in the trace, so a correct answer with an unrecorded
-process still fails.
+No simulator environment is needed.
 """
 
 from __future__ import annotations
@@ -50,13 +47,6 @@ _DATA = """t,y
 
 @task
 def calibration() -> Task:
-    # Simple curve-fit, graded on the answer. An earlier version of this task
-    # also required a recorded >=3-step attempt tree (record_attempt /
-    # write_report), but capable models solve the exp-decay fit in a single
-    # least-squares step and legitimately record one attempt, so the tree
-    # requirement failed every model and measured the prompt, not the agent.
-    # The investigation-tier scoring (investigation_recorded) is being reworked
-    # around a genuinely iterative problem; until then this stays a plain fit.
     sample = Sample(
         id="cal1-exp-decay-fit",
         input=(
@@ -66,7 +56,6 @@ def calibration() -> Task:
             "report the calibrated a and b."
         ),
         metadata={
-            "skills": ["investigation-loop"],
             "answer": {"a": "the calibrated a", "b": "the calibrated b"},
             "fixtures": {"data.csv": _DATA},
         },
