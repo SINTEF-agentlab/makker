@@ -10,13 +10,14 @@ export const powershell = (script) =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-/** Every program that runs, by its number: which started it, and its command line. */
+/** Every program that runs, by its number: which started it, its command line, and on Windows
+ *  when it started. */
 function programs() {
   const lines = WINDOWS
-    ? powershell('Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }')
+    ? powershell('Get-CimInstance Win32_Process | ForEach-Object { "$($_.CreationDate.Ticks) $($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }')
     : execFileSync("ps", ["-axwwo", "pid,ppid,command"], { encoding: "utf8" });
-  const read = lines.split("\n").map((line) => line.match(/^\s*(\d+)\s+(\d+)\s(.*)/));
-  return new Map(read.filter(Boolean).map(([, id, parent, command]) => [id, { parent, command }]));
+  const read = lines.split("\n").map((line) => line.match(/^(\d{18})?\s*(\d+)\s+(\d+)\s(.*)/));
+  return new Map(read.filter(Boolean).map(([, since = 0, id, parent, command]) => [id, { since, parent, command }]));
 }
 
 /** The app's own process. The one Playwright started is on Windows a shell. */
@@ -29,8 +30,11 @@ export async function family(app) {
   const found = new Map();
   const add = (id) => {
     if (found.has(id) || !all.has(id)) return;
-    found.set(id, all.get(id).command);
-    all.forEach(({ parent }, child) => parent === id && add(child));
+    const { since: started, command } = all.get(id);
+    found.set(id, command);
+    // Windows gives the number of a program that has ended to another one, which is then
+    // younger than what the first had started.
+    all.forEach(({ parent, since }, child) => parent === id && since >= started && add(child));
   };
   add(String(main));
   return found;
