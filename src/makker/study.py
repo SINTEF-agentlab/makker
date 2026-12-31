@@ -242,28 +242,28 @@ only where that is asked for, not in the text.
 Reply with one JSON object and nothing else:
 
 {
- "question": what the whole study is to find out, not only the last part of it, as its \
-title: one short question, at most 12 words,
- "answer": the answer to that question as it stands at the end of the session, with the \
-numbers that matter, at most 40 words,
+ "question": "<what the whole study is to find out, not only the last part of it, as its \
+title: one short question, at most 12 words>",
+ "answer": "<the answer to that question as it stands at the end of the session, with the \
+numbers that matter, at most 40 words>",
  "parts": [ one for each question the work took up, in the order they came. The causes \
 looked at for one thing, or the ways tried to one end, are tries of one question ("What \
 lowers the yield?"), and not a question each; what is compared by other numbers is another \
 question
   {
    "id": "1", "2", ...
-   "question": what was to be found out or decided here, at most 10 words,
+   "question": "<what was to be found out or decided here, at most 10 words>",
    "from": what it grew out of: the id of the try that led to it, or else of the question \
 it goes on from; null for a new subject,
    "measures": [ up to three numbers the tries are compared by, first the most telling of \
 those that nearly all of them have
-     {"name": at most 3 words, "unit": what the numbers are in, such as "°C" or "Wh", or "",
+     {"name": "<at most 3 words>", "unit": what the numbers are in, such as "°C" or "Wh", or "",
       "better": "lower", "higher", or null when neither is better} ],
    "tries": [ the alternatives, in the order they came: each hypothesis, design, method, \
 setting, scenario or fix that was tried
     {
      "id": "a", "b", ... unique in the whole record,
-     "name": two to five words,
+     "name": "<two to five words>",
      "from": the id of the try of this same question whose result led to it, or null; cases \
 set side by side, as in a sweep or a set of scenarios, have null,
      "values": the numbers it has for those measures, each by the measure's name, such as \
@@ -273,30 +273,30 @@ sweep that gave a range, which "why" tells; no other quantity stands in for it,
 seldom more than one), "dropped" (ruled out, or worse than another), "open" (not settled), \
 "failed" (it did not run to its end), or "shown" (a result in itself, where nothing was to \
 be chosen: a scenario, a case of a sensitivity study, a reference, a check),
-     "why": what it showed and why it was kept or not, at most 20 words, without the numbers \
-that stand in "values"; say so when the user chose, changed or stopped it,
+     "why": "<what it showed and why it was kept or not, at most 20 words, without the numbers \
+that stand in its values; say so when the user chose, changed or stopped it>",
      "picture": the number of the picture that shows it best, or null,
      "steps": the numbers of the one to four steps that show it best, such as [12, 15]
     } ],
-   "answer": what is known when the question is done, at most 30 words, or null
+   "answer": "<what is known when the question is done, at most 30 words>", or null
   } ],
  "assumptions": [ what was taken to be so without being measured, derived or asked for, \
 and would change the answer if it were not so: a value, a model, a boundary, something left out
   {
    "id": "A1", "A2", ...
-   "what": the assumption itself, with its value, at most 15 words: "Oil viscosity 2 cP",
+   "what": "<the assumption itself, with its value, at most 15 words: Oil viscosity 2 cP>",
    "by": "user" (the user gave it), "agent" (the agent chose it, also where the user only \
 agreed), or "default" (nobody chose it: the software's own value, or something left out \
 without a word),
-   "why": the reason given for it, at most 12 words, or null,
-   "effect": how the answer changed when the session tried it otherwise, with numbers, at \
-most 12 words: "9 °C hotter at half the value"; null when it was not tried otherwise,
+   "why": "<the reason given for it, at most 12 words>", or null,
+   "effect": "<how the answer changed when the session tried it otherwise, with numbers, at \
+most 12 words: 9 °C hotter at half the value>"; null when it was not tried otherwise,
    "steps": [8]
   } ],
- "order": the ids of all the assumptions, by how much they change the answer: the most first,
+ "order": [ the ids of all the assumptions, by how much they change the answer: the most first ],
  "open": [ the questions that are left, the one the answer hangs on most first; may be empty
   {
-   "question": at most 12 words,
+   "question": "<at most 12 words>",
    "by": who can settle it: "agent" (more computing or reading would, with what is at hand) \
 or "user" (it takes a measurement nobody has given, a fact of their own case or a decision)
   } ]

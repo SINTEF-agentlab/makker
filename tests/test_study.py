@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -359,6 +360,12 @@ def test_a_reply_that_names_no_step_at_all_is_asked_for_again_once(trace, tmp_pa
 
     model(bare, bare)
     assert write(tmp_path, anew=True).answer == "In the middle."
+
+
+def test_the_form_has_its_texts_in_quotes():
+    """A model may keep to it to the letter, and what it writes is to be JSON."""
+    begins = re.findall(r'"(?:question|answer|name|why|what|effect)": (.)', study._SYSTEM)
+    assert len(begins) == 11 and set(begins) == {'"'}
 
 
 def test_what_a_model_gets_slightly_wrong_is_read_all_the_same():
