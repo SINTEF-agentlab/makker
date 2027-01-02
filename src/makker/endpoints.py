@@ -146,9 +146,35 @@ def served_models(endpoint: Endpoint) -> list[str]:
     rows = data.get("data") if isinstance(data, dict) else None
     if not rows:
         return []
-    info = _model_info(endpoint.base_url, key)
-    names = [row["id"] for row in rows if isinstance(row, dict) and row.get("id")]
-    return [name for name in names if info.get(name, {}).get("mode", "chat") == "chat"]
+    return _chat_ids(rows, _model_info(endpoint.base_url, key))
+
+
+def _chat_ids(rows: list[Any], info: dict[str, dict[str, Any]]) -> list[str]:
+    """Keep bare ids. A mixed catalog can rule out tool chat even without /model/info."""
+    names = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(name := row.get("id"), str) or not name:
+            continue
+        profile = info.get(name, {})
+        if profile.get("mode", "chat") != "chat":
+            continue
+        if profile.get("tool_calling", row.get("supports_function_calling")) is False:
+            continue
+        # Batch jobs and Responses-only models cannot take a Chat Completions turn.
+        if row.get("category_type") == "Batch" or row.get("supported_endpoint_types") == [
+            "openai-response"
+        ]:
+            continue
+        if _allows_text(row.get("input_modalities")) and _allows_text(row.get("output_modalities")):
+            names.append(name)
+    return names
+
+
+def _allows_text(modalities: Any) -> bool:
+    if not isinstance(modalities, list):
+        return True
+    known = {m.strip().lower() for m in modalities if isinstance(m, str) and m.strip()}
+    return not known or "text" in known
 
 
 def _model_info(base_url: str, key: str) -> dict[str, dict[str, Any]]:
@@ -203,10 +229,7 @@ def probe(base_url: str, key: str) -> list[dict[str, Any]]:
         raise ValueError(f"{base}/models did not answer with a model list.") from exc
     info = _model_info(base, key)
     listed = []
-    for row in rows:
-        model = row.get("id") if isinstance(row, dict) else None
-        if not model or info.get(model, {}).get("mode", "chat") != "chat":
-            continue
+    for model in _chat_ids(rows, info):
         limits = {theirs: info.get(model, {}).get(ours) for theirs, ours in _PROFILE_KEYS.items()}
         listed.append({"id": model, **{k: v for k, v in limits.items() if v is not None}})
     return listed
