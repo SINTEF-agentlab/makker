@@ -79,8 +79,17 @@ value.
 makker doctor --model gateway:vendor/model-a
 ```
 
-`doctor` reports whether the server answers, takes the key, and serves the
-model:
+`doctor` checks that the server answers and lists the model. Some servers,
+such as [Infron](https://llm.onerouter.pro/v1/models), publish the list
+without requiring a key. A successful check there tells you nothing about
+the key or your access to the model.
+
+If the server lists speech, embeddings and chat together, Makker skips
+entries that rule out text or tool calls, batch jobs and Responses-only
+models. A server that lists only ids gives no such clues. Choose a model
+that can call tools, or name just those models in `providers.toml`.
+
+If the check fails:
 
 - **Could not reach**: check the address, and that this computer can reach
   the server. Some are only open from their own network or VPN.

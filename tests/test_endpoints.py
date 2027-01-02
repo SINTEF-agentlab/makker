@@ -249,6 +249,44 @@ class _Response:
         return self._data
 
 
+def test_discovery_and_probe_agree_on_a_mixed_catalog(
+    configured: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway = endpoints.endpoints()["gateway"]
+    listing = {
+        "data": [
+            {"id": "plain"},
+            {
+                "id": "vendor/chat",
+                "supports_function_calling": True,
+                "input_modalities": ["Image", "Text"],
+            },
+            {"id": "voice", "output_modalities": ["audio"]},
+            {"id": "transcribe", "input_modalities": ["audio"]},
+            {"id": "embed", "supports_function_calling": False, "output_modalities": ["text"]},
+            {"id": "batch", "category_type": "Batch", "supports_function_calling": True},
+            {"id": "responses", "supported_endpoint_types": ["openai-response"]},
+            {"id": "both", "supported_endpoint_types": ["openai-response", "openai"]},
+            {"id": "unknown", "input_modalities": None, "output_modalities": []},
+            {"id": "no-tools"},
+            {"id": "rerank", "supports_function_calling": True},
+        ]
+    }
+    info = {
+        "data": [
+            {"model_name": "no-tools", "model_info": {"supports_function_calling": False}},
+            {"model_name": "rerank", "model_info": {"mode": "rerank"}},
+        ]
+    }
+    monkeypatch.setattr(endpoints, "_request", lambda url, key: _Response(200, listing))
+    monkeypatch.setattr(
+        endpoints, "_get", lambda url, key: info if "model/info" in url else listing
+    )
+    expected = ["plain", "vendor/chat", "both", "unknown"]
+    assert endpoints.served_models(gateway) == expected
+    assert [m["id"] for m in endpoints.probe(gateway.base_url, "key")] == expected
+
+
 def test_probing_says_why_a_server_lists_nothing(
     configured: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
